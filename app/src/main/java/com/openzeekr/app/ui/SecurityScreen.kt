@@ -151,7 +151,7 @@ fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
                 onJourney = { showJourney = true }, onCarSharing = { showShare = true },
             ),
             modifier,
-        ) { SentryAutoArmSection(deps) }
+        ) { SentryAutoArmSection(deps); com.openzeekr.app.btautosentry.BtAutoSentrySection(deps) }
     } else Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
         Label(stringResource(R.string.sec_header))
         Column(Modifier.padding(horizontal = 20.dp)) {
@@ -162,6 +162,7 @@ fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
             // Auto-enable Sentry on lock (+ geofenced exclusions). Lives here next to the manual Sentry
             // toggle rather than in Settings - it's a security control.
             SentryAutoArmSection(deps)
+            com.openzeekr.app.btautosentry.BtAutoSentrySection(deps)
             // Owner-only (shared accounts are refused server-side). Both need the user's PIN.
             if (owner) {
                 SecRow(Icons.Filled.Inventory2, stringResource(R.string.sec_glovebox_lock),
@@ -226,6 +227,8 @@ private fun SentryAutoArmSection(deps: Deps) {
     val cfg by store.config.collectAsState()
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
+    val btSentry by remember(ctx) { com.openzeekr.app.btautosentry.BtAutoSentryStore.get(ctx) }.state.collectAsState()
+    val showZones = cfg.autoSentryOnLock || btSentry.enabled
     var msg by remember { mutableStateOf("") }
     // A freshly-captured location waiting for the user to name it (null = no add in progress).
     var pending by remember { mutableStateOf<android.location.Location?>(null) }
@@ -237,7 +240,7 @@ private fun SentryAutoArmSection(deps: Deps) {
     fun captureLocation() {
         msg = ctx.getString(R.string.sec_getting_location)
         scope.launch {
-            val loc = deps.sentryAutoArm.currentLocation()
+            val loc = deps.sentryAutoArm.currentLocation() ?: com.openzeekr.app.btautosentry.BtAutoSentryLocation.phoneLocation(ctx)
             if (loc == null) msg = ctx.getString(R.string.sec_no_location_fix)
             else { msg = ""; pending = loc }
         }
@@ -250,7 +253,9 @@ private fun SentryAutoArmSection(deps: Deps) {
             // Inline the permission check (the hasLocationPerm() helper is declared later in this scope).
             val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
                 ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-            val loc = if (granted) runCatching { deps.sentryAutoArm.currentLocation() }.getOrNull() else null
+            val loc = if (granted) runCatching {
+                deps.sentryAutoArm.currentLocation() ?: com.openzeekr.app.btautosentry.BtAutoSentryLocation.phoneLocation(ctx)
+            }.getOrNull() else null
             pickerStart = loc?.let { it.latitude to it.longitude }
             showPicker = true
         }
@@ -277,7 +282,7 @@ private fun SentryAutoArmSection(deps: Deps) {
     if (Brand.isStudio) {
         StudioSentryAutoArm(
             enabled = cfg.autoSentryOnLock, onEnabled = onAutoArm, zones = cfg.sentryExclusionZones, message = msg,
-            onRemove = onRemoveZone, onAddCurrent = onAddCurrent, onAddOnMap = onAddOnMap,
+            onRemove = onRemoveZone, onAddCurrent = onAddCurrent, onAddOnMap = onAddOnMap, showZones = showZones,
         )
     } else Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -292,7 +297,7 @@ private fun SentryAutoArmSection(deps: Deps) {
                 colors = brandSwitchColors(Brand.good),
             )
         }
-        if (cfg.autoSentryOnLock) {
+        if (showZones) {
             Text(stringResource(R.string.sec_exclusion_zones_sentry), color = Brand.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             if (cfg.sentryExclusionZones.isEmpty()) {
                 Text(stringResource(R.string.sec_no_zones_sentry),

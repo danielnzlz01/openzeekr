@@ -75,6 +75,10 @@ android {
         resources.excludes += "/META-INF/*.DSA"
         resources.excludes += "/META-INF/*.RSA"
     }
+    // Optional CI-time version overrides (-PforkVersionCode / -PforkVersionName) kept separate from
+    // defaultConfig above so upstream version bumps rebase cleanly without conflicts.
+    providers.gradleProperty("forkVersionCode").orNull?.toIntOrNull()?.let { defaultConfig.versionCode = it }
+    providers.gradleProperty("forkVersionName").orNull?.takeIf { it.isNotBlank() }?.let { defaultConfig.versionName = it }
 }
 
 dependencies {
@@ -113,4 +117,8 @@ dependencies {
     // Home-screen quick-action widgets (Lock/Unlock/Sentry/Trunk/Charge port). Jetpack Glance renders
     // the widget with a Compose-like API and runs each button tap through an ActionCallback.
     implementation("androidx.glance:glance-appwidget:1.1.1")
+
+    // Standalone Bluetooth-Disconnect Auto-Sentry background worker (btautosentry).
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+    testImplementation("junit:junit:4.13.2")
 }

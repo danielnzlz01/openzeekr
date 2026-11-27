@@ -162,11 +162,12 @@ internal fun StudioSentryAutoArm(
     onRemove: (GeoZone) -> Unit,
     onAddCurrent: () -> Unit,
     onAddOnMap: () -> Unit,
+    showZones: Boolean = enabled,
 ) {
     StudioCard {
         StudioSwitchRow(stringResource(R.string.sec_auto_sentry_title), enabled,
             subtitle = stringResource(R.string.sec_auto_sentry_sub), onCheckedChange = onEnabled)
-        if (enabled) {
+        if (showZones) {
             StudioDivider()
             StudioZoneList(
                 title = stringResource(R.string.sec_exclusion_zones_sentry), emptyHint = stringResource(R.string.sec_no_zones_sentry),

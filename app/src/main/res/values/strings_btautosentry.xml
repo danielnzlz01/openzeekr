@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="bt_sentry_title">Auto-Sentry on Bluetooth disconnect (No DK)</string>
+    <string name="bt_sentry_sub">Waits for your car to lock on its own after Bluetooth disconnects, then arms Sentry via cloud. Skipped inside exclusion zones.</string>
+    <string name="bt_sentry_device_label">Car Bluetooth device</string>
+    <string name="bt_sentry_device_auto">Auto: any paired ZEEKR* device</string>
+    <string name="bt_sentry_device_auto_matched">Auto: %1$s (%2$s)</string>
+    <string name="bt_sentry_device_selected">%1$s (%2$s)</string>
+    <string name="bt_sentry_device_picker_title">Select car Bluetooth device</string>
+    <string name="bt_sentry_device_auto_option">Automatic (any paired ZEEKR* device)</string>
+    <string name="bt_sentry_device_auto_hint">Matches any bonded Bluetooth device whose name starts with ZEEKR</string>
+    <string name="bt_sentry_device_none_paired">No paired Bluetooth devices found. Pair your phone with the car\'s hands-free Bluetooth in Android Settings first.</string>
+    <string name="bt_sentry_perm_needed">Nearby devices (Bluetooth) permission is required on Android 12+ to detect when your car disconnects.</string>
+    <string name="bt_sentry_grant_perm">Grant Bluetooth permission</string>
+    <string name="bt_sentry_delay_label">Initial delay: %1$d s</string>
+    <string name="bt_sentry_delay_sub">Wait after Bluetooth disconnects before polling (cancels if reconnected)</string>
+    <string name="bt_sentry_timeout_label">Lock-wait timeout: %1$d s (%2$d checks)</string>
+    <string name="bt_sentry_timeout_sub">Polls cloud lock state every 15 s without sending a lock command</string>
+    <string name="bt_sentry_zones_note">Uses your Sentry exclusion zones above (checks vehicle cloud GPS first, falling back to phone GPS; aborts fail-closed if location is unknown).</string>
+    <string name="bt_sentry_no_zones_hint">Tip: add Home under Exclusion zones above so Sentry isn\'t armed in your driveway or garage.</string>
+    <string name="bt_sentry_notif_checking_title">Checking vehicle lock for Auto-Sentry…</string>
+    <string name="bt_sentry_notif_checking_body">Waiting for vehicle to lock after Bluetooth disconnect.</string>
+    <string name="bt_sentry_notif_armed_title">Auto-Sentry armed</string>
+    <string name="bt_sentry_notif_armed_body">Sentry mode enabled after disconnecting from %1$s.</string>
+    <string name="bt_sentry_notif_sent_body">Sentry command sent after disconnecting from %1$s.</string>
+    <string name="bt_sentry_notif_skipped_unlocked">Auto-Sentry skipped: vehicle not locked</string>
+    <string name="bt_sentry_notif_skipped_unlocked_body">Vehicle was still unlocked %1$ds after disconnecting from %2$s.</string>
+    <string name="bt_sentry_notif_skipped_open_body">Vehicle was not locked (%1$s open) %2$ds after disconnecting from %3$s.</string>
+    <string name="bt_sentry_notif_skipped_offline">Auto-Sentry skipped: vehicle unreachable</string>
+    <string name="bt_sentry_notif_skipped_offline_body">Could not read vehicle status from cloud after disconnecting from %1$s.</string>
+    <string name="bt_sentry_notif_failed_title">Auto-Sentry could not arm</string>
+</resources>
