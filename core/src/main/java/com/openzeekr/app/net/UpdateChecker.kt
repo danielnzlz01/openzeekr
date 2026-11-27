@@ -17,8 +17,8 @@ data class ReleaseInfo(val version: String, val tag: String, val url: String, va
  * Uses the JSON tree API (no serializer), so it needs no extra R8 keep rules.
  */
 object UpdateChecker {
-    private const val LATEST_URL = "https://api.github.com/repos/borconi/openzeekr/releases/latest"
-    private const val RELEASES_PAGE = "https://github.com/borconi/openzeekr/releases/latest"
+    private const val LATEST_URL = "https://api.github.com/repos/danielnzlz01/openzeekr/releases/latest"
+    private const val RELEASES_PAGE = "https://github.com/danielnzlz01/openzeekr/releases/latest"
     private val client by lazy { OkHttpClient() }
     private val json = Json { ignoreUnknownKeys = true }
 

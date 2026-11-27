@@ -1,0 +1,242 @@
+name: Build & Publish Fork APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish/update a GitHub Release with the built APK"
+        required: false
+        type: boolean
+        default: true
+      release_tag:
+        description: "Optional release tag override (e.g. v0.3.0.1). Blank = auto-derive from app version."
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-fork-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build Signed APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin with jlink)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK, NDK & CMake
+        uses: android-actions/setup-android@v3
+
+      - name: Install pinned NDK & CMake
+        run: |
+          NDK_VER=$(grep '^openzeekr.ndkVersion=' gradle.properties | cut -d= -f2 | tr -d '\r')
+          echo "Installing NDK ${NDK_VER} and CMake 3.22.1..."
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;${NDK_VER}" "cmake;3.22.1"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode secrets.properties (and optional Firebase config)
+        env:
+          SECRETS_PROPERTIES_B64: ${{ secrets.SECRETS_PROPERTIES_B64 }}
+          SECRETS_FIREBASE_XML_B64: ${{ secrets.SECRETS_FIREBASE_XML_B64 }}
+        run: |
+          if [ -n "${SECRETS_PROPERTIES_B64}" ]; then
+            printf '%s' "${SECRETS_PROPERTIES_B64}" | tr -d ' \t\r\n' | base64 --decode > secrets.properties
+            echo "Decoded secrets.properties ($(wc -l < secrets.properties) lines)."
+          else
+            echo "::warning::SECRETS_PROPERTIES_B64 is not set — building with blank baked secrets (configure keys in Settings UI)."
+          fi
+
+          if [ -n "${SECRETS_FIREBASE_XML_B64}" ]; then
+            mkdir -p core/src/main/res/values
+            printf '%s' "${SECRETS_FIREBASE_XML_B64}" | tr -d ' \t\r\n' | base64 --decode > core/src/main/res/values/secrets_firebase.xml
+            echo "Decoded core/src/main/res/values/secrets_firebase.xml for FCM push."
+          fi
+
+      - name: Configure release signing (or debug fallback)
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_TYPE: ${{ secrets.KEYSTORE_TYPE }}
+        run: |
+          if [ -n "${KEYSTORE_B64}" ] && [ -n "${KEYSTORE_PASSWORD}" ] && [ -n "${KEY_ALIAS}" ] && [ -n "${KEY_PASSWORD}" ]; then
+            KEYSTORE_PATH="${RUNNER_TEMP}/fork-release.keystore"
+            printf '%s' "${KEYSTORE_B64}" | tr -d ' \t\r\n' | base64 --decode > "${KEYSTORE_PATH}"
+            python3 - "${KEYSTORE_PATH}" <<'PY'
+          import os, sys
+
+          def esc(val: str) -> str:
+              return (
+                  val.replace("\\", "\\\\")
+                     .replace("\n", "\\n")
+                     .replace("\r", "\\r")
+                     .replace("\t", "\\t")
+              )
+
+          lines = [
+              f"storeFile={esc(sys.argv[1])}",
+              f"storePassword={esc(os.environ['KEYSTORE_PASSWORD'])}",
+              f"keyAlias={esc(os.environ['KEY_ALIAS'])}",
+              f"keyPassword={esc(os.environ['KEY_PASSWORD'])}",
+          ]
+          store_type = os.environ.get("KEYSTORE_TYPE", "").strip()
+          if store_type:
+              lines.append(f"storeType={esc(store_type)}")
+
+          with open("keystore.properties", "w", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n")
+          PY
+            echo "signed=true" >> "${GITHUB_OUTPUT}"
+            echo "Configured release keystore signing."
+          else
+            echo "::warning::Release keystore secrets (KEYSTORE_B64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD) are absent or incomplete — falling back to debug APK build so the output remains installable."
+            echo "signed=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Resolve version & release metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          INPUT_PUBLISH: ${{ inputs.publish_release }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re
+
+          gradle_text = pathlib.Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          base_code = int(re.search(r'versionCode\s*=\s*(\d+)', gradle_text).group(1))
+          base_name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text).group(1)
+
+          event_name = os.environ["EVENT_NAME"]
+          ref_type = os.environ["REF_TYPE"]
+          ref_name = os.environ["REF_NAME"]
+          input_tag = os.environ.get("INPUT_TAG", "").strip()
+          input_publish = os.environ.get("INPUT_PUBLISH", "true").lower() == "true"
+          run_num = int(os.environ.get("RUN_NUMBER", "1"))
+
+          should_release = False
+          tag = ""
+          if ref_type == "tag" and ref_name.startswith(("v", "V")):
+              should_release = True
+              tag = ref_name
+          elif event_name == "workflow_dispatch" and input_publish:
+              should_release = True
+              tag = input_tag if input_tag else f"v{base_name}.{run_num}"
+
+          if tag:
+              clean_ver = tag.lstrip("vV")
+              # Derive a monotonic versionCode (baseCode * 100 + optional 4th numeric segment)
+              # so fork hotfixes (v0.3.0.1 -> 2201) install cleanly over v0.3.0 (2200) while
+              # still staying below the next upstream bump (versionCode 23 -> 2300).
+              nums = [int(p) for p in re.split(r"[-+]", clean_ver)[0].split(".") if p.isdigit()]
+              sub_patch = min(nums[3], 99) if len(nums) >= 4 else 0
+              eff_code = base_code * 100 + sub_patch
+              eff_name = clean_ver
+          else:
+              eff_code = base_code * 100
+              eff_name = base_name
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version_name={eff_name}\n")
+              out.write(f"version_code={eff_code}\n")
+              out.write(f"should_release={'true' if should_release else 'false'}\n")
+              out.write(f"release_tag={tag}\n")
+
+          print(f"Resolved versionName={eff_name}, versionCode={eff_code}, should_release={should_release}, tag={tag}")
+          PY
+
+      - name: Run unit tests, lint & build APK
+        id: gradle_build
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          VER_CODE: ${{ steps.meta.outputs.version_code }}
+          VER_NAME: ${{ steps.meta.outputs.version_name }}
+        run: |
+          GRADLE_ARGS=(
+            "-Dorg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8"
+            "-PforkVersionCode=${VER_CODE}"
+            "-PforkVersionName=${VER_NAME}"
+          )
+          ./gradlew verifyTest :app:lintDebug "${GRADLE_ARGS[@]}"
+
+          mkdir -p dist
+          if [ "${SIGNED}" = "true" ]; then
+            ./gradlew :app:assembleRelease "${GRADLE_ARGS[@]}"
+            RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            OUT_APK="dist/OpenZeekr-v${VER_NAME}-release.apk"
+            cp "${RAW_APK}" "${OUT_APK}"
+            "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose "${OUT_APK}"
+          else
+            # Verify R8 rules still compile cleanly, then build installable debug-signed fallback APK.
+            ./gradlew :app:assembleRelease :app:assembleDebug "${GRADLE_ARGS[@]}"
+            RAW_APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+            OUT_APK="dist/OpenZeekr-v${VER_NAME}-debug.apk"
+            cp "${RAW_APK}" "${OUT_APK}"
+          fi
+
+          (cd dist && sha256sum "$(basename "${OUT_APK}")" > "$(basename "${OUT_APK}").sha256")
+          echo "apk_path=${OUT_APK}" >> "${GITHUB_OUTPUT}"
+
+      - name: Remove temporary secrets before artifact/release upload
+        if: always()
+        run: |
+          rm -f secrets.properties keystore.properties "${RUNNER_TEMP}/fork-release.keystore" core/src/main/res/values/secrets_firebase.xml
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenZeekr-v${{ steps.meta.outputs.version_name }}-${{ steps.signing.outputs.signed == 'true' && 'release' || 'debug' }}
+          path: |
+            dist/*.apk
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release (on v* tag or workflow_dispatch)
+        if: steps.meta.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.release_tag }}
+          VER_NAME: ${{ steps.meta.outputs.version_name }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          NOTES="Automated fork build for **OpenZeekr ${TAG}** (includes standalone Bluetooth-Disconnect Auto-Sentry)."
+          if [ "${SIGNED}" != "true" ]; then
+            NOTES="${NOTES}"$'\n\n'"> ⚠️ **Note:** Built with debug signing key because release keystore secrets were not configured."
+          fi
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/*.apk dist/*.sha256 --clobber
+          else
+            gh release create "${TAG}" dist/*.apk dist/*.sha256 \
+              --title "OpenZeekr ${TAG}" \
+              --notes "${NOTES}" \
+              --generate-notes
+          fi
