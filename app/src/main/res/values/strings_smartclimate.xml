@@ -36,8 +36,10 @@
     <string name="smart_heat_widget_label">Rapid Heat · Hold</string>
     <string name="smart_heat_widget_desc">1-tap Rapid Heat (28 °C -> Hold target until in car) for Lock Screen, AOD &amp; Home</string>
     <string name="smart_climate_tile_label">Zeekr Cool</string>
+    <string name="smart_heat_tile_label">Zeekr Heat</string>
     <string name="smart_climate_tile_sub_idle">Hold %1$s°C</string>
     <string name="smart_climate_tile_sub_rapid">16° -> %1$s°</string>
+    <string name="smart_heat_tile_sub_rapid">28° -> %1$s°</string>
     <string name="smart_climate_tile_sub_hold">On · %1$s°C</string>
     <string name="widget_smart_cool_short">Cool %1$s°</string>
     <string name="widget_smart_cool_on_short">Stop %1$s°</string>

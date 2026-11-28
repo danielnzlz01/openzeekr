@@ -256,6 +256,7 @@ class BtAutoSentryWorker(
             is CallResult.Ok -> {
                 if (ctrlState.value["vstdModeState"] == "1") {
                     Logx.d("btsentry", "poll #$attemptNum/$totalAttempts (+${elapsedSec}s): Sentry already enabled - stopping silently")
+                    SentryLockWidget.updateState(applicationContext, armed = true)
                     return PollOutcome.TerminalDone
                 }
             }
@@ -306,6 +307,7 @@ class BtAutoSentryWorker(
                                 when (confirmSentryArmed(deps.control)) {
                                     SentryConfirmation.CONFIRMED -> {
                                         Logx.d("btsentry", "Sentry armed & confirmed via vstdModeState=1")
+                                        SentryLockWidget.updateState(applicationContext, armed = true)
                                         postNotification(
                                             title = applicationContext.getString(R.string.bt_sentry_notif_armed_title),
                                             body = applicationContext.getString(R.string.bt_sentry_notif_armed_body, deviceLabel),
@@ -315,6 +317,7 @@ class BtAutoSentryWorker(
                                     }
                                     SentryConfirmation.READBACK_UNAVAILABLE -> {
                                         Logx.w("btsentry", "SENTINEL_ON accepted, controlState readback unavailable")
+                                        SentryLockWidget.updateState(applicationContext, armed = true)
                                         postNotification(
                                             title = applicationContext.getString(R.string.bt_sentry_notif_armed_title),
                                             body = applicationContext.getString(R.string.bt_sentry_notif_sent_body, deviceLabel),

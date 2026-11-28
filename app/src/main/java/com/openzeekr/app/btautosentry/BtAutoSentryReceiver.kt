@@ -39,6 +39,7 @@ class BtAutoSentryReceiver : BroadcastReceiver() {
         if (action == BluetoothDevice.ACTION_ACL_CONNECTED) {
             store.onAclConnected(mac)
             BtAutoSentryWorker.cancelForMac(appCtx, mac)
+            SentryLockWidget.updateState(appCtx, armed = false)
             Logx.d("btsentry", "ACL_CONNECTED ($mac) -> cleared cooldown & cancelled any pending worker")
             return
         }

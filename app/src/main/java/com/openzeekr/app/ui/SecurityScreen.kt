@@ -106,6 +106,7 @@ fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
         when (val r = deps.control.controlState()) {
             is CallResult.Ok -> {
                 sentry = r.value["vstdModeState"] == "1"
+                com.openzeekr.app.btautosentry.SentryLockWidget.updateState(context, sentry)
                 visitor = r.value["visitorModeState"] == "1"
                 gloveboxLocked = r.value["gloveboxLocked"] == "1"
             }
@@ -126,7 +127,12 @@ fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
         snackbar(context.getString(R.string.sec_action_pending, label))
         scope.launch {
             when (val r = deps.control.send(cmd, extra)) {
-                is CallResult.Ok -> snackbar(context.getString(R.string.sec_action_ok, label))
+                is CallResult.Ok -> {
+                    snackbar(context.getString(R.string.sec_action_ok, label))
+                    if (cmd == Command.SENTINEL_ON || cmd == Command.SENTINEL_OFF) {
+                        com.openzeekr.app.btautosentry.SentryLockWidget.updateState(context, cmd == Command.SENTINEL_ON)
+                    }
+                }
                 is CallResult.Err -> { snackbar(context.getString(R.string.sec_action_err, label, r.message)); onErr() }
             }
         }

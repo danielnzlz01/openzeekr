@@ -417,8 +417,14 @@ class CommandActionCallback : ActionCallback {
             if (result is CallResult.Ok) when (cmd) {
                 Command.LOCK -> prefs[LockedKey] = true
                 Command.UNLOCK -> prefs[LockedKey] = false
-                Command.SENTINEL_ON -> prefs[SentryKey] = true
-                Command.SENTINEL_OFF -> prefs[SentryKey] = false
+                Command.SENTINEL_ON -> {
+                    prefs[SentryKey] = true
+                    com.openzeekr.app.btautosentry.SentryLockWidget.updateState(context, armed = true)
+                }
+                Command.SENTINEL_OFF -> {
+                    prefs[SentryKey] = false
+                    com.openzeekr.app.btautosentry.SentryLockWidget.updateState(context, armed = false)
+                }
                 else -> {}
             }
         }
