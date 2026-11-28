@@ -106,12 +106,14 @@ class SentryNtfyTest {
     }
 
     @Test fun parsesNtfyNdjsonMessagesAndIgnoresKeepaliveEvents() {
-        val sample = """
-            {"id":"open1","time":1700000000,"event":"open","topic":"secret"}
-            {"id":"msgA","time":1700000010,"event":"message","topic":"secret","title":"Sentry Alert","message":"Motion near front-left","attachment":{"name":"sentry.jpg","url":"https://ntfy.sh/file/msgA.jpg","size":84210}}
-            {"id":"ka1","time":1700000020,"event":"keepalive","topic":"secret"}
-            {"id":"msgB","time":1700000045,"event":"message","topic":"secret","title":"Sentry Alert","message":"Text-only fallback"}
-        """.trimIndent()
+        val sample = listOf(
+            """{"id":"open1","time":1700000000,"event":"open","topic":"secret"}""",
+            """{"id":"msgA","time":1700000010,"event":"message","topic":"secret","title":"Sentry Alert",""" +
+                """"message":"Motion near front-left","attachment":{"name":"sentry.jpg",""" +
+                """"url":"https://ntfy.sh/file/msgA.jpg","size":84210}}""",
+            """{"id":"ka1","time":1700000020,"event":"keepalive","topic":"secret"}""",
+            """{"id":"msgB","time":1700000045,"event":"message","topic":"secret","title":"Sentry Alert","message":"Text-only fallback"}""",
+        ).joinToString("\n")
 
         val parsed = SentryNtfyClient.parseNdjson(sample)
         assertEquals(2, parsed.size)
