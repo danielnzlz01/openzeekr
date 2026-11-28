@@ -101,6 +101,7 @@ class ZeekrFcmService : FirebaseMessagingService() {
                 },
             ),
         )
+        com.openzeekr.app.sentryntfy.SentryNtfyWorker.enqueueFcmWakeup(this)
     }
 
     /** Parse a `zeekr-overseas://…?a=b&c=d` deep-link query into key→value (URL-decoded). The stock

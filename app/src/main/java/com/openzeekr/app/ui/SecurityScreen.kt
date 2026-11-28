@@ -151,7 +151,11 @@ fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
                 onJourney = { showJourney = true }, onCarSharing = { showShare = true },
             ),
             modifier,
-        ) { SentryAutoArmSection(deps); com.openzeekr.app.btautosentry.BtAutoSentrySection(deps) }
+        ) {
+            SentryAutoArmSection(deps)
+            com.openzeekr.app.btautosentry.BtAutoSentrySection(deps)
+            com.openzeekr.app.sentryntfy.SentryNtfySection(deps, snackbar)
+        }
     } else Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
         Label(stringResource(R.string.sec_header))
         Column(Modifier.padding(horizontal = 20.dp)) {
@@ -163,6 +167,7 @@ fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
             // toggle rather than in Settings - it's a security control.
             SentryAutoArmSection(deps)
             com.openzeekr.app.btautosentry.BtAutoSentrySection(deps)
+            com.openzeekr.app.sentryntfy.SentryNtfySection(deps, snackbar)
             // Owner-only (shared accounts are refused server-side). Both need the user's PIN.
             if (owner) {
                 SecRow(Icons.Filled.Inventory2, stringResource(R.string.sec_glovebox_lock),

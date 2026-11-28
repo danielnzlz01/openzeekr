@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="sentry_ntfy_title">Sentry Camera Alerts (ntfy Bridge)</string>
+    <string name="sentry_ntfy_sub">Receives 4-camera Sentry snapshots (~100 KB) from zeekr-shortcut-car with smart burst &amp; on-demand data saving.</string>
+    <string name="sentry_ntfy_toggle">Enable Sentry ntfy alerts</string>
+    <string name="sentry_ntfy_topic_label">Topic or ntfy:// link</string>
+    <string name="sentry_ntfy_topic_hint">Paste your topic or full ntfy:// link from Zeekr Shortcut → Settings → Sentry Alerts</string>
+    <string name="sentry_ntfy_server_label">Server (HTTPS)</string>
+    <string name="sentry_ntfy_mode_label">Photo data-saving mode</string>
+    <string name="sentry_ntfy_mode_burst">First in burst</string>
+    <string name="sentry_ntfy_mode_ondemand">On-demand</string>
+    <string name="sentry_ntfy_mode_wifi">Wi-Fi only</string>
+    <string name="sentry_ntfy_burst_label">Burst cooldown: %1$d min</string>
+    <string name="sentry_ntfy_burst_budget_tag">1st photo auto · follow-ups on tap</string>
+    <string name="sentry_ntfy_ondemand_note">0 KB photo data used automatically — tap \"Load snapshot\" on any alert when you want to view the cameras.</string>
+    <string name="sentry_ntfy_check_now">Check now</string>
+    <string name="sentry_ntfy_clear">Clear</string>
+    <string name="sentry_ntfy_checking_toast">Checking ntfy for Sentry alerts…</string>
+    <string name="sentry_ntfy_loading_photo_toast">Downloading camera snapshot…</string>
+    <string name="sentry_ntfy_flash_sent_toast">Flash + Horn sent</string>
+    <string name="sentry_ntfy_recent_header">Recent Sentry alerts (%1$d)</string>
+    <string name="sentry_ntfy_default_msg">Sentry mode triggered while parked</string>
+    <string name="sentry_ntfy_burst_note">+%1$d follow-up trigger(s) muted</string>
+    <string name="sentry_ntfy_action_load_photo">Load snapshot (~%1$d KB)</string>
+    <string name="sentry_ntfy_action_flash_horn">Flash + Horn</string>
+    <string name="sentry_ntfy_notif_syncing">Checking Sentry alerts…</string>
+    <string name="sentry_ntfy_sync_none">Checked %1$s · no new alerts</string>
+    <string name="sentry_ntfy_sync_new">%1$d new alert(s) at %2$s</string>
+    <string name="sentry_ntfy_sync_err">Sync error at %1$s: %2$s</string>
+</resources>
