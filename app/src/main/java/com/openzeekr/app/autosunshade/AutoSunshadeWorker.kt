@@ -145,24 +145,100 @@ class AutoSunshadeWorker(
                 sunsetOffsetMin = liveCfg.sunsetOffsetMin,
             )
 
-            if (!AutoSunshadeStore.shouldDispatch(
-                    trigger = trigger,
-                    desiredAction = solar.desiredAction,
-                    currentPeriodKey = solar.currentPeriodKey,
-                    lastCompletedPeriodKey = liveCfg.lastCompletedPeriodKey,
-                )
-            ) {
-                Logx.d("sunshade", "worker deduped ($trigger): period ${solar.currentPeriodKey} already handled")
-                return Result.success()
+            // On BT_DISCONNECT, parking/locking the 7X closes the shade -> clear any cloudy-open marker.
+            if (trigger == TriggerSource.BT_DISCONNECT && liveCfg.openedForCloudsPeriodKey.isNotEmpty()) {
+                store.update { it.copy(openedForCloudsPeriodKey = "") }
+            }
+
+            val timeStr = now.format(TIME_FMT)
+            var effectiveAction = solar.desiredAction
+            var reasonOverride: String? = null
+            var nextOpenedCloudsKey: String? = null
+
+            if (trigger == TriggerSource.BT_CONNECT && solar.desiredAction == SolarCalculator.SunshadeAction.CLOSE) {
+                val interiorTempC = status?.additionalVehicleStatus?.climateStatus?.interiorTemp
+                    ?.trim()?.toDoubleOrNull()
+                val hotCabinBlocked = liveCfg.cloudyDayOpenEnabled &&
+                    liveCfg.cloudySkipHotCabin &&
+                    interiorTempC != null &&
+                    interiorTempC >= liveCfg.cloudyMaxCabinTempC.toDouble()
+                val sky = if (liveCfg.cloudyDayOpenEnabled && !hotCabinBlocked && coords != null) {
+                    CloudySkyClient.fetchCurrentSky(coords.first, coords.second)
+                } else {
+                    null
+                }
+                when (
+                    val dec = AutoSunshadeStore.resolveDaytimeBtConnect(
+                        cfg = liveCfg,
+                        currentPeriodKey = solar.currentPeriodKey,
+                        interiorTempC = interiorTempC,
+                        sky = sky,
+                    )
+                ) {
+                    DaytimeBtDecision.NoActionNeeded -> {
+                        Logx.d("sunshade", "daytime BT_CONNECT: sunny & sunrise already handled -> no action")
+                        return Result.success()
+                    }
+                    is DaytimeBtDecision.SkipHotCabin -> {
+                        val hotMsg = applicationContext.getString(
+                            R.string.auto_sunshade_status_skipped_hot_cabin,
+                            dec.cabinTempC,
+                            dec.maxCabinTempC,
+                            timeStr,
+                        )
+                        Logx.d("sunshade", "daytime BT_CONNECT: $hotMsg")
+                        if (!dec.closeMissedSunrise) {
+                            store.recordOutcome(summary = hotMsg)
+                            return Result.success()
+                        }
+                        effectiveAction = SolarCalculator.SunshadeAction.CLOSE
+                        nextOpenedCloudsKey = ""
+                    }
+                    is DaytimeBtDecision.OpenForCloudySky -> {
+                        effectiveAction = SolarCalculator.SunshadeAction.OPEN
+                        reasonOverride = applicationContext.getString(
+                            R.string.auto_sunshade_reason_bt_cloudy,
+                            deviceLabel,
+                            CloudySkyClient.describeSky(dec.sky),
+                        )
+                        nextOpenedCloudsKey = solar.currentPeriodKey
+                    }
+                    DaytimeBtDecision.CloseSunnyAfterCloudyOpen -> {
+                        effectiveAction = SolarCalculator.SunshadeAction.CLOSE
+                        reasonOverride = applicationContext.getString(
+                            R.string.auto_sunshade_reason_bt_sunny_clear,
+                            deviceLabel,
+                        )
+                        nextOpenedCloudsKey = ""
+                    }
+                    DaytimeBtDecision.CloseMissedSunrise -> {
+                        effectiveAction = SolarCalculator.SunshadeAction.CLOSE
+                        nextOpenedCloudsKey = ""
+                    }
+                }
+            } else {
+                if (!AutoSunshadeStore.shouldDispatch(
+                        trigger = trigger,
+                        desiredAction = solar.desiredAction,
+                        currentPeriodKey = solar.currentPeriodKey,
+                        lastCompletedPeriodKey = liveCfg.lastCompletedPeriodKey,
+                    )
+                ) {
+                    Logx.d("sunshade", "worker deduped ($trigger): period ${solar.currentPeriodKey} already handled")
+                    return Result.success()
+                }
+                if (effectiveAction == SolarCalculator.SunshadeAction.CLOSE) {
+                    nextOpenedCloudsKey = ""
+                }
             }
 
             // Optional Trusted Areas skip (applies to scheduled sunrise/sunset alarms only, never
-            // blocking nighttime BT-connect re-opens when you're actually getting in to drive!).
+            // blocking BT-connect opens when you're actually getting in to drive!).
             if (trigger == TriggerSource.SOLAR_ALARM && liveCfg.skipTrustedAreas && secrets.sentryExclusionZones.isNotEmpty()) {
                 when (val zone = BtAutoSentryLocation.evaluateZones(applicationContext, status, secrets.sentryExclusionZones)) {
                     is BtAutoSentryLocation.ZoneVerdict.InsideZone -> {
                         val msg = applicationContext.getString(R.string.auto_sunshade_status_skipped_zone, zone.zoneName)
-                        Logx.d("sunshade", "scheduled ${solar.desiredAction} skipped inside trusted area '${zone.zoneName}'")
+                        Logx.d("sunshade", "scheduled $effectiveAction skipped inside trusted area '${zone.zoneName}'")
                         store.recordOutcome(summary = msg, completedPeriodKey = solar.currentPeriodKey)
                         return Result.success()
                     }
@@ -176,32 +252,35 @@ class AutoSunshadeWorker(
                 ?: ev?.stateOfCharge?.trim()?.toIntOrNull()
             if (soc != null && soc < AutoSunshadeStore.MIN_SOC_PERCENT) {
                 val msg = applicationContext.getString(R.string.auto_sunshade_status_skipped_soc, soc)
-                Logx.w("sunshade", "skipped ${solar.desiredAction}: low HV SoC=$soc%")
+                Logx.w("sunshade", "skipped $effectiveAction: low HV SoC=$soc%")
                 store.recordOutcome(summary = msg)
                 return Result.success()
             }
 
-            val cmd = if (solar.desiredAction == SolarCalculator.SunshadeAction.OPEN) {
+            val cmd = if (effectiveAction == SolarCalculator.SunshadeAction.OPEN) {
                 Command.SUNSHADE_OPEN
             } else {
                 Command.SUNSHADE_CLOSE
             }
-            val timeStr = now.format(TIME_FMT)
             Logx.d("sunshade", "sending $cmd (trigger=$trigger, period=${solar.currentPeriodKey}, soc=${soc ?: "?"}%)")
 
             when (val res = deps.control.send(cmd)) {
                 is CallResult.Ok -> {
-                    val reason = triggerLabel(trigger, deviceLabel)
-                    val summary = if (solar.desiredAction == SolarCalculator.SunshadeAction.OPEN) {
+                    val reason = reasonOverride ?: triggerLabel(trigger, deviceLabel)
+                    val summary = if (effectiveAction == SolarCalculator.SunshadeAction.OPEN) {
                         applicationContext.getString(R.string.auto_sunshade_status_opened, reason, timeStr)
                     } else {
                         applicationContext.getString(R.string.auto_sunshade_status_closed, reason, timeStr)
                     }
                     Logx.d("sunshade", "$cmd OK -> $summary")
-                    store.recordOutcome(summary = summary, completedPeriodKey = solar.currentPeriodKey)
+                    store.recordOutcome(
+                        summary = summary,
+                        completedPeriodKey = solar.currentPeriodKey,
+                        openedForCloudsPeriodKey = nextOpenedCloudsKey,
+                    )
                     postNotification(
                         title = applicationContext.getString(
-                            if (solar.desiredAction == SolarCalculator.SunshadeAction.OPEN) {
+                            if (effectiveAction == SolarCalculator.SunshadeAction.OPEN) {
                                 R.string.auto_sunshade_notif_opened_title
                             } else {
                                 R.string.auto_sunshade_notif_closed_title
