@@ -54,69 +54,32 @@ class DkProvisioning(
     // encodeDefaults=true so request bodies include ALL fields the stock app sends (e.g. key-list
     // sends {deviceId, dkType, signature, type} — with defaults dropped we were omitting dkType/type).
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; isLenient = true }
-    @Volatile private var cachedApi: Pair<String, DkApi>? = null
-    private val api: DkApi
-        get() {
-            val base = store.current().baseUrl.trimEnd('/') + "/"
-            cachedApi?.let { if (it.first == base) return it.second }
-            return synchronized(this) {
-                cachedApi?.let { if (it.first == base) return it.second }
-                val httpLog = com.openzeekr.app.net.HttpLog.interceptor()
-                val ok = OkHttpClient.Builder()
-                    .addInterceptor(HeaderInterceptor(store))
-                    .addInterceptor(SignInterceptor(store))
-                    .addInterceptor { chain ->
-                        httpLog.level = if (Logx.isHttpEnabled) okhttp3.logging.HttpLoggingInterceptor.Level.BASIC
-                            else okhttp3.logging.HttpLoggingInterceptor.Level.NONE
-                        chain.proceed(chain.request())
-                    }
-                    .addInterceptor(httpLog)
-                    .build()
-                Retrofit.Builder()
-                    .baseUrl(base)
-                    .client(ok)
-                    .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
-                    .build().create(DkApi::class.java)
-                    .also { cachedApi = base to it }
+    private val api: DkApi by lazy {
+        // BODY-level logging into the on-device log so cert/key-list request +
+        // response bodies (incl. any 4xx error body) are visible - but only while debug
+        // logging is on. With it off the level is NONE, so the sensitive cert/key material
+        // is never even formatted into a string. Built via HttpLog so sensitive headers are
+        // redacted and body values (digitalKey, signature, cmacKeyCert, …) are scrubbed to "***".
+        val httpLog = com.openzeekr.app.net.HttpLog.interceptor()
+        val ok = OkHttpClient.Builder()
+            .addInterceptor(DkRegionalCompat(store, identity))
+            .addInterceptor(HeaderInterceptor(store))
+            .addInterceptor(SignInterceptor(store))
+            .addInterceptor { chain ->
+                httpLog.level = if (Logx.isHttpEnabled) okhttp3.logging.HttpLoggingInterceptor.Level.BASIC
+                    else okhttp3.logging.HttpLoggingInterceptor.Level.NONE
+                chain.proceed(chain.request())
             }
-        }
+            .addInterceptor(httpLog)
+            .build()
+        Retrofit.Builder()
+            .baseUrl(store.current().baseUrl.trimEnd('/') + "/")
+            .client(ok)
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build().create(DkApi::class.java)
+    }
 
     private fun ok(code: String?) = code == "000000"
-
-    /**
-     * Query key-list across regional variants: EU returns entries under `type = 2`, whereas LA/SEA
-     * (`com.zeekr.global`) often return `[]` for `type = 2` and populate entries under `type = 1`
-     * (or `v2.0/key-list` with `type = 1`).
-     */
-    private suspend fun fetchKeyList(deviceId: String, sign: () -> String): DkResp<List<KeyItem>> {
-        val primary = api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, type = 2, signature = sign()))
-        if (!ok(primary.code) || !primary.data.isNullOrEmpty()) return primary
-
-        val altType1 = runCatching {
-            api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, type = 1, signature = sign()))
-        }.getOrNull()
-        if (altType1 != null && ok(altType1.code) && !altType1.data.isNullOrEmpty()) {
-            Logx.d("provision", "key-list(type=2) empty -> matched ${altType1.data.size} key(s) via type=1")
-            return altType1
-        }
-
-        val altV2 = runCatching {
-            api.keyListV2(KeyListReq(deviceId = deviceId, dkType = 2, type = 1, signature = sign()))
-        }.getOrNull()
-        if (altV2 != null && ok(altV2.code) && !altV2.data.isNullOrEmpty()) {
-            Logx.d("provision", "key-list(v1) empty -> matched ${altV2.data.size} key(s) via v2.0(type=1)")
-            return altV2
-        }
-
-        val altDk1 = runCatching {
-            api.keyList(KeyListReq(deviceId = deviceId, dkType = 1, type = 1, signature = sign()))
-        }.getOrNull()
-        if (altDk1 != null && ok(altDk1.code) && !altDk1.data.isNullOrEmpty()) {
-            Logx.d("provision", "key-list(dkType=2) empty -> matched ${altDk1.data.size} key(s) via dkType=1/type=1")
-            return altDk1
-        }
-        return primary
-    }
 
     /**
      * Run the full setup for this device. [owner] = the vehicle-list isOwner flag; it now only
@@ -163,11 +126,12 @@ class DkProvisioning(
             }
             Logx.d("provision", "step 1 cert OK (${cert.length}B)")
 
-            // 2. key-list — dkType=2 (Bluetooth) for BOTH owner and shared, falling back to type=1 / v2.0
-            //    for LA/SEA gateways where type=2 returns an empty list.
+            // 2. key-list — dkType=2 (Bluetooth) for BOTH owner and shared. (dkType is the key
+            //    TECHNOLOGY, not the owner/friend tier — the stock owner app also queries dkType=2,
+            //    not 1; querying dkType=1 just returned an empty list. Confirmed frida 2026-09-15.)
             _state.value = State(Step.KEY_LIST)
             Logx.d("provision", "step 2 key-list (dkType=2) …")
-            val kl = fetchKeyList(deviceId, sig)
+            val kl = api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, signature = sig()))
             Logx.d("provision", "step 2 key-list code=${kl.code} entries=${kl.data?.size ?: 0}")
             if (!ok(kl.code)) error("key-list: ${kl.code} ${kl.msg}" +
                 if (kl.code == "061203") " (signature vs enrolled cert / userId mismatch)" else "")
@@ -190,7 +154,7 @@ class DkProvisioning(
                     Logx.d("provision", "step 2b remove-one-key -> ${rm.code}")
                 }.onFailure { Logx.w("provision", "step 2b remove-one-key failed: ${it.message} (re-minting anyway)") }
                 kotlinx.coroutines.delay(1500)   // let the gateway clear the record before re-minting
-                val kl2 = fetchKeyList(deviceId, sig)
+                val kl2 = api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, signature = sig()))
                 Logx.d("provision", "step 2b key-list after remove: entries=${kl2.data?.size ?: 0}")
                 kl2.data
             } else kl.data
@@ -218,10 +182,15 @@ class DkProvisioning(
                     dkId = od.dkId; bookId = od.bookId
                     Logx.d("provision", "step 3 key created dkId=$dkId")
                 } else if (cr.code == "036902") {
-                    Logx.w("provision", "$mintLabel 036902 (already activated) — re-reading key-list (incl. type=1/v2) to adopt existing key")
-                    val kl2 = fetchKeyList(deviceId, sig)
+                    // "The digital key has been activated on the device" — the key ALREADY EXISTS, so
+                    // this is not a failure. It happens when the gateway 429'd our first create's
+                    // RESPONSE while the upstream actually created the key, so the backoff-retry collides
+                    // with the now-existing key (exactly the 429 -> retry -> 036902 seen in the wild), or
+                    // from a prior provisioning run. Re-read key-list and adopt the existing key.
+                    Logx.w("provision", "$mintLabel 036902 (already activated) — re-reading key-list to adopt the existing key")
+                    val kl2 = api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, signature = sig()))
                     val e2 = (kl2.data?.firstOrNull { it.dkType == 2 } ?: kl2.data?.firstOrNull())
-                        ?: error("create reported the key is already activated (036902) and key-list(type=2/1, v1/v2) is still empty")
+                        ?: error("create reported the key is already activated (036902) but key-list is still empty — wait a few seconds and provision again")
                     dkId = e2.dkId; bookId = e2.bookId; shareStatus = e2.shareStatus
                     Logx.d("provision", "step 3 adopted existing key dkId=$dkId (dkStatus=${e2.dkStatus ?: -1})")
                 } else {
@@ -266,25 +235,20 @@ class DkProvisioning(
                 }
             }
 
-            // 4. key-info -> BLE material. If the default Pixel 7 profile fails with 036708 ("not
-            //    configured with Bluetooth calibration information"), sweep generic/omitted/flagship
-            //    and v2.0 candidates empirically before failing.
+            // 4. key-info -> BLE material. The per-device digitalKey is generated asynchronously
+            //    after receiveShareKey binds us, so retry until it appears (or give up).
             _state.value = State(Step.KEY_INFO)
-            Logx.d("provision", "step 4 key-info (dkId=$dkId) …")
+            Logx.d("provision", "step 4 key-info …")
             var d: KeyInfoData? = null
             for (attempt in 1..6) {
                 val ki = api.keyInfo(
                     deviceId = deviceId, dkId = dkId, signature = sig(),
+                    // Send a real, known Pixel brand/model (ZeekrConst) so phonecoef resolves a
+                    // concrete calibration profile instead of the generic "Other/other" fallback.
                     mobileBrand = com.openzeekr.app.net.ZeekrConst.XCHANGER_DEVICE_MANUFACTURE,
                     mobileModel = com.openzeekr.app.net.ZeekrConst.XCHANGER_DEVICE_MODEL,
                 )
-                val kd = if (ki.data != null) {
-                    ki.data
-                } else if (ki.code == "036708") {
-                    probeKeyInfoFallbacks(deviceId = deviceId, dkId = dkId, sign = sig, firstMsg = "${ki.code} ${ki.msg}")
-                } else {
-                    error("key-info: ${ki.code} ${ki.msg}")
-                }
+                val kd = ki.data ?: error("key-info: ${ki.code} ${ki.msg}")
                 d = kd
                 Logx.d("provision", "step 4 key-info OK digitalKey=${kd.digitalKey?.length ?: 0}B " +
                     "cmacKeyCert=${kd.cmacKeyCert?.length ?: 0}B (attempt $attempt)")
@@ -449,7 +413,8 @@ class DkProvisioning(
             val cfg = store.current()
             val deviceId = identity.deviceId
             if (cfg.userId.isBlank() || cfg.vin.isBlank()) return@runCatching null
-            val kl = fetchKeyList(deviceId) { identity.signDkMessage(cfg.userId, cfg.vin) }
+            val sig = identity.signDkMessage(cfg.userId, cfg.vin)
+            val kl = api.keyList(KeyListReq(deviceId = deviceId, dkType = 2, signature = sig))
             if (!ok(kl.code)) { Logx.w("provision", "passiveState: key-list ${kl.code}"); return@runCatching null }
             val entry = kl.data?.firstOrNull { it.deviceId == deviceId } ?: kl.data?.firstOrNull()
             ?: run { Logx.w("provision", "passiveState: no key entry"); return@runCatching null }
@@ -462,57 +427,11 @@ class DkProvisioning(
             else (entry.approachUnlock == 1) to (entry.walkAwayLock == 1)
         }.getOrNull()
     }
-
-    /**
-     * Empirical fallback sweep when `key-info` rejects the default Pixel 7 profile with `036708`
-     * ("The current model is not configured with Bluetooth calibration information"): tries stock's
-     * generic `Other/other` bucket, omitted/blank model params, common CN/Global calibration rows,
-     * and the `v2.0` endpoint. Adopts the first response carrying `data`, or surfaces all probe
-     * codes so one UI screenshot shows exactly what the regional backend answered.
-     */
-    private suspend fun probeKeyInfoFallbacks(
-        deviceId: String,
-        dkId: String,
-        sign: () -> String,
-        firstMsg: String,
-    ): KeyInfoData {
-        data class Probe(val label: String, val v2: Boolean, val brand: String?, val model: String?)
-        val probes = listOf(
-            Probe("Other", v2 = false, brand = "Other", model = "other"),
-            Probe("omitted", v2 = false, brand = null, model = null),
-            Probe("blank", v2 = false, brand = "", model = ""),
-            Probe("S24U", v2 = false, brand = "samsung", model = "SM-S928B"),
-            Probe("Huawei", v2 = false, brand = "HUAWEI", model = "ALN-AL00"),
-            Probe("Xiaomi", v2 = false, brand = "Xiaomi", model = "23127PN0CC"),
-            Probe("v2:Pixel7", v2 = true, brand = "google", model = "Pixel 7"),
-            Probe("v2:Other", v2 = true, brand = "Other", model = "other"),
-        )
-        val results = ArrayList<String>(probes.size)
-        for (p in probes) {
-            val res = runCatching {
-                if (p.v2) {
-                    api.keyInfoV2(deviceId = deviceId, dkId = dkId, mobileBrand = p.brand, mobileModel = p.model, signature = sign())
-                } else {
-                    api.keyInfo(deviceId = deviceId, dkId = dkId, mobileBrand = p.brand, mobileModel = p.model, signature = sign())
-                }
-            }
-            val r = res.getOrNull()
-            if (r?.data != null) {
-                Logx.w("provision", "036708 fallback SUCCEEDED via ${p.label} (dkId=$dkId)")
-                return r.data
-            }
-            val code = r?.code ?: (res.exceptionOrNull() as? retrofit2.HttpException)?.code()?.let { "HTTP$it" } ?: "err"
-            Logx.w("provision", "036708 probe ${p.label} -> $code")
-            results += "${p.label}=$code"
-        }
-        error("key-info: $firstMsg [dkId=$dkId; probes: ${results.joinToString(", ")}]")
-    }
 }
 
 // ---------------- DK cloud API (relative to baseUrl) ----------------
 
 private const val DKC = "ms-tsp-dkbs-geely/api/v1.0/app/digital-key-center"
-private const val DKC_V2 = "ms-tsp-dkbs-geely/api/v2.0/app/digital-key-center"
 private const val CERT = "ms-tsp-dkbs-geely/api/v1.0/app/certificatecenter"
 
 interface DkApi {
@@ -521,9 +440,6 @@ interface DkApi {
 
     @POST("$DKC/key-list")
     suspend fun keyList(@Body body: KeyListReq): DkResp<List<KeyItem>>
-
-    @POST("$DKC_V2/key-list")
-    suspend fun keyListV2(@Body body: KeyListReq): DkResp<List<KeyItem>>
 
     /** receive/accept a shared key on THIS device (the shared-account bind). */
     @POST("$DKC/share-key")
@@ -545,17 +461,8 @@ interface DkApi {
     suspend fun keyInfo(
         @Query("deviceId") deviceId: String,
         @Query("dkId") dkId: String,
-        @Query("mobileBrand") mobileBrand: String?,
-        @Query("mobileModel") mobileModel: String?,
-        @Query("signature") signature: String,
-    ): DkResp<KeyInfoData>
-
-    @GET("$DKC_V2/key-info")
-    suspend fun keyInfoV2(
-        @Query("deviceId") deviceId: String,
-        @Query("dkId") dkId: String,
-        @Query("mobileBrand") mobileBrand: String?,
-        @Query("mobileModel") mobileModel: String?,
+        @Query("mobileBrand") mobileBrand: String,
+        @Query("mobileModel") mobileModel: String,
         @Query("signature") signature: String,
     ): DkResp<KeyInfoData>
 
