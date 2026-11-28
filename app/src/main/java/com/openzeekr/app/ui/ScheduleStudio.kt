@@ -78,7 +78,12 @@ internal class StudioScheduleActions(
 )
 
 @Composable
-internal fun StudioSchedule(s: StudioScheduleState, a: StudioScheduleActions, modifier: Modifier = Modifier) {
+internal fun StudioSchedule(
+    s: StudioScheduleState,
+    a: StudioScheduleActions,
+    modifier: Modifier = Modifier,
+    extraContent: @Composable () -> Unit = {},
+) {
     StudioPage(modifier) {
         StudioPageHeader(stringResource(R.string.nav_tab_schedule), stringResource(R.string.sched_studio_subtitle))
 
@@ -124,6 +129,7 @@ internal fun StudioSchedule(s: StudioScheduleState, a: StudioScheduleActions, mo
             StudioButton(stringResource(R.string.sched_add_departure), Modifier.fillMaxWidth(), icon = Icons.Filled.Add, onClick = a.onAddDeparture)
         }
 
+        extraContent()
         StudioNote(stringResource(R.string.sched_awake_note), icon = Icons.Filled.Info)
     }
 }

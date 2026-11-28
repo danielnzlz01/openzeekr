@@ -1,0 +1,84 @@
+package com.openzeekr.app.autosunshade
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.IntentCompat
+import com.openzeekr.app.btautosentry.BtAutoSentryStore
+import com.openzeekr.app.util.Logx
+
+/**
+ * Manifest-registered receiver for Auto Sunshade:
+ *  - [AutoSunshadeScheduler.ACTION_SOLAR_ALARM]: fires at computed Sunrise / Sunset.
+ *  - [BluetoothDevice.ACTION_ACL_CONNECTED]: on night drives, re-opens the sunshade (since locking
+ *    the Zeekr 7X automatically closes it); during daytime, catches any missed sunrise close.
+ *  - [BluetoothDevice.ACTION_ACL_DISCONNECTED]: clears the per-trip BT-connect debounce so the next
+ *    night trip re-opens promptly, and catches daytime sunrise closes if the user drove across sunrise.
+ *  - `BOOT_COMPLETED` / `TIMEZONE_CHANGED` / `TIME_SET`: re-arms the next solar transition alarm.
+ */
+class AutoSunshadeReceiver : BroadcastReceiver() {
+
+    @SuppressLint("MissingPermission")
+    override fun onReceive(context: Context?, intent: Intent?) {
+        val appCtx = context?.applicationContext ?: return
+        val action = intent?.action ?: return
+        val store = AutoSunshadeStore.get(appCtx)
+        val cfg = store.current()
+
+        when (action) {
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            Intent.ACTION_TIME_CHANGED -> {
+                if (cfg.enabled) {
+                    Logx.d("sunshade", "$action -> re-arming sunrise/sunset schedule")
+                    AutoSunshadeScheduler.syncSchedule(appCtx)
+                }
+            }
+
+            AutoSunshadeScheduler.ACTION_SOLAR_ALARM -> {
+                if (!cfg.enabled) return
+                val expectedPeriod = intent.getStringExtra(AutoSunshadeScheduler.EXTRA_PERIOD_KEY).orEmpty()
+                Logx.d("sunshade", "solar alarm fired (period=$expectedPeriod) -> enqueuing worker")
+                AutoSunshadeWorker.enqueueSolarAlarm(appCtx, expectedPeriod)
+            }
+
+            BluetoothDevice.ACTION_ACL_CONNECTED,
+            BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                if (!cfg.enabled || !cfg.btCatchUpEnabled) return
+                if (!BtAutoSentryStore.hasBluetoothConnectPermission(appCtx)) {
+                    Logx.d("sunshade", "$action ignored: BLUETOOTH_CONNECT permission not granted")
+                    return
+                }
+                val device = runCatching {
+                    IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                }.getOrNull() ?: return
+                val mac = runCatching { device.address?.trim() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return
+                val bonded = runCatching { device.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
+                val name = runCatching { device.name?.trim().orEmpty() }.getOrDefault("")
+                val targetMac = BtAutoSentryStore.get(appCtx).current().deviceMac
+
+                if (!BtAutoSentryStore.matchesTargetDevice(targetMac, mac, name, isBonded = bonded)) {
+                    return
+                }
+
+                if (action == BluetoothDevice.ACTION_ACL_CONNECTED) {
+                    if (!store.tryAcquireBtConnectDebounce(mac)) {
+                        Logx.d("sunshade", "ACL_CONNECTED deduplicated (3m debounce) for $mac")
+                        return
+                    }
+                    val label = name.ifBlank { mac }
+                    Logx.d("sunshade", "ACL_CONNECTED matched \"$label\" ($mac) -> enqueuing BT catch-up")
+                    AutoSunshadeWorker.enqueueBtEvent(appCtx, TriggerSource.BT_CONNECT, label)
+                } else {
+                    // Clear connect debounce immediately so the next night drive re-opens the shade!
+                    store.clearBtConnectDebounce(mac)
+                    val label = name.ifBlank { mac }
+                    Logx.d("sunshade", "ACL_DISCONNECTED matched \"$label\" ($mac) -> cleared debounce & checking daytime catch-up")
+                    AutoSunshadeWorker.enqueueBtEvent(appCtx, TriggerSource.BT_DISCONNECT, label)
+                }
+            }
+        }
+    }
+}

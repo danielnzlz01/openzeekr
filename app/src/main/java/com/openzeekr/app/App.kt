@@ -42,6 +42,7 @@ class App : Application(), DepsHolder {
         // lifecycle (WiFi connected, head-unit-server mode, bootstrap complete, errors) is visible
         // in the "Copy (encrypted)" log - the :aa module otherwise only writes to logcat.
         AaCertMaintenance.installLogBridge()
+        com.openzeekr.app.autosunshade.AutoSunshadeScheduler.syncSchedule(this)
     }
 
     /**

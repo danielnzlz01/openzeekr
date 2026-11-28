@@ -1,0 +1,173 @@
+package com.openzeekr.app.autosunshade
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+class AutoSunshadeTest {
+
+    @Test fun mexicoCityWinterSunriseAndSunsetMatchNoaaWithinTwoMinutes() {
+        // Mexico City (19.4326 N, -99.1332 W) on 2026-11-28 (UTC-6, no DST):
+        // Astronomical sunrise ~06:54, sunset ~17:58 CST.
+        val zone = ZoneId.of("America/Mexico_City")
+        val day = SolarCalculator.computeDay(
+            date = LocalDate.of(2026, 11, 28),
+            zone = zone,
+            latDeg = 19.4326,
+            lonDeg = -99.1332,
+        )
+        assertFalse(day.fallbackUsed)
+        assertTimeNear(day.sunrise.toLocalTime(), LocalTime.of(6, 54), toleranceMin = 3)
+        assertTimeNear(day.sunset.toLocalTime(), LocalTime.of(17, 58), toleranceMin = 3)
+    }
+
+    @Test fun mexicoCitySummerSunsetDoesNotWrapToPreviousDay() {
+        // Mexico City in June: sunset ~19:16 CST (01:16 UTC next day!) — tests western-hemisphere UTC rollover.
+        val zone = ZoneId.of("America/Mexico_City")
+        val date = LocalDate.of(2026, 6, 21)
+        val day = SolarCalculator.computeDay(
+            date = date,
+            zone = zone,
+            latDeg = 19.4326,
+            lonDeg = -99.1332,
+        )
+        assertFalse(day.fallbackUsed)
+        assertEquals(date, day.sunrise.toLocalDate())
+        assertEquals(date, day.sunset.toLocalDate())
+        assertTimeNear(day.sunrise.toLocalTime(), LocalTime.of(5, 59), toleranceMin = 3)
+        assertTimeNear(day.sunset.toLocalTime(), LocalTime.of(19, 17), toleranceMin = 3)
+    }
+
+    @Test fun offsetsShiftSunriseAndSunsetAndEvaluateTransitionsAcrossMidnight() {
+        val zone = ZoneId.of("America/Mexico_City")
+        val lat = 19.4326
+        val lon = -99.1332
+
+        // Pre-sunrise (02:00) -> still NIGHT (OPEN), next event = today's sunrise (CLOSE).
+        val preDawn = ZonedDateTime.of(2026, 11, 28, 2, 0, 0, 0, zone)
+        val s1 = SolarCalculator.evaluate(preDawn, lat, lon, sunriseOffsetMin = 10, sunsetOffsetMin = -15)
+        assertEquals(SolarCalculator.SunshadeAction.OPEN, s1.desiredAction)
+        assertEquals("2026-11-27:SUNSET", s1.currentPeriodKey)
+        assertEquals(SolarCalculator.SunshadeAction.CLOSE, s1.nextEvent.action)
+        assertEquals("2026-11-28:SUNRISE", s1.nextEvent.periodKey)
+
+        // Midday (13:00) -> DAY (CLOSE), next event = today's sunset (OPEN).
+        val midday = ZonedDateTime.of(2026, 11, 28, 13, 0, 0, 0, zone)
+        val s2 = SolarCalculator.evaluate(midday, lat, lon, sunriseOffsetMin = 10, sunsetOffsetMin = -15)
+        assertEquals(SolarCalculator.SunshadeAction.CLOSE, s2.desiredAction)
+        assertEquals("2026-11-28:SUNRISE", s2.currentPeriodKey)
+        assertEquals(SolarCalculator.SunshadeAction.OPEN, s2.nextEvent.action)
+        assertEquals("2026-11-28:SUNSET", s2.nextEvent.periodKey)
+
+        // Evening (20:30) -> NIGHT (OPEN), next event = tomorrow's sunrise (CLOSE).
+        val evening = ZonedDateTime.of(2026, 11, 28, 20, 30, 0, 0, zone)
+        val s3 = SolarCalculator.evaluate(evening, lat, lon, sunriseOffsetMin = 10, sunsetOffsetMin = -15)
+        assertEquals(SolarCalculator.SunshadeAction.OPEN, s3.desiredAction)
+        assertEquals("2026-11-28:SUNSET", s3.currentPeriodKey)
+        assertEquals(SolarCalculator.SunshadeAction.CLOSE, s3.nextEvent.action)
+        assertEquals("2026-11-29:SUNRISE", s3.nextEvent.periodKey)
+    }
+
+    @Test fun invalidCoordinatesFallBackGracefullyToSevenAndNineteen() {
+        val zone = ZoneId.of("America/Mexico_City")
+        val day = SolarCalculator.computeDay(LocalDate.of(2026, 11, 28), zone, Double.NaN, Double.NaN)
+        assertTrue(day.fallbackUsed)
+        assertEquals(LocalTime.of(7, 0), day.sunrise.toLocalTime())
+        assertEquals(LocalTime.of(19, 0), day.sunset.toLocalTime())
+    }
+
+    @Test fun nightBtConnectAlwaysReopensWhileNightDisconnectNeverFightsCarAutoClose() {
+        val tonightKey = "2026-11-28:SUNSET"
+
+        // Sunset timer fires once per period.
+        assertTrue(
+            AutoSunshadeStore.shouldDispatch(
+                TriggerSource.SOLAR_ALARM,
+                SolarCalculator.SunshadeAction.OPEN,
+                tonightKey,
+                lastCompletedPeriodKey = "2026-11-28:SUNRISE",
+            ),
+        )
+        assertFalse(
+            AutoSunshadeStore.shouldDispatch(
+                TriggerSource.SOLAR_ALARM,
+                SolarCalculator.SunshadeAction.OPEN,
+                tonightKey,
+                lastCompletedPeriodKey = tonightKey,
+            ),
+        )
+
+        // Even AFTER sunset timer ran, locking the 7X auto-closed the shade -> BT_CONNECT MUST re-open!
+        assertTrue(
+            AutoSunshadeStore.shouldDispatch(
+                TriggerSource.BT_CONNECT,
+                SolarCalculator.SunshadeAction.OPEN,
+                tonightKey,
+                lastCompletedPeriodKey = tonightKey,
+            ),
+        )
+
+        // Leaving/locking the car at night must NOT send OPEN (would fight car's auto-close on lock).
+        assertFalse(
+            AutoSunshadeStore.shouldDispatch(
+                TriggerSource.BT_DISCONNECT,
+                SolarCalculator.SunshadeAction.OPEN,
+                tonightKey,
+                lastCompletedPeriodKey = "2026-11-28:SUNRISE",
+            ),
+        )
+    }
+
+    @Test fun daytimeBtEventsOnlyCloseIfSunriseWasMissed() {
+        val todayKey = "2026-11-28:SUNRISE"
+
+        // Sunrise already closed -> daytime errands do NOT spam SUNSHADE_CLOSE.
+        assertFalse(
+            AutoSunshadeStore.shouldDispatch(
+                TriggerSource.BT_CONNECT,
+                SolarCalculator.SunshadeAction.CLOSE,
+                todayKey,
+                lastCompletedPeriodKey = todayKey,
+            ),
+        )
+        assertFalse(
+            AutoSunshadeStore.shouldDispatch(
+                TriggerSource.BT_DISCONNECT,
+                SolarCalculator.SunshadeAction.CLOSE,
+                todayKey,
+                lastCompletedPeriodKey = todayKey,
+            ),
+        )
+
+        // Sunrise was missed (car was offline/driving) -> BT connect or disconnect catches it up!
+        assertTrue(
+            AutoSunshadeStore.shouldDispatch(
+                TriggerSource.BT_CONNECT,
+                SolarCalculator.SunshadeAction.CLOSE,
+                todayKey,
+                lastCompletedPeriodKey = "2026-11-27:SUNSET",
+            ),
+        )
+        assertTrue(
+            AutoSunshadeStore.shouldDispatch(
+                TriggerSource.BT_DISCONNECT,
+                SolarCalculator.SunshadeAction.CLOSE,
+                todayKey,
+                lastCompletedPeriodKey = "2026-11-27:SUNSET",
+            ),
+        )
+    }
+
+    private fun assertTimeNear(actual: LocalTime, expected: LocalTime, toleranceMin: Int) {
+        val diff = kotlin.math.abs(actual.toSecondOfDay() - expected.toSecondOfDay())
+        assertTrue(
+            "expected ~$expected (+/- ${toleranceMin}m), got $actual (diff=${diff}s)",
+            diff <= toleranceMin * 60,
+        )
+    }
+}

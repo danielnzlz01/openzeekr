@@ -1,0 +1,426 @@
+package com.openzeekr.app.autosunshade
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.openzeekr.app.Deps
+import com.openzeekr.app.R
+import com.openzeekr.app.btautosentry.BtAutoSentryLocation
+import com.openzeekr.app.btautosentry.BtAutoSentryStore
+import com.openzeekr.app.remote.CallResult
+import com.openzeekr.app.remote.Command
+import com.openzeekr.app.ui.CockpitCard
+import com.openzeekr.app.ui.GhostButton
+import com.openzeekr.app.ui.SectionHeader
+import com.openzeekr.app.ui.StudioButton
+import com.openzeekr.app.ui.StudioButtonStyle
+import com.openzeekr.app.ui.StudioCard
+import com.openzeekr.app.ui.StudioCardTitle
+import com.openzeekr.app.ui.StudioDivider
+import com.openzeekr.app.ui.StudioNote
+import com.openzeekr.app.ui.StudioPill
+import com.openzeekr.app.ui.StudioSlider
+import com.openzeekr.app.ui.StudioSwitchRow
+import com.openzeekr.app.ui.brandSwitchColors
+import com.openzeekr.app.ui.theme.Brand
+import kotlinx.coroutines.launch
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
+
+/**
+ * Self-contained Schedule-tab UI for **Auto Sunshade (Sunrise / Sunset)**.
+ *
+ * Renders both the Studio (`Brand.isStudio`) and Classic looks so `ScheduleScreen.kt` and
+ * `ScheduleStudio.kt` each require only a single-line hook.
+ */
+@Composable
+fun AutoSunshadeSection(
+    deps: Deps,
+    snackbar: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val store = remember(ctx) { AutoSunshadeStore.get(ctx) }
+    val cfg by store.state.collectAsState()
+    val vehicleStatus by deps.vehicleState.state.collectAsState()
+    var busyCmd by remember { mutableStateOf<Command?>(null) }
+
+    // opportunistically cache the car's live GPS (or native phone GPS) so sunrise/sunset preview is exact.
+    LaunchedEffect(vehicleStatus?.basicVehicleStatus?.position) {
+        val carCoords = BtAutoSentryLocation.extractTrustedCarCoords(vehicleStatus?.basicVehicleStatus?.position)
+        if (carCoords != null) {
+            store.cacheLocation(carCoords.first, carCoords.second)
+            if (store.current().enabled) AutoSunshadeScheduler.syncSchedule(ctx)
+        } else if (store.current().cachedLat == null) {
+            BtAutoSentryLocation.phoneLocation(ctx)?.let { loc ->
+                store.cacheLocation(loc.latitude, loc.longitude)
+                if (store.current().enabled) AutoSunshadeScheduler.syncSchedule(ctx)
+            }
+        }
+    }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        store.update { it.copy(enabled = true) }
+        AutoSunshadeScheduler.syncSchedule(ctx)
+    }
+
+    fun setEnabled(on: Boolean) {
+        if (on) {
+            val missing = buildList {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    !BtAutoSentryStore.hasBluetoothConnectPermission(ctx)
+                ) {
+                    add(Manifest.permission.BLUETOOTH_CONNECT)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            if (missing.isNotEmpty()) {
+                permLauncher.launch(missing.toTypedArray())
+                return
+            }
+        }
+        store.update { it.copy(enabled = on) }
+        AutoSunshadeScheduler.syncSchedule(ctx)
+    }
+
+    fun sendManual(cmd: Command) {
+        if (busyCmd != null) return
+        busyCmd = cmd
+        scope.launch {
+            val res = deps.control.send(cmd)
+            busyCmd = null
+            when (res) {
+                is CallResult.Ok -> {
+                    val label = ctx.getString(
+                        if (cmd == Command.SUNSHADE_OPEN) R.string.vehicle_cmd_sunshade_open
+                        else R.string.vehicle_cmd_sunshade_close,
+                    )
+                    snackbar(label)
+                }
+                is CallResult.Err -> snackbar(res.message)
+            }
+        }
+    }
+
+    val now = remember(cfg.cachedLat, cfg.cachedLon, cfg.sunriseOffsetMin, cfg.sunsetOffsetMin, cfg.enabled) {
+        ZonedDateTime.now()
+    }
+    val solar = remember(now, cfg.cachedLat, cfg.cachedLon, cfg.sunriseOffsetMin, cfg.sunsetOffsetMin) {
+        SolarCalculator.evaluate(
+            now = now,
+            latDeg = cfg.cachedLat ?: Double.NaN,
+            lonDeg = cfg.cachedLon ?: Double.NaN,
+            sunriseOffsetMin = cfg.sunriseOffsetMin,
+            sunsetOffsetMin = cfg.sunsetOffsetMin,
+        )
+    }
+    val timeFmt = remember { DateTimeFormatter.ofPattern("HH:mm") }
+    val riseStr = solar.today.sunrise.format(timeFmt)
+    val setStr = solar.today.sunset.format(timeFmt)
+    val nextActionStr = stringResource(
+        if (solar.nextEvent.action == SolarCalculator.SunshadeAction.OPEN) {
+            R.string.auto_sunshade_next_open
+        } else {
+            R.string.auto_sunshade_next_close
+        },
+        solar.nextEvent.triggerAt.format(timeFmt),
+    )
+
+    if (Brand.isStudio) {
+        StudioCard(modifier) {
+            StudioCardTitle(
+                stringResource(R.string.auto_sunshade_title),
+                stringResource(R.string.auto_sunshade_sub),
+            ) {
+                StudioPill(
+                    stringResource(if (cfg.enabled) R.string.vehicle_state_on else R.string.sec_off),
+                    if (cfg.enabled) Brand.good else Brand.muted,
+                )
+            }
+
+            // Today's solar window preview (Sunrise -> Close, Sunset -> Open)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SolarTimeTile(
+                    label = stringResource(R.string.auto_sunshade_sunrise_close),
+                    time = riseStr,
+                    active = cfg.enabled && solar.desiredAction == SolarCalculator.SunshadeAction.CLOSE,
+                    modifier = Modifier.weight(1f),
+                )
+                SolarTimeTile(
+                    label = stringResource(R.string.auto_sunshade_sunset_open),
+                    time = setStr,
+                    active = cfg.enabled && solar.desiredAction == SolarCalculator.SunshadeAction.OPEN,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            StudioSwitchRow(
+                title = stringResource(R.string.auto_sunshade_toggle),
+                checked = cfg.enabled,
+                subtitle = if (cfg.enabled) nextActionStr else null,
+                onCheckedChange = ::setEnabled,
+            )
+
+            if (cfg.enabled) {
+                StudioDivider()
+                StudioSwitchRow(
+                    title = stringResource(R.string.auto_sunshade_bt_title),
+                    checked = cfg.btCatchUpEnabled,
+                    subtitle = stringResource(R.string.auto_sunshade_bt_sub),
+                    onCheckedChange = { on -> store.update { it.copy(btCatchUpEnabled = on) } },
+                )
+                StudioDivider()
+                StudioSwitchRow(
+                    title = stringResource(R.string.auto_sunshade_trusted_title),
+                    checked = cfg.skipTrustedAreas,
+                    subtitle = stringResource(R.string.auto_sunshade_trusted_sub),
+                    onCheckedChange = { on -> store.update { it.copy(skipTrustedAreas = on) } },
+                )
+                StudioDivider()
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(
+                            stringResource(R.string.auto_sunshade_sunrise_offset_label, formatOffset(cfg.sunriseOffsetMin)),
+                            fontSize = 12.5.sp,
+                            color = Brand.muted,
+                        )
+                        Text(riseStr, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
+                    }
+                    StudioSlider(
+                        value = cfg.sunriseOffsetMin.toFloat(),
+                        onValueChange = { v ->
+                            val snapped = (v / 5f).roundToInt() * 5
+                            store.update { it.copy(sunriseOffsetMin = snapped) }
+                            AutoSunshadeScheduler.syncSchedule(ctx)
+                        },
+                        valueRange = AutoSunshadeStore.MIN_OFFSET_MIN.toFloat()..AutoSunshadeStore.MAX_OFFSET_MIN.toFloat(),
+                        steps = 23,
+                    )
+                }
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(
+                            stringResource(R.string.auto_sunshade_sunset_offset_label, formatOffset(cfg.sunsetOffsetMin)),
+                            fontSize = 12.5.sp,
+                            color = Brand.muted,
+                        )
+                        Text(setStr, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
+                    }
+                    StudioSlider(
+                        value = cfg.sunsetOffsetMin.toFloat(),
+                        onValueChange = { v ->
+                            val snapped = (v / 5f).roundToInt() * 5
+                            store.update { it.copy(sunsetOffsetMin = snapped) }
+                            AutoSunshadeScheduler.syncSchedule(ctx)
+                        },
+                        valueRange = AutoSunshadeStore.MIN_OFFSET_MIN.toFloat()..AutoSunshadeStore.MAX_OFFSET_MIN.toFloat(),
+                        steps = 23,
+                    )
+                }
+
+                if (solar.today.fallbackUsed) {
+                    StudioNote(stringResource(R.string.auto_sunshade_fallback_coords_note), icon = Icons.Outlined.WbSunny)
+                }
+                if (cfg.lastActionSummary.isNotBlank()) {
+                    Text(
+                        stringResource(R.string.auto_sunshade_last_run, cfg.lastActionSummary),
+                        fontSize = 11.5.sp,
+                        color = Brand.muted,
+                    )
+                }
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioButton(
+                        text = stringResource(R.string.auto_sunshade_test_open),
+                        modifier = Modifier.weight(1f),
+                        style = StudioButtonStyle.Tonal,
+                        busy = busyCmd == Command.SUNSHADE_OPEN,
+                        onClick = { sendManual(Command.SUNSHADE_OPEN) },
+                    )
+                    StudioButton(
+                        text = stringResource(R.string.auto_sunshade_test_close),
+                        modifier = Modifier.weight(1f),
+                        style = StudioButtonStyle.Tonal,
+                        busy = busyCmd == Command.SUNSHADE_CLOSE,
+                        onClick = { sendManual(Command.SUNSHADE_CLOSE) },
+                    )
+                }
+            }
+        }
+    } else {
+        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionHeader(stringResource(R.string.auto_sunshade_title))
+            CockpitCard {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.auto_sunshade_toggle), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (cfg.enabled) nextActionStr else stringResource(R.string.auto_sunshade_sub),
+                            color = Brand.muted,
+                            fontSize = 11.5.sp,
+                        )
+                    }
+                    Switch(checked = cfg.enabled, onCheckedChange = ::setEnabled, colors = brandSwitchColors(Brand.good))
+                }
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SolarTimeTile(
+                        label = stringResource(R.string.auto_sunshade_sunrise_close),
+                        time = riseStr,
+                        active = cfg.enabled && solar.desiredAction == SolarCalculator.SunshadeAction.CLOSE,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SolarTimeTile(
+                        label = stringResource(R.string.auto_sunshade_sunset_open),
+                        time = setStr,
+                        active = cfg.enabled && solar.desiredAction == SolarCalculator.SunshadeAction.OPEN,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                if (cfg.enabled) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.auto_sunshade_bt_title), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                            Text(stringResource(R.string.auto_sunshade_bt_sub), color = Brand.muted, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = cfg.btCatchUpEnabled,
+                            onCheckedChange = { on -> store.update { it.copy(btCatchUpEnabled = on) } },
+                            colors = brandSwitchColors(),
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.auto_sunshade_trusted_title), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                            Text(stringResource(R.string.auto_sunshade_trusted_sub), color = Brand.muted, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = cfg.skipTrustedAreas,
+                            onCheckedChange = { on -> store.update { it.copy(skipTrustedAreas = on) } },
+                            colors = brandSwitchColors(),
+                        )
+                    }
+                    Text(
+                        stringResource(R.string.auto_sunshade_sunrise_offset_label, formatOffset(cfg.sunriseOffsetMin)),
+                        fontSize = 12.sp,
+                        color = Brand.muted,
+                    )
+                    Slider(
+                        value = cfg.sunriseOffsetMin.toFloat(),
+                        onValueChange = { v ->
+                            val snapped = (v / 5f).roundToInt() * 5
+                            store.update { it.copy(sunriseOffsetMin = snapped) }
+                            AutoSunshadeScheduler.syncSchedule(ctx)
+                        },
+                        valueRange = AutoSunshadeStore.MIN_OFFSET_MIN.toFloat()..AutoSunshadeStore.MAX_OFFSET_MIN.toFloat(),
+                        steps = 23,
+                    )
+                    Text(
+                        stringResource(R.string.auto_sunshade_sunset_offset_label, formatOffset(cfg.sunsetOffsetMin)),
+                        fontSize = 12.sp,
+                        color = Brand.muted,
+                    )
+                    Slider(
+                        value = cfg.sunsetOffsetMin.toFloat(),
+                        onValueChange = { v ->
+                            val snapped = (v / 5f).roundToInt() * 5
+                            store.update { it.copy(sunsetOffsetMin = snapped) }
+                            AutoSunshadeScheduler.syncSchedule(ctx)
+                        },
+                        valueRange = AutoSunshadeStore.MIN_OFFSET_MIN.toFloat()..AutoSunshadeStore.MAX_OFFSET_MIN.toFloat(),
+                        steps = 23,
+                    )
+                    if (cfg.lastActionSummary.isNotBlank()) {
+                        Text(
+                            stringResource(R.string.auto_sunshade_last_run, cfg.lastActionSummary),
+                            fontSize = 11.sp,
+                            color = Brand.muted,
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GhostButton(stringResource(R.string.auto_sunshade_test_open), Modifier.weight(1f)) {
+                            sendManual(Command.SUNSHADE_OPEN)
+                        }
+                        GhostButton(stringResource(R.string.auto_sunshade_test_close), Modifier.weight(1f), tint = Brand.good) {
+                            sendManual(Command.SUNSHADE_CLOSE)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SolarTimeTile(
+    label: String,
+    time: String,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (active) Brand.tint(Brand.accent) else Brand.surface2)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(label, fontSize = 11.5.sp, color = Brand.muted, maxLines = 1)
+        Text(
+            time,
+            fontFamily = Brand.display,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (active) Brand.text else Brand.muted,
+        )
+    }
+}
+
+private fun formatOffset(min: Int): String = when {
+    min > 0 -> "+${min} min"
+    min < 0 -> "${min} min"
+    else -> "0 min"
+}
