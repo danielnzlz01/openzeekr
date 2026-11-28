@@ -96,4 +96,29 @@ object CloudySkyClient {
         snapshot.weatherCode in 45..48 -> "fog · ${snapshot.cloudCoverPct}%"
         else -> "${snapshot.cloudCoverPct}% cloudy"
     }
+
+    internal fun wmoConditionLabel(weatherCode: Int): String = when (weatherCode) {
+        0 -> "Clear sky"
+        1 -> "Mainly clear"
+        2 -> "Partly cloudy"
+        3 -> "Overcast"
+        in 45..48 -> "Fog"
+        in 51..57 -> "Drizzle"
+        in 61..67 -> "Rain"
+        in 71..77 -> "Snow"
+        in 80..82 -> "Rain showers"
+        in 85..86 -> "Snow showers"
+        in 95..99 -> "Thunderstorm"
+        else -> "WMO $weatherCode"
+    }
+
+    /**
+     * Snaps a live [cloudCoverPct] down to the highest 5% slider step in `70..100` that would
+     * accept the current sky (`78% -> 75%`, `85% -> 85%`), or `null` when sky is `< 70%`.
+     */
+    internal fun suggestedSliderThreshold(cloudCoverPct: Int): Int? {
+        if (cloudCoverPct < AutoSunshadeStore.MIN_CLOUDY_PCT) return null
+        val floored = (cloudCoverPct / 5) * 5
+        return floored.coerceIn(AutoSunshadeStore.MIN_CLOUDY_PCT, AutoSunshadeStore.MAX_CLOUDY_PCT)
+    }
 }

@@ -216,6 +216,15 @@ class AutoSunshadeTest {
         assertEquals(DaytimeBtDecision.NoActionNeeded, idleDec)
     }
 
+    @Test fun skyCalibrationHelpersSnapThresholdAndDescribeWmoCodes() {
+        assertEquals(null, CloudySkyClient.suggestedSliderThreshold(65))
+        assertEquals(75, CloudySkyClient.suggestedSliderThreshold(78))
+        assertEquals(85, CloudySkyClient.suggestedSliderThreshold(85))
+        assertEquals(100, CloudySkyClient.suggestedSliderThreshold(100))
+        assertEquals("Overcast", CloudySkyClient.wmoConditionLabel(3))
+        assertEquals("Rain", CloudySkyClient.wmoConditionLabel(61))
+    }
+
     private fun assertTimeNear(actual: LocalTime, expected: LocalTime, toleranceMin: Int) {
         val diff = kotlin.math.abs(actual.toSecondOfDay() - expected.toSecondOfDay())
         assertTrue(
