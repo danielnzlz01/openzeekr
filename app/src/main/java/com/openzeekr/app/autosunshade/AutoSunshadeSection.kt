@@ -75,6 +75,9 @@ fun AutoSunshadeSection(
     val cfg by store.state.collectAsState()
     val vehicleStatus by deps.vehicleState.state.collectAsState()
     var busyCmd by remember { mutableStateOf<Command?>(null) }
+    var checkingSky by remember { mutableStateOf(false) }
+    var liveSky by remember { mutableStateOf<CloudySkyClient.SkySnapshot?>(null) }
+    var liveSkyError by remember { mutableStateOf<String?>(null) }
 
     // opportunistically cache the car's live GPS (or native phone GPS) so sunrise/sunset preview is exact.
     LaunchedEffect(vehicleStatus?.basicVehicleStatus?.position) {
@@ -133,6 +136,41 @@ fun AutoSunshadeSection(
                     snackbar(label)
                 }
                 is CallResult.Err -> snackbar(res.message)
+            }
+        }
+    }
+
+    fun checkSkyNow() {
+        if (checkingSky) return
+        checkingSky = true
+        liveSkyError = null
+        scope.launch {
+            val coords = BtAutoSentryLocation.extractTrustedCarCoords(vehicleStatus?.basicVehicleStatus?.position)
+                ?: store.current().let { c ->
+                    if (c.cachedLat != null && c.cachedLon != null) c.cachedLat to c.cachedLon else null
+                }
+                ?: BtAutoSentryLocation.phoneLocation(ctx)?.let { loc ->
+                    if (SolarCalculator.isValidCoordinate(loc.latitude, loc.longitude)) {
+                        store.cacheLocation(loc.latitude, loc.longitude)
+                        loc.latitude to loc.longitude
+                    } else {
+                        null
+                    }
+                }
+            if (coords == null) {
+                checkingSky = false
+                liveSkyError = ctx.getString(R.string.auto_sunshade_cloudy_no_gps)
+                return@launch
+            }
+            val snap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                CloudySkyClient.fetchCurrentSky(coords.first, coords.second)
+            }
+            checkingSky = false
+            if (snap != null) {
+                liveSky = snap
+                liveSkyError = null
+            } else {
+                liveSkyError = ctx.getString(R.string.auto_sunshade_cloudy_fetch_err)
             }
         }
     }
@@ -241,6 +279,15 @@ fun AutoSunshadeSection(
                                 steps = 5,
                             )
                         }
+                        SkyCalibrationBlock(
+                            liveSky = liveSky,
+                            liveSkyError = liveSkyError,
+                            checkingSky = checkingSky,
+                            currentThresholdPct = cfg.cloudyMinCoverPct,
+                            isStudio = true,
+                            onCheckNow = ::checkSkyNow,
+                            onSnapThreshold = { pct -> store.update { it.copy(cloudyMinCoverPct = pct) } },
+                        )
                         StudioSwitchRow(
                             title = stringResource(R.string.auto_sunshade_cloudy_hot_title, cfg.cloudyMaxCabinTempC),
                             checked = cfg.cloudySkipHotCabin,
@@ -402,6 +449,15 @@ fun AutoSunshadeSection(
                                 valueRange = AutoSunshadeStore.MIN_CLOUDY_PCT.toFloat()..AutoSunshadeStore.MAX_CLOUDY_PCT.toFloat(),
                                 steps = 5,
                             )
+                            SkyCalibrationBlock(
+                                liveSky = liveSky,
+                                liveSkyError = liveSkyError,
+                                checkingSky = checkingSky,
+                                currentThresholdPct = cfg.cloudyMinCoverPct,
+                                isStudio = false,
+                                onCheckNow = ::checkSkyNow,
+                                onSnapThreshold = { pct -> store.update { it.copy(cloudyMinCoverPct = pct) } },
+                            )
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(
@@ -503,6 +559,100 @@ private fun SolarTimeTile(
             fontWeight = FontWeight.Bold,
             color = if (active) Brand.text else Brand.muted,
         )
+    }
+}
+
+@Composable
+private fun SkyCalibrationBlock(
+    liveSky: CloudySkyClient.SkySnapshot?,
+    liveSkyError: String?,
+    checkingSky: Boolean,
+    currentThresholdPct: Int,
+    isStudio: Boolean,
+    onCheckNow: () -> Unit,
+    onSnapThreshold: (Int) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val suggestedPct = liveSky?.let { snap ->
+            val sunBlocked = snap.directRadiationWm2 != null &&
+                snap.directRadiationWm2 > CloudySkyClient.MAX_DIRECT_SUN_WM2
+            if (sunBlocked) null else CloudySkyClient.suggestedSliderThreshold(snap.cloudCoverPct)
+        }?.takeIf { it != currentThresholdPct }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val checkLabel = stringResource(
+                if (checkingSky) R.string.auto_sunshade_cloudy_checking
+                else R.string.auto_sunshade_cloudy_check_btn,
+            )
+            if (isStudio) {
+                StudioButton(
+                    text = checkLabel,
+                    modifier = Modifier.weight(1f),
+                    style = StudioButtonStyle.Tonal,
+                    busy = checkingSky,
+                    onClick = onCheckNow,
+                )
+                if (suggestedPct != null) {
+                    StudioButton(
+                        text = stringResource(R.string.auto_sunshade_cloudy_snap_btn, suggestedPct),
+                        modifier = Modifier.weight(1f),
+                        style = StudioButtonStyle.Tonal,
+                        onClick = { onSnapThreshold(suggestedPct) },
+                    )
+                }
+            } else {
+                GhostButton(checkLabel, Modifier.weight(1f), onClick = onCheckNow)
+                if (suggestedPct != null) {
+                    GhostButton(
+                        stringResource(R.string.auto_sunshade_cloudy_snap_btn, suggestedPct),
+                        Modifier.weight(1f),
+                        tint = Brand.accent,
+                    ) { onSnapThreshold(suggestedPct) }
+                }
+            }
+        }
+
+        if (liveSkyError != null) {
+            Text(liveSkyError, fontSize = 11.5.sp, color = Brand.energy)
+        } else if (liveSky != null) {
+            val wouldOpen = CloudySkyClient.isSkyCloudyForOpen(liveSky, currentThresholdPct)
+            val sunStr = liveSky.directRadiationWm2?.let { "${it.roundToInt()} W/m²" } ?: "—"
+            val condLabel = CloudySkyClient.wmoConditionLabel(liveSky.weatherCode)
+            val sunTooStrong = liveSky.directRadiationWm2 != null &&
+                liveSky.directRadiationWm2 > CloudySkyClient.MAX_DIRECT_SUN_WM2
+            val verdictText = when {
+                wouldOpen -> stringResource(R.string.auto_sunshade_cloudy_verdict_open, currentThresholdPct)
+                sunTooStrong -> stringResource(
+                    R.string.auto_sunshade_cloudy_verdict_closed_sun,
+                    liveSky.directRadiationWm2!!.roundToInt(),
+                )
+                else -> stringResource(R.string.auto_sunshade_cloudy_verdict_closed_pct, currentThresholdPct)
+            }
+            Column(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (wouldOpen) Brand.tint(Brand.good) else Brand.surface2)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    stringResource(
+                        R.string.auto_sunshade_cloudy_live_metrics,
+                        liveSky.cloudCoverPct,
+                        condLabel,
+                        sunStr,
+                    ),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Brand.text,
+                )
+                Text(
+                    verdictText,
+                    fontSize = 11.5.sp,
+                    color = if (wouldOpen) Brand.good else Brand.muted,
+                )
+            }
+        }
     }
 }
 
