@@ -19,4 +19,5 @@
     <string name="overheat_status_fan_rain_safe">Cabin %1$d °C in %2$s · rain guard kept windows shut, running fan (%3$s)</string>
     <string name="overheat_status_ac_running">Cabin %1$d °C · cooling to %2$d °C with windows sealed (%3$s)</string>
     <string name="overheat_status_manual_grace">Paused for 1 h at %1$s (A/C turned off manually)</string>
+    <string name="overheat_daylight_window">Active during daylight: %1$s – %2$s (synced with Auto Sunshade sunrise/sunset)</string>
 </resources>

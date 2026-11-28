@@ -173,4 +173,27 @@ class CabinOverheatTest {
         )
         assertFalse(RainCheckClient.parseIsDry(""))
     }
+
+    @Test fun usesAutoSunshadeSolarSunriseSunsetForDaylightWindow() {
+        val zone = java.time.ZoneId.of("America/Mexico_City")
+        // Mexico City coordinates in June: sunrise ~06:00, sunset ~19:15.
+        val lat = 19.4326
+        val lon = -99.1332
+        val beforeSunrise = java.time.ZonedDateTime.of(2026, 6, 21, 5, 30, 0, 0, zone)
+        val midday = java.time.ZonedDateTime.of(2026, 6, 21, 13, 0, 0, 0, zone)
+        val afterSunset = java.time.ZonedDateTime.of(2026, 6, 21, 20, 0, 0, 0, zone)
+
+        assertFalse(CabinOverheatWorker.isDaylight(beforeSunrise, lat, lon))
+        assertTrue(CabinOverheatWorker.isDaylight(midday, lat, lon))
+        assertFalse(CabinOverheatWorker.isDaylight(afterSunset, lat, lon))
+
+        // Respects Auto Sunshade sunset offset (+60 min extends daylight past 19:30).
+        val nearSunset = java.time.ZonedDateTime.of(2026, 6, 21, 19, 30, 0, 0, zone)
+        assertFalse(CabinOverheatWorker.isDaylight(nearSunset, lat, lon, sunsetOffsetMin = 0))
+        assertTrue(CabinOverheatWorker.isDaylight(nearSunset, lat, lon, sunsetOffsetMin = 60))
+
+        // Graceful fallback when GPS is unknown (07:00..19:00 local).
+        assertFalse(CabinOverheatWorker.isDaylight(beforeSunrise, Double.NaN, Double.NaN))
+        assertTrue(CabinOverheatWorker.isDaylight(midday, Double.NaN, Double.NaN))
+    }
 }

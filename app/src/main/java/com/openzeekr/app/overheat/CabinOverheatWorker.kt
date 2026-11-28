@@ -23,6 +23,8 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.R
+import com.openzeekr.app.autosunshade.AutoSunshadeStore
+import com.openzeekr.app.autosunshade.SolarCalculator
 import com.openzeekr.app.btautosentry.BtAutoSentryLocation
 import com.openzeekr.app.net.model.ServiceParameter
 import com.openzeekr.app.remote.CallResult
@@ -31,7 +33,7 @@ import com.openzeekr.app.util.CarNotificationCategory
 import com.openzeekr.app.util.CarNotifier
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.delay
-import java.time.LocalTime
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -45,6 +47,8 @@ import kotlin.math.roundToInt
  *    (`ZoneVerdict.InsideZone`) AND verified dry weather (`RainCheckClient.isCurrentlyDry`).
  *  - Outside Trusted Areas (or when GPS is unavailable — fail-closed), windows are **never**
  *    cracked; only sealed-cabin A/C (`Command.CLIMATE_ZAF`) runs at Stage 2.
+ *  - Active only during solar daylight (Sunrise -> Sunset) using the same [SolarCalculator] and
+ *    [AutoSunshadeStore] offsets configured for Auto Sunshade so the car is never woken at night.
  */
 class CabinOverheatWorker(
     appContext: Context,
@@ -73,10 +77,26 @@ class CabinOverheatWorker(
         val secrets = deps.config.current()
         if (secrets.vin.isBlank() || !secrets.cloudReady) return Result.success()
 
-        val nowLocal = LocalTime.now()
-        if (!isManual && (nowLocal.isBefore(DAY_START) || nowLocal.isAfter(DAY_END))) {
-            Logx.d("overheat", "outside daytime window ($nowLocal) -> skipping")
-            return Result.success()
+        val sunshadeStore = AutoSunshadeStore.get(applicationContext)
+        val sunshadeCfg = sunshadeStore.current()
+        val nowZoned = ZonedDateTime.now()
+        val nowLocal = nowZoned.toLocalTime()
+        if (!isManual) {
+            val fastCoords = resolveSolarCoords(sunshadeStore, deps.vehicleState.state.value?.basicVehicleStatus?.position)
+            val solar = SolarCalculator.evaluate(
+                now = nowZoned,
+                latDeg = fastCoords?.first ?: Double.NaN,
+                lonDeg = fastCoords?.second ?: Double.NaN,
+                sunriseOffsetMin = sunshadeCfg.sunriseOffsetMin,
+                sunsetOffsetMin = sunshadeCfg.sunsetOffsetMin,
+            )
+            if (solar.desiredAction != SolarCalculator.SunshadeAction.CLOSE) {
+                Logx.d(
+                    "overheat",
+                    "outside solar daylight (${solar.today.sunrise.toLocalTime()}..${solar.today.sunset.toLocalTime()}) -> skipping",
+                )
+                return Result.success()
+            }
         }
 
         val status = when (val st = deps.control.status()) {
@@ -130,8 +150,12 @@ class CabinOverheatWorker(
         val insideSafeZone = zoneVerdict is BtAutoSentryLocation.ZoneVerdict.InsideZone
         val zoneName = (zoneVerdict as? BtAutoSentryLocation.ZoneVerdict.InsideZone)?.zoneName.orEmpty()
 
-        // Only query Open-Meteo when we're actually inside a Safe Zone and warm enough for Stage 1.
+        // Keep AutoSunshade's cached location fresh whenever the car reports valid GPS.
         val coords = BtAutoSentryLocation.extractTrustedCarCoords(status.basicVehicleStatus?.position)
+        if (coords != null) {
+            sunshadeStore.cacheLocation(coords.first, coords.second)
+        }
+        // Only query Open-Meteo when we're actually inside a Safe Zone and warm enough for Stage 1.
         val isDry = if (insideSafeZone && cfg.safeZoneVentEnabled && interiorC >= cfg.ventThresholdC && interiorC < cfg.acThresholdC && coords != null) {
             RainCheckClient.isCurrentlyDry(coords.first, coords.second)
         } else {
@@ -273,6 +297,22 @@ class CabinOverheatWorker(
         runCatching { NotificationManagerCompat.from(applicationContext).notify(NOTIF_ID_RESULT, notif) }
     }
 
+    private suspend fun resolveSolarCoords(
+        sunshadeStore: AutoSunshadeStore,
+        cachedPosition: com.openzeekr.app.net.model.PositionVo?,
+    ): Pair<Double, Double>? {
+        BtAutoSentryLocation.extractTrustedCarCoords(cachedPosition)?.let { return it }
+        val c = sunshadeStore.current()
+        if (c.cachedLat != null && c.cachedLon != null) return c.cachedLat to c.cachedLon
+        BtAutoSentryLocation.phoneLocation(applicationContext)?.let { loc ->
+            if (SolarCalculator.isValidCoordinate(loc.latitude, loc.longitude)) {
+                sunshadeStore.cacheLocation(loc.latitude, loc.longitude)
+                return loc.latitude to loc.longitude
+            }
+        }
+        return null
+    }
+
     companion object {
         private const val KEY_MANUAL = "manual_check"
         private const val WORK_PARKED = "cabin_overheat_parked_watch"
@@ -280,13 +320,32 @@ class CabinOverheatWorker(
         private const val NOTIF_ID_PROGRESS = 42_810
         private const val NOTIF_ID_RESULT = 42_811
 
-        private val DAY_START: LocalTime = LocalTime.of(7, 30)
-        private val DAY_END: LocalTime = LocalTime.of(19, 30)
         private val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
         private val NET_CONSTRAINTS = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
+
+        /**
+         * Returns `true` when [now] falls within solar daylight (Sunrise -> Sunset), using the
+         * same [SolarCalculator] and sunrise/sunset offsets defined in Auto Sunshade.
+         */
+        internal fun isDaylight(
+            now: ZonedDateTime,
+            latDeg: Double,
+            lonDeg: Double,
+            sunriseOffsetMin: Int = 0,
+            sunsetOffsetMin: Int = 0,
+        ): Boolean {
+            val solar = SolarCalculator.evaluate(
+                now = now,
+                latDeg = latDeg,
+                lonDeg = lonDeg,
+                sunriseOffsetMin = sunriseOffsetMin,
+                sunsetOffsetMin = sunsetOffsetMin,
+            )
+            return solar.desiredAction == SolarCalculator.SunshadeAction.CLOSE
+        }
 
         fun startParkedWatch(context: Context) {
             val req = PeriodicWorkRequestBuilder<CabinOverheatWorker>(15, TimeUnit.MINUTES)

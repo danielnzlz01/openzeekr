@@ -26,6 +26,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openzeekr.app.Deps
 import com.openzeekr.app.R
+import com.openzeekr.app.autosunshade.AutoSunshadeStore
+import com.openzeekr.app.autosunshade.SolarCalculator
+import com.openzeekr.app.btautosentry.BtAutoSentryLocation
 import com.openzeekr.app.btautosentry.BtAutoSentryStore
 import com.openzeekr.app.ui.CockpitCard
 import com.openzeekr.app.ui.GhostButton
@@ -41,6 +44,9 @@ import com.openzeekr.app.ui.StudioSlider
 import com.openzeekr.app.ui.StudioSwitchRow
 import com.openzeekr.app.ui.brandSwitchColors
 import com.openzeekr.app.ui.theme.Brand
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 /**
@@ -57,6 +63,23 @@ fun CabinOverheatSection(
     val store = remember(ctx) { CabinOverheatStore.get(ctx) }
     val cfg by store.state.collectAsState()
     val appCfg by deps.config.config.collectAsState()
+    val sunshadeCfg by remember(ctx) { AutoSunshadeStore.get(ctx) }.state.collectAsState()
+    val vehicleStatus by deps.vehicleState.state.collectAsState()
+    val daylightLabel = remember(sunshadeCfg, vehicleStatus) {
+        val carCoords = BtAutoSentryLocation.extractTrustedCarCoords(vehicleStatus?.basicVehicleStatus?.position)
+        val lat = carCoords?.first ?: sunshadeCfg.cachedLat ?: Double.NaN
+        val lon = carCoords?.second ?: sunshadeCfg.cachedLon ?: Double.NaN
+        val today = SolarCalculator.computeDay(
+            date = LocalDate.now(),
+            zone = ZoneId.systemDefault(),
+            latDeg = lat,
+            lonDeg = lon,
+            sunriseOffsetMin = sunshadeCfg.sunriseOffsetMin,
+            sunsetOffsetMin = sunshadeCfg.sunsetOffsetMin,
+        )
+        val fmt = DateTimeFormatter.ofPattern("HH:mm")
+        ctx.getString(R.string.overheat_daylight_window, today.sunrise.format(fmt), today.sunset.format(fmt))
+    }
 
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -100,11 +123,12 @@ fun CabinOverheatSection(
             StudioSwitchRow(
                 title = stringResource(R.string.overheat_toggle),
                 checked = cfg.enabled,
-                subtitle = cfg.lastSummary.ifBlank { null },
+                subtitle = cfg.lastSummary.ifBlank { if (cfg.enabled) null else daylightLabel },
                 onCheckedChange = ::setEnabled,
             )
 
             if (cfg.enabled) {
+                Text(daylightLabel, fontSize = 11.5.sp, color = Brand.muted)
                 StudioDivider()
                 StudioSwitchRow(
                     title = stringResource(R.string.overheat_safe_vent_title),
@@ -203,6 +227,7 @@ fun CabinOverheatSection(
                     Switch(checked = cfg.enabled, onCheckedChange = ::setEnabled, colors = brandSwitchColors(Brand.good))
                 }
                 if (cfg.enabled) {
+                    Text(daylightLabel, color = Brand.muted, fontSize = 11.sp)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(stringResource(R.string.overheat_safe_vent_title), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
