@@ -110,6 +110,16 @@
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="car_alerts" />
 
+        <!-- Sentry Camera Alerts (zeekr-shortcut-car -> ntfy bridge): parked watch + banner actions. -->
+        <receiver
+            android:name=".sentryntfy.SentryNtfyReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Home-screen quick-action widget (Jetpack Glance). Not exported: only the system AppWidget
              host and our own ActionCallbacks talk to it. One resizable widget; its layout adapts to
              the cell size via SizeMode.Exact. -->
