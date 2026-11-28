@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="smart_climate_title">Hold Until In Car</string>
+    <string name="smart_climate_subtitle">Blasts Rapid Cool (16 °C) when warm, then holds your comfort target until Bluetooth connects.</string>
+    <string name="smart_climate_cool_btn">Hold Cool · %1$s°</string>
+    <string name="smart_climate_heat_btn">Hold Heat · %1$s°</string>
+    <string name="smart_climate_stop_btn">Stop Hold</string>
+    <string name="smart_climate_target_label">Comfort target</string>
+    <string name="smart_climate_target_sub">Above %1$s °C -> Rapid Cool (16 °C) · At/below %1$s °C -> Hold %1$s °C</string>
+    <string name="smart_climate_max_hold_label">Safety max duration</string>
+    <string name="smart_climate_max_hold_fmt">%1$d min</string>
+    <string name="smart_climate_seat_vent_label">Driver seat cool (Lv 3) during Rapid Cool</string>
+    <string name="smart_climate_seat_vent_sub">Runs ventilated seat at max while blasting 16 °C down to target</string>
+    <string name="smart_climate_lock_hint">Tip: Add the 1x1 Rapid Cool / Rapid Heat widgets to your Samsung Lock Screen &amp; AOD (Wallpaper and style -> Lock screen -> Widgets) or pull-down Quick Settings panel.</string>
+
+    <string name="smart_climate_status_idle">Idle · Ready to hold %1$s °C until you enter the car</string>
+    <string name="smart_climate_status_starting_cool">Starting Rapid Cool -> Hold %1$s °C…</string>
+    <string name="smart_climate_status_starting_heat">Starting Rapid Heat -> Hold %1$s °C…</string>
+    <string name="smart_climate_status_rapid_cool">Rapid Cool 16 °C -> %1$s °C (cabin %2$s, %3$d min)</string>
+    <string name="smart_climate_status_holding_cool">Holding %1$s °C (cabin %2$s, %3$d min)</string>
+    <string name="smart_climate_status_rapid_heat">Rapid Heat 28 °C -> %1$s °C (cabin %2$s, %3$d min)</string>
+    <string name="smart_climate_status_holding_heat">Holding %1$s °C (cabin %2$s, %3$d min)</string>
+    <string name="smart_climate_status_stopped_user">Stopped climate hold (%1$s)</string>
+    <string name="smart_climate_status_stopped_bt">Entered car (Bluetooth connected) · Hold complete (%1$s)</string>
+    <string name="smart_climate_status_stopped_driving">Vehicle in use · Hold complete (%1$s)</string>
+    <string name="smart_climate_status_stopped_max">Reached %1$d min safety cap · A/C turned off (%2$s)</string>
+    <string name="smart_climate_status_stopped_soc">Paused: battery %1$d%% below %2$d%% floor (%3$s)</string>
+    <string name="smart_climate_status_err">Climate command failed: %1$s</string>
+
+    <string name="smart_climate_notif_title_cool">Smart Cool · Target %1$s °C</string>
+    <string name="smart_climate_notif_title_heat">Smart Heat · Target %1$s °C</string>
+    <string name="smart_climate_notif_action_stop">Stop A/C</string>
+
+    <string name="smart_cool_widget_label">Rapid Cool · Hold</string>
+    <string name="smart_cool_widget_desc">1-tap Rapid Cool (16 °C -> Hold target until in car) for Lock Screen, AOD &amp; Home</string>
+    <string name="smart_heat_widget_label">Rapid Heat · Hold</string>
+    <string name="smart_heat_widget_desc">1-tap Rapid Heat (28 °C -> Hold target until in car) for Lock Screen, AOD &amp; Home</string>
+    <string name="smart_climate_tile_label">Zeekr Cool</string>
+    <string name="smart_climate_tile_sub_idle">Hold %1$s°C</string>
+    <string name="smart_climate_tile_sub_rapid">16° -> %1$s°</string>
+    <string name="smart_climate_tile_sub_hold">On · %1$s°C</string>
+    <string name="widget_smart_cool_short">Cool %1$s°</string>
+    <string name="widget_smart_cool_on_short">Stop %1$s°</string>
+</resources>
