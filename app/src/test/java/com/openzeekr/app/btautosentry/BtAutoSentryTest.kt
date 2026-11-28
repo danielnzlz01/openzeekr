@@ -132,6 +132,32 @@ class BtAutoSentryTest {
         assertEquals(BtAutoSentryWorker.LockReadiness.VehicleActive, BtAutoSentryWorker.evaluateLockReadiness(drivingBean))
     }
 
+    @Test
+    fun `dynamic stepped schedule backs off 15s to 30s to 60s to 120s up to 20 min`() {
+        assertEquals(15, BtAutoSentryStore.stepIntervalSec(0))
+        assertEquals(15, BtAutoSentryStore.stepIntervalSec(105))
+        assertEquals(30, BtAutoSentryStore.stepIntervalSec(120))
+        assertEquals(30, BtAutoSentryStore.stepIntervalSec(270))
+        assertEquals(60, BtAutoSentryStore.stepIntervalSec(300))
+        assertEquals(60, BtAutoSentryStore.stepIntervalSec(540))
+        assertEquals(120, BtAutoSentryStore.stepIntervalSec(600))
+
+        // 2 min (120s): 0, 15, 30, 45, 60, 75, 90, 105, 120 -> 9 checks
+        val twoMin = BtAutoSentryStore.buildPollOffsetsSec(120)
+        assertEquals(listOf(0, 15, 30, 45, 60, 75, 90, 105, 120), twoMin)
+
+        // 15 min (900s): ends right at 900s in 23 checks instead of 60 fixed-15s calls
+        val fifteenMin = BtAutoSentryStore.buildPollOffsetsSec(900)
+        assertEquals(0, fifteenMin.first())
+        assertEquals(900, fifteenMin.last())
+        assertEquals(23, fifteenMin.size)
+
+        // 20 min (1200s): ends at 1200s in 25 checks instead of 80 fixed-15s calls
+        val twentyMin = BtAutoSentryStore.buildPollOffsetsSec(1_200)
+        assertEquals(1_200, twentyMin.last())
+        assertEquals(25, twentyMin.size)
+    }
+
     private fun statusBean(
         locked: String,
         trunkOpen: String = "0",

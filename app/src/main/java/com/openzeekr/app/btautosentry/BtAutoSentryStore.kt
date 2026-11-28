@@ -22,7 +22,7 @@ data class BtAutoSentryConfig(
     val deviceName: String = "",
     /** Initial debounce delay after ACL disconnect before cloud polling starts (seconds). */
     val initialDelaySec: Int = BtAutoSentryStore.DEFAULT_INITIAL_DELAY_SEC,
-    /** Maximum window spent polling every 15 s for the car to lock on its own (seconds). */
+    /** Maximum window spent waiting for the car to lock on its own (seconds, 120..1200 = 2..20 min). */
     val lockWaitTimeoutSec: Int = BtAutoSentryStore.DEFAULT_LOCK_TIMEOUT_SEC,
 )
 
@@ -55,7 +55,7 @@ class BtAutoSentryStore internal constructor(private val prefs: SharedPreference
         deviceName = prefs.getString(KEY_DEVICE_NAME, "").orEmpty().trim(),
         initialDelaySec = prefs.getInt(KEY_INITIAL_DELAY_SEC, DEFAULT_INITIAL_DELAY_SEC)
             .coerceIn(MIN_INITIAL_DELAY_SEC, MAX_INITIAL_DELAY_SEC),
-        lockWaitTimeoutSec = prefs.getInt(KEY_LOCK_TIMEOUT_SEC, DEFAULT_LOCK_TIMEOUT_SEC)
+        lockWaitTimeoutSec = prefs.getInt(KEY_LOCK_TIMEOUT_V2_SEC, DEFAULT_LOCK_TIMEOUT_SEC)
             .coerceIn(MIN_LOCK_TIMEOUT_SEC, MAX_LOCK_TIMEOUT_SEC),
     )
 
@@ -73,7 +73,7 @@ class BtAutoSentryStore internal constructor(private val prefs: SharedPreference
                 .putString(KEY_DEVICE_MAC, next.deviceMac)
                 .putString(KEY_DEVICE_NAME, next.deviceName)
                 .putInt(KEY_INITIAL_DELAY_SEC, next.initialDelaySec)
-                .putInt(KEY_LOCK_TIMEOUT_SEC, next.lockWaitTimeoutSec)
+                .putInt(KEY_LOCK_TIMEOUT_V2_SEC, next.lockWaitTimeoutSec)
                 .apply()
             _state.value = next
         }
@@ -135,7 +135,7 @@ class BtAutoSentryStore internal constructor(private val prefs: SharedPreference
         private const val KEY_DEVICE_MAC = "device_mac"
         private const val KEY_DEVICE_NAME = "device_name"
         private const val KEY_INITIAL_DELAY_SEC = "initial_delay_sec"
-        private const val KEY_LOCK_TIMEOUT_SEC = "lock_wait_timeout_sec"
+        private const val KEY_LOCK_TIMEOUT_V2_SEC = "lock_wait_timeout_v2_sec"
         private const val KEY_COOLDOWN_PREFIX = "cooldown_"
         private const val KEY_ACL_PREFIX = "acl_up_"
 
@@ -143,10 +143,14 @@ class BtAutoSentryStore internal constructor(private val prefs: SharedPreference
         const val DEFAULT_INITIAL_DELAY_SEC = 20
         const val MIN_INITIAL_DELAY_SEC = 5
         const val MAX_INITIAL_DELAY_SEC = 60
-        const val DEFAULT_LOCK_TIMEOUT_SEC = 120
-        const val MIN_LOCK_TIMEOUT_SEC = 30
-        const val MAX_LOCK_TIMEOUT_SEC = 240
-        const val POLL_INTERVAL_SEC = 15
+
+        /** Dynamic stepped lock-wait window: 2 min..20 min (default 15 min = 900 s). */
+        const val DEFAULT_LOCK_TIMEOUT_SEC = 900
+        const val MIN_LOCK_TIMEOUT_SEC = 120
+        const val MAX_LOCK_TIMEOUT_SEC = 1_200
+
+        /** Keep the initial expedited in-process worker <= 5 min so it stays well under WorkManager's 10-min cap. */
+        const val IN_PROCESS_CAP_SEC = 300
         const val DISCONNECT_COOLDOWN_MS = 60_000L
 
         @Volatile private var instance: BtAutoSentryStore? = null
@@ -159,6 +163,44 @@ class BtAutoSentryStore internal constructor(private val prefs: SharedPreference
 
         internal fun normalizeMac(mac: String?): String? =
             mac?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.ROOT)
+
+        /**
+         * Dynamic stepped polling cadence based on elapsed time since polling began:
+         * - 0–2 min (`< 120s`): every 15 s (catches normal walk-away / fob lock fast)
+         * - 2–5 min (`< 300s`): every 30 s (grabbing bags / passengers exiting)
+         * - 5–10 min (`< 600s`): every 60 s (unloading groceries / luggage)
+         * - 10–20 min (`>= 600s`): every 120 s (extended unloading with minimal cloud calls)
+         */
+        fun stepIntervalSec(elapsedSec: Int): Int = when {
+            elapsedSec < 120 -> 15
+            elapsedSec < 300 -> 30
+            elapsedSec < 600 -> 60
+            else -> 120
+        }
+
+        /**
+         * Ordered list of cumulative poll offsets (in seconds from the end of the initial delay)
+         * up to [timeoutSec]. Always starts at `0` and ends at [timeoutSec].
+         */
+        fun buildPollOffsetsSec(timeoutSec: Int): List<Int> {
+            val clamped = timeoutSec.coerceIn(MIN_LOCK_TIMEOUT_SEC, MAX_LOCK_TIMEOUT_SEC)
+            val out = ArrayList<Int>(28)
+            var t = 0
+            out.add(0)
+            while (t < clamped) {
+                val next = t + stepIntervalSec(t)
+                if (next <= clamped) {
+                    t = next
+                    out.add(t)
+                } else {
+                    if (out.last() < clamped) out.add(clamped)
+                    break
+                }
+            }
+            return out
+        }
+
+        fun countPlannedChecks(timeoutSec: Int): Int = buildPollOffsetsSec(timeoutSec).size
 
         /**
          * Pure target-matching rule:

@@ -58,7 +58,6 @@ import com.openzeekr.app.ui.StudioSlider
 import com.openzeekr.app.ui.StudioSwitchRow
 import com.openzeekr.app.ui.brandSwitchColors
 import com.openzeekr.app.ui.theme.Brand
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
@@ -165,9 +164,8 @@ fun BtAutoSentrySection(deps: Deps, modifier: Modifier = Modifier) {
         else -> stringResource(R.string.bt_sentry_device_auto)
     }
 
-    val checksCount = ceil(btCfg.lockWaitTimeoutSec.toDouble() / BtAutoSentryStore.POLL_INTERVAL_SEC)
-        .toInt()
-        .coerceAtLeast(1)
+    val timeoutMinutes = (btCfg.lockWaitTimeoutSec / 60).coerceIn(2, 20)
+    val checksCount = BtAutoSentryStore.countPlannedChecks(timeoutMinutes * 60)
 
     val onDelayChange: (Float) -> Unit = { raw ->
         val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(
@@ -177,12 +175,10 @@ fun BtAutoSentrySection(deps: Deps, modifier: Modifier = Modifier) {
         if (snapped != btCfg.initialDelaySec) store.update { it.copy(initialDelaySec = snapped) }
     }
 
-    val onTimeoutChange: (Float) -> Unit = { raw ->
-        val snapped = ((raw / 15f).roundToInt() * 15).coerceIn(
-            BtAutoSentryStore.MIN_LOCK_TIMEOUT_SEC,
-            BtAutoSentryStore.MAX_LOCK_TIMEOUT_SEC,
-        )
-        if (snapped != btCfg.lockWaitTimeoutSec) store.update { it.copy(lockWaitTimeoutSec = snapped) }
+    val onTimeoutMinutesChange: (Float) -> Unit = { raw ->
+        val mins = raw.roundToInt().coerceIn(2, 20)
+        val snappedSec = mins * 60
+        if (snappedSec != btCfg.lockWaitTimeoutSec) store.update { it.copy(lockWaitTimeoutSec = snappedSec) }
     }
 
     if (Brand.isStudio) {
@@ -232,18 +228,18 @@ fun BtAutoSentrySection(deps: Deps, modifier: Modifier = Modifier) {
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        stringResource(R.string.bt_sentry_timeout_label, btCfg.lockWaitTimeoutSec, checksCount),
+                        stringResource(R.string.bt_sentry_timeout_label, timeoutMinutes, checksCount),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Brand.text,
                     )
                     Text(stringResource(R.string.bt_sentry_timeout_sub), fontSize = 12.sp, color = Brand.muted)
                     StudioSlider(
-                        value = btCfg.lockWaitTimeoutSec.toFloat(),
-                        onValueChange = onTimeoutChange,
+                        value = timeoutMinutes.toFloat(),
+                        onValueChange = onTimeoutMinutesChange,
                         modifier = Modifier.fillMaxWidth(),
-                        valueRange = BtAutoSentryStore.MIN_LOCK_TIMEOUT_SEC.toFloat()..BtAutoSentryStore.MAX_LOCK_TIMEOUT_SEC.toFloat(),
-                        steps = 13,
+                        valueRange = 2f..20f,
+                        steps = 17,
                     )
                 }
                 StudioNote(
@@ -304,16 +300,16 @@ fun BtAutoSentrySection(deps: Deps, modifier: Modifier = Modifier) {
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        stringResource(R.string.bt_sentry_timeout_label, btCfg.lockWaitTimeoutSec, checksCount),
+                        stringResource(R.string.bt_sentry_timeout_label, timeoutMinutes, checksCount),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                     )
                     Text(stringResource(R.string.bt_sentry_timeout_sub), color = Brand.muted, fontSize = 11.5.sp)
                     Slider(
-                        value = btCfg.lockWaitTimeoutSec.toFloat(),
-                        onValueChange = onTimeoutChange,
-                        valueRange = BtAutoSentryStore.MIN_LOCK_TIMEOUT_SEC.toFloat()..BtAutoSentryStore.MAX_LOCK_TIMEOUT_SEC.toFloat(),
-                        steps = 13,
+                        value = timeoutMinutes.toFloat(),
+                        onValueChange = onTimeoutMinutesChange,
+                        valueRange = 2f..20f,
+                        steps = 17,
                     )
                 }
                 Text(
