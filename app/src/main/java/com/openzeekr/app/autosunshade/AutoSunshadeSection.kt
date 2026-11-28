@@ -207,6 +207,48 @@ fun AutoSunshadeSection(
                     subtitle = stringResource(R.string.auto_sunshade_bt_sub),
                     onCheckedChange = { on -> store.update { it.copy(btCatchUpEnabled = on) } },
                 )
+                if (cfg.btCatchUpEnabled) {
+                    StudioDivider()
+                    StudioSwitchRow(
+                        title = stringResource(R.string.auto_sunshade_cloudy_title),
+                        checked = cfg.cloudyDayOpenEnabled,
+                        subtitle = stringResource(R.string.auto_sunshade_cloudy_sub),
+                        onCheckedChange = { on -> store.update { it.copy(cloudyDayOpenEnabled = on) } },
+                    )
+                    if (cfg.cloudyDayOpenEnabled) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    stringResource(R.string.auto_sunshade_cloudy_thresh_label, cfg.cloudyMinCoverPct),
+                                    fontSize = 12.5.sp,
+                                    color = Brand.muted,
+                                )
+                                Text(
+                                    "${cfg.cloudyMinCoverPct}%",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Brand.accent,
+                                )
+                            }
+                            StudioSlider(
+                                value = cfg.cloudyMinCoverPct.toFloat(),
+                                onValueChange = { v ->
+                                    val snapped = ((v / 5f).roundToInt() * 5)
+                                        .coerceIn(AutoSunshadeStore.MIN_CLOUDY_PCT, AutoSunshadeStore.MAX_CLOUDY_PCT)
+                                    store.update { it.copy(cloudyMinCoverPct = snapped) }
+                                },
+                                valueRange = AutoSunshadeStore.MIN_CLOUDY_PCT.toFloat()..AutoSunshadeStore.MAX_CLOUDY_PCT.toFloat(),
+                                steps = 5,
+                            )
+                        }
+                        StudioSwitchRow(
+                            title = stringResource(R.string.auto_sunshade_cloudy_hot_title, cfg.cloudyMaxCabinTempC),
+                            checked = cfg.cloudySkipHotCabin,
+                            subtitle = stringResource(R.string.auto_sunshade_cloudy_hot_sub),
+                            onCheckedChange = { on -> store.update { it.copy(cloudySkipHotCabin = on) } },
+                        )
+                    }
+                }
                 StudioDivider()
                 StudioSwitchRow(
                     title = stringResource(R.string.auto_sunshade_trusted_title),
@@ -331,6 +373,51 @@ fun AutoSunshadeSection(
                             onCheckedChange = { on -> store.update { it.copy(btCatchUpEnabled = on) } },
                             colors = brandSwitchColors(),
                         )
+                    }
+                    if (cfg.btCatchUpEnabled) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(stringResource(R.string.auto_sunshade_cloudy_title), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                Text(stringResource(R.string.auto_sunshade_cloudy_sub), color = Brand.muted, fontSize = 11.sp)
+                            }
+                            Switch(
+                                checked = cfg.cloudyDayOpenEnabled,
+                                onCheckedChange = { on -> store.update { it.copy(cloudyDayOpenEnabled = on) } },
+                                colors = brandSwitchColors(),
+                            )
+                        }
+                        if (cfg.cloudyDayOpenEnabled) {
+                            Text(
+                                stringResource(R.string.auto_sunshade_cloudy_thresh_label, cfg.cloudyMinCoverPct),
+                                fontSize = 12.sp,
+                                color = Brand.muted,
+                            )
+                            Slider(
+                                value = cfg.cloudyMinCoverPct.toFloat(),
+                                onValueChange = { v ->
+                                    val snapped = ((v / 5f).roundToInt() * 5)
+                                        .coerceIn(AutoSunshadeStore.MIN_CLOUDY_PCT, AutoSunshadeStore.MAX_CLOUDY_PCT)
+                                    store.update { it.copy(cloudyMinCoverPct = snapped) }
+                                },
+                                valueRange = AutoSunshadeStore.MIN_CLOUDY_PCT.toFloat()..AutoSunshadeStore.MAX_CLOUDY_PCT.toFloat(),
+                                steps = 5,
+                            )
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        stringResource(R.string.auto_sunshade_cloudy_hot_title, cfg.cloudyMaxCabinTempC),
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Text(stringResource(R.string.auto_sunshade_cloudy_hot_sub), color = Brand.muted, fontSize = 11.sp)
+                                }
+                                Switch(
+                                    checked = cfg.cloudySkipHotCabin,
+                                    onCheckedChange = { on -> store.update { it.copy(cloudySkipHotCabin = on) } },
+                                    colors = brandSwitchColors(),
+                                )
+                            }
+                        }
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {

@@ -163,6 +163,59 @@ class AutoSunshadeTest {
         )
     }
 
+    @Test fun cloudySkyClientParsesOpenMeteoAndAcceptsOvercastFogAndRainWhileRejectingHarshSun() {
+        val overcastJson = """{"current":{"cloud_cover":90,"weather_code":3,"direct_radiation":45.0}}"""
+        val snap = CloudySkyClient.parseSkySnapshot(overcastJson)
+        assertTrue(CloudySkyClient.isSkyCloudyForOpen(snap, minCloudCoverPct = 85))
+        assertEquals("90% cloudy", CloudySkyClient.describeSky(snap!!))
+
+        // Rainy with 72% cloud cover (>= 85 - 15 = 70% floor for precip/fog) -> opens so rain is visible on glass!
+        val rainySnap = CloudySkyClient.SkySnapshot(cloudCoverPct = 72, weatherCode = 61, directRadiationWm2 = 30.0)
+        assertTrue(CloudySkyClient.isSkyCloudyForOpen(rainySnap, minCloudCoverPct = 85))
+        assertEquals("rain · 72%", CloudySkyClient.describeSky(rainySnap))
+
+        // High thin cirrus clouds (88% cover) but strong direct solar beam (320 W/m2 > 200 W/m2) -> stays closed!
+        val thinCirrus = CloudySkyClient.SkySnapshot(cloudCoverPct = 88, weatherCode = 2, directRadiationWm2 = 320.0)
+        assertFalse(CloudySkyClient.isSkyCloudyForOpen(thinCirrus, minCloudCoverPct = 85))
+
+        // Clear / partly cloudy (40% cover) -> stays closed!
+        val sunny = CloudySkyClient.SkySnapshot(cloudCoverPct = 40, weatherCode = 1, directRadiationWm2 = 600.0)
+        assertFalse(CloudySkyClient.isSkyCloudyForOpen(sunny, minCloudCoverPct = 85))
+    }
+
+    @Test fun daytimeBtConnectOpensWhenCloudySkipsHotCabinAndReclosesWhenCloudsClear() {
+        val todayKey = "2026-11-28:SUNRISE"
+        val cloudySky = CloudySkyClient.SkySnapshot(cloudCoverPct = 92, weatherCode = 3, directRadiationWm2 = 40.0)
+        val sunnySky = CloudySkyClient.SkySnapshot(cloudCoverPct = 20, weatherCode = 1, directRadiationWm2 = 550.0)
+
+        val baseCfg = AutoSunshadeConfig(
+            enabled = true,
+            btCatchUpEnabled = true,
+            cloudyDayOpenEnabled = true,
+            cloudyMinCoverPct = 85,
+            cloudySkipHotCabin = true,
+            cloudyMaxCabinTempC = 30,
+            lastCompletedPeriodKey = todayKey,
+        )
+
+        // 1. Cool cabin (22 C) + 92% overcast -> opens sunshade on BT connect!
+        val openDec = AutoSunshadeStore.resolveDaytimeBtConnect(baseCfg, todayKey, interiorTempC = 22.0, sky = cloudySky)
+        assertEquals(DaytimeBtDecision.OpenForCloudySky(cloudySky), openDec)
+
+        // 2. Muggy hot cabin (31 C >= 30 C) even when cloudy -> keeps closed so A/C cools faster!
+        val hotDec = AutoSunshadeStore.resolveDaytimeBtConnect(baseCfg, todayKey, interiorTempC = 31.0, sky = cloudySky)
+        assertEquals(DaytimeBtDecision.SkipHotCabin(cabinTempC = 31, maxCabinTempC = 30, closeMissedSunrise = false), hotDec)
+
+        // 3. Later drive after clouds clear -> closes back up if previously opened for clouds!
+        val afterCloudyOpenCfg = baseCfg.copy(openedForCloudsPeriodKey = todayKey)
+        val recloseDec = AutoSunshadeStore.resolveDaytimeBtConnect(afterCloudyOpenCfg, todayKey, interiorTempC = 24.0, sky = sunnySky)
+        assertEquals(DaytimeBtDecision.CloseSunnyAfterCloudyOpen, recloseDec)
+
+        // 4. Normal sunny afternoon when shade is already closed -> no redundant command!
+        val idleDec = AutoSunshadeStore.resolveDaytimeBtConnect(baseCfg, todayKey, interiorTempC = 24.0, sky = sunnySky)
+        assertEquals(DaytimeBtDecision.NoActionNeeded, idleDec)
+    }
+
     private fun assertTimeNear(actual: LocalTime, expected: LocalTime, toleranceMin: Int) {
         val diff = kotlin.math.abs(actual.toSecondOfDay() - expected.toSecondOfDay())
         assertTrue(
