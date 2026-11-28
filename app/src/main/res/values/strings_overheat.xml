@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="overheat_title">Cabin Overheat Protection</string>
+    <string name="overheat_sub">Keeps your parked cabin comfortable during hot days: vents windows ONLY inside Trusted Areas when dry, and uses sealed A/C everywhere else.</string>
+    <string name="overheat_toggle">Enable Cabin Overheat Protection</string>
+    <string name="overheat_safe_vent_title">Stage 1 · Vent windows in Trusted Areas only</string>
+    <string name="overheat_safe_vent_sub">Cracks windows + runs fan at Home/Work when Open-Meteo reports dry skies. Never opens windows in public parking.</string>
+    <string name="overheat_no_safe_zones_note">Add Home/Work under Security → Exclusion zones to enable Stage 1 window venting; until then only sealed Stage 2 A/C will run.</string>
+    <string name="overheat_vent_thresh_label">Stage 1 (Safe-Zone Vent)</string>
+    <string name="overheat_ac_thresh_label">Stage 2 (Sealed Full A/C)</string>
+    <string name="overheat_soc_floor_label">Battery safety floor</string>
+    <string name="overheat_check_now">Check cabin temperature now</string>
+    <string name="overheat_checking_toast">Checking cabin temperature…</string>
+    <string name="overheat_notif_checking">Checking cabin temperature…</string>
+    <string name="overheat_notif_title">Cabin Overheat Protection</string>
+    <string name="overheat_status_comfortable">Cabin %1$d °C at %2$s · no cooling needed</string>
+    <string name="overheat_status_public_lot_sealed">Cabin %1$d °C outside safe zones · keeping windows sealed (A/C at %2$d °C)</string>
+    <string name="overheat_status_vented_safe">Cabin %1$d °C in %2$s · vented windows + fan (%3$s)</string>
+    <string name="overheat_status_fan_rain_safe">Cabin %1$d °C in %2$s · rain guard kept windows shut, running fan (%3$s)</string>
+    <string name="overheat_status_ac_running">Cabin %1$d °C · cooling to %2$d °C with windows sealed (%3$s)</string>
+    <string name="overheat_status_manual_grace">Paused for 1 h at %1$s (A/C turned off manually)</string>
+</resources>

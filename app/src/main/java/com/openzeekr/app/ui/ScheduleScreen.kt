@@ -186,7 +186,10 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
                 onAddDeparture = { showAddDeparture = true },
             ),
             modifier,
-            extraContent = { com.openzeekr.app.autosunshade.AutoSunshadeSection(deps, snackbar) },
+            extraContent = {
+                com.openzeekr.app.autosunshade.AutoSunshadeSection(deps, snackbar)
+                com.openzeekr.app.overheat.CabinOverheatSection(deps, snackbar)
+            },
         )
     } else Column(
         modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -252,6 +255,7 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
         }
 
         com.openzeekr.app.autosunshade.AutoSunshadeSection(deps, snackbar)
+        com.openzeekr.app.overheat.CabinOverheatSection(deps, snackbar)
 
         Text(
             stringResource(R.string.sched_awake_note),

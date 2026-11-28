@@ -83,6 +83,16 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- Two-Stage Cabin Overheat Protection (parked watch on car Bluetooth disconnect). -->
+        <receiver
+            android:name=".overheat.CabinOverheatReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Answers the watch's request for the digital key (Wear Data Layer). -->
         <service
             android:name=".wear.PhoneKeySyncService"
