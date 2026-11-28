@@ -83,7 +83,11 @@ internal class StudioClimateActions(
 )
 
 @Composable
-internal fun StudioClimate(s: StudioClimateState, a: StudioClimateActions) {
+internal fun StudioClimate(
+    s: StudioClimateState,
+    a: StudioClimateActions,
+    extraContent: @Composable () -> Unit = {},
+) {
     val dash = stringResource(R.string.vehicle_dash)
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 22.dp),
@@ -124,6 +128,8 @@ internal fun StudioClimate(s: StudioClimateState, a: StudioClimateActions) {
                 Preset(Icons.Filled.Whatshot, stringResource(R.string.vehicle_rapid_heat), s.rapidHeat, Brand.energy, Brand.onEnergy, Modifier.weight(1f), a.onRapidHeat)
             }
         }
+
+        extraContent()
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ToggleTile(stringResource(R.string.vehicle_ventilate), s.ventOn, Modifier.weight(1f), a.onVent) { tint ->

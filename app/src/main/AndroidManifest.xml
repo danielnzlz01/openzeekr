@@ -13,6 +13,9 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.OpenZeekr">
+        <meta-data
+            android:name="SamsungBasicInteraction"
+            android:value="SEP10" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -143,6 +146,47 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/quick_action_widget_info" />
         </receiver>
+
+        <!-- Samsung One UI Lock Screen / AOD brief widgets + Quick Settings Tile for Smart Climate Hold. -->
+        <receiver
+            android:name=".smartclimate.SmartCoolLockWidgetReceiver"
+            android:exported="true"
+            android:label="@string/smart_cool_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/smart_cool_lock_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".smartclimate.SmartHeatLockWidgetReceiver"
+            android:exported="true"
+            android:label="@string/smart_heat_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/smart_heat_lock_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".smartclimate.SmartClimateActionReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name=".smartclimate.SmartClimateTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_widget_cool"
+            android:label="@string/smart_climate_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- Standalone Bluetooth-Disconnect Auto-Sentry (works without Digital Key / BLE service). -->
         <receiver

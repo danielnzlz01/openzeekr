@@ -467,7 +467,7 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
         onCmd = { c, extra -> fire(ctx.getString(R.string.vehicle_action_charge)) { deps.control.send(c, extra) } },
         onLimitSet = { pct -> deps.config.update { it.copy(chargeLimitPct = pct) } },
         onDismiss = { showCharge = false })
-    if (showClimate) ClimateSheet(status?.additionalVehicleStatus?.climateStatus,
+    if (showClimate) ClimateSheet(deps, status?.additionalVehicleStatus?.climateStatus,
         initialTemp = targetTemp, showSeatCool = caps.seatCool, showRearSeatCool = caps.rearSeatCool,
         onTempChange = { t -> targetTemp = t; writeTargetTemp(ctx, t) },
         onCmd = { c, extra -> fireQuiet(ctx.getString(R.string.vehicle_climate)) { deps.control.send(c, extra) } }, onDismiss = { showClimate = false })
@@ -901,6 +901,7 @@ private fun StateBtn(text: String, active: Boolean, modifier: Modifier = Modifie
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ClimateSheet(
+    deps: Deps,
     climate: ClimateStatusVo?,
     initialTemp: Double,
     showSeatCool: Boolean,
@@ -977,9 +978,13 @@ private fun ClimateSheet(
                     onDefrost = { defrostOn = !defrostOn; onCmd(if (defrostOn) Command.DEFROST_ON else Command.DEFROST_OFF, emptyList()) },
                     onWheelHeat = { steerOn = !steerOn; onCmd(if (steerOn) Command.STEER_WHEEL_ON else Command.STEER_WHEEL_OFF, emptyList()) },
                 ),
+                extraContent = { com.openzeekr.app.smartclimate.SmartClimateSection(deps) },
             )
         } else
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
             // ---- top-down cabin: wheel + climate readout + defrost, then front & rear seats ----
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp))
@@ -1048,6 +1053,8 @@ private fun ClimateSheet(
                     else onCmd(Command.CLIMATE_ZAF, acOnParams())
                 }
             }
+
+            com.openzeekr.app.smartclimate.SmartClimateSection(deps)
         }
     }
 }

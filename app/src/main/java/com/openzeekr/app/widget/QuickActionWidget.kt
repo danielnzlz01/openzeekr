@@ -111,9 +111,10 @@ class QuickActionWidget : GlanceAppWidget() {
     }
 }
 
-/** The single action key carries the [Command] name; the label is a pre-resolved display string. */
+/** The single action key carries the [Command] name (or [SMART_COOL_ACTION]); the label is pre-resolved. */
 private val CmdKey = ActionParameters.Key<String>("oz_widget_cmd")
 private val LabelKey = ActionParameters.Key<String>("oz_widget_label")
+private const val SMART_COOL_ACTION = "SMART_COOL_HOLD"
 
 /** Preferences key for the status line (per widget instance). */
 internal val StatusKey = stringPreferencesKey("oz_widget_status")
@@ -171,13 +172,16 @@ private fun widgetColors(theme: String): WColors {
     )
 }
 
-/** One action tile: which command fires, the icon and its colour, and the label. */
+/** One action tile: which command (or custom action) fires, the icon and its colour, and the label. */
 private data class ActionSpec(
-    val cmd: Command,
+    val actionName: String,
     val iconRes: Int,
     val tint: ColorProvider,
     val label: String,
-)
+) {
+    constructor(cmd: Command, iconRes: Int, tint: ColorProvider, label: String) :
+        this(cmd.name, iconRes, tint, label)
+}
 
 @Composable
 private fun WidgetBody() {
@@ -218,6 +222,20 @@ private fun WidgetBody() {
     val charge = ActionSpec(Command.CHARGE_LID_OPEN, R.drawable.ic_widget_charge, w.charge, context.getString(R.string.widget_charge_short))
     val flash = ActionSpec(Command.FLASH_HORN, R.drawable.ic_widget_flash, w.energy, context.getString(R.string.widget_flash_short))
 
+    val smartCfg = com.openzeekr.app.smartclimate.SmartClimateStore.get(context).state.collectAsState().value
+    val targetStr = com.openzeekr.app.smartclimate.SmartClimateStore.formatCompactTemp(smartCfg.targetTempC)
+    val smartCoolActive = smartCfg.activeMode == com.openzeekr.app.smartclimate.SmartClimateStore.Mode.COOL
+    val smartCoolToggle = ActionSpec(
+        actionName = SMART_COOL_ACTION,
+        iconRes = R.drawable.ic_widget_cool,
+        tint = if (smartCoolActive) w.good else w.accent,
+        label = if (smartCoolActive) {
+            context.getString(R.string.widget_smart_cool_on_short, targetStr)
+        } else {
+            context.getString(R.string.widget_smart_cool_short, targetStr)
+        },
+    )
+
     // Single Sentry on/off TOGGLE (optimistic: Sentry has no reliable live readback, so the last
     // widget-driven state drives the tile; default off -> the tile offers "Sentry on").
     val sentryActive = prefs[SentryKey] ?: false
@@ -228,7 +246,7 @@ private fun WidgetBody() {
 
     val wide = size.width >= QuickActionWidget.WIDE_MIN
     val tall = size.height >= QuickActionWidget.TALL_MIN
-    // Wide enough to fit all five actions in ONE row - checked before `large` so a wide widget never
+    // Wide enough to fit all actions in ONE row - checked before `large` so a wide widget never
     // wraps to two rows just because its cell is also tall.
     val allInOneRow = size.width >= QuickActionWidget.ROW5_MIN
     val large = wide && tall
@@ -247,13 +265,13 @@ private fun WidgetBody() {
         // defaultWeight() must be resolved in THIS ColumnScope, so the row-weight modifier is built
         // here and passed down - it gives each tile row an equal share of the remaining height.
         when {
-            // Wide enough for all five side by side: ONE row, even if the cell is also tall (5x1).
-            allInOneRow -> TileRow(w, GlanceModifier.fillMaxWidth().defaultWeight(), ready, lockToggle, trunk, charge, flash, sentryToggle)
-            // Not wide enough for five, but tall: stack into two rows (3 + 2).
+            // Wide enough for five side by side: ONE row, even if the cell is also tall (5x1).
+            allInOneRow -> TileRow(w, GlanceModifier.fillMaxWidth().defaultWeight(), ready, lockToggle, trunk, charge, smartCoolToggle, sentryToggle)
+            // Not wide enough for five, but tall: stack into two balanced 3 + 3 rows on 4x2.
             large -> {
                 TileRow(w, GlanceModifier.fillMaxWidth().defaultWeight(), ready, lockToggle, trunk, charge)
                 Spacer(GlanceModifier.height(6.dp))
-                TileRow(w, GlanceModifier.fillMaxWidth().defaultWeight(), ready, flash, sentryToggle)
+                TileRow(w, GlanceModifier.fillMaxWidth().defaultWeight(), ready, smartCoolToggle, flash, sentryToggle)
             }
             wide -> TileRow(w, GlanceModifier.fillMaxWidth().defaultWeight(), ready, lockToggle, trunk, charge, sentryToggle)
             else -> TileRow(w, GlanceModifier.fillMaxWidth().defaultWeight(), ready, lockToggle, trunk)
@@ -318,7 +336,7 @@ private fun ActionTile(w: WColors, spec: ActionSpec, ready: Boolean, modifier: G
             .background(tileBg)
             .clickable(
                 actionRunCallback<CommandActionCallback>(
-                    actionParametersOf(CmdKey to spec.cmd.name, LabelKey to spec.label),
+                    actionParametersOf(CmdKey to spec.actionName, LabelKey to spec.label),
                 ),
             )
             .padding(horizontal = 3.dp, vertical = 3.dp),
@@ -354,9 +372,7 @@ private fun ActionTile(w: WColors, spec: ActionSpec, ready: Boolean, modifier: G
  */
 class CommandActionCallback : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        val cmd = parameters[CmdKey]?.let { runCatching { Command.valueOf(it) }.getOrNull() } ?: return
-        val label = parameters[LabelKey] ?: cmd.title
-
+        val actionName = parameters[CmdKey] ?: return
         val deps = (context.applicationContext as? DepsHolder)?.deps
         if (deps == null) {
             setStatusAndRender(context, glanceId, context.getString(R.string.widget_status_error))
@@ -368,6 +384,19 @@ class CommandActionCallback : ActionCallback {
             setStatusAndRender(context, glanceId, context.getString(R.string.widget_status_sign_in))
             return
         }
+
+        if (actionName == SMART_COOL_ACTION) {
+            com.openzeekr.app.smartclimate.SmartClimateWorker.toggleMode(
+                context,
+                com.openzeekr.app.smartclimate.SmartClimateStore.Mode.COOL,
+            )
+            val summary = com.openzeekr.app.smartclimate.SmartClimateStore.get(context).current().lastSummary
+            setStatusAndRender(context, glanceId, summary)
+            return
+        }
+
+        val cmd = runCatching { Command.valueOf(actionName) }.getOrNull() ?: return
+        val label = parameters[LabelKey] ?: cmd.title
 
         setStatusAndRender(context, glanceId, context.getString(R.string.vehicle_cmd_progress, label))
         val result = runCatching {
