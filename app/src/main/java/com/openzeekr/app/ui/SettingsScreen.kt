@@ -312,7 +312,10 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
                 onHeroLab = { showHeroLab = true }, onDevModeOff = ::devModeOff, onVersionTap = ::versionTap,
                 onOpenUpdate = { update?.let { openUpdate(it.url) } }, onCheckUpdates = ::checkUpdates, onDonate = ::openDonate,
             ),
-            appearance = { ThemePicker(liveCfg.theme, ::pickTheme) },
+            appearance = {
+                ThemePicker(liveCfg.theme, ::pickTheme)
+                com.openzeekr.app.applang.AppLanguageSection()
+            },
             region = { RegionSection(liveCfg, store) { deps.onEndpointChanged() } },
             secrets = if (baked) null else {
                 {
@@ -378,6 +381,7 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
             CardTitle(stringResource(R.string.settings_appearance))
             Text(stringResource(R.string.settings_appearance_hint), color = Brand.muted, fontSize = 12.5.sp)
             ThemePicker(liveCfg.theme, ::pickTheme)
+            com.openzeekr.app.applang.AppLanguageSection()
         }
 
         // -------- units --------

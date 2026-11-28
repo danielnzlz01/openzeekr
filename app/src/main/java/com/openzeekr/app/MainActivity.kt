@@ -13,6 +13,9 @@ import com.openzeekr.app.ui.theme.Brand
 import com.openzeekr.app.ui.theme.OpenZeekrTheme
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) =
+        super.attachBaseContext(com.openzeekr.app.applang.AppLanguageManager.wrapContext(newBase))
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
