@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import android.appwidget.AppWidgetProviderInfo
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -50,12 +49,8 @@ object SmartClimateLockWidget {
         }
     }
 
-    internal fun isMonotoneHost(options: Bundle?): Boolean {
-        if (options == null) return false
-        if (options.getInt(SEM_WIDGET_STYLE, 0) == SEM_STYLE_MONOTONE) return true
-        val cat = options.getInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY, 0)
-        return (cat and AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD) != 0
-    }
+    internal fun isMonotoneHost(options: Bundle?): Boolean =
+        options?.getInt(SEM_WIDGET_STYLE, 0) == SEM_STYLE_MONOTONE
 
     internal fun buildCoolViews(
         context: Context,

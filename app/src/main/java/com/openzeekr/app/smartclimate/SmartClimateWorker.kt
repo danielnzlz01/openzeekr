@@ -299,14 +299,26 @@ class SmartClimateWorker(
         val deps = (applicationContext as? DepsHolder)?.deps ?: return
         val secrets = deps.config.current()
         if (secrets.vin.isBlank() || !secrets.cloudReady) return
+        // Hard stop: shut down A/C, driver seat cooling/heating (even if tapped right after start
+        // before seatVentSentInSession flipped), and cabin ventilation fan.
         runCatching {
             deps.control.send(Command.CLIMATE_ZAF, listOf(ServiceParameter("AC", "false")))
-            if (turnOffSeatVent) {
-                delay(600L)
-                deps.control.send(Command.CLIMATE_ZAF, listOf(ServiceParameter("SV.11", "false")))
-            }
-            deps.vehicleState.refreshAfterCommand()
         }
+        runCatching {
+            delay(600L)
+            deps.control.send(
+                Command.CLIMATE_ZAF,
+                listOf(
+                    ServiceParameter("SV.11", "false"),
+                    ServiceParameter("SH.11", "false"),
+                ),
+            )
+        }
+        runCatching {
+            delay(600L)
+            deps.control.send(Command.CABIN_OFF)
+        }
+        runCatching { deps.vehicleState.refreshAfterCommand() }
     }
 
     private fun buildActiveSummary(
