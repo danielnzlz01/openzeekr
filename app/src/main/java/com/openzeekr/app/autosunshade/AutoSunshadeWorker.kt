@@ -124,6 +124,33 @@ class AutoSunshadeWorker(
             val liveCfg = store.current()
             if (!liveCfg.enabled) return Result.success()
 
+            val carBtConnected = store.isCarBtCurrentlyConnected(applicationContext)
+
+            // Option 1 (zero-wear parked sunset): if Sunset fires while the car is parked (BT not
+            // connected), skip BEFORE touching the cloud — BT_CONNECT opens it on your next night drive.
+            if (trigger == TriggerSource.SOLAR_ALARM && !carBtConnected) {
+                val postWaitNow = ZonedDateTime.now()
+                val postWaitSolar = SolarCalculator.evaluate(
+                    now = postWaitNow,
+                    latDeg = preCoords?.first ?: Double.NaN,
+                    lonDeg = preCoords?.second ?: Double.NaN,
+                    sunriseOffsetMin = liveCfg.sunriseOffsetMin,
+                    sunsetOffsetMin = liveCfg.sunsetOffsetMin,
+                )
+                if (postWaitSolar.desiredAction == SolarCalculator.SunshadeAction.OPEN) {
+                    val skipTime = postWaitNow.format(TIME_FMT)
+                    if (postWaitSolar.currentPeriodKey != liveCfg.lastCompletedPeriodKey) {
+                        val msg = applicationContext.getString(
+                            R.string.auto_sunshade_status_skipped_sunset_parked,
+                            skipTime,
+                        )
+                        store.recordOutcome(summary = msg, completedPeriodKey = postWaitSolar.currentPeriodKey)
+                    }
+                    Logx.d("sunshade", "sunset SOLAR_ALARM skipped (car parked / BT disconnected) -> 0 cloud calls")
+                    return Result.success()
+                }
+            }
+
             // Fetch fresh vehicle status (refreshes GPS for exact solar times, checks SoC & Trusted Areas).
             val status: VehicleStatusBean? = when (val st = deps.control.status()) {
                 is CallResult.Ok -> st.value
@@ -221,14 +248,36 @@ class AutoSunshadeWorker(
                         desiredAction = solar.desiredAction,
                         currentPeriodKey = solar.currentPeriodKey,
                         lastCompletedPeriodKey = liveCfg.lastCompletedPeriodKey,
+                        isCarBtConnected = carBtConnected,
                     )
                 ) {
-                    Logx.d("sunshade", "worker deduped ($trigger): period ${solar.currentPeriodKey} already handled")
+                    if (trigger == TriggerSource.SOLAR_ALARM &&
+                        solar.desiredAction == SolarCalculator.SunshadeAction.OPEN &&
+                        !carBtConnected &&
+                        solar.currentPeriodKey != liveCfg.lastCompletedPeriodKey
+                    ) {
+                        val msg = applicationContext.getString(
+                            R.string.auto_sunshade_status_skipped_sunset_parked,
+                            timeStr,
+                        )
+                        store.recordOutcome(summary = msg, completedPeriodKey = solar.currentPeriodKey)
+                    }
+                    Logx.d("sunshade", "worker skipped ($trigger): period=${solar.currentPeriodKey}, bt=$carBtConnected")
                     return Result.success()
                 }
                 if (effectiveAction == SolarCalculator.SunshadeAction.CLOSE) {
                     nextOpenedCloudsKey = ""
                 }
+            }
+
+            // On Zeekr 7X, locking the car auto-closes the shade and Sunset never opens it while parked.
+            // Skip waking the car at Sunrise if it is already parked & locked!
+            val lockStatus = status?.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus
+            if (AutoSunshadeStore.shouldSkipParkedLockedSunrise(trigger, effectiveAction, carBtConnected, lockStatus)) {
+                val msg = applicationContext.getString(R.string.auto_sunshade_status_skipped_sunrise_locked, timeStr)
+                Logx.d("sunshade", "sunrise SOLAR_ALARM skipped (car parked & locked) -> 0 motor cycles")
+                store.recordOutcome(summary = msg, completedPeriodKey = solar.currentPeriodKey)
+                return Result.success()
             }
 
             // Optional Trusted Areas skip (applies to scheduled sunrise/sunset alarms only, never

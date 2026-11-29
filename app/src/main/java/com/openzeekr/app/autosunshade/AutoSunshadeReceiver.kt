@@ -66,7 +66,6 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
 
             BluetoothDevice.ACTION_ACL_CONNECTED,
             BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
-                if (!cfg.enabled || !cfg.btCatchUpEnabled) return
                 if (!BtAutoSentryStore.hasBluetoothConnectPermission(appCtx)) {
                     Logx.d("sunshade", "$action ignored: BLUETOOTH_CONNECT permission not granted")
                     return
@@ -83,7 +82,12 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
                     return
                 }
 
-                if (action == BluetoothDevice.ACTION_ACL_CONNECTED) {
+                val isConnect = action == BluetoothDevice.ACTION_ACL_CONNECTED
+                store.setCarBtConnected(isConnect)
+
+                if (!cfg.enabled || !cfg.btCatchUpEnabled) return
+
+                if (isConnect) {
                     if (!store.tryAcquireBtConnectDebounce(mac)) {
                         Logx.d("sunshade", "ACL_CONNECTED deduplicated (3m debounce) for $mac")
                         return
