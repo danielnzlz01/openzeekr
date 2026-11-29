@@ -93,11 +93,31 @@ fun SentryNtfySection(
         store.update { it.copy(enabled = true) }
     }
 
-    fun applyEndpoint(rawServer: String, rawTopicOrLink: String) {
+    fun applyEndpoint(rawServer: String, rawTopicOrLink: String, announceMatch: Boolean = false) {
         val (parsedServer, parsedTopic) = SentryNtfyStore.parseTopicOrLink(rawServer, rawTopicOrLink)
         serverDraft = parsedServer
         topicDraft = parsedTopic
         store.update { it.copy(serverUrl = parsedServer, topic = parsedTopic) }
+        if (announceMatch && SentryNtfyStore.isValidTopic(parsedTopic)) {
+            snackbar(ctx.getString(R.string.sentry_ntfy_qr_paired_toast, parsedTopic.takeLast(4)))
+        }
+    }
+
+    fun scanCarQr() {
+        SentryNtfyQrScanner.scanQrCode(
+            context = ctx,
+            onScanned = { raw -> applyEndpoint(serverDraft, raw, announceMatch = true) },
+            onError = { err -> snackbar(err) },
+        )
+    }
+
+    fun pasteFromClipboard() {
+        val clip = SentryNtfyQrScanner.readClipboardText(ctx)
+        if (clip == null) {
+            snackbar(ctx.getString(R.string.sentry_ntfy_clipboard_empty_toast))
+        } else {
+            applyEndpoint(serverDraft, clip, announceMatch = true)
+        }
     }
 
     fun setEnabled(on: Boolean) {
@@ -148,6 +168,20 @@ fun SentryNtfySection(
                     label = stringResource(R.string.sentry_ntfy_topic_label),
                     supportingText = stringResource(R.string.sentry_ntfy_topic_hint),
                 )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioButton(
+                        text = stringResource(R.string.sentry_ntfy_scan_qr_btn),
+                        modifier = Modifier.weight(1f),
+                        style = StudioButtonStyle.Tonal,
+                        onClick = ::scanCarQr,
+                    )
+                    StudioButton(
+                        text = stringResource(R.string.sentry_ntfy_paste_btn),
+                        modifier = Modifier.weight(1f),
+                        style = StudioButtonStyle.Tonal,
+                        onClick = ::pasteFromClipboard,
+                    )
+                }
                 StudioTextField(
                     value = serverDraft,
                     onValueChange = { v ->
@@ -157,6 +191,7 @@ fun SentryNtfySection(
                     },
                     label = stringResource(R.string.sentry_ntfy_server_label),
                 )
+                StudioNote(stringResource(R.string.sentry_ntfy_car_prereq_note), icon = Icons.Outlined.PhotoCamera)
 
                 StudioDivider()
                 Text(
@@ -264,6 +299,14 @@ fun SentryNtfySection(
                         label = stringResource(R.string.sentry_ntfy_topic_label),
                         supportingText = stringResource(R.string.sentry_ntfy_topic_hint),
                     )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GhostButton(stringResource(R.string.sentry_ntfy_scan_qr_btn), Modifier.weight(1f), tint = Brand.accent) {
+                            scanCarQr()
+                        }
+                        GhostButton(stringResource(R.string.sentry_ntfy_paste_btn), Modifier.weight(1f)) {
+                            pasteFromClipboard()
+                        }
+                    }
                     ModeChipsRow(
                         selected = cfg.photoMode,
                         onSelect = { m -> store.update { it.copy(photoMode = m) } },

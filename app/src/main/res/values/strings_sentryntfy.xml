@@ -4,7 +4,12 @@
     <string name="sentry_ntfy_sub">Receives 4-camera Sentry snapshots (~100 KB) from zeekr-shortcut-car with smart burst &amp; on-demand data saving.</string>
     <string name="sentry_ntfy_toggle">Enable Sentry ntfy alerts</string>
     <string name="sentry_ntfy_topic_label">Topic or ntfy:// link</string>
-    <string name="sentry_ntfy_topic_hint">Paste your topic or full ntfy:// link from Zeekr Shortcut → Settings → Sentry Alerts</string>
+    <string name="sentry_ntfy_topic_hint">In Zeekr Shortcut → Settings → Recording → Sentry alerts, select ntfy, tap \"ntfy topic\", and scan the QR code below.</string>
+    <string name="sentry_ntfy_car_prereq_note">On the car head unit, keep \"Keep recording when the screen goes off\" ON and recording active when you park.</string>
+    <string name="sentry_ntfy_scan_qr_btn">Scan car QR</string>
+    <string name="sentry_ntfy_paste_btn">Paste link</string>
+    <string name="sentry_ntfy_qr_paired_toast">Paired Sentry ntfy topic (…%1$s)</string>
+    <string name="sentry_ntfy_clipboard_empty_toast">Clipboard is empty</string>
     <string name="sentry_ntfy_server_label">Server (HTTPS)</string>
     <string name="sentry_ntfy_mode_label">Photo data-saving mode</string>
     <string name="sentry_ntfy_mode_burst">First in burst</string>

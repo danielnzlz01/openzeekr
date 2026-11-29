@@ -120,5 +120,7 @@ dependencies {
 
     // Standalone Bluetooth-Disconnect Auto-Sentry background worker (btautosentry).
     implementation("androidx.work:work-runtime-ktx:2.9.1")
+    // Zero-permission Play Services QR scanner for pairing zeekr-shortcut-car ntfy topics.
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     testImplementation("junit:junit:4.13.2")
 }
