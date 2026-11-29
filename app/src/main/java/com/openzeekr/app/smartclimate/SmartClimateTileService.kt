@@ -52,6 +52,11 @@ abstract class BaseSmartClimateTileService : TileService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             tile.subtitle = when {
                 !active -> getString(R.string.smart_climate_tile_sub_idle, targetStr)
+                cfg.retryAttempt > 0 -> getString(
+                    R.string.smart_climate_tile_sub_retry,
+                    cfg.retryAttempt,
+                    com.openzeekr.app.resilience.CloudRetryPolicy.CLIMATE_START_BACKOFF_SEC.size,
+                )
                 isRapid -> getString(tileRapidSubRes, targetStr)
                 else -> getString(R.string.smart_climate_tile_sub_hold, targetStr)
             }

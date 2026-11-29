@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.IntentCompat
 import com.openzeekr.app.btautosentry.BtAutoSentryStore
+import com.openzeekr.app.resilience.AutomationStatusNotifier
 import com.openzeekr.app.util.Logx
 
 /**
@@ -39,9 +40,14 @@ class SentryNtfyReceiver : BroadcastReceiver() {
                 SentryNtfyWorker.enqueueFlashHorn(appCtx)
             }
 
+            ACTION_CANCEL_FLASH_RETRY -> {
+                SentryNtfyWorker.cancelFlashHorn(appCtx)
+                AutomationStatusNotifier.dismiss(appCtx, SentryNtfyWorker.NOTIF_ID_ACTION)
+                Logx.d("sentryntfy", "cancelled Flash + Horn retry from notification")
+            }
+
             BluetoothDevice.ACTION_ACL_CONNECTED,
             BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
-                if (!cfg.enabled || !cfg.isConfigured) return
                 if (!BtAutoSentryStore.hasBluetoothConnectPermission(appCtx)) return
                 val dev = runCatching {
                     IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
@@ -53,11 +59,13 @@ class SentryNtfyReceiver : BroadcastReceiver() {
                 if (!BtAutoSentryStore.matchesTargetDevice(targetMac, mac, name, isBonded = bonded)) return
 
                 if (action == BluetoothDevice.ACTION_ACL_DISCONNECTED) {
+                    if (!cfg.enabled || !cfg.isConfigured) return
                     Logx.d("sentryntfy", "car BT disconnected -> starting parked ntfy watch")
                     SentryNtfyWorker.startParkedWatch(appCtx)
                 } else {
                     Logx.d("sentryntfy", "car BT connected -> stopping parked ntfy watch")
                     SentryNtfyWorker.stopParkedWatch(appCtx)
+                    AutomationStatusNotifier.dismiss(appCtx, SentryNtfyWorker.NOTIF_ID_ACTION)
                 }
             }
         }
@@ -66,6 +74,7 @@ class SentryNtfyReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_LOAD_SNAPSHOT = "com.openzeekr.app.sentryntfy.ACTION_LOAD_SNAPSHOT"
         const val ACTION_FLASH_HORN = "com.openzeekr.app.sentryntfy.ACTION_FLASH_HORN"
+        const val ACTION_CANCEL_FLASH_RETRY = "com.openzeekr.app.sentryntfy.ACTION_CANCEL_FLASH_RETRY"
         const val EXTRA_EVENT_ID = "event_id"
     }
 }

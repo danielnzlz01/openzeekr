@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="resilience_err_car_offline">car offline / waking</string>
+    <string name="resilience_err_no_signal">no network signal</string>
+    <string name="resilience_err_timeout">connection timed out</string>
+    <string name="resilience_err_server">cloud service busy</string>
+    <string name="resilience_recovered_suffix">recovered on retry #%1$d</string>
+    <string name="resilience_action_retry">Retry now</string>
+    <string name="resilience_action_cancel">Cancel</string>
+
+    <!-- Auto Sunshade -->
+    <string name="sunshade_retry_title">Sunshade · Retrying (%1$d/%2$d)</string>
+    <string name="sunshade_retry_body">Waiting for signal (%1$s) — next try in %2$ds</string>
+    <string name="sunshade_fail_title">Sunshade couldn\'t update</string>
+    <string name="sunshade_fail_body">Unreachable after retries (%1$s). Tap Retry when signal returns.</string>
+
+    <!-- Smart Climate -->
+    <string name="smart_climate_widget_retry">Retry…</string>
+    <string name="smart_climate_tile_sub_retry">Retry %1$d/%2$d…</string>
+    <string name="smart_climate_retry_start_title">Smart Climate · Retrying (%1$d/%2$d)</string>
+    <string name="smart_climate_retry_start_body">Waking car (%1$s) — next try in %2$ds</string>
+    <string name="smart_climate_fail_start_title">Couldn\'t start Smart Climate</string>
+    <string name="smart_climate_fail_start_body">Car stayed unreachable (%1$s). Tap Retry when signal returns.</string>
+    <string name="smart_climate_retry_stop_title">Stopping A/C · Retrying (%1$d/%2$d)</string>
+    <string name="smart_climate_retry_stop_body">Waiting for signal (%1$s) to confirm A/C shutoff — next try in %2$ds</string>
+    <string name="smart_climate_stop_recovered_title">Climate hard-stopped</string>
+    <string name="smart_climate_stop_recovered_body">A/C, seat vent &amp; fan confirmed OFF (%1$s).</string>
+    <string name="smart_climate_fail_stop_title">Couldn\'t confirm A/C off!</string>
+    <string name="smart_climate_fail_stop_body">Car unreachable (%1$s) — A/C may still run until its 15-min timer ends.</string>
+    <string name="smart_climate_action_stop_now">Stop A/C now</string>
+
+    <!-- Auto-Sentry & Sentry Widget -->
+    <string name="bt_sentry_waiting_signal_title">Auto-Sentry · Waiting for signal</string>
+    <string name="bt_sentry_waiting_signal_body">Check %1$d/%2$d couldn\'t reach %3$s (%4$s) — retrying automatically…</string>
+    <string name="bt_sentry_action_retry_arm">Retry arm</string>
+    <string name="sentry_lock_widget_armed_stale">Armed?</string>
+    <string name="sentry_lock_widget_off_stale">Off?</string>
+    <string name="sentry_lock_widget_offline">Offline</string>
+
+    <!-- Cabin Overheat & Rain Rescue -->
+    <string name="overheat_status_rain_sealed">Rain detected in %1$s · sealed windows (%2$s)</string>
+    <string name="overheat_status_offline">Car unreachable at %1$s (%2$s) · will retry next check</string>
+    <string name="overheat_rain_retry_title">Rain Guard · Closing windows (%1$d/%2$d)</string>
+    <string name="overheat_rain_retry_body">Couldn\'t confirm windows closed (%1$s) — retrying in %2$ds…</string>
+    <string name="overheat_rain_fail_title">Rain detected — close windows!</string>
+    <string name="overheat_rain_fail_body">Car unreachable (%1$s) while windows were vented. Tap Close Windows Now.</string>
+    <string name="overheat_action_close_windows">Close windows now</string>
+
+    <!-- Sentry ntfy Camera Bridge -->
+    <string name="sentry_ntfy_loading_photo">Loading snapshot (retry %1$d/%2$d — waiting for signal)…</string>
+    <string name="sentry_ntfy_load_failed_note">Snapshot download failed (%1$s) — tap Load Snapshot to retry.</string>
+    <string name="sentry_ntfy_flash_retry_title">Flash + Horn · Retrying (%1$d/%2$d)</string>
+    <string name="sentry_ntfy_flash_retry_body">Waiting to reach car (%1$s) — retrying in %2$ds…</string>
+    <string name="sentry_ntfy_flash_ok_title">Flash + Horn triggered</string>
+    <string name="sentry_ntfy_flash_ok_body">Alarm signal sent to vehicle.</string>
+    <string name="sentry_ntfy_flash_fail_title">Flash + Horn couldn\'t reach car</string>
+    <string name="sentry_ntfy_flash_fail_body">Vehicle unreachable (%1$s). Tap Retry to send again.</string>
+</resources>

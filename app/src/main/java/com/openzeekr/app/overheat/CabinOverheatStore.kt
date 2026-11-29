@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.asStateFlow
 sealed interface OverheatDecision {
     data object BelowThreshold : OverheatDecision
     data class Skip(val reason: String) : OverheatDecision
+    /** Urgent rain rescue: seal currently-vented windows immediately when rain starts. */
+    data object CloseWindowsRainRescue : OverheatDecision
     /** Inside a verified Trusted Area ONLY: crack windows if [crackWindows] (dry), plus cabin fan. */
     data class VentSafeZone(val crackWindows: Boolean) : OverheatDecision
     /** Anywhere (safe zone or public lot): seal windows if [closeWindowsFirst], then run full A/C. */
@@ -153,8 +155,52 @@ class CabinOverheatStore private constructor(private val prefs: SharedPreference
          *  - Inside a verified Trusted Area, Stage 1 vents windows ONLY when [isDryWeather] is true;
          *    otherwise runs the cabin fan with windows closed.
          *  - Stage 2 runs full A/C everywhere (closing vented windows first so cold air stays in).
+         *  - If [windowsCurrentlyVented] and [isRainConfirmed], immediately returns
+         *    [OverheatDecision.CloseWindowsRainRescue] (unless Stage 2 A/C is already sealing them)
+         *    even during cooldown, below-threshold cooling, manual grace, or low-battery skips.
          */
         fun decideAction(
+            interiorTempC: Double,
+            isInsideSafeZone: Boolean,
+            safeZoneVentEnabled: Boolean,
+            isDryWeather: Boolean,
+            ventThresholdC: Int,
+            acThresholdC: Int,
+            socPct: Int?,
+            minSocPct: Int,
+            cyclesThisPark: Int,
+            maxCyclesPerPark: Int,
+            nowMs: Long,
+            manualGraceUntilMs: Long,
+            lastStageActivated: Int,
+            lastActionAtMs: Long,
+            windowsCurrentlyVented: Boolean,
+            isRainConfirmed: Boolean = !isDryWeather,
+        ): OverheatDecision {
+            val base = decideThermalAction(
+                interiorTempC = interiorTempC,
+                isInsideSafeZone = isInsideSafeZone,
+                safeZoneVentEnabled = safeZoneVentEnabled,
+                isDryWeather = isDryWeather,
+                ventThresholdC = ventThresholdC,
+                acThresholdC = acThresholdC,
+                socPct = socPct,
+                minSocPct = minSocPct,
+                cyclesThisPark = cyclesThisPark,
+                maxCyclesPerPark = maxCyclesPerPark,
+                nowMs = nowMs,
+                manualGraceUntilMs = manualGraceUntilMs,
+                lastStageActivated = lastStageActivated,
+                lastActionAtMs = lastActionAtMs,
+                windowsCurrentlyVented = windowsCurrentlyVented,
+            )
+            if (windowsCurrentlyVented && isRainConfirmed && base !is OverheatDecision.RunFullAc) {
+                return OverheatDecision.CloseWindowsRainRescue
+            }
+            return base
+        }
+
+        private fun decideThermalAction(
             interiorTempC: Double,
             isInsideSafeZone: Boolean,
             safeZoneVentEnabled: Boolean,

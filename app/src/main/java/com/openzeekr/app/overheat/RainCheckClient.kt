@@ -20,6 +20,12 @@ import java.util.concurrent.TimeUnit
  */
 object RainCheckClient {
 
+    enum class WeatherVerdict {
+        DRY,
+        WET,
+        UNKNOWN,
+    }
+
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private val http: OkHttpClient by lazy {
@@ -29,7 +35,10 @@ object RainCheckClient {
             .build()
     }
 
-    fun isCurrentlyDry(lat: Double, lon: Double): Boolean = runCatching {
+    fun isCurrentlyDry(lat: Double, lon: Double): Boolean =
+        checkWeather(lat, lon) == WeatherVerdict.DRY
+
+    fun checkWeather(lat: Double, lon: Double): WeatherVerdict = runCatching {
         val url = "https://api.open-meteo.com/v1/forecast".toHttpUrlOrNull()!!
             .newBuilder()
             .addQueryParameter("latitude", "%.4f".format(java.util.Locale.US, lat))
@@ -37,19 +46,24 @@ object RainCheckClient {
             .addQueryParameter("current", "precipitation,rain,showers,weather_code")
             .build()
         http.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
-            if (!resp.isSuccessful) return@use false
-            parseIsDry(resp.body?.string().orEmpty())
+            if (!resp.isSuccessful) return@use WeatherVerdict.UNKNOWN
+            parseWeatherVerdict(resp.body?.string().orEmpty())
         }
-    }.getOrDefault(false)
+    }.getOrDefault(WeatherVerdict.UNKNOWN)
 
-    internal fun parseIsDry(rawJson: String): Boolean {
-        if (rawJson.isBlank()) return false
-        val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return false
-        val cur = root["current"] as? JsonObject ?: return false
-        val precip = (cur["precipitation"] as? JsonPrimitive)?.doubleOrNull ?: return false
+    internal fun parseWeatherVerdict(rawJson: String): WeatherVerdict {
+        if (rawJson.isBlank()) return WeatherVerdict.UNKNOWN
+        val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull()
+            ?: return WeatherVerdict.UNKNOWN
+        val cur = root["current"] as? JsonObject ?: return WeatherVerdict.UNKNOWN
+        val precip = (cur["precipitation"] as? JsonPrimitive)?.doubleOrNull ?: return WeatherVerdict.UNKNOWN
         val rain = (cur["rain"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
         val showers = (cur["showers"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
         val code = (cur["weather_code"] as? JsonPrimitive)?.intOrNull ?: 99
-        return precip <= 0.0 && rain <= 0.0 && showers <= 0.0 && code in 0..50
+        val dry = precip <= 0.0 && rain <= 0.0 && showers <= 0.0 && code in 0..50
+        return if (dry) WeatherVerdict.DRY else WeatherVerdict.WET
     }
+
+    internal fun parseIsDry(rawJson: String): Boolean =
+        parseWeatherVerdict(rawJson) == WeatherVerdict.DRY
 }

@@ -11,6 +11,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.cos
+import kotlin.math.hypot
 
 /**
  * Keyless Open-Meteo sky condition check for opening the panoramic sunshade on daytime Bluetooth
@@ -24,8 +26,20 @@ object CloudySkyClient {
         val directRadiationWm2: Double? = null,
     )
 
+    private data class CachedSky(
+        val lat: Double,
+        val lon: Double,
+        val fetchedAtMs: Long,
+        val snapshot: SkySnapshot,
+    )
+
     /** Above 200 W/m² direct beam radiation, high thin clouds still let strong solar heat through. */
     const val MAX_DIRECT_SUN_WM2 = 200.0
+    private const val CACHE_MAX_AGE_MS = 20 * 60_000L // 20 minutes
+    private const val CACHE_MAX_DIST_METERS = 5_000.0 // 5 km
+
+    @Volatile
+    private var lastCachedSky: CachedSky? = null
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -36,19 +50,49 @@ object CloudySkyClient {
             .build()
     }
 
-    fun fetchCurrentSky(lat: Double, lon: Double): SkySnapshot? = runCatching {
+    fun fetchCurrentSky(lat: Double, lon: Double): SkySnapshot? {
         if (!SolarCalculator.isValidCoordinate(lat, lon)) return null
-        val url = "https://api.open-meteo.com/v1/forecast".toHttpUrlOrNull()!!
-            .newBuilder()
-            .addQueryParameter("latitude", String.format(Locale.US, "%.4f", lat))
-            .addQueryParameter("longitude", String.format(Locale.US, "%.4f", lon))
-            .addQueryParameter("current", "cloud_cover,weather_code,direct_radiation")
-            .build()
-        http.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
-            if (!resp.isSuccessful) return@use null
-            parseSkySnapshot(resp.body?.string().orEmpty())
+        val nowMs = System.currentTimeMillis()
+        val live = runCatching {
+            val url = "https://api.open-meteo.com/v1/forecast".toHttpUrlOrNull()!!
+                .newBuilder()
+                .addQueryParameter("latitude", String.format(Locale.US, "%.4f", lat))
+                .addQueryParameter("longitude", String.format(Locale.US, "%.4f", lon))
+                .addQueryParameter("current", "cloud_cover,weather_code,direct_radiation")
+                .build()
+            http.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                parseSkySnapshot(resp.body?.string().orEmpty())
+            }
+        }.getOrNull()
+
+        if (live != null) {
+            lastCachedSky = CachedSky(lat = lat, lon = lon, fetchedAtMs = nowMs, snapshot = live)
+            return live
         }
-    }.getOrNull()
+
+        val cached = lastCachedSky
+        return if (cached != null && isCacheUsable(cached.lat, cached.lon, cached.fetchedAtMs, lat, lon, nowMs)) {
+            cached.snapshot
+        } else {
+            null
+        }
+    }
+
+    internal fun isCacheUsable(
+        cachedLat: Double,
+        cachedLon: Double,
+        cachedAtMs: Long,
+        lat: Double,
+        lon: Double,
+        nowMs: Long,
+    ): Boolean {
+        val ageMs = nowMs - cachedAtMs
+        if (ageMs < 0L || ageMs > CACHE_MAX_AGE_MS) return false
+        val dLatMeters = (lat - cachedLat) * 111_320.0
+        val dLonMeters = (lon - cachedLon) * 111_320.0 * cos(Math.toRadians((lat + cachedLat) / 2.0))
+        return hypot(dLatMeters, dLonMeters) <= CACHE_MAX_DIST_METERS
+    }
 
     internal fun parseSkySnapshot(rawJson: String): SkySnapshot? {
         if (rawJson.isBlank()) return null

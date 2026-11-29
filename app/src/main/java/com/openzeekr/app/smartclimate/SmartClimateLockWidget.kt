@@ -65,6 +65,7 @@ object SmartClimateLockWidget {
 
         val label = when {
             !isActive -> "${targetStr}°"
+            cfg.retryAttempt > 0 -> context.getString(R.string.smart_climate_widget_retry)
             isRapid -> "16°→${targetStr}°"
             else -> "ON ${targetStr}°"
         }
@@ -105,6 +106,7 @@ object SmartClimateLockWidget {
 
         val label = when {
             !isActive -> "Heat"
+            cfg.retryAttempt > 0 -> context.getString(R.string.smart_climate_widget_retry)
             isRapid -> "28°→${targetStr}°"
             else -> "ON ${targetStr}°"
         }
@@ -188,8 +190,8 @@ class SmartHeatLockWidgetReceiver : AppWidgetProvider() {
 }
 
 /**
- * Handles Lock Screen / AOD widget taps, notification Stop taps, and automatic stop when you enter
- * the car (`BluetoothDevice.ACTION_ACL_CONNECTED`).
+ * Handles Lock Screen / AOD widget taps, notification Stop/Retry taps, and automatic stop when you
+ * enter the car (`BluetoothDevice.ACTION_ACL_CONNECTED`).
  */
 class SmartClimateActionReceiver : BroadcastReceiver() {
 
@@ -199,6 +201,12 @@ class SmartClimateActionReceiver : BroadcastReceiver() {
         when (intent?.action) {
             ACTION_TOGGLE_COOL -> SmartClimateWorker.toggleMode(appCtx, SmartClimateStore.Mode.COOL)
             ACTION_TOGGLE_HEAT -> SmartClimateWorker.toggleMode(appCtx, SmartClimateStore.Mode.HEAT)
+            ACTION_RETRY_START -> {
+                val rawMode = intent.getStringExtra(EXTRA_MODE).orEmpty()
+                val mode = runCatching { SmartClimateStore.Mode.valueOf(rawMode) }
+                    .getOrDefault(SmartClimateStore.Mode.COOL)
+                SmartClimateWorker.startMode(appCtx, mode)
+            }
             ACTION_STOP_USER -> {
                 val timeStr = LocalTime.now().format(TIME_FMT)
                 SmartClimateWorker.stopHold(
@@ -234,7 +242,9 @@ class SmartClimateActionReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_TOGGLE_COOL = "com.openzeekr.app.smartclimate.TOGGLE_COOL"
         const val ACTION_TOGGLE_HEAT = "com.openzeekr.app.smartclimate.TOGGLE_HEAT"
+        const val ACTION_RETRY_START = "com.openzeekr.app.smartclimate.RETRY_START"
         const val ACTION_STOP_USER = "com.openzeekr.app.smartclimate.STOP_USER"
+        const val EXTRA_MODE = "extra_mode"
         private val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
     }
 }
