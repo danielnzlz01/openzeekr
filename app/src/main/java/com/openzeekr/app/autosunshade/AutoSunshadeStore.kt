@@ -1,7 +1,9 @@
 package com.openzeekr.app.autosunshade
 
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.SharedPreferences
+import com.openzeekr.app.btautosentry.BtAutoSentryStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -94,6 +96,23 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
                 lastActionAtMs = nowMs,
             )
         }
+    }
+
+    fun setCarBtConnected(connected: Boolean) {
+        prefs.edit().putBoolean(K_CAR_BT_CONNECTED, connected).apply()
+    }
+
+    /**
+     * True if Bluetooth is currently on and the phone has an active connection to the car.
+     * Used so Sunset timers only actuate when you're actually driving across sunset (avoiding
+     * wasted parked motor cycles).
+     */
+    fun isCarBtCurrentlyConnected(context: Context): Boolean {
+        val appCtx = context.applicationContext
+        val mgr = appCtx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        if (mgr?.adapter?.isEnabled != true) return false
+        return prefs.getBoolean(K_CAR_BT_CONNECTED, false) ||
+            BtAutoSentryStore.get(appCtx).isTargetDeviceConnected(appCtx)
     }
 
     /**
@@ -194,6 +213,7 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
         private const val K_OPENED_CLOUDS_PERIOD = "opened_for_clouds_period"
         private const val K_LAST_SUMMARY = "last_action_summary"
         private const val K_LAST_AT_MS = "last_action_at_ms"
+        private const val K_CAR_BT_CONNECTED = "car_bt_connected"
 
         @Volatile private var INSTANCE: AutoSunshadeStore? = null
 
@@ -216,14 +236,24 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
         /**
          * Pure decision helper shared between [AutoSunshadeWorker] and JVM unit tests for baseline
          * sunrise/sunset schedule & catch-up (when cloudy-daylight override is not active).
+         *
+         * Sunset `SOLAR_ALARM` opens **only** when [isCarBtConnected] is `true` (driving across
+         * sunset) so a parked car never wastes motor cycles or cloud wakeups; subsequent night
+         * drives still open immediately on `BT_CONNECT`.
          */
         internal fun shouldDispatch(
             trigger: TriggerSource,
             desiredAction: SolarCalculator.SunshadeAction,
             currentPeriodKey: String,
             lastCompletedPeriodKey: String,
+            isCarBtConnected: Boolean = true,
         ): Boolean = when (trigger) {
-            TriggerSource.SOLAR_ALARM -> currentPeriodKey != lastCompletedPeriodKey
+            TriggerSource.SOLAR_ALARM -> when (desiredAction) {
+                SolarCalculator.SunshadeAction.OPEN ->
+                    isCarBtConnected && currentPeriodKey != lastCompletedPeriodKey
+                SolarCalculator.SunshadeAction.CLOSE ->
+                    currentPeriodKey != lastCompletedPeriodKey
+            }
             TriggerSource.BT_CONNECT -> when (desiredAction) {
                 SolarCalculator.SunshadeAction.OPEN -> true
                 SolarCalculator.SunshadeAction.CLOSE -> currentPeriodKey != lastCompletedPeriodKey
@@ -234,6 +264,21 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
             }
             TriggerSource.MANUAL -> true
         }
+
+        /**
+         * Returns `true` at Sunrise when the car is parked and locked (`centralLockingStatus == "1"`):
+         * because locking the Zeekr 7X auto-closes the sunshade and Sunset no longer opens it while
+         * parked, skipping `SUNSHADE_CLOSE` avoids an unnecessary wakeup and motor cycle.
+         */
+        internal fun shouldSkipParkedLockedSunrise(
+            trigger: TriggerSource,
+            effectiveAction: SolarCalculator.SunshadeAction,
+            isCarBtConnected: Boolean,
+            centralLockingStatus: String?,
+        ): Boolean = trigger == TriggerSource.SOLAR_ALARM &&
+            effectiveAction == SolarCalculator.SunshadeAction.CLOSE &&
+            !isCarBtConnected &&
+            centralLockingStatus == "1"
 
         /**
          * Pure evaluation for daytime (`SunshadeAction.CLOSE`) `BT_CONNECT` when

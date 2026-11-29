@@ -110,6 +110,23 @@ class BtAutoSentryStore internal constructor(private val prefs: SharedPreference
     }
 
     /**
+     * True if Bluetooth is currently enabled on the phone and the configured target car (or any
+     * bonded `ZEEKR*` head unit when no specific MAC is pinned) has an active ACL connection.
+     */
+    fun isTargetDeviceConnected(context: Context): Boolean {
+        val appCtx = context.applicationContext
+        val mgr = appCtx.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        if (mgr?.adapter?.isEnabled != true) return false
+
+        val pinned = normalizeMac(current().deviceMac)
+        if (pinned != null) return isAclConnected(pinned)
+
+        return bondedDevices(appCtx).any { dev ->
+            matchesTargetDevice("", dev.address, dev.name, isBonded = true) && isAclConnected(dev.address)
+        }
+    }
+
+    /**
      * Deduplicate rapid multi-profile disconnect broadcasts (e.g. HFP + A2DP tearing down within
      * seconds) using a 60-second per-MAC cooldown. Persisted so process death doesn't lose it.
      *

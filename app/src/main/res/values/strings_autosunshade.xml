@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="auto_sunshade_title">Auto Sunshade (Sunrise / Sunset)</string>
-    <string name="auto_sunshade_sub">Opens the panoramic sunshade from sunset onwards and closes it from sunrise onwards using your local solar schedule.</string>
+    <string name="auto_sunshade_sub">Opens the panoramic sunshade when driving after sunset (or on cloudy daylight drives) and closes it at sunrise — skipping parked motor cycles to protect the mechanism.</string>
     <string name="auto_sunshade_toggle">Enable solar sunshade automation</string>
     <string name="auto_sunshade_sunrise_close">Sunrise · Close</string>
     <string name="auto_sunshade_sunset_open">Sunset · Open</string>
-    <string name="auto_sunshade_next_open">Next: open at %1$s (sunset)</string>
+    <string name="auto_sunshade_next_open">Next: open at %1$s (if driving) or on BT connect</string>
     <string name="auto_sunshade_next_close">Next: close at %1$s (sunrise)</string>
     <string name="auto_sunshade_bt_title">Bluetooth catch-up (re-open at night)</string>
     <string name="auto_sunshade_bt_sub">Because locking the car auto-closes the sunshade, re-opens it each time your phone connects after sunset (and catches any missed sunrise close).</string>
@@ -42,6 +42,8 @@
     <string name="auto_sunshade_status_skipped_zone">Skipped inside %1$s</string>
     <string name="auto_sunshade_status_skipped_soc">Skipped (low battery %1$d%%)</string>
     <string name="auto_sunshade_status_skipped_hot_cabin">Kept closed on cloudy drive (cabin %1$d °C &gt;= %2$d °C · %3$s)</string>
+    <string name="auto_sunshade_status_skipped_sunset_parked">Sunset skipped at %1$s (car parked) · opens on next BT connect</string>
+    <string name="auto_sunshade_status_skipped_sunrise_locked">Sunrise skipped at %1$s (parked &amp; locked · shade already closed)</string>
     <string name="auto_sunshade_status_failed">Failed at %1$s: %2$s</string>
     <string name="auto_sunshade_notif_running_title">Updating sunshade…</string>
     <string name="auto_sunshade_notif_running_body">Checking local sunrise/sunset &amp; sky conditions.</string>

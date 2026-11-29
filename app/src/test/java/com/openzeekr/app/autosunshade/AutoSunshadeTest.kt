@@ -267,6 +267,70 @@ class AutoSunshadeTest {
         )
     }
 
+    @Test fun sunsetTimerOnlyOpensWhenDrivingAndParkedSunriseSkipsWhenLocked() {
+        val sunsetKey = "2026-11-28:SUNSET"
+        val sunriseKey = "2026-11-28:SUNRISE"
+
+        // Parked at sunset (BT disconnected) -> skips to avoid wasted motor cycles!
+        assertFalse(
+            AutoSunshadeStore.shouldDispatch(
+                trigger = TriggerSource.SOLAR_ALARM,
+                desiredAction = SolarCalculator.SunshadeAction.OPEN,
+                currentPeriodKey = sunsetKey,
+                lastCompletedPeriodKey = sunriseKey,
+                isCarBtConnected = false,
+            ),
+        )
+
+        // Driving across sunset (BT connected) -> opens right on cue!
+        assertTrue(
+            AutoSunshadeStore.shouldDispatch(
+                trigger = TriggerSource.SOLAR_ALARM,
+                desiredAction = SolarCalculator.SunshadeAction.OPEN,
+                currentPeriodKey = sunsetKey,
+                lastCompletedPeriodKey = sunriseKey,
+                isCarBtConnected = true,
+            ),
+        )
+
+        // Even after parked sunset was marked skipped, getting in later (BT_CONNECT) STILL opens!
+        assertTrue(
+            AutoSunshadeStore.shouldDispatch(
+                trigger = TriggerSource.BT_CONNECT,
+                desiredAction = SolarCalculator.SunshadeAction.OPEN,
+                currentPeriodKey = sunsetKey,
+                lastCompletedPeriodKey = sunsetKey,
+                isCarBtConnected = true,
+            ),
+        )
+
+        // Sunrise: skip when parked & locked (7X already closed shade on lock), close if driving or unlocked!
+        assertTrue(
+            AutoSunshadeStore.shouldSkipParkedLockedSunrise(
+                trigger = TriggerSource.SOLAR_ALARM,
+                effectiveAction = SolarCalculator.SunshadeAction.CLOSE,
+                isCarBtConnected = false,
+                centralLockingStatus = "1",
+            ),
+        )
+        assertFalse(
+            AutoSunshadeStore.shouldSkipParkedLockedSunrise(
+                trigger = TriggerSource.SOLAR_ALARM,
+                effectiveAction = SolarCalculator.SunshadeAction.CLOSE,
+                isCarBtConnected = true,
+                centralLockingStatus = "1",
+            ),
+        )
+        assertFalse(
+            AutoSunshadeStore.shouldSkipParkedLockedSunrise(
+                trigger = TriggerSource.SOLAR_ALARM,
+                effectiveAction = SolarCalculator.SunshadeAction.CLOSE,
+                isCarBtConnected = false,
+                centralLockingStatus = "0",
+            ),
+        )
+    }
+
     private fun assertTimeNear(actual: LocalTime, expected: LocalTime, toleranceMin: Int) {
         val diff = kotlin.math.abs(actual.toSecondOfDay() - expected.toSecondOfDay())
         assertTrue(
