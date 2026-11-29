@@ -189,6 +189,7 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
             extraContent = {
                 com.openzeekr.app.autosunshade.AutoSunshadeSection(deps, snackbar)
                 com.openzeekr.app.overheat.CabinOverheatSection(deps, snackbar)
+                com.openzeekr.app.parkeddrain.ParkedDrainSection(deps, snackbar)
             },
         )
     } else Column(
@@ -256,6 +257,7 @@ fun ScheduleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
 
         com.openzeekr.app.autosunshade.AutoSunshadeSection(deps, snackbar)
         com.openzeekr.app.overheat.CabinOverheatSection(deps, snackbar)
+        com.openzeekr.app.parkeddrain.ParkedDrainSection(deps, snackbar)
 
         Text(
             stringResource(R.string.sched_awake_note),

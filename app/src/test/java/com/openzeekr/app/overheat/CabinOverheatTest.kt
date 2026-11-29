@@ -276,4 +276,17 @@ class CabinOverheatTest {
             ),
         )
     }
+
+    @Test fun parkedStandbyUsageMode1IsNotTreatedAsDriving() {
+        // Zeekr SEA parked standby reports usageMode="1", engineStatus="engine-off", speed=0:
+        // must be treated as PARKED so manual and periodic cabin checks run normally!
+        assertFalse(CabinOverheatWorker.isVehicleActive(speed = 0, engineStatus = "engine-off", usageMode = "1"))
+        assertFalse(CabinOverheatWorker.isVehicleActive(speed = 0, engineStatus = null, usageMode = "0"))
+        assertFalse(CabinOverheatWorker.isVehicleActive(speed = null, engineStatus = "engine-off", usageMode = "2"))
+
+        // Actively driving / engine on MUST still be detected as active.
+        assertTrue(CabinOverheatWorker.isVehicleActive(speed = 12, engineStatus = "engine-off", usageMode = "1"))
+        assertTrue(CabinOverheatWorker.isVehicleActive(speed = 0, engineStatus = "engine-on", usageMode = "1"))
+        assertTrue(CabinOverheatWorker.isVehicleActive(speed = 0, engineStatus = "engine-off", usageMode = "DRIVING"))
+    }
 }
