@@ -16,12 +16,21 @@ on:
         required: false
         type: string
         default: ""
+  workflow_call:
+    inputs:
+      publish_release:
+        required: false
+        type: boolean
+        default: true
+      release_tag:
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: build-fork-apk-${{ github.ref }}
+  group: build-fork-apk-${{ inputs.release_tag || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -33,6 +42,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
 
       - name: Set up JDK 17 (Temurin with jlink)
         uses: actions/setup-java@v5
@@ -151,7 +162,7 @@ jobs:
           if ref_type == "tag" and ref_name.startswith(("v", "V")):
               should_release = True
               tag = ref_name
-          elif event_name == "workflow_dispatch" and input_publish:
+          elif input_publish and (input_tag or event_name in ("workflow_dispatch", "workflow_call")):
               should_release = True
               tag = input_tag if input_tag else f"v{base_name}.{run_num}"
 
@@ -232,7 +243,7 @@ jobs:
           VER_NAME: ${{ steps.meta.outputs.version_name }}
           SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
-          NOTES="Automated fork build for **OpenZeekr ${TAG}** (includes standalone Bluetooth-Disconnect Auto-Sentry)."
+          NOTES="Automated fork build for **OpenZeekr ${TAG}** (Auto-Sentry, Auto Sunshade + Cloudy Open, Cabin Overheat Protection, Smart Climate Hold + Lock Widgets, Sentry ntfy Bridge & offline resilience)."
           if [ "${SIGNED}" != "true" ]; then
             NOTES="${NOTES}"$'\n\n'"> ⚠️ **Note:** Built with debug signing key because release keystore secrets were not configured."
           fi

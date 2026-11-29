@@ -1,0 +1,137 @@
+name: Sync Upstream & Release APK
+
+on:
+  schedule:
+    # Check borconi/openzeekr every 4 hours for new stable releases
+    - cron: "37 */4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: sync-upstream-openzeekr
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository_owner == 'danielnzlz01'
+    runs-on: ubuntu-latest
+    outputs:
+      has_update: ${{ steps.merge.outputs.merged }}
+      fork_tag: ${{ steps.check.outputs.fork_tag }}
+
+    steps:
+      - name: Checkout fork master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Check borconi/openzeekr for newer stable release
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/borconi/openzeekr.git || true
+          git fetch upstream master --tags --force
+
+          python3 - <<'PY'
+          import json, os, re, urllib.request
+
+          def parse_ver(tag):
+              m = re.match(r'^v?(\d+)\.(\d+)\.(\d+)$', tag.strip())
+              return tuple(int(g) for g in m.groups()) if m else None
+
+          gradle = open("app/build.gradle.kts", encoding="utf-8").read()
+          cur_name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle).group(1)
+          cur_tuple = parse_ver(cur_name) or (0, 0, 0)
+
+          headers = {"Accept": "application/vnd.github+json", "User-Agent": "OpenZeekr-Fork-Sync"}
+          token = os.environ.get("GH_TOKEN", "").strip()
+          if token:
+              headers["Authorization"] = f"Bearer {token}"
+          req = urllib.request.Request(
+              "https://api.github.com/repos/borconi/openzeekr/releases?per_page=15",
+              headers=headers,
+          )
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              releases = json.loads(resp.read().decode("utf-8"))
+
+          best = None
+          best_tuple = None
+          for rel in releases:
+              if rel.get("draft") or rel.get("prerelease"):
+                  continue
+              tag = rel.get("tag_name", "").strip()
+              t = parse_ver(tag)
+              if t and (best_tuple is None or t > best_tuple):
+                  best = rel
+                  best_tuple = t
+
+          gh_out = os.environ["GITHUB_OUTPUT"]
+          with open(gh_out, "a", encoding="utf-8") as f:
+              if best and best_tuple > cur_tuple:
+                  upstream_tag = best["tag_name"].strip()
+                  fork_tag = f"v{best_tuple[0]}.{best_tuple[1]}.{best_tuple[2]}.1"
+                  print(f"Found newer upstream release {upstream_tag} (current base={cur_name}) -> will release {fork_tag}")
+                  f.write("has_update=true\n")
+                  f.write(f"upstream_tag={upstream_tag}\n")
+                  f.write(f"fork_tag={fork_tag}\n")
+                  f.write(f"upstream_url={best.get('html_url', '')}\n")
+              else:
+                  print(f"Up to date: upstream best={best_tuple}, fork base={cur_tuple}")
+                  f.write("has_update=false\n")
+          PY
+
+      - name: Merge upstream release into master (or open conflict issue safely)
+        id: merge
+        if: steps.check.outputs.has_update == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPSTREAM_TAG: ${{ steps.check.outputs.upstream_tag }}
+          FORK_TAG: ${{ steps.check.outputs.fork_tag }}
+          UPSTREAM_URL: ${{ steps.check.outputs.upstream_url }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git merge --no-edit "refs/tags/${UPSTREAM_TAG}"; then
+            git tag -f "${FORK_TAG}" HEAD
+            git push origin master
+            git push origin "refs/tags/${FORK_TAG}"
+            echo "merged=true" >> "${GITHUB_OUTPUT}"
+            echo "Cleanly merged ${UPSTREAM_TAG} and tagged ${FORK_TAG}."
+          else
+            CONFLICTS=$(git diff --name-only --diff-filter=U || true)
+            git merge --abort || true
+            echo "merged=false" >> "${GITHUB_OUTPUT}"
+
+            TITLE="Upstream OpenZeekr ${UPSTREAM_TAG} has merge conflicts"
+            if ! gh issue list --state open --search "\"${TITLE}\" in:title" --json number --jq 'length' | grep -qx '[1-9][0-9]*'; then
+              BODY=$(cat <<EOF
+          Automatic sync detected new upstream release **${UPSTREAM_TAG}** (${UPSTREAM_URL}), but merging cleanly into \`master\` hit conflicts in:
+
+          \`\`\`
+          ${CONFLICTS}
+          \`\`\`
+
+          \`master\` was left untouched. Resolve the merge locally (or ask Antigravity to merge \`borconi/openzeekr\` \`${UPSTREAM_TAG}\`) and tag \`${FORK_TAG}\`.
+          EOF
+              )
+              gh issue create --title "${TITLE}" --body "${BODY}"
+            fi
+            echo "::warning::Merge conflicts detected for ${UPSTREAM_TAG}; opened tracking issue and skipped release."
+          fi
+
+  build-and-release:
+    needs: sync
+    if: needs.sync.outputs.has_update == 'true'
+    uses: ./.github/workflows/build-fork-apk.yml
+    with:
+      publish_release: true
+      release_tag: ${{ needs.sync.outputs.fork_tag }}
+    secrets: inherit
