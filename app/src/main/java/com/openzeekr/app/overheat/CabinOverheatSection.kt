@@ -16,7 +16,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -44,6 +47,7 @@ import com.openzeekr.app.ui.StudioSlider
 import com.openzeekr.app.ui.StudioSwitchRow
 import com.openzeekr.app.ui.brandSwitchColors
 import com.openzeekr.app.ui.theme.Brand
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -60,11 +64,26 @@ fun CabinOverheatSection(
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val store = remember(ctx) { CabinOverheatStore.get(ctx) }
     val cfg by store.state.collectAsState()
     val appCfg by deps.config.config.collectAsState()
     val sunshadeCfg by remember(ctx) { AutoSunshadeStore.get(ctx) }.state.collectAsState()
     val vehicleStatus by deps.vehicleState.state.collectAsState()
+    var checking by remember { mutableStateOf(false) }
+
+    fun runManualCheck() {
+        if (checking) return
+        checking = true
+        scope.launch {
+            try {
+                val summary = CabinOverheatWorker.runCheck(ctx, deps, isManual = true)
+                if (summary.isNotBlank()) snackbar(summary)
+            } finally {
+                checking = false
+            }
+        }
+    }
     val daylightLabel = remember(sunshadeCfg, vehicleStatus) {
         val carCoords = BtAutoSentryLocation.extractTrustedCarCoords(vehicleStatus?.basicVehicleStatus?.position)
         val lat = carCoords?.first ?: sunshadeCfg.cachedLat ?: Double.NaN
@@ -197,13 +216,12 @@ fun CabinOverheatSection(
                 }
 
                 StudioButton(
-                    text = stringResource(R.string.overheat_check_now),
+                    text = stringResource(if (checking) R.string.overheat_checking_toast else R.string.overheat_check_now),
                     modifier = Modifier.fillMaxWidth(),
                     style = StudioButtonStyle.Tonal,
-                    onClick = {
-                        CabinOverheatWorker.enqueueManualCheck(ctx)
-                        snackbar(ctx.getString(R.string.overheat_checking_toast))
-                    },
+                    busy = checking,
+                    enabled = !checking,
+                    onClick = ::runManualCheck,
                 )
             }
         }
@@ -255,9 +273,11 @@ fun CabinOverheatSection(
                         valueRange = CabinOverheatStore.MIN_AC_C.toFloat()..CabinOverheatStore.MAX_AC_C.toFloat(),
                         steps = 9,
                     )
-                    GhostButton(stringResource(R.string.overheat_check_now), Modifier.fillMaxWidth()) {
-                        CabinOverheatWorker.enqueueManualCheck(ctx)
-                        snackbar(ctx.getString(R.string.overheat_checking_toast))
+                    GhostButton(
+                        stringResource(if (checking) R.string.overheat_checking_toast else R.string.overheat_check_now),
+                        Modifier.fillMaxWidth(),
+                    ) {
+                        if (!checking) runManualCheck()
                     }
                 }
             }

@@ -79,280 +79,8 @@ class CabinOverheatWorker(
             return runUrgentWindowClose(deps, store, retryAttempt, zoneName)
         }
 
-        val cfg = store.current()
         val isManual = inputData.getBoolean(KEY_MANUAL, false)
-        if (!cfg.enabled && !isManual) return Result.success()
-
-        val sunshadeStore = AutoSunshadeStore.get(applicationContext)
-        val sunshadeCfg = sunshadeStore.current()
-        val nowZoned = ZonedDateTime.now()
-        val nowLocal = nowZoned.toLocalTime()
-        val timeStr = nowLocal.format(TIME_FMT)
-        if (!isManual) {
-            val fastCoords = resolveSolarCoords(sunshadeStore, deps.vehicleState.state.value?.basicVehicleStatus?.position)
-            val solar = SolarCalculator.evaluate(
-                now = nowZoned,
-                latDeg = fastCoords?.first ?: Double.NaN,
-                lonDeg = fastCoords?.second ?: Double.NaN,
-                sunriseOffsetMin = sunshadeCfg.sunriseOffsetMin,
-                sunsetOffsetMin = sunshadeCfg.sunsetOffsetMin,
-            )
-            if (solar.desiredAction != SolarCalculator.SunshadeAction.CLOSE) {
-                Logx.d(
-                    "overheat",
-                    "outside solar daylight (${solar.today.sunrise.toLocalTime()}..${solar.today.sunset.toLocalTime()}) -> skipping",
-                )
-                return Result.success()
-            }
-        }
-
-        val status = when (val st = deps.control.status()) {
-            is CallResult.Ok -> st.value
-            is CallResult.Err -> {
-                Logx.w("overheat", "status fetch failed: ${st.message}")
-                val reason = CloudRetryPolicy.friendlyReason(applicationContext, st.message)
-                store.update {
-                    it.copy(
-                        lastSummary = applicationContext.getString(
-                            R.string.overheat_status_offline,
-                            timeStr,
-                            reason,
-                        ),
-                    )
-                }
-                return Result.success()
-            }
-        }
-
-        // Abort if the vehicle is actively driving / running.
-        val speed = status.basicVehicleStatus?.speed ?: 0
-        val usageMode = status.basicVehicleStatus?.usageMode.orEmpty()
-        if (speed > 0 || usageMode == "1" || usageMode.equals("DRIVING", ignoreCase = true)) {
-            Logx.d("overheat", "vehicle active (speed=$speed, usageMode=$usageMode) -> skipping")
-            return Result.success()
-        }
-
-        val climate = status.additionalVehicleStatus?.climateStatus
-        val interiorC = climate?.interiorTemp?.trim()?.toDoubleOrNull() ?: Double.NaN
-        val windowsVented = climate?.windowsOpen == true || climate?.windowsVenting == true
-        val ev = status.additionalVehicleStatus?.electricVehicleStatus
-        val soc = ev?.chargeLevel?.trim()?.toIntOrNull() ?: ev?.stateOfCharge?.trim()?.toIntOrNull()
-        val nowMs = System.currentTimeMillis()
-
-        // Detect manual override: if we fired Stage 2 A/C within the last 12 min (AC.duration=15m)
-        // and the car now reports acOn == false, the user turned A/C off manually -> 1h grace!
-        val effectiveGraceUntilMs = if (!isManual &&
-            cfg.lastStageActivated == 2 &&
-            (nowMs - cfg.lastActionAtMs) in 90_000L..(12 * 60_000L) &&
-            climate?.acOn == false
-        ) {
-            val graceUntil = nowMs + CabinOverheatStore.MANUAL_GRACE_MS
-            store.update {
-                it.copy(
-                    lastStageActivated = 0,
-                    manualGraceUntilMs = graceUntil,
-                    lastSummary = applicationContext.getString(R.string.overheat_status_manual_grace, timeStr),
-                )
-            }
-            Logx.d("overheat", "detected manual A/C shutoff -> pausing thermal actions for 1h")
-            graceUntil
-        } else {
-            cfg.manualGraceUntilMs
-        }
-
-        // Evaluate Trusted Areas (fail-closed: ONLY InsideZone counts as safe for window venting!).
-        val zoneVerdict = if (secrets.sentryExclusionZones.isNotEmpty()) {
-            BtAutoSentryLocation.evaluateZones(applicationContext, status, secrets.sentryExclusionZones)
-        } else {
-            BtAutoSentryLocation.ZoneVerdict.OutsideZones("no-zones-configured")
-        }
-        val insideSafeZone = zoneVerdict is BtAutoSentryLocation.ZoneVerdict.InsideZone
-        val zoneName = (zoneVerdict as? BtAutoSentryLocation.ZoneVerdict.InsideZone)?.zoneName.orEmpty()
-        val zoneLabel = zoneName.ifBlank { "Trusted Area" }
-
-        // Keep AutoSunshade's cached location fresh whenever the car reports valid GPS.
-        val coords = BtAutoSentryLocation.extractTrustedCarCoords(status.basicVehicleStatus?.position)
-            ?: resolveSolarCoords(sunshadeStore, status.basicVehicleStatus?.position)
-        if (coords != null && BtAutoSentryLocation.extractTrustedCarCoords(status.basicVehicleStatus?.position) != null) {
-            sunshadeStore.cacheLocation(coords.first, coords.second)
-        }
-
-        // Query Open-Meteo whenever Stage 1 Safe-Zone venting is under consideration OR windows are currently vented.
-        val wantsStage1Check = insideSafeZone && cfg.safeZoneVentEnabled &&
-            !interiorC.isNaN() && interiorC >= cfg.ventThresholdC && interiorC < cfg.acThresholdC
-        val weather = if (coords != null && (wantsStage1Check || windowsVented)) {
-            RainCheckClient.checkWeather(coords.first, coords.second)
-        } else {
-            RainCheckClient.WeatherVerdict.UNKNOWN
-        }
-        val isDry = weather == RainCheckClient.WeatherVerdict.DRY
-        val rainConfirmed = weather == RainCheckClient.WeatherVerdict.WET
-
-        val decision = CabinOverheatStore.decideAction(
-            interiorTempC = interiorC,
-            isInsideSafeZone = insideSafeZone,
-            safeZoneVentEnabled = cfg.safeZoneVentEnabled,
-            isDryWeather = isDry,
-            ventThresholdC = cfg.ventThresholdC,
-            acThresholdC = cfg.acThresholdC,
-            socPct = soc,
-            minSocPct = cfg.minSocPct,
-            cyclesThisPark = if (isManual) 0 else cfg.cyclesThisPark,
-            maxCyclesPerPark = cfg.maxCyclesPerPark,
-            nowMs = nowMs,
-            manualGraceUntilMs = if (isManual) 0L else effectiveGraceUntilMs,
-            lastStageActivated = if (isManual) 0 else store.current().lastStageActivated,
-            lastActionAtMs = if (isManual) 0L else cfg.lastActionAtMs,
-            windowsCurrentlyVented = windowsVented,
-            isRainConfirmed = rainConfirmed,
-        )
-
-        val roundedC = if (interiorC.isNaN()) null else interiorC.roundToInt()
-
-        when (decision) {
-            OverheatDecision.BelowThreshold -> {
-                if (effectiveGraceUntilMs <= nowMs) {
-                    val summary = applicationContext.getString(
-                        R.string.overheat_status_comfortable,
-                        roundedC ?: 0,
-                        timeStr,
-                    )
-                    store.update { it.copy(lastSummary = summary) }
-                }
-            }
-
-            is OverheatDecision.Skip -> {
-                Logx.d("overheat", "skipped (${decision.reason}) at cabin=${interiorC}C, safeZone=$insideSafeZone")
-                if (decision.reason == "outside_safe_zone_awaiting_ac" && roundedC != null) {
-                    store.update {
-                        it.copy(
-                            lastSummary = applicationContext.getString(
-                                R.string.overheat_status_public_lot_sealed,
-                                roundedC,
-                                cfg.acThresholdC,
-                            ),
-                        )
-                    }
-                }
-            }
-
-            OverheatDecision.CloseWindowsRainRescue -> {
-                Logx.w("overheat", "rain detected while windows vented -> sealing windows immediately!")
-                when (val closeRes = deps.control.send(Command.WINDOW_CLOSE)) {
-                    is CallResult.Ok -> {
-                        val summary = applicationContext.getString(
-                            R.string.overheat_status_rain_sealed,
-                            zoneLabel,
-                            timeStr,
-                        )
-                        store.update { it.copy(lastStageActivated = 0, lastSummary = summary) }
-                        AutomationStatusNotifier.postCompleted(
-                            context = applicationContext,
-                            notificationId = NOTIF_ID_RESULT,
-                            category = CarNotificationCategory.SECURITY,
-                            title = applicationContext.getString(R.string.overheat_notif_title),
-                            body = summary,
-                            silent = false,
-                        )
-                    }
-                    is CallResult.Err -> {
-                        handleUrgentWindowCloseFailure(
-                            retryAttempt = 0,
-                            zoneLabel = zoneLabel,
-                            rawErr = closeRes.message,
-                        )
-                    }
-                }
-            }
-
-            is OverheatDecision.VentSafeZone -> {
-                if (decision.crackWindows) {
-                    deps.control.send(Command.WINDOW_VENT)
-                    delay(1_200L)
-                }
-                val fanRes = deps.control.send(Command.CABIN_ON)
-                if (fanRes is CallResult.Ok) {
-                    val summary = if (decision.crackWindows) {
-                        applicationContext.getString(
-                            R.string.overheat_status_vented_safe,
-                            roundedC ?: cfg.ventThresholdC,
-                            zoneLabel,
-                            timeStr,
-                        )
-                    } else {
-                        applicationContext.getString(
-                            R.string.overheat_status_fan_rain_safe,
-                            roundedC ?: cfg.ventThresholdC,
-                            zoneLabel,
-                            timeStr,
-                        )
-                    }
-                    store.update {
-                        it.copy(
-                            cyclesThisPark = it.cyclesThisPark + 1,
-                            lastStageActivated = 1,
-                            lastActionAtMs = nowMs,
-                            lastSummary = summary,
-                        )
-                    }
-                    AutomationStatusNotifier.postCompleted(
-                        context = applicationContext,
-                        notificationId = NOTIF_ID_RESULT,
-                        category = CarNotificationCategory.SECURITY,
-                        title = applicationContext.getString(R.string.overheat_notif_title),
-                        body = summary,
-                        silent = true,
-                    )
-                }
-            }
-
-            is OverheatDecision.RunFullAc -> {
-                if (decision.closeWindowsFirst) {
-                    val closeRes = deps.control.send(Command.WINDOW_CLOSE)
-                    if (closeRes is CallResult.Err && rainConfirmed) {
-                        handleUrgentWindowCloseFailure(
-                            retryAttempt = 0,
-                            zoneLabel = zoneLabel,
-                            rawErr = closeRes.message,
-                        )
-                    }
-                    delay(1_500L)
-                }
-                val targetStr = String.format(Locale.US, "%.1f", cfg.targetCoolC.toDouble())
-                val acRes = deps.control.send(
-                    Command.CLIMATE_ZAF,
-                    listOf(
-                        ServiceParameter("AC", "true"),
-                        ServiceParameter("AC.temp", targetStr),
-                        ServiceParameter("AC.duration", "15"),
-                    ),
-                )
-                if (acRes is CallResult.Ok) {
-                    val summary = applicationContext.getString(
-                        R.string.overheat_status_ac_running,
-                        roundedC ?: cfg.acThresholdC,
-                        cfg.targetCoolC,
-                        timeStr,
-                    )
-                    store.update {
-                        it.copy(
-                            cyclesThisPark = it.cyclesThisPark + 1,
-                            lastStageActivated = 2,
-                            lastActionAtMs = nowMs,
-                            lastSummary = summary,
-                        )
-                    }
-                    AutomationStatusNotifier.postCompleted(
-                        context = applicationContext,
-                        notificationId = NOTIF_ID_RESULT,
-                        category = CarNotificationCategory.SECURITY,
-                        title = applicationContext.getString(R.string.overheat_notif_title),
-                        body = summary,
-                        silent = true,
-                    )
-                }
-            }
-        }
+        runCheck(applicationContext, deps, isManual = isManual)
         return Result.success()
     }
 
@@ -384,6 +112,7 @@ class CabinOverheatWorker(
             }
             is CallResult.Err -> {
                 handleUrgentWindowCloseFailure(
+                    appContext = applicationContext,
                     retryAttempt = retryAttempt,
                     zoneLabel = zoneLabel,
                     rawErr = res.message,
@@ -391,102 +120,6 @@ class CabinOverheatWorker(
             }
         }
         return Result.success()
-    }
-
-    private fun handleUrgentWindowCloseFailure(
-        retryAttempt: Int,
-        zoneLabel: String,
-        rawErr: String?,
-    ) {
-        val reason = CloudRetryPolicy.friendlyReason(applicationContext, rawErr)
-        val schedule = CloudRetryPolicy.URGENT_WINDOW_CLOSE_BACKOFF_SEC
-        val nextDelaySec = if (CloudRetryPolicy.isTransient(rawErr)) {
-            CloudRetryPolicy.nextDelaySeconds(retryAttempt, schedule)
-        } else {
-            null
-        }
-        if (nextDelaySec != null) {
-            val attemptNum = retryAttempt + 1
-            Logx.w("overheat", "urgent WINDOW_CLOSE failed ($rawErr) -> retry $attemptNum/${schedule.size} in ${nextDelaySec}s")
-            AutomationStatusNotifier.postRetrying(
-                context = applicationContext,
-                notificationId = NOTIF_ID_RESULT,
-                category = CarNotificationCategory.SECURITY,
-                title = applicationContext.getString(
-                    R.string.overheat_rain_retry_title,
-                    attemptNum,
-                    schedule.size,
-                ),
-                body = applicationContext.getString(
-                    R.string.overheat_rain_retry_body,
-                    reason,
-                    nextDelaySec,
-                ),
-                attemptNumber = attemptNum,
-                maxRetries = schedule.size,
-                cancelActionLabel = applicationContext.getString(R.string.resilience_action_cancel),
-                cancelPendingIntent = buildCancelRainRetryIntent(),
-            )
-            enqueueUrgentWindowClose(
-                context = applicationContext,
-                retryAttempt = attemptNum,
-                delaySec = nextDelaySec,
-                zoneName = zoneLabel,
-            )
-        } else {
-            Logx.e("overheat", "urgent WINDOW_CLOSE exhausted retries ($rawErr) -> alerting user!")
-            AutomationStatusNotifier.postFailure(
-                context = applicationContext,
-                notificationId = NOTIF_ID_RESULT,
-                category = CarNotificationCategory.SECURITY,
-                title = applicationContext.getString(R.string.overheat_rain_fail_title),
-                body = applicationContext.getString(R.string.overheat_rain_fail_body, reason),
-                alertUser = true,
-                retryActionLabel = applicationContext.getString(R.string.overheat_action_close_windows),
-                retryPendingIntent = buildCloseWindowsNowIntent(zoneLabel),
-            )
-        }
-    }
-
-    private fun buildCloseWindowsNowIntent(zoneLabel: String): PendingIntent {
-        val intent = Intent(applicationContext, CabinOverheatReceiver::class.java).apply {
-            action = CabinOverheatReceiver.ACTION_CLOSE_WINDOWS_NOW
-            putExtra(CabinOverheatReceiver.EXTRA_ZONE_NAME, zoneLabel)
-        }
-        return PendingIntent.getBroadcast(
-            applicationContext,
-            REQ_CLOSE_NOW,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-    }
-
-    private fun buildCancelRainRetryIntent(): PendingIntent {
-        val intent = Intent(applicationContext, CabinOverheatReceiver::class.java).apply {
-            action = CabinOverheatReceiver.ACTION_CANCEL_RAIN_RETRY
-        }
-        return PendingIntent.getBroadcast(
-            applicationContext,
-            REQ_CANCEL_RETRY,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-    }
-
-    private suspend fun resolveSolarCoords(
-        sunshadeStore: AutoSunshadeStore,
-        cachedPosition: com.openzeekr.app.net.model.PositionVo?,
-    ): Pair<Double, Double>? {
-        BtAutoSentryLocation.extractTrustedCarCoords(cachedPosition)?.let { return it }
-        val c = sunshadeStore.current()
-        if (c.cachedLat != null && c.cachedLon != null) return c.cachedLat to c.cachedLon
-        BtAutoSentryLocation.phoneLocation(applicationContext)?.let { loc ->
-            if (SolarCalculator.isValidCoordinate(loc.latitude, loc.longitude)) {
-                sunshadeStore.cacheLocation(loc.latitude, loc.longitude)
-                return loc.latitude to loc.longitude
-            }
-        }
-        return null
     }
 
     companion object {
@@ -507,6 +140,492 @@ class CabinOverheatWorker(
         private val NET_CONSTRAINTS = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
+
+        /**
+         * Canonical parked-vs-active check matching `VehicleScreen` and `VehicleStatusHolder`.
+         *
+         * IMPORTANT: Do NOT treat `usageMode == "1"` as driving — on Zeekr SEA vehicles,
+         * `usageMode == "1"` is parked/inactive standby! Only `speed > 0`, a non-`"engine-off"`
+         * [engineStatus], or an explicit `"DRIVING"` [usageMode] means the vehicle is active.
+         */
+        internal fun isVehicleActive(
+            speed: Int?,
+            engineStatus: String?,
+            usageMode: String?,
+        ): Boolean {
+            val moving = (speed ?: 0) > 0
+            val engineOn = !engineStatus.isNullOrBlank() && !engineStatus.equals("engine-off", ignoreCase = true)
+            val drivingMode = usageMode.equals("DRIVING", ignoreCase = true)
+            return moving || engineOn || drivingMode
+        }
+
+        /**
+         * Runs one Cabin Overheat Protection evaluation directly (shared by both background
+         * periodic [doWork] and immediate foreground manual checks from [CabinOverheatSection]).
+         *
+         * Always updates [CabinOverheatStore.lastSummary] on manual checks (and on every
+         * meaningful automatic state) so the UI card never stays stale after tapping Check.
+         */
+        suspend fun runCheck(
+            context: Context,
+            deps: Deps,
+            isManual: Boolean,
+        ): String {
+            val appContext = context.applicationContext
+            val store = CabinOverheatStore.get(appContext)
+            val secrets = deps.config.current()
+            if (secrets.vin.isBlank() || !secrets.cloudReady) {
+                if (isManual) {
+                    val msg = appContext.getString(R.string.overheat_status_not_ready)
+                    store.update { it.copy(lastSummary = msg) }
+                    return msg
+                }
+                return ""
+            }
+
+            val cfg = store.current()
+            if (!cfg.enabled && !isManual) return ""
+
+            val sunshadeStore = AutoSunshadeStore.get(appContext)
+            val sunshadeCfg = sunshadeStore.current()
+            val nowZoned = ZonedDateTime.now()
+            val timeStr = nowZoned.toLocalTime().format(TIME_FMT)
+            if (!isManual) {
+                val fastCoords = resolveSolarCoords(appContext, sunshadeStore, deps.vehicleState.state.value?.basicVehicleStatus?.position)
+                val solar = SolarCalculator.evaluate(
+                    now = nowZoned,
+                    latDeg = fastCoords?.first ?: Double.NaN,
+                    lonDeg = fastCoords?.second ?: Double.NaN,
+                    sunriseOffsetMin = sunshadeCfg.sunriseOffsetMin,
+                    sunsetOffsetMin = sunshadeCfg.sunsetOffsetMin,
+                )
+                if (solar.desiredAction != SolarCalculator.SunshadeAction.CLOSE) {
+                    Logx.d(
+                        "overheat",
+                        "outside solar daylight (${solar.today.sunrise.toLocalTime()}..${solar.today.sunset.toLocalTime()}) -> skipping",
+                    )
+                    return ""
+                }
+            }
+
+            val status = when (val st = deps.control.status()) {
+                is CallResult.Ok -> st.value
+                is CallResult.Err -> {
+                    Logx.w("overheat", "status fetch failed: ${st.message}")
+                    val reason = CloudRetryPolicy.friendlyReason(appContext, st.message)
+                    val summary = appContext.getString(R.string.overheat_status_offline, timeStr, reason)
+                    store.update { it.copy(lastSummary = summary) }
+                    return summary
+                }
+            }
+
+            // Passively share this fresh status with Parked Drain Tracker (zero extra wake-ups).
+            com.openzeekr.app.parkeddrain.ParkedDrainWorker.onLiveStatus(appContext, status)
+
+            val climate = status.additionalVehicleStatus?.climateStatus
+            val interiorC = climate?.interiorTemp?.trim()?.toDoubleOrNull() ?: Double.NaN
+            val roundedC = if (interiorC.isNaN()) null else interiorC.roundToInt()
+
+            // Abort auto-cooling if the vehicle is actively driving / running (still report live temp on manual tap!).
+            val basic = status.basicVehicleStatus
+            if (isVehicleActive(basic?.speed, basic?.engineStatus, basic?.usageMode)) {
+                Logx.d(
+                    "overheat",
+                    "vehicle active (speed=${basic?.speed}, engineStatus=${basic?.engineStatus}, usageMode=${basic?.usageMode}) -> skipping auto-cool",
+                )
+                if (isManual) {
+                    val summary = if (roundedC != null) {
+                        appContext.getString(R.string.overheat_status_active_temp, roundedC, timeStr)
+                    } else {
+                        appContext.getString(R.string.overheat_status_active_no_temp, timeStr)
+                    }
+                    store.update { it.copy(lastSummary = summary) }
+                    return summary
+                }
+                return ""
+            }
+
+            val windowsVented = climate?.windowsOpen == true || climate?.windowsVenting == true
+            val ev = status.additionalVehicleStatus?.electricVehicleStatus
+            val soc = ev?.stateOfCharge?.trim()?.toIntOrNull() ?: ev?.chargeLevel?.trim()?.toIntOrNull()
+            val nowMs = System.currentTimeMillis()
+
+            // Detect manual override: if we fired Stage 2 A/C within the last 12 min (AC.duration=15m)
+            // and the car now reports acOn == false, the user turned A/C off manually -> 1h grace!
+            val effectiveGraceUntilMs = if (!isManual &&
+                cfg.lastStageActivated == 2 &&
+                (nowMs - cfg.lastActionAtMs) in 90_000L..(12 * 60_000L) &&
+                climate?.acOn == false
+            ) {
+                val graceUntil = nowMs + CabinOverheatStore.MANUAL_GRACE_MS
+                store.update {
+                    it.copy(
+                        lastStageActivated = 0,
+                        manualGraceUntilMs = graceUntil,
+                        lastSummary = appContext.getString(R.string.overheat_status_manual_grace, timeStr),
+                    )
+                }
+                Logx.d("overheat", "detected manual A/C shutoff -> pausing thermal actions for 1h")
+                graceUntil
+            } else {
+                cfg.manualGraceUntilMs
+            }
+
+            // Evaluate Trusted Areas (fail-closed: ONLY InsideZone counts as safe for window venting!).
+            val zoneVerdict = if (secrets.sentryExclusionZones.isNotEmpty()) {
+                BtAutoSentryLocation.evaluateZones(appContext, status, secrets.sentryExclusionZones)
+            } else {
+                BtAutoSentryLocation.ZoneVerdict.OutsideZones("no-zones-configured")
+            }
+            val insideSafeZone = zoneVerdict is BtAutoSentryLocation.ZoneVerdict.InsideZone
+            val zoneName = (zoneVerdict as? BtAutoSentryLocation.ZoneVerdict.InsideZone)?.zoneName.orEmpty()
+            val zoneLabel = zoneName.ifBlank { "Trusted Area" }
+
+            // Keep AutoSunshade's cached location fresh whenever the car reports valid GPS.
+            val coords = BtAutoSentryLocation.extractTrustedCarCoords(status.basicVehicleStatus?.position)
+                ?: resolveSolarCoords(appContext, sunshadeStore, status.basicVehicleStatus?.position)
+            if (coords != null && BtAutoSentryLocation.extractTrustedCarCoords(status.basicVehicleStatus?.position) != null) {
+                sunshadeStore.cacheLocation(coords.first, coords.second)
+            }
+
+            // Query Open-Meteo whenever Stage 1 Safe-Zone venting is under consideration OR windows are currently vented.
+            val wantsStage1Check = insideSafeZone && cfg.safeZoneVentEnabled &&
+                !interiorC.isNaN() && interiorC >= cfg.ventThresholdC && interiorC < cfg.acThresholdC
+            val weather = if (coords != null && (wantsStage1Check || windowsVented)) {
+                RainCheckClient.checkWeather(coords.first, coords.second)
+            } else {
+                RainCheckClient.WeatherVerdict.UNKNOWN
+            }
+            val isDry = weather == RainCheckClient.WeatherVerdict.DRY
+            val rainConfirmed = weather == RainCheckClient.WeatherVerdict.WET
+
+            val decision = CabinOverheatStore.decideAction(
+                interiorTempC = interiorC,
+                isInsideSafeZone = insideSafeZone,
+                safeZoneVentEnabled = cfg.safeZoneVentEnabled,
+                isDryWeather = isDry,
+                ventThresholdC = cfg.ventThresholdC,
+                acThresholdC = cfg.acThresholdC,
+                socPct = soc,
+                minSocPct = cfg.minSocPct,
+                cyclesThisPark = if (isManual) 0 else cfg.cyclesThisPark,
+                maxCyclesPerPark = cfg.maxCyclesPerPark,
+                nowMs = nowMs,
+                manualGraceUntilMs = if (isManual) 0L else effectiveGraceUntilMs,
+                lastStageActivated = if (isManual) 0 else store.current().lastStageActivated,
+                lastActionAtMs = if (isManual) 0L else cfg.lastActionAtMs,
+                windowsCurrentlyVented = windowsVented,
+                isRainConfirmed = rainConfirmed,
+            )
+
+            when (decision) {
+                OverheatDecision.BelowThreshold -> {
+                    val summary = appContext.getString(
+                        R.string.overheat_status_comfortable,
+                        roundedC ?: 0,
+                        timeStr,
+                    )
+                    if (isManual || effectiveGraceUntilMs <= nowMs) {
+                        store.update { it.copy(lastSummary = summary) }
+                    }
+                    return summary
+                }
+
+                is OverheatDecision.Skip -> {
+                    Logx.d("overheat", "skipped (${decision.reason}) at cabin=${interiorC}C, safeZone=$insideSafeZone")
+                    val summary = when (decision.reason) {
+                        "outside_safe_zone_awaiting_ac" -> if (roundedC != null) {
+                            appContext.getString(R.string.overheat_status_public_lot_sealed, roundedC, cfg.acThresholdC)
+                        } else {
+                            appContext.getString(R.string.overheat_status_no_temp, timeStr)
+                        }
+                        "no_cabin_temp" -> appContext.getString(R.string.overheat_status_no_temp, timeStr)
+                        "low_soc" -> appContext.getString(
+                            R.string.overheat_status_low_soc,
+                            roundedC ?: 0,
+                            timeStr,
+                            soc ?: 0,
+                            cfg.minSocPct,
+                        )
+                        "max_cycles" -> appContext.getString(
+                            R.string.overheat_status_max_cycles,
+                            roundedC ?: 0,
+                            timeStr,
+                        )
+                        "cooldown" -> appContext.getString(
+                            R.string.overheat_status_cooldown,
+                            roundedC ?: 0,
+                            timeStr,
+                        )
+                        "manual_grace" -> appContext.getString(R.string.overheat_status_manual_grace, timeStr)
+                        else -> if (roundedC != null) {
+                            appContext.getString(R.string.overheat_status_comfortable, roundedC, timeStr)
+                        } else {
+                            appContext.getString(R.string.overheat_status_no_temp, timeStr)
+                        }
+                    }
+                    store.update { it.copy(lastSummary = summary) }
+                    return summary
+                }
+
+                OverheatDecision.CloseWindowsRainRescue -> {
+                    Logx.w("overheat", "rain detected while windows vented -> sealing windows immediately!")
+                    return when (val closeRes = deps.control.send(Command.WINDOW_CLOSE)) {
+                        is CallResult.Ok -> {
+                            val summary = appContext.getString(
+                                R.string.overheat_status_rain_sealed,
+                                zoneLabel,
+                                timeStr,
+                            )
+                            store.update { it.copy(lastStageActivated = 0, lastSummary = summary) }
+                            AutomationStatusNotifier.postCompleted(
+                                context = appContext,
+                                notificationId = NOTIF_ID_RESULT,
+                                category = CarNotificationCategory.SECURITY,
+                                title = appContext.getString(R.string.overheat_notif_title),
+                                body = summary,
+                                silent = false,
+                            )
+                            summary
+                        }
+                        is CallResult.Err -> {
+                            handleUrgentWindowCloseFailure(
+                                appContext = appContext,
+                                retryAttempt = 0,
+                                zoneLabel = zoneLabel,
+                                rawErr = closeRes.message,
+                            )
+                            val reason = CloudRetryPolicy.friendlyReason(appContext, closeRes.message)
+                            val summary = appContext.getString(
+                                R.string.overheat_status_cmd_failed,
+                                roundedC ?: 0,
+                                timeStr,
+                                reason,
+                            )
+                            store.update { it.copy(lastSummary = summary) }
+                            summary
+                        }
+                    }
+                }
+
+                is OverheatDecision.VentSafeZone -> {
+                    if (decision.crackWindows) {
+                        deps.control.send(Command.WINDOW_VENT)
+                        delay(1_200L)
+                    }
+                    return when (val fanRes = deps.control.send(Command.CABIN_ON)) {
+                        is CallResult.Ok -> {
+                            val summary = if (decision.crackWindows) {
+                                appContext.getString(
+                                    R.string.overheat_status_vented_safe,
+                                    roundedC ?: cfg.ventThresholdC,
+                                    zoneLabel,
+                                    timeStr,
+                                )
+                            } else {
+                                appContext.getString(
+                                    R.string.overheat_status_fan_rain_safe,
+                                    roundedC ?: cfg.ventThresholdC,
+                                    zoneLabel,
+                                    timeStr,
+                                )
+                            }
+                            store.update {
+                                it.copy(
+                                    cyclesThisPark = it.cyclesThisPark + 1,
+                                    lastStageActivated = 1,
+                                    lastActionAtMs = nowMs,
+                                    lastSummary = summary,
+                                )
+                            }
+                            com.openzeekr.app.parkeddrain.ParkedDrainStore.get(appContext).markOverheatTriggered()
+                            AutomationStatusNotifier.postCompleted(
+                                context = appContext,
+                                notificationId = NOTIF_ID_RESULT,
+                                category = CarNotificationCategory.SECURITY,
+                                title = appContext.getString(R.string.overheat_notif_title),
+                                body = summary,
+                                silent = true,
+                            )
+                            summary
+                        }
+                        is CallResult.Err -> {
+                            val reason = CloudRetryPolicy.friendlyReason(appContext, fanRes.message)
+                            val summary = appContext.getString(
+                                R.string.overheat_status_cmd_failed,
+                                roundedC ?: cfg.ventThresholdC,
+                                timeStr,
+                                reason,
+                            )
+                            store.update { it.copy(lastSummary = summary) }
+                            summary
+                        }
+                    }
+                }
+
+                is OverheatDecision.RunFullAc -> {
+                    if (decision.closeWindowsFirst) {
+                        val closeRes = deps.control.send(Command.WINDOW_CLOSE)
+                        if (closeRes is CallResult.Err && rainConfirmed) {
+                            handleUrgentWindowCloseFailure(
+                                appContext = appContext,
+                                retryAttempt = 0,
+                                zoneLabel = zoneLabel,
+                                rawErr = closeRes.message,
+                            )
+                        }
+                        delay(1_500L)
+                    }
+                    val targetStr = String.format(Locale.US, "%.1f", cfg.targetCoolC.toDouble())
+                    return when (
+                        val acRes = deps.control.send(
+                            Command.CLIMATE_ZAF,
+                            listOf(
+                                ServiceParameter("AC", "true"),
+                                ServiceParameter("AC.temp", targetStr),
+                                ServiceParameter("AC.duration", "15"),
+                            ),
+                        )
+                    ) {
+                        is CallResult.Ok -> {
+                            val summary = appContext.getString(
+                                R.string.overheat_status_ac_running,
+                                roundedC ?: cfg.acThresholdC,
+                                cfg.targetCoolC,
+                                timeStr,
+                            )
+                            store.update {
+                                it.copy(
+                                    cyclesThisPark = it.cyclesThisPark + 1,
+                                    lastStageActivated = 2,
+                                    lastActionAtMs = nowMs,
+                                    lastSummary = summary,
+                                )
+                            }
+                            com.openzeekr.app.parkeddrain.ParkedDrainStore.get(appContext).markOverheatTriggered()
+                            AutomationStatusNotifier.postCompleted(
+                                context = appContext,
+                                notificationId = NOTIF_ID_RESULT,
+                                category = CarNotificationCategory.SECURITY,
+                                title = appContext.getString(R.string.overheat_notif_title),
+                                body = summary,
+                                silent = true,
+                            )
+                            summary
+                        }
+                        is CallResult.Err -> {
+                            val reason = CloudRetryPolicy.friendlyReason(appContext, acRes.message)
+                            val summary = appContext.getString(
+                                R.string.overheat_status_cmd_failed,
+                                roundedC ?: cfg.acThresholdC,
+                                timeStr,
+                                reason,
+                            )
+                            store.update { it.copy(lastSummary = summary) }
+                            summary
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun handleUrgentWindowCloseFailure(
+            appContext: Context,
+            retryAttempt: Int,
+            zoneLabel: String,
+            rawErr: String?,
+        ) {
+            val reason = CloudRetryPolicy.friendlyReason(appContext, rawErr)
+            val schedule = CloudRetryPolicy.URGENT_WINDOW_CLOSE_BACKOFF_SEC
+            val nextDelaySec = if (CloudRetryPolicy.isTransient(rawErr)) {
+                CloudRetryPolicy.nextDelaySeconds(retryAttempt, schedule)
+            } else {
+                null
+            }
+            if (nextDelaySec != null) {
+                val attemptNum = retryAttempt + 1
+                Logx.w("overheat", "urgent WINDOW_CLOSE failed ($rawErr) -> retry $attemptNum/${schedule.size} in ${nextDelaySec}s")
+                AutomationStatusNotifier.postRetrying(
+                    context = appContext,
+                    notificationId = NOTIF_ID_RESULT,
+                    category = CarNotificationCategory.SECURITY,
+                    title = appContext.getString(
+                        R.string.overheat_rain_retry_title,
+                        attemptNum,
+                        schedule.size,
+                    ),
+                    body = appContext.getString(
+                        R.string.overheat_rain_retry_body,
+                        reason,
+                        nextDelaySec,
+                    ),
+                    attemptNumber = attemptNum,
+                    maxRetries = schedule.size,
+                    cancelActionLabel = appContext.getString(R.string.resilience_action_cancel),
+                    cancelPendingIntent = buildCancelRainRetryIntent(appContext),
+                )
+                enqueueUrgentWindowClose(
+                    context = appContext,
+                    retryAttempt = attemptNum,
+                    delaySec = nextDelaySec,
+                    zoneName = zoneLabel,
+                )
+            } else {
+                Logx.e("overheat", "urgent WINDOW_CLOSE exhausted retries ($rawErr) -> alerting user!")
+                AutomationStatusNotifier.postFailure(
+                    context = appContext,
+                    notificationId = NOTIF_ID_RESULT,
+                    category = CarNotificationCategory.SECURITY,
+                    title = appContext.getString(R.string.overheat_rain_fail_title),
+                    body = appContext.getString(R.string.overheat_rain_fail_body, reason),
+                    alertUser = true,
+                    retryActionLabel = appContext.getString(R.string.overheat_action_close_windows),
+                    retryPendingIntent = buildCloseWindowsNowIntent(appContext, zoneLabel),
+                )
+            }
+        }
+
+        private fun buildCloseWindowsNowIntent(appContext: Context, zoneLabel: String): PendingIntent {
+            val intent = Intent(appContext, CabinOverheatReceiver::class.java).apply {
+                action = CabinOverheatReceiver.ACTION_CLOSE_WINDOWS_NOW
+                putExtra(CabinOverheatReceiver.EXTRA_ZONE_NAME, zoneLabel)
+            }
+            return PendingIntent.getBroadcast(
+                appContext,
+                REQ_CLOSE_NOW,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+
+        private fun buildCancelRainRetryIntent(appContext: Context): PendingIntent {
+            val intent = Intent(appContext, CabinOverheatReceiver::class.java).apply {
+                action = CabinOverheatReceiver.ACTION_CANCEL_RAIN_RETRY
+            }
+            return PendingIntent.getBroadcast(
+                appContext,
+                REQ_CANCEL_RETRY,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+
+        private suspend fun resolveSolarCoords(
+            appContext: Context,
+            sunshadeStore: AutoSunshadeStore,
+            cachedPosition: com.openzeekr.app.net.model.PositionVo?,
+        ): Pair<Double, Double>? {
+            BtAutoSentryLocation.extractTrustedCarCoords(cachedPosition)?.let { return it }
+            val c = sunshadeStore.current()
+            if (c.cachedLat != null && c.cachedLon != null) return c.cachedLat to c.cachedLon
+            BtAutoSentryLocation.phoneLocation(appContext)?.let { loc ->
+                if (SolarCalculator.isValidCoordinate(loc.latitude, loc.longitude)) {
+                    sunshadeStore.cacheLocation(loc.latitude, loc.longitude)
+                    return loc.latitude to loc.longitude
+                }
+            }
+            return null
+        }
 
         /**
          * Returns `true` when [now] falls within solar daylight (Sunrise -> Sunset), using the

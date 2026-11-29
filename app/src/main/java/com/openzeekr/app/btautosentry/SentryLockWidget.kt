@@ -84,6 +84,9 @@ object SentryLockWidget {
             .putString(KEY_STATE, next.name)
             .putInt(KEY_LAST_ARMED, if (armed) 1 else 0)
             .apply()
+        if (armed) {
+            com.openzeekr.app.parkeddrain.ParkedDrainStore.get(appCtx).markSentryArmed()
+        }
         refreshAll(appCtx)
     }
 

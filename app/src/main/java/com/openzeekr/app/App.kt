@@ -43,6 +43,13 @@ class App : Application(), DepsHolder {
         // in the "Copy (encrypted)" log - the :aa module otherwise only writes to logcat.
         AaCertMaintenance.installLogBridge()
         com.openzeekr.app.autosunshade.AutoSunshadeScheduler.syncSchedule(this)
+        deps.appScope.launch {
+            deps.vehicleState.state.collect { status ->
+                if (status != null) {
+                    com.openzeekr.app.parkeddrain.ParkedDrainWorker.onLiveStatus(this@App, status)
+                }
+            }
+        }
     }
 
     /**

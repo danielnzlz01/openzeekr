@@ -99,6 +99,16 @@
             </intent-filter>
         </receiver>
 
+        <!-- Passive Parked Drain Tracker (zero-extra-wake-up SOC delta on car Bluetooth disconnect/reconnect). -->
+        <receiver
+            android:name=".parkeddrain.ParkedDrainReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Answers the watch's request for the digital key (Wear Data Layer). -->
         <service
             android:name=".wear.PhoneKeySyncService"
