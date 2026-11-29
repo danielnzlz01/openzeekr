@@ -196,4 +196,84 @@ class CabinOverheatTest {
         assertFalse(CabinOverheatWorker.isDaylight(beforeSunrise, Double.NaN, Double.NaN))
         assertTrue(CabinOverheatWorker.isDaylight(midday, Double.NaN, Double.NaN))
     }
+
+    @Test fun rainRescueSealsVentedWindowsDuringCooldownCoolCabinOrLowBatteryWithoutFalseBlipAlarms() {
+        // 1. Rain starts AFTER cabin already cooled to 30 C while windows are vented -> seals immediately!
+        assertEquals(
+            OverheatDecision.CloseWindowsRainRescue,
+            CabinOverheatStore.decideAction(
+                interiorTempC = 30.0,
+                isInsideSafeZone = true,
+                safeZoneVentEnabled = true,
+                isDryWeather = false,
+                ventThresholdC = 34,
+                acThresholdC = 38,
+                socPct = 65,
+                minSocPct = 20,
+                cyclesThisPark = 1,
+                maxCyclesPerPark = 3,
+                nowMs = 300_000L,
+                manualGraceUntilMs = 0L,
+                lastStageActivated = 1,
+                lastActionAtMs = 100_000L,
+                windowsCurrentlyVented = true,
+                isRainConfirmed = true,
+            ),
+        )
+
+        // 2. Rain starts at low SoC (16% < 20%) while windows are vented -> still seals windows!
+        assertEquals(
+            OverheatDecision.CloseWindowsRainRescue,
+            CabinOverheatStore.decideAction(
+                interiorTempC = 36.0,
+                isInsideSafeZone = true,
+                safeZoneVentEnabled = true,
+                isDryWeather = false,
+                ventThresholdC = 34,
+                acThresholdC = 38,
+                socPct = 16,
+                minSocPct = 20,
+                cyclesThisPark = 1,
+                maxCyclesPerPark = 3,
+                nowMs = 300_000L,
+                manualGraceUntilMs = 0L,
+                lastStageActivated = 1,
+                lastActionAtMs = 100_000L,
+                windowsCurrentlyVented = true,
+                isRainConfirmed = true,
+            ),
+        )
+
+        // 3. Open-Meteo network timeout (WeatherVerdict.UNKNOWN -> isDryWeather=false, isRainConfirmed=false)
+        // does NOT raise a false Rain Rescue alarm during cooldown!
+        assertEquals(
+            OverheatDecision.Skip("cooldown"),
+            CabinOverheatStore.decideAction(
+                interiorTempC = 35.0,
+                isInsideSafeZone = true,
+                safeZoneVentEnabled = true,
+                isDryWeather = false,
+                ventThresholdC = 34,
+                acThresholdC = 38,
+                socPct = 65,
+                minSocPct = 20,
+                cyclesThisPark = 1,
+                maxCyclesPerPark = 3,
+                nowMs = 300_000L,
+                manualGraceUntilMs = 0L,
+                lastStageActivated = 1,
+                lastActionAtMs = 100_000L,
+                windowsCurrentlyVented = true,
+                isRainConfirmed = false,
+            ),
+        )
+
+        assertEquals(RainCheckClient.WeatherVerdict.UNKNOWN, RainCheckClient.parseWeatherVerdict(""))
+        assertEquals(
+            RainCheckClient.WeatherVerdict.WET,
+            RainCheckClient.parseWeatherVerdict(
+                """{"current":{"precipitation":0.8,"rain":0.8,"showers":0.0,"weather_code":61}}""",
+            ),
+        )
+    }
 }

@@ -1,29 +1,27 @@
 package com.openzeekr.app.autosunshade
 
-import android.Manifest
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.openzeekr.app.Deps
 import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.R
 import com.openzeekr.app.btautosentry.BtAutoSentryLocation
 import com.openzeekr.app.net.model.VehicleStatusBean
 import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.remote.Command
+import com.openzeekr.app.resilience.AutomationStatusNotifier
+import com.openzeekr.app.resilience.CloudRetryPolicy
 import com.openzeekr.app.util.CarNotificationCategory
 import com.openzeekr.app.util.CarNotifier
 import com.openzeekr.app.util.Logx
@@ -70,6 +68,7 @@ class AutoSunshadeWorker(
         }.getOrDefault(TriggerSource.SOLAR_ALARM)
         val expectedPeriod = inputData.getString(KEY_EXPECTED_PERIOD).orEmpty()
         val deviceLabel = inputData.getString(KEY_DEVICE_NAME).orEmpty().ifBlank { "Bluetooth" }
+        val retryAttempt = inputData.getInt(KEY_RETRY_ATTEMPT, 0)
 
         try {
             val cfg = store.current()
@@ -105,20 +104,20 @@ class AutoSunshadeWorker(
                 return Result.success()
             }
 
-            // Small settle delay for Bluetooth events so the car wakes / finishes parking first.
-            when (trigger) {
-                TriggerSource.BT_CONNECT -> delay(BT_CONNECT_SETTLE_MS)
-                TriggerSource.BT_DISCONNECT -> delay(BT_DISCONNECT_SETTLE_MS)
-                TriggerSource.SOLAR_ALARM -> {
-                    // If AlarmManager woke up slightly before the target minute, wait briefly so
-                    // SolarCalculator crosses cleanly into the new period.
-                    val waitMs = preState.nextEvent.triggerAt.toInstant().toEpochMilli() -
-                        preNow.toInstant().toEpochMilli()
-                    if (expectedPeriod == preState.nextEvent.periodKey && waitMs in 1L..EARLY_ALARM_TOLERANCE_MS) {
-                        delay(waitMs + 1_000L)
+            // Small settle delay on initial Bluetooth events (skipped on subsequent offline retries).
+            if (retryAttempt == 0) {
+                when (trigger) {
+                    TriggerSource.BT_CONNECT -> delay(BT_CONNECT_SETTLE_MS)
+                    TriggerSource.BT_DISCONNECT -> delay(BT_DISCONNECT_SETTLE_MS)
+                    TriggerSource.SOLAR_ALARM -> {
+                        val waitMs = preState.nextEvent.triggerAt.toInstant().toEpochMilli() -
+                            preNow.toInstant().toEpochMilli()
+                        if (expectedPeriod == preState.nextEvent.periodKey && waitMs in 1L..EARLY_ALARM_TOLERANCE_MS) {
+                            delay(waitMs + 1_000L)
+                        }
                     }
+                    TriggerSource.MANUAL -> Unit
                 }
-                TriggerSource.MANUAL -> Unit
             }
 
             // Re-check enabled flag after any delay.
@@ -278,7 +277,10 @@ class AutoSunshadeWorker(
                         completedPeriodKey = solar.currentPeriodKey,
                         openedForCloudsPeriodKey = nextOpenedCloudsKey,
                     )
-                    postNotification(
+                    AutomationStatusNotifier.postCompleted(
+                        context = applicationContext,
+                        notificationId = NOTIF_ID_RESULT,
+                        category = CarNotificationCategory.SECURITY,
                         title = applicationContext.getString(
                             if (effectiveAction == SolarCalculator.SunshadeAction.OPEN) {
                                 R.string.auto_sunshade_notif_opened_title
@@ -287,18 +289,87 @@ class AutoSunshadeWorker(
                             },
                         ),
                         body = summary,
+                        recoveredAfterAttempt = retryAttempt,
                         silent = true,
                     )
                 }
                 is CallResult.Err -> {
-                    val summary = applicationContext.getString(
-                        R.string.auto_sunshade_status_failed,
-                        timeStr,
-                        res.message,
-                    )
-                    Logx.w("sunshade", "$cmd failed ($trigger): ${res.message}")
-                    // Do NOT mark period completed on failure so BT catch-up can retry cleanly.
-                    store.recordOutcome(summary = summary)
+                    val friendly = CloudRetryPolicy.friendlyReason(applicationContext, res.message)
+                    val nextDelaySec = if (CloudRetryPolicy.isTransient(res.message)) {
+                        CloudRetryPolicy.nextDelaySeconds(retryAttempt, CloudRetryPolicy.SUNSHADE_BACKOFF_SEC)
+                    } else {
+                        null
+                    }
+                    if (nextDelaySec != null) {
+                        val nextAttemptNum = retryAttempt + 1
+                        val maxRetries = CloudRetryPolicy.SUNSHADE_BACKOFF_SEC.size
+                        val retryBody = applicationContext.getString(
+                            R.string.sunshade_retry_body,
+                            friendly,
+                            nextDelaySec,
+                        )
+                        Logx.w("sunshade", "$cmd transient error ($friendly) -> retry $nextAttemptNum/$maxRetries in ${nextDelaySec}s")
+                        store.recordOutcome(summary = retryBody)
+                        val cancelPi = PendingIntent.getBroadcast(
+                            applicationContext,
+                            REQ_CANCEL_RETRY,
+                            Intent(applicationContext, AutoSunshadeReceiver::class.java).apply {
+                                action = AutoSunshadeReceiver.ACTION_CANCEL_RETRY
+                            },
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                        )
+                        AutomationStatusNotifier.postRetrying(
+                            context = applicationContext,
+                            notificationId = NOTIF_ID_RESULT,
+                            category = CarNotificationCategory.SECURITY,
+                            title = applicationContext.getString(
+                                R.string.sunshade_retry_title,
+                                nextAttemptNum,
+                                maxRetries,
+                            ),
+                            body = retryBody,
+                            attemptNumber = nextAttemptNum,
+                            maxRetries = maxRetries,
+                            cancelActionLabel = applicationContext.getString(R.string.resilience_action_cancel),
+                            cancelPendingIntent = cancelPi,
+                        )
+                        scheduleRetry(
+                            trigger = trigger,
+                            expectedPeriodKey = expectedPeriod,
+                            deviceName = deviceLabel,
+                            nextAttempt = nextAttemptNum,
+                            delaySec = nextDelaySec,
+                        )
+                    } else {
+                        val summary = applicationContext.getString(
+                            R.string.auto_sunshade_status_failed,
+                            timeStr,
+                            friendly,
+                        )
+                        Logx.w("sunshade", "$cmd terminal failure ($trigger): ${res.message}")
+                        store.recordOutcome(summary = summary)
+                        val retryPi = PendingIntent.getBroadcast(
+                            applicationContext,
+                            REQ_RETRY_NOW,
+                            Intent(applicationContext, AutoSunshadeReceiver::class.java).apply {
+                                action = AutoSunshadeReceiver.ACTION_RETRY_NOW
+                                putExtra(AutoSunshadeReceiver.EXTRA_TRIGGER, trigger.name)
+                                putExtra(AutoSunshadeReceiver.EXTRA_DEVICE_NAME, deviceLabel)
+                                putExtra(AutoSunshadeScheduler.EXTRA_PERIOD_KEY, expectedPeriod)
+                            },
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                        )
+                        AutomationStatusNotifier.postFailure(
+                            context = applicationContext,
+                            notificationId = NOTIF_ID_RESULT,
+                            category = CarNotificationCategory.SECURITY,
+                            title = applicationContext.getString(R.string.sunshade_fail_title),
+                            body = applicationContext.getString(R.string.sunshade_fail_body, friendly),
+                            alertUser = false,
+                            retryActionLabel = applicationContext.getString(R.string.resilience_action_retry),
+                            retryPendingIntent = retryPi,
+                        )
+                    }
                 }
             }
             return Result.success()
@@ -309,6 +380,33 @@ class AutoSunshadeWorker(
                 AutoSunshadeScheduler.syncSchedule(applicationContext, ZonedDateTime.now().plusSeconds(2))
             }
         }
+    }
+
+    private fun scheduleRetry(
+        trigger: TriggerSource,
+        expectedPeriodKey: String,
+        deviceName: String,
+        nextAttempt: Int,
+        delaySec: Int,
+    ) {
+        val workName = if (trigger == TriggerSource.SOLAR_ALARM) WORK_SOLAR_NOW else WORK_BT_EVENT
+        val req = OneTimeWorkRequestBuilder<AutoSunshadeWorker>()
+            .setInitialDelay(delaySec.toLong(), TimeUnit.SECONDS)
+            .setConstraints(NET_CONSTRAINTS)
+            .setInputData(
+                workDataOf(
+                    KEY_TRIGGER to trigger.name,
+                    KEY_EXPECTED_PERIOD to expectedPeriodKey,
+                    KEY_DEVICE_NAME to deviceName,
+                    KEY_RETRY_ATTEMPT to nextAttempt,
+                ),
+            )
+            .build()
+        WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+            workName,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            req,
+        )
     }
 
     private fun resolveFastCoords(
@@ -349,56 +447,35 @@ class AutoSunshadeWorker(
         TriggerSource.MANUAL -> applicationContext.getString(R.string.auto_sunshade_reason_manual)
     }
 
-    private fun postNotification(title: String, body: String, silent: Boolean) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
-        CarNotifier.ensureChannels(applicationContext)
-        val launchIntent = applicationContext.packageManager.getLaunchIntentForPackage(applicationContext.packageName)
-        val pi = launchIntent?.let {
-            PendingIntent.getActivity(
-                applicationContext,
-                NOTIF_ID_RESULT,
-                it.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-        }
-        val notif = NotificationCompat.Builder(applicationContext, CarNotificationCategory.SECURITY.channelId)
-            .setSmallIcon(com.openzeekr.core.R.drawable.ic_logo)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setAutoCancel(true)
-            .setSilent(silent)
-            .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_DEFAULT)
-            .apply { if (pi != null) setContentIntent(pi) }
-            .build()
-        runCatching { NotificationManagerCompat.from(applicationContext).notify(NOTIF_ID_RESULT, notif) }
-    }
-
     companion object {
         const val KEY_TRIGGER = "trigger"
         const val KEY_EXPECTED_PERIOD = "expected_period"
         const val KEY_DEVICE_NAME = "device_name"
+        const val KEY_RETRY_ATTEMPT = "retry_attempt"
 
         private const val WORK_SOLAR_NOW = "auto_sunshade_solar_now"
         private const val WORK_BT_EVENT = "auto_sunshade_bt_event"
         private const val NOTIF_ID_PROGRESS = 42_610
         private const val NOTIF_ID_RESULT = 42_612
+        private const val REQ_RETRY_NOW = 42_613
+        private const val REQ_CANCEL_RETRY = 42_614
         private const val BT_CONNECT_SETTLE_MS = 5_000L
         private const val BT_DISCONNECT_SETTLE_MS = 15_000L
         private const val EARLY_ALARM_TOLERANCE_MS = 90_000L
         private val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+        private val NET_CONSTRAINTS = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
 
         fun enqueueSolarAlarm(context: Context, expectedPeriodKey: String) {
             val req = OneTimeWorkRequestBuilder<AutoSunshadeWorker>()
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .setConstraints(NET_CONSTRAINTS)
                 .setInputData(
                     workDataOf(
                         KEY_TRIGGER to TriggerSource.SOLAR_ALARM.name,
                         KEY_EXPECTED_PERIOD to expectedPeriodKey,
+                        KEY_RETRY_ATTEMPT to 0,
                     ),
                 )
                 .build()
@@ -412,10 +489,12 @@ class AutoSunshadeWorker(
         fun enqueueBtEvent(context: Context, trigger: TriggerSource, deviceName: String) {
             val req = OneTimeWorkRequestBuilder<AutoSunshadeWorker>()
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .setConstraints(NET_CONSTRAINTS)
                 .setInputData(
                     workDataOf(
                         KEY_TRIGGER to trigger.name,
                         KEY_DEVICE_NAME to deviceName,
+                        KEY_RETRY_ATTEMPT to 0,
                     ),
                 )
                 .build()
@@ -428,6 +507,14 @@ class AutoSunshadeWorker(
 
         fun cancelBtWork(context: Context) {
             WorkManager.getInstance(context.applicationContext).cancelUniqueWork(WORK_BT_EVENT)
+            AutomationStatusNotifier.dismiss(context, NOTIF_ID_RESULT)
+        }
+
+        fun cancelAllRetries(context: Context) {
+            val wm = WorkManager.getInstance(context.applicationContext)
+            wm.cancelUniqueWork(WORK_BT_EVENT)
+            wm.cancelUniqueWork(WORK_SOLAR_NOW)
+            AutomationStatusNotifier.dismiss(context, NOTIF_ID_RESULT)
         }
     }
 }

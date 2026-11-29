@@ -225,6 +225,48 @@ class AutoSunshadeTest {
         assertEquals("Rain", CloudySkyClient.wmoConditionLabel(61))
     }
 
+    @Test fun cachedSkyFallbackAcceptsRecentNearbySnapshotAndRejectsStaleOrDistant() {
+        val lat = 19.4326
+        val lon = -99.1332
+        val t0 = 1_000_000L
+
+        // Within 10 minutes & ~1 km -> usable when leaving underground garage without signal!
+        assertTrue(
+            CloudySkyClient.isCacheUsable(
+                cachedLat = lat,
+                cachedLon = lon,
+                cachedAtMs = t0,
+                lat = lat + 0.005,
+                lon = lon + 0.005,
+                nowMs = t0 + 10 * 60_000L,
+            ),
+        )
+
+        // Older than 20 minutes -> expired!
+        assertFalse(
+            CloudySkyClient.isCacheUsable(
+                cachedLat = lat,
+                cachedLon = lon,
+                cachedAtMs = t0,
+                lat = lat,
+                lon = lon,
+                nowMs = t0 + 21 * 60_000L,
+            ),
+        )
+
+        // Farther than 5 km (~11 km away) -> rejected!
+        assertFalse(
+            CloudySkyClient.isCacheUsable(
+                cachedLat = lat,
+                cachedLon = lon,
+                cachedAtMs = t0,
+                lat = lat + 0.10,
+                lon = lon,
+                nowMs = t0 + 5 * 60_000L,
+            ),
+        )
+    }
+
     private fun assertTimeNear(actual: LocalTime, expected: LocalTime, toleranceMin: Int) {
         val diff = kotlin.math.abs(actual.toSecondOfDay() - expected.toSecondOfDay())
         assertTrue(

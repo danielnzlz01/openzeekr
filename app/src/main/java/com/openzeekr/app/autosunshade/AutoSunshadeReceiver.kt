@@ -28,6 +28,26 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
         val cfg = store.current()
 
         when (action) {
+            ACTION_RETRY_NOW -> {
+                if (!cfg.enabled) return
+                val triggerName = intent.getStringExtra(EXTRA_TRIGGER).orEmpty()
+                val deviceLabel = intent.getStringExtra(EXTRA_DEVICE_NAME).orEmpty()
+                val expectedPeriod = intent.getStringExtra(AutoSunshadeScheduler.EXTRA_PERIOD_KEY).orEmpty()
+                val trigger = runCatching { TriggerSource.valueOf(triggerName) }
+                    .getOrDefault(TriggerSource.MANUAL)
+                Logx.d("sunshade", "manual retry requested from notification ($trigger)")
+                if (trigger == TriggerSource.SOLAR_ALARM) {
+                    AutoSunshadeWorker.enqueueSolarAlarm(appCtx, expectedPeriod)
+                } else {
+                    AutoSunshadeWorker.enqueueBtEvent(appCtx, trigger, deviceLabel)
+                }
+            }
+
+            ACTION_CANCEL_RETRY -> {
+                Logx.d("sunshade", "user cancelled sunshade retry loop")
+                AutoSunshadeWorker.cancelAllRetries(appCtx)
+            }
+
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_TIMEZONE_CHANGED,
             Intent.ACTION_TIME_CHANGED -> {
@@ -72,13 +92,21 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
                     Logx.d("sunshade", "ACL_CONNECTED matched \"$label\" ($mac) -> enqueuing BT catch-up")
                     AutoSunshadeWorker.enqueueBtEvent(appCtx, TriggerSource.BT_CONNECT, label)
                 } else {
-                    // Clear connect debounce immediately so the next night drive re-opens the shade!
+                    // Clear connect debounce & cancel any pending BT_CONNECT open retry before parking check!
                     store.clearBtConnectDebounce(mac)
+                    AutoSunshadeWorker.cancelBtWork(appCtx)
                     val label = name.ifBlank { mac }
                     Logx.d("sunshade", "ACL_DISCONNECTED matched \"$label\" ($mac) -> cleared debounce & checking daytime catch-up")
                     AutoSunshadeWorker.enqueueBtEvent(appCtx, TriggerSource.BT_DISCONNECT, label)
                 }
             }
         }
+    }
+
+    companion object {
+        const val ACTION_RETRY_NOW = "com.openzeekr.app.autosunshade.RETRY_NOW"
+        const val ACTION_CANCEL_RETRY = "com.openzeekr.app.autosunshade.CANCEL_RETRY"
+        const val EXTRA_TRIGGER = "extra_trigger"
+        const val EXTRA_DEVICE_NAME = "extra_device_name"
     }
 }

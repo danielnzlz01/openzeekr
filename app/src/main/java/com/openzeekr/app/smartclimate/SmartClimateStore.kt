@@ -37,6 +37,7 @@ class SmartClimateStore private constructor(appContext: Context) {
         val currentSetpointSentC: Double = 0.0,
         val lastCabinTempC: Double? = null,
         val seatVentSentInSession: Boolean = false,
+        val retryAttempt: Int = 0,
         val lastSummary: String = "",
     )
 
@@ -64,6 +65,7 @@ class SmartClimateStore private constructor(appContext: Context) {
             targetTempC = snapHalfDegree(raw.targetTempC.coerceIn(MIN_TARGET_TEMP_C, MAX_TARGET_TEMP_C)),
             maxHoldMinutes = raw.maxHoldMinutes.coerceIn(MIN_HOLD_MINUTES, MAX_HOLD_MINUTES),
             minSocPct = raw.minSocPct.coerceIn(10, 50),
+            retryAttempt = raw.retryAttempt.coerceAtLeast(0),
         )
         val lastCabinBits = next.lastCabinTempC?.toRawBits() ?: Long.MIN_VALUE
         prefs.edit()
@@ -76,6 +78,7 @@ class SmartClimateStore private constructor(appContext: Context) {
             .putFloat(KEY_CURRENT_SETPOINT_C, next.currentSetpointSentC.toFloat())
             .putLong(KEY_LAST_CABIN_BITS, lastCabinBits)
             .putBoolean(KEY_SEAT_VENT_SENT, next.seatVentSentInSession)
+            .putInt(KEY_RETRY_ATTEMPT, next.retryAttempt)
             .putString(KEY_LAST_SUMMARY, next.lastSummary)
             .apply()
         _state.value = next
@@ -103,6 +106,7 @@ class SmartClimateStore private constructor(appContext: Context) {
             currentSetpointSentC = prefs.getFloat(KEY_CURRENT_SETPOINT_C, 0f).toDouble(),
             lastCabinTempC = cabinTemp,
             seatVentSentInSession = prefs.getBoolean(KEY_SEAT_VENT_SENT, false),
+            retryAttempt = prefs.getInt(KEY_RETRY_ATTEMPT, 0).coerceAtLeast(0),
             lastSummary = prefs.getString(KEY_LAST_SUMMARY, "").orEmpty(),
         )
     }
@@ -118,6 +122,7 @@ class SmartClimateStore private constructor(appContext: Context) {
         private const val KEY_CURRENT_SETPOINT_C = "current_setpoint_c"
         private const val KEY_LAST_CABIN_BITS = "last_cabin_bits"
         private const val KEY_SEAT_VENT_SENT = "seat_vent_sent"
+        private const val KEY_RETRY_ATTEMPT = "retry_attempt"
         private const val KEY_LAST_SUMMARY = "last_summary"
 
         const val DEFAULT_TARGET_TEMP_C = 20.0

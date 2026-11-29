@@ -19,12 +19,15 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.R
 import com.openzeekr.app.remote.CallResult
+import com.openzeekr.app.resilience.CloudRetryPolicy
 import com.openzeekr.app.util.CarNotificationCategory
 import com.openzeekr.app.util.CarNotifier
 import com.openzeekr.app.util.Logx
+import java.util.concurrent.TimeUnit
 
 /**
  * Compact 56x56dp Samsung One UI Lock Screen / AOD & Home Screen status indicator for Sentry mode.
@@ -33,6 +36,8 @@ import com.openzeekr.app.util.Logx
  *   reads or toggles Sentry, or car Bluetooth connects (`ACTION_ACL_CONNECTED` -> Off).
  * - Tapping the tile refreshes live `getVehicleState` (`vstdModeState == "1"`) from the car
  *   without risking accidental lock-screen disarming.
+ * - When a refresh fails offline, preserves the last confirmed state as `Armed?` / `Off?` (instead
+ *   of wiping to `Unknown`) and schedules one automatic retry once network connectivity returns.
  */
 object SentryLockWidget {
 
@@ -41,10 +46,12 @@ object SentryLockWidget {
         OFF,
         ARMED,
         SYNCING,
+        OFFLINE,
     }
 
     private const val PREFS_NAME = "sentry_lock_widget.prefs"
     private const val KEY_STATE = "state"
+    private const val KEY_LAST_ARMED = "last_armed" // -1 = unknown, 0 = off, 1 = armed
     private const val SEM_WIDGET_STYLE = "semWidgetStyle"
     private const val SEM_STYLE_MONOTONE = 2
     private const val REQ_REFRESH = 4450
@@ -58,8 +65,30 @@ object SentryLockWidget {
         return runCatching { DisplayState.valueOf(raw) }.getOrDefault(DisplayState.UNKNOWN)
     }
 
+    internal fun lastConfirmedArmed(context: Context): Boolean? {
+        val v = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_LAST_ARMED, -1)
+        return when (v) {
+            1 -> true
+            0 -> false
+            else -> null
+        }
+    }
+
     fun updateState(context: Context, armed: Boolean) {
-        setState(context, if (armed) DisplayState.ARMED else DisplayState.OFF)
+        val appCtx = context.applicationContext
+        val next = if (armed) DisplayState.ARMED else DisplayState.OFF
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_STATE, next.name)
+            .putInt(KEY_LAST_ARMED, if (armed) 1 else 0)
+            .apply()
+        refreshAll(appCtx)
+    }
+
+    internal fun onSyncFailed(context: Context) {
+        setState(context, DisplayState.OFFLINE)
     }
 
     internal fun setState(context: Context, state: DisplayState) {
@@ -92,23 +121,27 @@ object SentryLockWidget {
     ): RemoteViews {
         val layoutRes = if (monotone) R.layout.widget_sentry_mono else R.layout.widget_sentry_tiny
         val views = RemoteViews(context.packageName, layoutRes)
+        val lastArmed = lastConfirmedArmed(context)
 
         val label = when (state) {
             DisplayState.ARMED -> context.getString(R.string.sentry_lock_widget_armed)
             DisplayState.OFF -> context.getString(R.string.sentry_lock_widget_off)
             DisplayState.SYNCING -> context.getString(R.string.sentry_lock_widget_syncing)
+            DisplayState.OFFLINE -> when (lastArmed) {
+                true -> context.getString(R.string.sentry_lock_widget_armed_stale)
+                false -> context.getString(R.string.sentry_lock_widget_off_stale)
+                null -> context.getString(R.string.sentry_lock_widget_offline)
+            }
             DisplayState.UNKNOWN -> context.getString(R.string.sentry_lock_widget_unknown)
         }
         views.setTextViewText(R.id.widget_label, label)
 
-        val iconRes = if (state == DisplayState.ARMED) {
-            R.drawable.ic_widget_sentry
-        } else {
-            R.drawable.ic_widget_sentry_off
-        }
+        val showArmedShield = state == DisplayState.ARMED ||
+            (state == DisplayState.OFFLINE && lastArmed == true)
+        val iconRes = if (showArmedShield) R.drawable.ic_widget_sentry else R.drawable.ic_widget_sentry_off
         views.setImageViewResource(R.id.widget_icon, iconRes)
 
-        val bgRes = if (state == DisplayState.ARMED && !monotone) {
+        val bgRes = if (showArmedShield && !monotone) {
             R.drawable.bg_lock_widget_pill_sentry
         } else {
             R.drawable.bg_lock_widget_pill
@@ -119,6 +152,7 @@ object SentryLockWidget {
             monotone -> Color.WHITE
             state == DisplayState.ARMED -> Color.parseColor("#46D8A0")
             state == DisplayState.SYNCING -> Color.parseColor("#5AA9FF")
+            state == DisplayState.OFFLINE -> Color.parseColor("#F5B942")
             else -> Color.parseColor("#B9C2C8")
         }
         views.setInt(R.id.widget_icon, "setColorFilter", iconTint)
@@ -194,7 +228,7 @@ class SentryStatusRefreshWorker(
 
     override suspend fun doWork(): Result {
         val deps = (applicationContext as? DepsHolder)?.deps ?: run {
-            SentryLockWidget.setState(applicationContext, SentryLockWidget.DisplayState.UNKNOWN)
+            SentryLockWidget.onSyncFailed(applicationContext)
             return Result.success()
         }
         val secrets = deps.config.current()
@@ -202,6 +236,7 @@ class SentryStatusRefreshWorker(
             SentryLockWidget.setState(applicationContext, SentryLockWidget.DisplayState.UNKNOWN)
             return Result.success()
         }
+        val isAutoRetry = inputData.getBoolean(KEY_AUTO_RETRY, false)
         when (val res = deps.control.controlState()) {
             is CallResult.Ok -> {
                 val armed = res.value["vstdModeState"] == "1"
@@ -209,8 +244,11 @@ class SentryStatusRefreshWorker(
                 SentryLockWidget.updateState(applicationContext, armed)
             }
             is CallResult.Err -> {
-                Logx.w("btsentry", "sentry widget sync failed: ${res.message}")
-                SentryLockWidget.setState(applicationContext, SentryLockWidget.DisplayState.UNKNOWN)
+                Logx.w("btsentry", "sentry widget sync failed (autoRetry=$isAutoRetry): ${res.message}")
+                SentryLockWidget.onSyncFailed(applicationContext)
+                if (!isAutoRetry && CloudRetryPolicy.isTransient(res.message)) {
+                    enqueueAutoRetry(applicationContext, delaySec = 30L)
+                }
             }
         }
         return Result.success()
@@ -218,14 +256,27 @@ class SentryStatusRefreshWorker(
 
     companion object {
         private const val WORK_NAME = "sentry_lock_widget_sync"
+        private const val KEY_AUTO_RETRY = "auto_retry"
         private const val NOTIF_ID_SYNC = 4451
+        private val NET_CONSTRAINTS = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
 
         fun enqueue(context: Context) {
             val req = OneTimeWorkRequestBuilder<SentryStatusRefreshWorker>()
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                .setConstraints(
-                    Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
-                )
+                .setConstraints(NET_CONSTRAINTS)
+                .setInputData(workDataOf(KEY_AUTO_RETRY to false))
+                .build()
+            WorkManager.getInstance(context.applicationContext)
+                .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, req)
+        }
+
+        internal fun enqueueAutoRetry(context: Context, delaySec: Long) {
+            val req = OneTimeWorkRequestBuilder<SentryStatusRefreshWorker>()
+                .setInitialDelay(delaySec, TimeUnit.SECONDS)
+                .setConstraints(NET_CONSTRAINTS)
+                .setInputData(workDataOf(KEY_AUTO_RETRY to true))
                 .build()
             WorkManager.getInstance(context.applicationContext)
                 .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, req)
