@@ -33,6 +33,8 @@ object ValetLockWidget {
             val opts = runCatching { mgr.getAppWidgetOptions(id) }.getOrNull()
             mgr.updateAppWidget(id, buildViews(appCtx, active, isMonotoneHost(opts)))
         }
+        com.openzeekr.app.widget.GroupedLockWidgets.refreshAll(appCtx)
+        com.openzeekr.app.widget.ValetModeTileService.requestRefresh(appCtx)
     }
 
     internal fun isMonotoneHost(options: Bundle?): Boolean =

@@ -112,6 +112,8 @@ object SentryLockWidget {
             val opts = runCatching { mgr.getAppWidgetOptions(id) }.getOrNull()
             mgr.updateAppWidget(id, buildViews(appCtx, state, isMonotoneHost(opts)))
         }
+        com.openzeekr.app.widget.GroupedLockWidgets.refreshAll(appCtx)
+        com.openzeekr.app.widget.SentryCheckTileService.requestRefresh(appCtx)
     }
 
     internal fun isMonotoneHost(options: Bundle?): Boolean =
