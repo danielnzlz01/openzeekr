@@ -174,7 +174,6 @@ object SentryNtfyClient {
 
         val req = Request.Builder()
             .url(url)
-            .header("Cache", "no")
             .post(payload.toRequestBody(jsonMediaType))
             .build()
         http.newCall(req).execute().use { resp ->

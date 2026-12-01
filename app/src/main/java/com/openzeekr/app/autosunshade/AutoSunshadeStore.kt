@@ -33,6 +33,14 @@ data class AutoSunshadeConfig(
     val cloudyMaxCabinTempC: Int = AutoSunshadeStore.DEFAULT_CLOUDY_MAX_CABIN_C,
     /** Optional: skip scheduled sunrise/sunset alarms while parked inside Trusted Areas. */
     val skipTrustedAreas: Boolean = false,
+    /**
+     * When `true`, Zeekr Shortcut on the car head unit handles offline Bluetooth sunset opens and
+     * driving sunrise closes locally; OpenZeekr only tracks night trips and sends a cloud Sunrise
+     * close if the car is left parked overnight after a night trip.
+     */
+    val managedInCarByShortcut: Boolean = false,
+    /** Period key ("YYYY-MM-DD:SUNSET") of the most recent night that had a BT trip (shade opened). */
+    val nightTripOpenedKey: String = "",
     /** Cached WGS-84 coordinates (vehicle cloud GPS preferred, else Android LocationManager). */
     val cachedLat: Double? = null,
     val cachedLon: Double? = null,
@@ -98,6 +106,12 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
         }
     }
 
+    fun markNightTripOpened(sunsetPeriodKey: String) {
+        if (!sunsetPeriodKey.endsWith(":SUNSET")) return
+        if (_state.value.nightTripOpenedKey == sunsetPeriodKey) return
+        update { it.copy(nightTripOpenedKey = sunsetPeriodKey) }
+    }
+
     fun setCarBtConnected(connected: Boolean) {
         prefs.edit().putBoolean(K_CAR_BT_CONNECTED, connected).apply()
     }
@@ -152,6 +166,8 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
                 cloudySkipHotCabin = prefs.getBoolean(K_CLOUDY_SKIP_HOT, true),
                 cloudyMaxCabinTempC = prefs.getInt(K_CLOUDY_MAX_CABIN_C, DEFAULT_CLOUDY_MAX_CABIN_C),
                 skipTrustedAreas = prefs.getBoolean(K_SKIP_TRUSTED, false),
+                managedInCarByShortcut = prefs.getBoolean(K_MANAGED_IN_CAR, false),
+                nightTripOpenedKey = prefs.getString(K_NIGHT_TRIP_OPENED, "").orEmpty(),
                 cachedLat = if (validLoc) lat else null,
                 cachedLon = if (validLoc) lon else null,
                 lastCompletedPeriodKey = prefs.getString(K_LAST_PERIOD, "").orEmpty(),
@@ -173,6 +189,8 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
             putBoolean(K_CLOUDY_SKIP_HOT, c.cloudySkipHotCabin)
             putInt(K_CLOUDY_MAX_CABIN_C, c.cloudyMaxCabinTempC)
             putBoolean(K_SKIP_TRUSTED, c.skipTrustedAreas)
+            putBoolean(K_MANAGED_IN_CAR, c.managedInCarByShortcut)
+            putString(K_NIGHT_TRIP_OPENED, c.nightTripOpenedKey)
             if (c.cachedLat != null && c.cachedLon != null) {
                 putLong(K_CACHED_LAT, c.cachedLat.toBits())
                 putLong(K_CACHED_LON, c.cachedLon.toBits())
@@ -207,6 +225,8 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
         private const val K_CLOUDY_SKIP_HOT = "cloudy_skip_hot_cabin"
         private const val K_CLOUDY_MAX_CABIN_C = "cloudy_max_cabin_c"
         private const val K_SKIP_TRUSTED = "skip_trusted_areas"
+        private const val K_MANAGED_IN_CAR = "managed_in_car_by_shortcut"
+        private const val K_NIGHT_TRIP_OPENED = "night_trip_opened_key"
         private const val K_CACHED_LAT = "cached_lat_bits"
         private const val K_CACHED_LON = "cached_lon_bits"
         private const val K_LAST_PERIOD = "last_completed_period"
@@ -234,12 +254,20 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
         )
 
         /**
+         * Given a Sunrise period key (e.g. `"2026-12-02:SUNRISE"`), returns the preceding night's
+         * Sunset period key (`"2026-12-01:SUNSET"`). Used to check whether a trip between sunset
+         * and sunrise opened the sunshade.
+         */
+        internal fun endingNightOpenPeriodKey(sunrisePeriodKey: String): String? {
+            if (!sunrisePeriodKey.endsWith(":SUNRISE")) return null
+            val datePart = sunrisePeriodKey.removeSuffix(":SUNRISE")
+            val date = runCatching { java.time.LocalDate.parse(datePart) }.getOrNull() ?: return null
+            return SolarCalculator.periodKey(date.minusDays(1), SolarCalculator.SunshadeAction.OPEN)
+        }
+
+        /**
          * Pure decision helper shared between [AutoSunshadeWorker] and JVM unit tests for baseline
          * sunrise/sunset schedule & catch-up (when cloudy-daylight override is not active).
-         *
-         * Sunset `SOLAR_ALARM` opens **only** when [isCarBtConnected] is `true` (driving across
-         * sunset) so a parked car never wastes motor cycles or cloud wakeups; subsequent night
-         * drives still open immediately on `BT_CONNECT`.
          */
         internal fun shouldDispatch(
             trigger: TriggerSource,
@@ -258,22 +286,25 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
                 SolarCalculator.SunshadeAction.OPEN -> true
                 SolarCalculator.SunshadeAction.CLOSE -> currentPeriodKey != lastCompletedPeriodKey
             }
-            // Key fob lock already closes the sunshade on the Zeekr 7X -> never dispatch on BT disconnect.
+            // Key fob lock keeps or closes the shade natively -> never dispatch on BT disconnect.
             TriggerSource.BT_DISCONNECT -> false
             TriggerSource.MANUAL -> true
         }
 
         /**
-         * Returns `true` at Sunrise when the car is parked and locked (`centralLockingStatus == "1"`):
-         * because locking the Zeekr 7X auto-closes the sunshade and Sunset no longer opens it while
-         * parked, skipping `SUNSHADE_CLOSE` avoids an unnecessary wakeup and motor cycle.
+         * Returns `true` at Sunrise when the car is parked and locked (`centralLockingStatus == "1"`)
+         * AND no night trip opened the sunshade (`openedByNightTrip == false`). When a night trip
+         * opened the shade (and the car's key-fob setting keeps sunshade state as-is on lock),
+         * Sunrise MUST still close it even when parked & locked!
          */
         internal fun shouldSkipParkedLockedSunrise(
             trigger: TriggerSource,
             effectiveAction: SolarCalculator.SunshadeAction,
             isCarBtConnected: Boolean,
             centralLockingStatus: String?,
-        ): Boolean = trigger == TriggerSource.SOLAR_ALARM &&
+            openedByNightTrip: Boolean = false,
+        ): Boolean = !openedByNightTrip &&
+            trigger == TriggerSource.SOLAR_ALARM &&
             effectiveAction == SolarCalculator.SunshadeAction.CLOSE &&
             !isCarBtConnected &&
             centralLockingStatus == "1"

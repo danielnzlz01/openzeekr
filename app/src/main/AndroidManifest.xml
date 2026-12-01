@@ -5,6 +5,7 @@
     <!-- Permissions, the BLE feature and the ProximityService are declared in :core
          (com.openzeekr.core) and merged in, so both :app and :wear inherit them. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
         android:name=".App"
@@ -219,6 +220,9 @@
                 <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
             </intent-filter>
         </receiver>
+        <receiver
+            android:name=".widget.WidgetConfirmReceiver"
+            android:exported="false" />
         <service
             android:name=".smartclimate.SmartClimateTileService"
             android:exported="true"

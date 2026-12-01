@@ -65,4 +65,6 @@
     <string name="sentry_ntfy_sync_none">Checked %1$s · up to date</string>
     <string name="sentry_ntfy_sync_new">%1$d new capture(s) at %2$s</string>
     <string name="sentry_ntfy_sync_err">Sync error at %1$s: %2$s</string>
+    <string name="sentry_ntfy_save_gallery_title">Save photos to Gallery (DCIM/Sentry)</string>
+    <string name="sentry_ntfy_save_gallery_sub">Copies every received Sentry alert &amp; 360° snapshot into the DCIM/Sentry album</string>
 </resources>

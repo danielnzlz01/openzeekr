@@ -134,6 +134,37 @@ fun AutoSunshadeSection(
             else R.string.vehicle_cmd_sunshade_close,
         )
         scope.launch {
+            val ntfyCfg = com.openzeekr.app.sentryntfy.SentryNtfyStore.get(ctx).current()
+            val carBtConnected = store.isCarBtCurrentlyConnected(ctx)
+            if (carBtConnected && ntfyCfg.isConfigured) {
+                val actionWire = if (cmd == Command.SUNSHADE_OPEN) "open" else "close"
+                val reqId = com.openzeekr.app.sentryntfy.SentryNtfyClient.newRequestId()
+                snackbar(ctx.getString(R.string.auto_sunshade_manual_trying_car, label))
+                val localOk = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val pub = com.openzeekr.app.sentryntfy.SentryNtfyClient.publishSunshadeCommand(
+                        serverUrl = ntfyCfg.serverUrl,
+                        topic = ntfyCfg.topic,
+                        action = actionWire,
+                        reqId = reqId,
+                    )
+                    if (pub.isSuccess) {
+                        com.openzeekr.app.sentryntfy.SentryNtfyClient.awaitSunshadeAck(
+                            serverUrl = ntfyCfg.serverUrl,
+                            topic = ntfyCfg.topic,
+                            reqId = reqId,
+                            maxWaitMs = 6_000L,
+                        ) == true
+                    } else {
+                        false
+                    }
+                }
+                if (localOk) {
+                    busyCmd = null
+                    snackbar(ctx.getString(R.string.auto_sunshade_manual_car_ok, label))
+                    return@launch
+                }
+            }
+
             val res = deps.commandTracker.sendFromUi(
                 cmd = cmd,
                 trigger = "manual_schedule_tab",
@@ -180,15 +211,18 @@ fun AutoSunshadeSection(
                 liveSkyError = ctx.getString(R.string.auto_sunshade_cloudy_no_gps)
                 return@launch
             }
-            val snap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                CloudySkyClient.fetchCurrentSky(coords.first, coords.second)
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                CloudySkyClient.fetchCurrentSkyResult(coords.first, coords.second)
             }
             checkingSky = false
-            if (snap != null) {
-                liveSky = snap
-                liveSkyError = null
-            } else {
-                liveSkyError = ctx.getString(R.string.auto_sunshade_cloudy_fetch_err)
+            when (result) {
+                is CloudySkyClient.SkyFetchResult.Ok -> {
+                    liveSky = result.snapshot
+                    liveSkyError = null
+                }
+                is CloudySkyClient.SkyFetchResult.Err -> {
+                    liveSkyError = ctx.getString(R.string.auto_sunshade_cloudy_fetch_err_detail, result.reason)
+                }
             }
         }
     }
@@ -256,6 +290,13 @@ fun AutoSunshadeSection(
             )
 
             if (cfg.enabled) {
+                StudioDivider()
+                StudioSwitchRow(
+                    title = stringResource(R.string.auto_sunshade_in_car_title),
+                    checked = cfg.managedInCarByShortcut,
+                    subtitle = stringResource(R.string.auto_sunshade_in_car_sub),
+                    onCheckedChange = { on -> store.update { it.copy(managedInCarByShortcut = on) } },
+                )
                 StudioDivider()
                 StudioSwitchRow(
                     title = stringResource(R.string.auto_sunshade_bt_title),
@@ -434,6 +475,17 @@ fun AutoSunshadeSection(
                 }
 
                 if (cfg.enabled) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.auto_sunshade_in_car_title), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                            Text(stringResource(R.string.auto_sunshade_in_car_sub), color = Brand.muted, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = cfg.managedInCarByShortcut,
+                            onCheckedChange = { on -> store.update { it.copy(managedInCarByShortcut = on) } },
+                            colors = brandSwitchColors(),
+                        )
+                    }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(stringResource(R.string.auto_sunshade_bt_title), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)

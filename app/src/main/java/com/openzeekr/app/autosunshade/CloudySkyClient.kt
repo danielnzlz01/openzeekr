@@ -1,6 +1,8 @@
 package com.openzeekr.app.autosunshade
 
+import com.openzeekr.app.util.Logx
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
@@ -9,14 +11,21 @@ import kotlinx.serialization.json.jsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
- * Keyless Open-Meteo sky condition check for opening the panoramic sunshade on daytime Bluetooth
- * connect when the sky is overcast, foggy, or rainy (soft diffused light without solar heat).
+ * Keyless sky condition check for opening the panoramic sunshade on daytime Bluetooth connect
+ * when the sky is overcast, foggy, or rainy (soft diffused light without solar heat).
+ *
+ * Primary source: **Open-Meteo** (`/v1/forecast`, keyless, 10 s timeout + 1 retry).
+ * Automatic fallback: **MET Norway** (`api.met.no/weatherapi/locationforecast/2.0/compact`, keyless).
  */
 object CloudySkyClient {
 
@@ -24,7 +33,13 @@ object CloudySkyClient {
         val cloudCoverPct: Int,
         val weatherCode: Int,
         val directRadiationWm2: Double? = null,
+        val source: String = SOURCE_OPEN_METEO,
     )
+
+    sealed interface SkyFetchResult {
+        data class Ok(val snapshot: SkySnapshot) : SkyFetchResult
+        data class Err(val reason: String) : SkyFetchResult
+    }
 
     private data class CachedSky(
         val lat: Double,
@@ -33,10 +48,15 @@ object CloudySkyClient {
         val snapshot: SkySnapshot,
     )
 
+    const val SOURCE_OPEN_METEO = "Open-Meteo"
+    const val SOURCE_MET_NORWAY = "MET Norway"
+
     /** Above 200 W/m² direct beam radiation, high thin clouds still let strong solar heat through. */
     const val MAX_DIRECT_SUN_WM2 = 200.0
     private const val CACHE_MAX_AGE_MS = 20 * 60_000L // 20 minutes
     private const val CACHE_MAX_DIST_METERS = 5_000.0 // 5 km
+    private const val USER_AGENT = "OpenZeekr/1.0 (+https://github.com/danielnzlz01/openzeekr)"
+    private const val RETRY_DELAY_MS = 1_200L
 
     @Volatile
     private var lastCachedSky: CachedSky? = null
@@ -45,38 +65,113 @@ object CloudySkyClient {
 
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(6, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
     }
 
-    fun fetchCurrentSky(lat: Double, lon: Double): SkySnapshot? {
-        if (!SolarCalculator.isValidCoordinate(lat, lon)) return null
-        val nowMs = System.currentTimeMillis()
-        val live = runCatching {
-            val url = "https://api.open-meteo.com/v1/forecast".toHttpUrlOrNull()!!
-                .newBuilder()
-                .addQueryParameter("latitude", String.format(Locale.US, "%.4f", lat))
-                .addQueryParameter("longitude", String.format(Locale.US, "%.4f", lon))
-                .addQueryParameter("current", "cloud_cover,weather_code,direct_radiation")
-                .build()
-            http.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                parseSkySnapshot(resp.body?.string().orEmpty())
-            }
-        }.getOrNull()
+    fun fetchCurrentSky(lat: Double, lon: Double): SkySnapshot? =
+        (fetchCurrentSkyResult(lat, lon) as? SkyFetchResult.Ok)?.snapshot
 
-        if (live != null) {
-            lastCachedSky = CachedSky(lat = lat, lon = lon, fetchedAtMs = nowMs, snapshot = live)
-            return live
+    fun fetchCurrentSkyResult(lat: Double, lon: Double): SkyFetchResult {
+        if (!SolarCalculator.isValidCoordinate(lat, lon)) {
+            return SkyFetchResult.Err("Invalid GPS coordinates")
+        }
+        val nowMs = System.currentTimeMillis()
+
+        var openMeteoErr = ""
+        for (attempt in 1..2) {
+            when (val r = fetchFromOpenMeteo(lat, lon)) {
+                is SkyFetchResult.Ok -> {
+                    lastCachedSky = CachedSky(lat = lat, lon = lon, fetchedAtMs = nowMs, snapshot = r.snapshot)
+                    return r
+                }
+                is SkyFetchResult.Err -> {
+                    openMeteoErr = r.reason
+                    Logx.w("sunshade", "Open-Meteo attempt #$attempt failed: ${r.reason}")
+                    if (attempt == 1) {
+                        runCatching { Thread.sleep(RETRY_DELAY_MS) }
+                    }
+                }
+            }
+        }
+
+        // Automatic keyless fallback: MET Norway Locationforecast 2.0
+        var metNoErr = ""
+        when (val fallback = fetchFromMetNorway(lat, lon)) {
+            is SkyFetchResult.Ok -> {
+                Logx.d("sunshade", "sky fallback succeeded via MET Norway (${fallback.snapshot.cloudCoverPct}%)")
+                lastCachedSky = CachedSky(lat = lat, lon = lon, fetchedAtMs = nowMs, snapshot = fallback.snapshot)
+                return fallback
+            }
+            is SkyFetchResult.Err -> {
+                metNoErr = fallback.reason
+                Logx.w("sunshade", "MET Norway fallback failed: ${fallback.reason}")
+            }
         }
 
         val cached = lastCachedSky
-        return if (cached != null && isCacheUsable(cached.lat, cached.lon, cached.fetchedAtMs, lat, lon, nowMs)) {
-            cached.snapshot
-        } else {
-            null
+        if (cached != null && isCacheUsable(cached.lat, cached.lon, cached.fetchedAtMs, lat, lon, nowMs)) {
+            Logx.d("sunshade", "using cached sky snapshot after live fetch error")
+            return SkyFetchResult.Ok(cached.snapshot)
         }
+
+        return SkyFetchResult.Err("Open-Meteo: $openMeteoErr · MET Norway: $metNoErr")
+    }
+
+    private fun fetchFromOpenMeteo(lat: Double, lon: Double): SkyFetchResult = try {
+        val url = "https://api.open-meteo.com/v1/forecast".toHttpUrlOrNull()!!
+            .newBuilder()
+            .addQueryParameter("latitude", String.format(Locale.US, "%.4f", lat))
+            .addQueryParameter("longitude", String.format(Locale.US, "%.4f", lon))
+            .addQueryParameter("current", "cloud_cover,weather_code,direct_radiation")
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .get()
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                SkyFetchResult.Err("HTTP ${resp.code}")
+            } else {
+                val parsed = parseSkySnapshot(resp.body?.string().orEmpty())
+                if (parsed != null) SkyFetchResult.Ok(parsed) else SkyFetchResult.Err("Invalid JSON")
+            }
+        }
+    } catch (e: Exception) {
+        SkyFetchResult.Err(shortError(e))
+    }
+
+    private fun fetchFromMetNorway(lat: Double, lon: Double): SkyFetchResult = try {
+        val url = "https://api.met.no/weatherapi/locationforecast/2.0/compact".toHttpUrlOrNull()!!
+            .newBuilder()
+            .addQueryParameter("lat", String.format(Locale.US, "%.4f", lat))
+            .addQueryParameter("lon", String.format(Locale.US, "%.4f", lon))
+            .build()
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .get()
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                SkyFetchResult.Err("HTTP ${resp.code}")
+            } else {
+                val parsed = parseMetNorwaySnapshot(resp.body?.string().orEmpty())
+                if (parsed != null) SkyFetchResult.Ok(parsed) else SkyFetchResult.Err("Invalid JSON")
+            }
+        }
+    } catch (e: Exception) {
+        SkyFetchResult.Err(shortError(e))
+    }
+
+    private fun shortError(e: Exception): String = when (e) {
+        is SocketTimeoutException -> "timed out"
+        is UnknownHostException -> "no DNS / offline"
+        is IOException -> e.message?.take(60) ?: "network error"
+        else -> e.javaClass.simpleName
     }
 
     internal fun isCacheUsable(
@@ -105,7 +200,47 @@ object CloudySkyClient {
             cloudCoverPct = clouds.coerceIn(0, 100),
             weatherCode = code,
             directRadiationWm2 = directRad,
+            source = SOURCE_OPEN_METEO,
         )
+    }
+
+    /**
+     * Parses MET Norway Locationforecast 2.0 `compact` JSON (`cloud_area_fraction` + `symbol_code`).
+     */
+    internal fun parseMetNorwaySnapshot(rawJson: String): SkySnapshot? {
+        if (rawJson.isBlank()) return null
+        val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return null
+        val props = root["properties"] as? JsonObject ?: return null
+        val series = props["timeseries"] as? JsonArray ?: return null
+        val first = series.firstOrNull() as? JsonObject ?: return null
+        val data = first["data"] as? JsonObject ?: return null
+        val instant = data["instant"] as? JsonObject ?: return null
+        val details = instant["details"] as? JsonObject ?: return null
+        val cloudsDouble = (details["cloud_area_fraction"] as? JsonPrimitive)?.doubleOrNull ?: return null
+        val clouds = cloudsDouble.roundToInt().coerceIn(0, 100)
+
+        val next1h = data["next_1_hours"] as? JsonObject
+        val summary = next1h?.get("summary") as? JsonObject
+        val symbol = (summary?.get("symbol_code") as? JsonPrimitive)?.content.orEmpty().lowercase(Locale.US)
+        val wmoCode = mapMetNorwaySymbolToWmo(symbol, clouds)
+        return SkySnapshot(
+            cloudCoverPct = clouds,
+            weatherCode = wmoCode,
+            directRadiationWm2 = null,
+            source = SOURCE_MET_NORWAY,
+        )
+    }
+
+    internal fun mapMetNorwaySymbolToWmo(symbolCode: String, cloudCoverPct: Int): Int = when {
+        "thunder" in symbolCode -> 95
+        "snow" in symbolCode || "sleet" in symbolCode -> 71
+        "rainshowers" in symbolCode -> 80
+        "rain" in symbolCode -> 61
+        "fog" in symbolCode -> 45
+        cloudCoverPct >= 85 -> 3
+        cloudCoverPct >= 40 -> 2
+        cloudCoverPct >= 15 -> 1
+        else -> 0
     }
 
     /**

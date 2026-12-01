@@ -123,6 +123,8 @@ data class SentryNtfyConfig(
     val lastAutoPhotoAtSec: Long = 0L,
     val events: List<SentryNtfyEvent> = emptyList(),
     val lastSyncSummary: String = "",
+    /** Auto-export downloaded Sentry alerts & snapshots into public DCIM/Sentry gallery folder. */
+    val saveToGallery: Boolean = true,
 ) {
     val isConfigured: Boolean
         get() = SentryNtfyStore.normalizeServer(serverUrl).isNotEmpty() &&
@@ -239,6 +241,7 @@ class SentryNtfyStore private constructor(
                 lastAutoPhotoAtSec = prefs.getLong(K_LAST_AUTO_PHOTO_SEC, 0L),
                 events = parsedEvents,
                 lastSyncSummary = prefs.getString(K_LAST_SUMMARY, "").orEmpty(),
+                saveToGallery = prefs.getBoolean(K_SAVE_TO_GALLERY, true),
             ),
         )
     }
@@ -262,6 +265,7 @@ class SentryNtfyStore private constructor(
             .putLong(K_LAST_AUTO_PHOTO_SEC, c.lastAutoPhotoAtSec)
             .putString(K_EVENTS_JSON, runCatching { json.encodeToString(c.events) }.getOrDefault("[]"))
             .putString(K_LAST_SUMMARY, c.lastSyncSummary)
+            .putBoolean(K_SAVE_TO_GALLERY, c.saveToGallery)
             .apply()
     }
 
@@ -298,6 +302,7 @@ class SentryNtfyStore private constructor(
         private const val K_LAST_AUTO_PHOTO_SEC = "last_auto_photo_sec"
         private const val K_EVENTS_JSON = "events_json"
         private const val K_LAST_SUMMARY = "last_sync_summary"
+        private const val K_SAVE_TO_GALLERY = "save_to_gallery"
 
         private val TOPIC_REGEX = Regex("^[A-Za-z0-9_-]{3,128}$")
 

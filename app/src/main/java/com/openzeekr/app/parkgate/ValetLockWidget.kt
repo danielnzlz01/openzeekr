@@ -46,21 +46,33 @@ object ValetLockWidget {
         val layoutRes = if (monotone) R.layout.widget_sentry_mono else R.layout.widget_sentry_tiny
         val views = RemoteViews(context.packageName, layoutRes)
 
-        val label = context.getString(if (active) R.string.valet_widget_on else R.string.valet_widget_off)
+        val pending = com.openzeekr.app.widget.WidgetConfirmGuard.pendingFor(
+            context,
+            com.openzeekr.app.widget.WidgetConfirmGuard.GuardedAction.VALET,
+        )
+        val label = when {
+            pending != null -> context.getString(
+                if (pending.turningOn) R.string.widget_confirm_pill_on else R.string.widget_confirm_pill_off,
+            )
+            active -> context.getString(R.string.valet_widget_on)
+            else -> context.getString(R.string.valet_widget_off)
+        }
         views.setTextViewText(R.id.widget_label, label)
 
         val iconRes = if (active) R.drawable.ic_widget_lock else R.drawable.ic_widget_unlock
         views.setImageViewResource(R.id.widget_icon, iconRes)
 
-        val bgRes = if (active && !monotone) {
-            R.drawable.bg_lock_widget_pill_sentry
-        } else {
-            R.drawable.bg_lock_widget_pill
+        val bgRes = when {
+            monotone -> R.drawable.bg_lock_widget_pill
+            pending != null -> R.drawable.bg_lock_widget_pill_heat
+            active -> R.drawable.bg_lock_widget_pill_sentry
+            else -> R.drawable.bg_lock_widget_pill
         }
         views.setImageViewResource(android.R.id.background, bgRes)
 
         val iconTint = when {
             monotone -> Color.WHITE
+            pending != null -> Color.WHITE
             active -> Color.parseColor("#46D8A0")
             else -> Color.parseColor("#B9C2C8")
         }
@@ -85,21 +97,12 @@ class ValetLockWidgetReceiver : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == ValetLockWidget.ACTION_TOGGLE_VALET) {
             val appCtx = context.applicationContext
-            val store = ValetModeStore.get(appCtx)
-            if (store.current().isValetActive) {
-                store.finishValetSession()
-                ParkGateWorker.cancelValetLoop(appCtx)
-                Logx.d("parkgate", "Valet Mode turned OFF via widget")
-            } else {
-                val cachedOdo = (appCtx as? DepsHolder)?.deps?.vehicleState?.state?.value
-                    ?.additionalVehicleStatus?.maintenanceStatus?.odometer
-                val deviceName = BtAutoSentryStore.get(appCtx).current().deviceName.ifBlank { "Zeekr" }
-                store.startValetSession(initialOdometerKm = cachedOdo)
-                ParkGateWorker.cancelAutomaticGate(appCtx)
-                ParkGateWorker.enqueueValetPoll(appCtx, deviceName, delaySec = 10)
-                Logx.d("parkgate", "Valet Mode turned ON via widget")
-            }
-            ValetLockWidget.refreshAll(appCtx)
+            val active = ValetModeStore.get(appCtx).current().isValetActive
+            com.openzeekr.app.widget.WidgetConfirmGuard.handleWidgetTap(
+                appCtx,
+                com.openzeekr.app.widget.WidgetConfirmGuard.GuardedAction.VALET,
+                currentlyActive = active,
+            )
             return
         }
         super.onReceive(context, intent)

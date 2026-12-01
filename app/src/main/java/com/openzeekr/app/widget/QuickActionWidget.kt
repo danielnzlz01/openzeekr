@@ -386,12 +386,19 @@ class CommandActionCallback : ActionCallback {
         }
 
         if (actionName == SMART_COOL_ACTION) {
-            com.openzeekr.app.smartclimate.SmartClimateWorker.toggleMode(
+            val curActive = com.openzeekr.app.smartclimate.SmartClimateStore.get(context).current().activeMode ==
+                com.openzeekr.app.smartclimate.SmartClimateStore.Mode.COOL
+            val executed = WidgetConfirmGuard.handleWidgetTap(
                 context,
-                com.openzeekr.app.smartclimate.SmartClimateStore.Mode.COOL,
+                WidgetConfirmGuard.GuardedAction.SMART_COOL,
+                currentlyActive = curActive,
             )
-            val summary = com.openzeekr.app.smartclimate.SmartClimateStore.get(context).current().lastSummary
-            setStatusAndRender(context, glanceId, summary)
+            val statusMsg = if (executed) {
+                com.openzeekr.app.smartclimate.SmartClimateStore.get(context).current().lastSummary
+            } else {
+                context.getString(R.string.widget_confirm_tap_again)
+            }
+            setStatusAndRender(context, glanceId, statusMsg)
             return
         }
 

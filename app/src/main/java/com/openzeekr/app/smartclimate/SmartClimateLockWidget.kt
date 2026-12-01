@@ -62,8 +62,15 @@ object SmartClimateLockWidget {
         val targetStr = SmartClimateStore.formatCompactTemp(cfg.targetTempC)
         val isActive = cfg.activeMode == SmartClimateStore.Mode.COOL
         val isRapid = isActive && cfg.currentSetpointSentC <= SmartClimateStore.RAPID_COOL_TEMP_C + 0.05
+        val pending = com.openzeekr.app.widget.WidgetConfirmGuard.pendingFor(
+            context,
+            com.openzeekr.app.widget.WidgetConfirmGuard.GuardedAction.SMART_COOL,
+        )
 
         val label = when {
+            pending != null -> context.getString(
+                if (pending.turningOn) R.string.widget_confirm_pill_on else R.string.widget_confirm_pill_off,
+            )
             !isActive -> "${targetStr}°"
             cfg.retryAttempt > 0 -> context.getString(R.string.smart_climate_widget_retry)
             isRapid -> "16°→${targetStr}°"
@@ -71,10 +78,16 @@ object SmartClimateLockWidget {
         }
         views.setTextViewText(R.id.widget_label, label)
 
-        val bgRes = if (isActive && !monotone) R.drawable.bg_lock_widget_pill_cool else R.drawable.bg_lock_widget_pill
+        val bgRes = when {
+            monotone -> R.drawable.bg_lock_widget_pill
+            pending != null -> R.drawable.bg_lock_widget_pill_heat
+            isActive -> R.drawable.bg_lock_widget_pill_cool
+            else -> R.drawable.bg_lock_widget_pill
+        }
         views.setImageViewResource(android.R.id.background, bgRes)
         val iconTint = when {
             monotone -> Color.WHITE
+            pending != null -> Color.WHITE
             isActive -> Color.WHITE
             else -> Color.parseColor("#5AA9FF")
         }
@@ -103,8 +116,15 @@ object SmartClimateLockWidget {
         val targetStr = SmartClimateStore.formatCompactTemp(cfg.targetTempC)
         val isActive = cfg.activeMode == SmartClimateStore.Mode.HEAT
         val isRapid = isActive && cfg.currentSetpointSentC >= SmartClimateStore.RAPID_HEAT_TEMP_C - 0.05
+        val pending = com.openzeekr.app.widget.WidgetConfirmGuard.pendingFor(
+            context,
+            com.openzeekr.app.widget.WidgetConfirmGuard.GuardedAction.SMART_HEAT,
+        )
 
         val label = when {
+            pending != null -> context.getString(
+                if (pending.turningOn) R.string.widget_confirm_pill_on else R.string.widget_confirm_pill_off,
+            )
             !isActive -> "Heat"
             cfg.retryAttempt > 0 -> context.getString(R.string.smart_climate_widget_retry)
             isRapid -> "28°→${targetStr}°"
@@ -112,10 +132,16 @@ object SmartClimateLockWidget {
         }
         views.setTextViewText(R.id.widget_label, label)
 
-        val bgRes = if (isActive && !monotone) R.drawable.bg_lock_widget_pill_heat else R.drawable.bg_lock_widget_pill
+        val bgRes = when {
+            monotone -> R.drawable.bg_lock_widget_pill
+            pending != null -> R.drawable.bg_lock_widget_pill_heat
+            isActive -> R.drawable.bg_lock_widget_pill_heat
+            else -> R.drawable.bg_lock_widget_pill
+        }
         views.setImageViewResource(android.R.id.background, bgRes)
         val iconTint = when {
             monotone -> Color.WHITE
+            pending != null -> Color.WHITE
             isActive -> Color.WHITE
             else -> Color.parseColor("#F5B740")
         }
@@ -199,8 +225,22 @@ class SmartClimateActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
         val appCtx = context?.applicationContext ?: return
         when (intent?.action) {
-            ACTION_TOGGLE_COOL -> SmartClimateWorker.toggleMode(appCtx, SmartClimateStore.Mode.COOL)
-            ACTION_TOGGLE_HEAT -> SmartClimateWorker.toggleMode(appCtx, SmartClimateStore.Mode.HEAT)
+            ACTION_TOGGLE_COOL -> {
+                val curActive = SmartClimateStore.get(appCtx).current().activeMode == SmartClimateStore.Mode.COOL
+                com.openzeekr.app.widget.WidgetConfirmGuard.handleWidgetTap(
+                    appCtx,
+                    com.openzeekr.app.widget.WidgetConfirmGuard.GuardedAction.SMART_COOL,
+                    currentlyActive = curActive,
+                )
+            }
+            ACTION_TOGGLE_HEAT -> {
+                val curActive = SmartClimateStore.get(appCtx).current().activeMode == SmartClimateStore.Mode.HEAT
+                com.openzeekr.app.widget.WidgetConfirmGuard.handleWidgetTap(
+                    appCtx,
+                    com.openzeekr.app.widget.WidgetConfirmGuard.GuardedAction.SMART_HEAT,
+                    currentlyActive = curActive,
+                )
+            }
             ACTION_RETRY_START -> {
                 val rawMode = intent.getStringExtra(EXTRA_MODE).orEmpty()
                 val mode = runCatching { SmartClimateStore.Mode.valueOf(rawMode) }
