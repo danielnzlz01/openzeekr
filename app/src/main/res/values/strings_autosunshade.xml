@@ -23,8 +23,8 @@
     <string name="auto_sunshade_cloudy_fetch_err">Couldn\'t reach Open-Meteo right now.</string>
     <string name="auto_sunshade_cloudy_hot_title">Keep closed if cabin is hot (&gt;= %1$d °C)</string>
     <string name="auto_sunshade_cloudy_hot_sub">Skips cloudy-day opening on warm/muggy days so A/C cools the cabin faster.</string>
-    <string name="auto_sunshade_trusted_title">Skip solar timers at Trusted Areas</string>
-    <string name="auto_sunshade_trusted_sub">Don\'t wake the car at sunrise/sunset while parked inside Home/Work zones (Bluetooth connect still opens).</string>
+    <string name="auto_sunshade_trusted_title">Skip parked close in Covered Trusted Areas</string>
+    <string name="auto_sunshade_trusted_sub">Skips parked sunrise close &amp; cloudy-to-sunny watch inside zones checked as Covered parking (uncovered lots still close).</string>
     <string name="auto_sunshade_sunrise_offset_label">Sunrise offset: %1$s</string>
     <string name="auto_sunshade_sunset_offset_label">Sunset offset: %1$s</string>
     <string name="auto_sunshade_fallback_coords_note">Using default 07:00 / 19:00 times until the car\'s GPS (or phone location) is read once.</string>
@@ -58,4 +58,9 @@
     <string name="auto_sunshade_manual_trying_car">%1$s · trying car directly…</string>
     <string name="auto_sunshade_manual_car_ok">%1$s ✓ (in-car)</string>
     <string name="auto_sunshade_cloudy_fetch_err_detail">Sky check failed (%1$s)</string>
+    <string name="auto_sunshade_covered_checkbox">Covered parking (skip parked sunshade close)</string>
+    <string name="auto_sunshade_covered_summary_fmt">Covered: %1$s</string>
+    <string name="auto_sunshade_covered_summary_none">No zones marked Covered yet (tap a zone below or in Security → Trusted Areas).</string>
+    <string name="auto_sunshade_reason_parked_sunny_breakout">sun broke out while parked</string>
+    <string name="auto_sunshade_offsets_synced">Offsets synced to car (%1$s / %2$s)</string>
 </resources>

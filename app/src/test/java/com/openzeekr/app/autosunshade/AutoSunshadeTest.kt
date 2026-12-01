@@ -331,6 +331,58 @@ class AutoSunshadeTest {
         )
     }
 
+    @Test fun planV5CoversNoDuplicateCloudyOpenCoveredZonesAnd120MinOffsets() {
+        val todayKey = "2026-12-01:SUNRISE"
+        val cloudySky = CloudySkyClient.SkySnapshot(cloudCoverPct = 92, weatherCode = 3, directRadiationWm2 = 30.0)
+        val sunnySky = CloudySkyClient.SkySnapshot(cloudCoverPct = 15, weatherCode = 1, directRadiationWm2 = 580.0)
+
+        // 1. Cloudy open works independently of legacy btCatchUpEnabled (e.g. when managed in-car)
+        val cfg = AutoSunshadeConfig(
+            enabled = true,
+            managedInCarByShortcut = true,
+            btCatchUpEnabled = false,
+            cloudyDayOpenEnabled = true,
+            cloudyMinCoverPct = 85,
+            lastCompletedPeriodKey = todayKey,
+        )
+        assertEquals(
+            DaytimeBtDecision.OpenForCloudySky(cloudySky),
+            AutoSunshadeStore.resolveDaytimeBtConnect(cfg, todayKey, interiorTempC = null, sky = cloudySky),
+        )
+
+        // 2. Second trip same cloudy day (shade already opened for clouds & kept open on lock) -> 0 duplicate opens!
+        val alreadyOpenCfg = cfg.copy(openedForCloudsPeriodKey = todayKey)
+        assertEquals(
+            DaytimeBtDecision.NoActionNeeded,
+            AutoSunshadeStore.resolveDaytimeBtConnect(alreadyOpenCfg, todayKey, interiorTempC = null, sky = cloudySky),
+        )
+
+        // 3. Later trip once clouds break -> closes shade!
+        assertEquals(
+            DaytimeBtDecision.CloseSunnyAfterCloudyOpen,
+            AutoSunshadeStore.resolveDaytimeBtConnect(alreadyOpenCfg, todayKey, interiorTempC = null, sky = sunnySky),
+        )
+
+        // 4. Per-zone Covered parking lookup is case-insensitive & defaults uncovered for unmarked zones
+        val covered = setOf("Home Garage")
+        assertTrue(AutoSunshadeStore.isZoneCovered("Home Garage", covered))
+        assertTrue(AutoSunshadeStore.isZoneCovered("  home garage ", covered))
+        assertFalse(AutoSunshadeStore.isZoneCovered("Work", covered))
+        assertFalse(AutoSunshadeStore.isZoneCovered(null, covered))
+
+        // 5. Offsets clamp to ±120 min (2 hours)
+        val sanitized = AutoSunshadeStore.sanitize(
+            AutoSunshadeConfig(sunriseOffsetMin = -180, sunsetOffsetMin = 150),
+        )
+        assertEquals(-120, sanitized.sunriseOffsetMin)
+        assertEquals(120, sanitized.sunsetOffsetMin)
+        val inRange = AutoSunshadeStore.sanitize(
+            AutoSunshadeConfig(sunriseOffsetMin = 90, sunsetOffsetMin = -120),
+        )
+        assertEquals(90, inRange.sunriseOffsetMin)
+        assertEquals(-120, inRange.sunsetOffsetMin)
+    }
+
     private fun assertTimeNear(actual: LocalTime, expected: LocalTime, toleranceMin: Int) {
         val diff = kotlin.math.abs(actual.toSecondOfDay() - expected.toSecondOfDay())
         assertTrue(

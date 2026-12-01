@@ -182,6 +182,38 @@ object SentryNtfyClient {
     }
 
     /**
+     * Syncs Sunrise/Sunset minute offsets (`-120..+120`) to `zeekr-shortcut-car` via `<topic>-cmd`
+     * so the car's offline timer matches OpenZeekr's sliders automatically.
+     */
+    fun publishSunshadeOffsets(
+        serverUrl: String,
+        topic: String,
+        sunriseOffsetMin: Int,
+        sunsetOffsetMin: Int,
+        reqId: String = newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Result<Unit> = runCatching {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        require(base.isNotEmpty() && cmdTopic.isNotEmpty()) { "Invalid ntfy server or topic" }
+        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: error("Malformed command URL")
+        val payload = buildJsonObject {
+            put("cmd", "sunshade_cfg")
+            put("riseOffsetMin", sunriseOffsetMin.coerceIn(-120, 120))
+            put("setOffsetMin", sunsetOffsetMin.coerceIn(-120, 120))
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        val req = Request.Builder()
+            .url(url)
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("Offset sync HTTP ${resp.code}")
+        }
+    }
+
+    /**
      * Polls `<topic>` briefly for `zeekr-shortcut-car`'s `car,sunshade,ack` reply matching [reqId].
      * Returns `true` if local ECARX actuation succeeded, `false` if car reported an error, or `null`
      * if the head unit has not replied yet (e.g. still waking LTE out of a garage).

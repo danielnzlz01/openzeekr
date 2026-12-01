@@ -316,10 +316,15 @@ private fun SentryAutoArmSection(deps: Deps) {
     }
     val onAddOnMap: () -> Unit = { openMapPicker() }
 
+    val sunshadeStore = remember(ctx) { com.openzeekr.app.autosunshade.AutoSunshadeStore.get(ctx) }
+    val sunshadeCfg by sunshadeStore.state.collectAsState()
+    val onToggleCovered: (GeoZone) -> Unit = { zone -> sunshadeStore.toggleCoveredZone(zone.name) }
+
     if (Brand.isStudio) {
         StudioSentryAutoArm(
             enabled = cfg.autoSentryOnLock, onEnabled = onAutoArm, zones = cfg.sentryExclusionZones, message = msg,
             onRemove = onRemoveZone, onAddCurrent = onAddCurrent, onAddOnMap = onAddOnMap, showZones = showZones,
+            coveredZoneNames = sunshadeCfg.coveredZoneNames, onToggleCovered = onToggleCovered,
         )
     } else Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -341,17 +346,43 @@ private fun SentryAutoArmSection(deps: Deps) {
                     color = Brand.faint, fontSize = 11.5.sp)
             } else {
                 cfg.sentryExclusionZones.forEach { zone ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Brand.surface2).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    val isCovered = com.openzeekr.app.autosunshade.AutoSunshadeStore.isZoneCovered(
+                        zone.name,
+                        sunshadeCfg.coveredZoneNames,
+                    )
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Brand.surface2)
+                            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Icon(Icons.Filled.Shield, null, tint = Brand.muted, modifier = Modifier.size(16.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(zoneTitle(zone), fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                            Text(zoneSummary(zone), color = Brand.muted, fontSize = 11.sp)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Filled.Shield, null, tint = Brand.muted, modifier = Modifier.size(16.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(zoneTitle(zone), fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                                Text(zoneSummary(zone), color = Brand.muted, fontSize = 11.sp)
+                            }
+                            IconButton(onClick = { onRemoveZone(zone) }) {
+                                Icon(Icons.Filled.Delete, stringResource(R.string.sec_remove_zone), tint = Brand.crit, modifier = Modifier.size(18.dp))
+                            }
                         }
-                        IconButton(onClick = { onRemoveZone(zone) }) {
-                            Icon(Icons.Filled.Delete, stringResource(R.string.sec_remove_zone), tint = Brand.crit, modifier = Modifier.size(18.dp))
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 20.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            androidx.compose.material3.Checkbox(
+                                checked = isCovered,
+                                onCheckedChange = { onToggleCovered(zone) },
+                                modifier = Modifier.size(26.dp),
+                            )
+                            Text(
+                                stringResource(R.string.auto_sunshade_covered_checkbox),
+                                fontSize = 11.5.sp,
+                                color = if (isCovered) Brand.good else Brand.muted,
+                            )
                         }
                     }
                 }

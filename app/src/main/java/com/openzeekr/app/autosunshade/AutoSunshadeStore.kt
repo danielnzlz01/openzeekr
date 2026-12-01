@@ -11,19 +11,18 @@ import kotlin.math.roundToInt
 
 data class AutoSunshadeConfig(
     val enabled: Boolean = false,
-    /** Offset applied to Sunrise (close) in minutes (-60..+60). */
+    /** Offset applied to Sunrise (close) in minutes (-120..+120). */
     val sunriseOffsetMin: Int = 0,
-    /** Offset applied to Sunset (open) in minutes (-60..+60). */
+    /** Offset applied to Sunset (open) in minutes (-120..+120). */
     val sunsetOffsetMin: Int = 0,
     /**
-     * Re-open on every nighttime Bluetooth connect (essential on Zeekr 7X because locking the car
-     * automatically closes the sunshade) and catch up missed sunrise closes on BT events.
+     * Legacy cloud catch-up (re-open at night when Zeekr Shortcut is not used).
+     * Cloudy-day open works independently of this flag when managed in-car by Zeekr Shortcut.
      */
     val btCatchUpEnabled: Boolean = true,
     /**
-     * When `true` (and [btCatchUpEnabled] is `true`), connecting to car Bluetooth during daylight
-     * checks Open-Meteo cloud cover / precipitation and opens the sunshade when overcast, foggy,
-     * or rainy (soft light without solar heating).
+     * When `true`, connecting to car Bluetooth during daylight checks Open-Meteo / MET Norway
+     * cloud cover & precipitation and opens the sunshade when overcast, foggy, or rainy.
      */
     val cloudyDayOpenEnabled: Boolean = true,
     /** Minimum cloud cover percentage (70..100, default 85%) required for dry overcast opening. */
@@ -31,8 +30,10 @@ data class AutoSunshadeConfig(
     /** Skip cloudy-day opening if cabin temperature is already >= [cloudyMaxCabinTempC] (default 30 °C). */
     val cloudySkipHotCabin: Boolean = true,
     val cloudyMaxCabinTempC: Int = AutoSunshadeStore.DEFAULT_CLOUDY_MAX_CABIN_C,
-    /** Optional: skip scheduled sunrise/sunset alarms while parked inside Trusted Areas. */
+    /** Optional: skip parked sunrise close & parked cloudy watch inside Covered Trusted Areas. */
     val skipTrustedAreas: Boolean = false,
+    /** Names of Trusted Areas explicitly marked as Covered parking (e.g. Home indoor garage). */
+    val coveredZoneNames: Set<String> = emptySet(),
     /**
      * When `true`, Zeekr Shortcut on the car head unit handles offline Bluetooth sunset opens and
      * driving sunrise closes locally; OpenZeekr only tracks night trips and sends a cloud Sunrise
@@ -112,6 +113,20 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
         update { it.copy(nightTripOpenedKey = sunsetPeriodKey) }
     }
 
+    fun toggleCoveredZone(zoneName: String) {
+        val clean = zoneName.trim()
+        if (clean.isEmpty()) return
+        update { cur ->
+            val existingMatch = cur.coveredZoneNames.firstOrNull { it.equals(clean, ignoreCase = true) }
+            val next = if (existingMatch != null) {
+                cur.coveredZoneNames - existingMatch
+            } else {
+                cur.coveredZoneNames + clean
+            }
+            cur.copy(coveredZoneNames = next)
+        }
+    }
+
     fun setCarBtConnected(connected: Boolean) {
         prefs.edit().putBoolean(K_CAR_BT_CONNECTED, connected).apply()
     }
@@ -155,6 +170,11 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
         val lat = if (hasLat) Double.fromBits(prefs.getLong(K_CACHED_LAT, 0L)) else null
         val lon = if (hasLat) Double.fromBits(prefs.getLong(K_CACHED_LON, 0L)) else null
         val validLoc = lat != null && lon != null && SolarCalculator.isValidCoordinate(lat, lon)
+        val covered = prefs.getStringSet(K_COVERED_ZONES, emptySet())
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+            .orEmpty()
         return sanitize(
             AutoSunshadeConfig(
                 enabled = prefs.getBoolean(K_ENABLED, false),
@@ -166,6 +186,7 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
                 cloudySkipHotCabin = prefs.getBoolean(K_CLOUDY_SKIP_HOT, true),
                 cloudyMaxCabinTempC = prefs.getInt(K_CLOUDY_MAX_CABIN_C, DEFAULT_CLOUDY_MAX_CABIN_C),
                 skipTrustedAreas = prefs.getBoolean(K_SKIP_TRUSTED, false),
+                coveredZoneNames = covered,
                 managedInCarByShortcut = prefs.getBoolean(K_MANAGED_IN_CAR, false),
                 nightTripOpenedKey = prefs.getString(K_NIGHT_TRIP_OPENED, "").orEmpty(),
                 cachedLat = if (validLoc) lat else null,
@@ -189,6 +210,7 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
             putBoolean(K_CLOUDY_SKIP_HOT, c.cloudySkipHotCabin)
             putInt(K_CLOUDY_MAX_CABIN_C, c.cloudyMaxCabinTempC)
             putBoolean(K_SKIP_TRUSTED, c.skipTrustedAreas)
+            putStringSet(K_COVERED_ZONES, c.coveredZoneNames.toSet())
             putBoolean(K_MANAGED_IN_CAR, c.managedInCarByShortcut)
             putString(K_NIGHT_TRIP_OPENED, c.nightTripOpenedKey)
             if (c.cachedLat != null && c.cachedLon != null) {
@@ -206,8 +228,9 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
     }
 
     companion object {
-        const val MIN_OFFSET_MIN = -60
-        const val MAX_OFFSET_MIN = 60
+        const val MIN_OFFSET_MIN = -120
+        const val MAX_OFFSET_MIN = 120
+        val OFFSET_PRESETS_MIN = listOf(-60, -30, -15, 0, 15, 30, 60, 90, 120)
         const val MIN_CLOUDY_PCT = 70
         const val MAX_CLOUDY_PCT = 100
         const val DEFAULT_CLOUDY_MIN_PCT = 85
@@ -225,6 +248,7 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
         private const val K_CLOUDY_SKIP_HOT = "cloudy_skip_hot_cabin"
         private const val K_CLOUDY_MAX_CABIN_C = "cloudy_max_cabin_c"
         private const val K_SKIP_TRUSTED = "skip_trusted_areas"
+        private const val K_COVERED_ZONES = "covered_zone_names"
         private const val K_MANAGED_IN_CAR = "managed_in_car_by_shortcut"
         private const val K_NIGHT_TRIP_OPENED = "night_trip_opened_key"
         private const val K_CACHED_LAT = "cached_lat_bits"
@@ -249,9 +273,17 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
             sunsetOffsetMin = c.sunsetOffsetMin.coerceIn(MIN_OFFSET_MIN, MAX_OFFSET_MIN),
             cloudyMinCoverPct = c.cloudyMinCoverPct.coerceIn(MIN_CLOUDY_PCT, MAX_CLOUDY_PCT),
             cloudyMaxCabinTempC = c.cloudyMaxCabinTempC.coerceIn(24, 38),
+            coveredZoneNames = c.coveredZoneNames.map { it.trim() }.filter { it.isNotEmpty() }.toSet(),
             cachedLat = c.cachedLat?.takeIf { c.cachedLon != null && SolarCalculator.isValidCoordinate(it, c.cachedLon) },
             cachedLon = c.cachedLon?.takeIf { c.cachedLat != null && SolarCalculator.isValidCoordinate(c.cachedLat, it) },
         )
+
+        /** True when [zoneName] is explicitly checked as Covered parking. */
+        fun isZoneCovered(zoneName: String?, coveredZoneNames: Set<String>): Boolean {
+            val clean = zoneName?.trim().orEmpty()
+            if (clean.isEmpty() || coveredZoneNames.isEmpty()) return false
+            return coveredZoneNames.any { it.equals(clean, ignoreCase = true) }
+        }
 
         /**
          * Given a Sunrise period key (e.g. `"2026-12-02:SUNRISE"`), returns the preceding night's
@@ -288,6 +320,7 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
             }
             // Key fob lock keeps or closes the shade natively -> never dispatch on BT disconnect.
             TriggerSource.BT_DISCONNECT -> false
+            TriggerSource.CLOUDY_PARKED_WATCH -> true
             TriggerSource.MANUAL -> true
         }
 
@@ -337,7 +370,12 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
             }
 
             if (CloudySkyClient.isSkyCloudyForOpen(sky, cfg.cloudyMinCoverPct)) {
-                return DaytimeBtDecision.OpenForCloudySky(sky!!)
+                // Already opened for clouds today (and key-fob keeps sunshade open) -> 0 duplicate opens!
+                return if (wasOpenedForClouds) {
+                    DaytimeBtDecision.NoActionNeeded
+                } else {
+                    DaytimeBtDecision.OpenForCloudySky(sky!!)
+                }
             }
 
             return when {
@@ -353,5 +391,6 @@ enum class TriggerSource {
     SOLAR_ALARM,
     BT_CONNECT,
     BT_DISCONNECT,
+    CLOUDY_PARKED_WATCH,
     MANUAL,
 }
