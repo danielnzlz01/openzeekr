@@ -433,6 +433,19 @@ class ParkedDrainWorker(
             store.update { it.copy(activeSession = updated, lastSummary = summary) }
         }
 
+        internal suspend fun recordBaselineFromParkGate(
+            context: Context,
+            deps: Deps,
+            status: VehicleStatusBean,
+            startTimeMs: Long,
+            sentryConfirmed: Boolean?,
+        ) {
+            val appCtx = context.applicationContext
+            val store = ParkedDrainStore.get(appCtx)
+            if (!store.current().enabled) return
+            startOrRefreshActivePark(appCtx, deps, store, status, startTimeMs, sentryConfirmed)
+        }
+
         private suspend fun startOrRefreshActivePark(
             appCtx: Context,
             deps: Deps,

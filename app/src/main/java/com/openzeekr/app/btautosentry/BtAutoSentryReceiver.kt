@@ -37,15 +37,16 @@ class BtAutoSentryReceiver : BroadcastReceiver() {
                 val label = intent.getStringExtra(EXTRA_DEVICE_NAME).orEmpty().trim()
                     .ifBlank { cfg.deviceName.ifBlank { mac.ifBlank { "Zeekr" } } }
                 Logx.d("btsentry", "manual Retry Arm requested from notification for \"$label\" ($mac)")
-                BtAutoSentryWorker.enqueue(appCtx, mac = mac, deviceName = label, immediate = true)
+                com.openzeekr.app.parkgate.ParkGateWorker.enqueueDisconnectGate(appCtx, mac = mac, deviceName = label, immediate = true)
                 return
             }
 
             ACTION_CANCEL_WAIT -> {
                 val mac = intent.getStringExtra(EXTRA_MAC).orEmpty().trim()
                 BtAutoSentryWorker.cancelForMac(appCtx, mac)
+                com.openzeekr.app.parkgate.ParkGateWorker.cancelAutomaticGate(appCtx)
                 AutomationStatusNotifier.dismiss(appCtx, BtAutoSentryWorker.NOTIF_ID_RESULT)
-                Logx.d("btsentry", "cancelled Auto-Sentry wait from notification (mac=$mac)")
+                Logx.d("btsentry", "cancelled Auto-Sentry / ParkGate wait from notification (mac=$mac)")
                 return
             }
         }
@@ -75,10 +76,8 @@ class BtAutoSentryReceiver : BroadcastReceiver() {
             return
         }
 
-        // ACTION_ACL_DISCONNECTED
+        // ACTION_ACL_DISCONNECTED -> route through unified ParkGateWorker!
         store.onAclDisconnected(mac)
-        if (!cfg.enabled) return
-
         if (!hasPerm) {
             Logx.w("btsentry", "ACL_DISCONNECTED ignored: BLUETOOTH_CONNECT permission not granted")
             return
@@ -95,8 +94,8 @@ class BtAutoSentryReceiver : BroadcastReceiver() {
         }
 
         val label = name.ifBlank { cfg.deviceName.ifBlank { mac } }
-        Logx.d("btsentry", "ACL_DISCONNECTED matched \"$label\" ($mac) -> scheduling Auto-Sentry worker (delay=${cfg.initialDelaySec}s)")
-        BtAutoSentryWorker.enqueue(appCtx, mac = mac, deviceName = label)
+        Logx.d("btsentry", "ACL_DISCONNECTED matched \"$label\" ($mac) -> launching unified ParkGateWorker")
+        com.openzeekr.app.parkgate.ParkGateWorker.enqueueDisconnectGate(appCtx, mac = mac, deviceName = label)
     }
 
     companion object {

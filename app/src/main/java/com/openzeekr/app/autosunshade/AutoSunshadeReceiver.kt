@@ -96,12 +96,16 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
                     Logx.d("sunshade", "ACL_CONNECTED matched \"$label\" ($mac) -> enqueuing BT catch-up")
                     AutoSunshadeWorker.enqueueBtEvent(appCtx, TriggerSource.BT_CONNECT, label)
                 } else {
-                    // Clear connect debounce & cancel any pending BT_CONNECT open retry before parking check!
+                    // Locking the Zeekr 7X with the key fob automatically closes the sunshade ->
+                    // clear connect debounce & cloudy-open marker, cancel any pending BT work, and
+                    // NEVER send redundant close commands on BT disconnect!
                     store.clearBtConnectDebounce(mac)
+                    if (cfg.openedForCloudsPeriodKey.isNotEmpty()) {
+                        store.update { it.copy(openedForCloudsPeriodKey = "") }
+                    }
                     AutoSunshadeWorker.cancelBtWork(appCtx)
                     val label = name.ifBlank { mac }
-                    Logx.d("sunshade", "ACL_DISCONNECTED matched \"$label\" ($mac) -> cleared debounce & checking daytime catch-up")
-                    AutoSunshadeWorker.enqueueBtEvent(appCtx, TriggerSource.BT_DISCONNECT, label)
+                    Logx.d("sunshade", "ACL_DISCONNECTED matched \"$label\" ($mac) -> cleared debounce (no disconnect close command)")
                 }
             }
         }

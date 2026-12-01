@@ -126,14 +126,38 @@ fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
     fun fire(label: String, cmd: Command, extra: List<ServiceParameter> = emptyList(), onErr: () -> Unit = {}) {
         snackbar(context.getString(R.string.sec_action_pending, label))
         scope.launch {
-            when (val r = deps.control.send(cmd, extra)) {
-                is CallResult.Ok -> {
-                    snackbar(context.getString(R.string.sec_action_ok, label))
-                    if (cmd == Command.SENTINEL_ON || cmd == Command.SENTINEL_OFF) {
-                        com.openzeekr.app.btautosentry.SentryLockWidget.updateState(context, cmd == Command.SENTINEL_ON)
-                    }
+            if (com.openzeekr.app.remote.CommandExecutionTracker.targetGroupOf(cmd, extra) != null) {
+                val res = deps.commandTracker.sendFromUi(
+                    cmd = cmd,
+                    extraParams = extra,
+                    trigger = "security_tab",
+                    onWaitingForCar = {
+                        snackbar(context.getString(R.string.cmd_track_waiting_snackbar, label))
+                    },
+                    onSettled = { outcome ->
+                        when (outcome) {
+                            is com.openzeekr.app.remote.CommandExecutionTracker.ExecutionOutcome.Confirmed -> {
+                                snackbar(context.getString(R.string.cmd_track_confirmed_snackbar, label))
+                                if (cmd == Command.SENTINEL_ON || cmd == Command.SENTINEL_OFF) {
+                                    com.openzeekr.app.btautosentry.SentryLockWidget.updateState(context, cmd == Command.SENTINEL_ON)
+                                }
+                            }
+                            is com.openzeekr.app.remote.CommandExecutionTracker.ExecutionOutcome.Failed -> {
+                                snackbar(context.getString(R.string.cmd_track_failed_snackbar, label, outcome.reason))
+                                onErr()
+                            }
+                        }
+                    },
+                )
+                if (res is CallResult.Err) {
+                    snackbar(context.getString(R.string.sec_action_err, label, res.message))
+                    onErr()
                 }
-                is CallResult.Err -> { snackbar(context.getString(R.string.sec_action_err, label, r.message)); onErr() }
+            } else {
+                when (val r = deps.control.send(cmd, extra)) {
+                    is CallResult.Ok -> snackbar(context.getString(R.string.sec_action_ok, label))
+                    is CallResult.Err -> { snackbar(context.getString(R.string.sec_action_err, label, r.message)); onErr() }
+                }
             }
         }
     }
@@ -160,6 +184,7 @@ fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
         ) {
             SentryAutoArmSection(deps)
             com.openzeekr.app.btautosentry.BtAutoSentrySection(deps)
+            com.openzeekr.app.parkgate.ValetModeSection(deps, snackbar)
             com.openzeekr.app.sentryntfy.SentryNtfySection(deps, snackbar)
         }
     } else Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
@@ -173,6 +198,7 @@ fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
             // toggle rather than in Settings - it's a security control.
             SentryAutoArmSection(deps)
             com.openzeekr.app.btautosentry.BtAutoSentrySection(deps)
+            com.openzeekr.app.parkgate.ValetModeSection(deps, snackbar)
             com.openzeekr.app.sentryntfy.SentryNtfySection(deps, snackbar)
             // Owner-only (shared accounts are refused server-side). Both need the user's PIN.
             if (owner) {

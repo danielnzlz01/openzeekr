@@ -1,38 +1,48 @@
 package com.openzeekr.app.sentryntfy
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.io.FileOutputStream
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
- * Clean-room HTTPS client for `ntfy` NDJSON polling and bounded snapshot downloads.
+ * Clean-room HTTPS client for `ntfy` NDJSON polling, `<topic>-cmd` command publishing, and
+ * bounded snapshot downloads (up to 4 MB to accommodate High-quality 2x2 surround grids).
  *
  * Security & data invariants:
  *  - HTTPS-only (`SentryNtfyStore.normalizeServer`).
  *  - Never logs topic names or attachment URLs.
- *  - Hard caps snapshot downloads at [MAX_SNAPSHOT_BYTES] (512 KB; `zeekr-shortcut-car` budgets
- *    100 KB per composite 4-camera frame) and verifies the JPEG SOI header (`FF D8`).
+ *  - Verifies JPEG (`FF D8`) / PNG (`89 50`) magic bytes before saving.
  */
 object SentryNtfyClient {
 
-    /** Hard cap per snapshot download (512 KB; car-side `PictureBudget.ALERT_BYTES` is 100 KB). */
-    const val MAX_SNAPSHOT_BYTES = 512L * 1024L
+    /** Hard cap per snapshot download (4 MB; High-quality 2x2 grid is ~1.5 MB). */
+    const val MAX_SNAPSHOT_BYTES = 4L * 1024L * 1024L
+
+    private const val COMMAND_SUFFIX = "-cmd"
+    private const val MAX_TOPIC_LEN = 64
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
             .build()
     }
 
@@ -41,9 +51,159 @@ object SentryNtfyClient {
         val timeSec: Long,
         val title: String,
         val message: String,
+        val tags: List<String> = emptyList(),
         val attachmentUrl: String?,
         val attachmentBytes: Long?,
-    )
+    ) {
+        val isManualReply: Boolean
+            get() = tags.any { it.equals("manual", ignoreCase = true) }
+
+        val isErrorReply: Boolean
+            get() = tags.any { it.equals("error", ignoreCase = true) }
+
+        val isSunshadeAck: Boolean
+            get() = tags.any { it.equals("sunshade", ignoreCase = true) } &&
+                tags.any { it.equals("ack", ignoreCase = true) }
+
+        val isAckOk: Boolean
+            get() = tags.any { it.equals("ok", ignoreCase = true) }
+
+        val isAlarm: Boolean
+            get() = tags.any { it.equals("alarm", ignoreCase = true) } ||
+                title.contains("alarm", ignoreCase = true) ||
+                message.contains("alarm", ignoreCase = true) ||
+                message.contains("报警")
+
+        val requestIdTag: String?
+            get() = tags.firstOrNull { it.startsWith("req_") }?.removePrefix("req_")?.takeIf { it.isNotEmpty() }
+
+        val targetEventIdTag: String?
+            get() = tags.firstOrNull { it.startsWith("ev_") }?.removePrefix("ev_")?.takeIf { it.isNotEmpty() }
+
+        val viewTag: SnapshotView?
+            get() = tags.firstOrNull { it.startsWith("view_") }
+                ?.removePrefix("view_")
+                ?.let { SnapshotView.fromWire(it) }
+
+        val qualityTag: SnapshotQuality?
+            get() = tags.firstOrNull { it.startsWith("q_") }
+                ?.removePrefix("q_")
+                ?.let { SnapshotQuality.fromWire(it) }
+    }
+
+    /** Derives `<topic>-cmd` identically to `zeekr-shortcut-car`'s `NtfyRequest.commandTopic`. */
+    fun commandTopic(topic: String): String {
+        val trimmed = topic.trim()
+        if (!SentryNtfyStore.isValidTopic(trimmed)) return ""
+        val maxBase = MAX_TOPIC_LEN - COMMAND_SUFFIX.length
+        val base = if (trimmed.length <= maxBase) trimmed else trimmed.substring(0, maxBase)
+        return base + COMMAND_SUFFIX
+    }
+
+    fun newRequestId(nowSec: Long = System.currentTimeMillis() / 1000L): String {
+        val rand = UUID.randomUUID().toString().replace("-", "").take(8)
+        return "r_${nowSec}_$rand"
+    }
+
+    /** Publishes a `snap` / `enhance` / `event` JSON command to `<topic>-cmd`. */
+    fun publishSnapshotCommand(
+        serverUrl: String,
+        topic: String,
+        cmd: String,
+        reqId: String,
+        view: SnapshotView,
+        quality: SnapshotQuality,
+        eventTimeSec: Long? = null,
+        eventId: String? = null,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Result<Unit> = runCatching {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        require(base.isNotEmpty() && cmdTopic.isNotEmpty()) { "Invalid ntfy server or topic" }
+
+        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: error("Malformed command URL")
+        val payload = buildJsonObject {
+            put("cmd", cmd)
+            put("reqId", reqId)
+            put("view", view.wire)
+            put("quality", quality.wire)
+            put("ts", nowSec)
+            if (eventTimeSec != null && eventTimeSec > 0L) {
+                put("eventTimeSec", eventTimeSec)
+            }
+            if (!eventId.isNullOrBlank()) {
+                put("eventId", eventId)
+            }
+        }.toString()
+
+        val req = Request.Builder()
+            .url(url)
+            .header("Cache", "no")
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("Command HTTP ${resp.code}")
+        }
+    }
+
+    /**
+     * Publishes an in-car local ECARX `sunshade` (`open` | `close`) command to `<topic>-cmd`
+     * so `zeekr-shortcut-car` actuates the sunroof shade even while driving in `D` (bypassing
+     * the cloud T-Box's Park-only restriction).
+     */
+    fun publishSunshadeCommand(
+        serverUrl: String,
+        topic: String,
+        action: String,
+        reqId: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Result<Unit> = runCatching {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        val act = action.trim().lowercase()
+        require(base.isNotEmpty() && cmdTopic.isNotEmpty()) { "Invalid ntfy server or topic" }
+        require(act == "open" || act == "close") { "Invalid sunshade action: $action" }
+
+        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: error("Malformed command URL")
+        val payload = buildJsonObject {
+            put("cmd", "sunshade")
+            put("action", act)
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+
+        val req = Request.Builder()
+            .url(url)
+            .header("Cache", "no")
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("Command HTTP ${resp.code}")
+        }
+    }
+
+    /**
+     * Polls `<topic>` briefly for `zeekr-shortcut-car`'s `car,sunshade,ack` reply matching [reqId].
+     * Returns `true` if local ECARX actuation succeeded, `false` if car reported an error, or `null`
+     * if the head unit has not replied yet (e.g. still waking LTE out of a garage).
+     */
+    suspend fun awaitSunshadeAck(
+        serverUrl: String,
+        topic: String,
+        reqId: String,
+        maxWaitMs: Long = 4_500L,
+    ): Boolean? {
+        val deadline = System.currentTimeMillis() + maxWaitMs
+        while (System.currentTimeMillis() < deadline) {
+            kotlinx.coroutines.delay(1_100L)
+            val msgs = pollMessages(serverUrl, topic, "90s").getOrNull().orEmpty()
+            val match = msgs.lastOrNull { it.isSunshadeAck && it.requestIdTag == reqId }
+            if (match != null) {
+                return match.isAckOk
+            }
+        }
+        return null
+    }
 
     /** Fetch cached messages since [sinceCursorOrDuration] (`poll=1` closes immediately, 0 idle stream). */
     fun pollMessages(
@@ -81,6 +241,9 @@ object SentryNtfyClient {
             val timeSec = obj.longOf("time") ?: (System.currentTimeMillis() / 1000L)
             val title = obj.str("title").orEmpty().ifBlank { "Sentry alert" }
             val msg = obj.str("message").orEmpty()
+            val tags = (obj["tags"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                .orEmpty()
             val att = obj["attachment"] as? JsonObject
             val attUrl = att?.str("url")?.takeIf { it.startsWith("https://", ignoreCase = true) }
             val attSize = att?.longOf("size")
@@ -89,6 +252,7 @@ object SentryNtfyClient {
                 timeSec = timeSec,
                 title = title,
                 message = msg,
+                tags = tags,
                 attachmentUrl = attUrl,
                 attachmentBytes = attSize,
             )
@@ -142,6 +306,11 @@ object SentryNtfyClient {
                 throw t
             }
         }
+    }
+
+    fun isAttachmentExpiredError(errMessage: String?): Boolean {
+        val m = errMessage.orEmpty()
+        return "HTTP 404" in m || "HTTP 410" in m
     }
 
     private fun JsonObject.str(key: String): String? =

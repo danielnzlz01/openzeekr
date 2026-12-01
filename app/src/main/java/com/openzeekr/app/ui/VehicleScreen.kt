@@ -214,9 +214,6 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     val heroFx = remember { Hero3dFx() }
     val hero3d = remember(model.key) { Hero3dAssets.available(ctx, model.key) }
 
-    // On success also kick a spaced status-refresh burst so the on-screen state (lock/windows/charge/
-    // climate…) catches up once the car applies the command, instead of lagging to the next routine
-    // poll. Deduped inside the holder: overlapping commands replace the in-flight burst.
     fun fire(label: String, block: suspend () -> CallResult<*>) {
         snackbar(ctx.getString(R.string.vehicle_cmd_progress, label))
         scope.launch {
@@ -226,9 +223,46 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
             }
         }
     }
+
+    // On success also kick a spaced status-refresh burst so the on-screen state (lock/windows/charge/
+    // climate…) catches up once the car applies the command, instead of lagging to the next routine
+    // poll. Deduped inside the holder: overlapping commands replace the in-flight burst.
+    fun fireTracked(label: String, cmd: Command, extra: List<ServiceParameter> = emptyList()) {
+        if (deps.vehicleControl.bleAvailable(cmd) && extra.isEmpty()) {
+            fire(label) { deps.vehicleControl.send(cmd) }
+            return
+        }
+        if (com.openzeekr.app.remote.CommandExecutionTracker.targetGroupOf(cmd, extra) == null) {
+            fire(label) { deps.control.send(cmd, extra) }
+            return
+        }
+        snackbar(ctx.getString(R.string.vehicle_cmd_progress, label))
+        scope.launch {
+            val res = deps.commandTracker.sendFromUi(
+                cmd = cmd,
+                extraParams = extra,
+                trigger = "vehicle_ui",
+                onWaitingForCar = {
+                    snackbar(ctx.getString(R.string.cmd_track_waiting_snackbar, label))
+                },
+                onSettled = { outcome ->
+                    when (outcome) {
+                        is com.openzeekr.app.remote.CommandExecutionTracker.ExecutionOutcome.Confirmed ->
+                            snackbar(ctx.getString(R.string.cmd_track_confirmed_snackbar, label))
+                        is com.openzeekr.app.remote.CommandExecutionTracker.ExecutionOutcome.Failed ->
+                            snackbar(ctx.getString(R.string.cmd_track_failed_snackbar, label, outcome.reason))
+                    }
+                },
+            )
+            if (res is CallResult.Err) {
+                snackbar(ctx.getString(R.string.vehicle_cmd_fail, label, res.message))
+            }
+        }
+    }
     // Quiet variant for rapid in-modal adjustments (climate cabin: each seat/temp tweak is its own
     // command). No "…"/"✓" spam — success is silent; only a failure surfaces. Avoids the stray
     // "Climate ✓" toasts that landed after the sheet was already closed (debounced/late responses).
+
     fun fireQuiet(label: String, block: suspend () -> CallResult<*>) {
         scope.launch {
             when (val r = block()) {
@@ -470,13 +504,19 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     if (showClimate) ClimateSheet(deps, status?.additionalVehicleStatus?.climateStatus,
         initialTemp = targetTemp, showSeatCool = caps.seatCool, showRearSeatCool = caps.rearSeatCool,
         onTempChange = { t -> targetTemp = t; writeTargetTemp(ctx, t) },
-        onCmd = { c, extra -> fireQuiet(ctx.getString(R.string.vehicle_climate)) { deps.control.send(c, extra) } }, onDismiss = { showClimate = false })
+        onCmd = { c, extra ->
+            if (com.openzeekr.app.remote.CommandExecutionTracker.targetGroupOf(c, extra) != null) {
+                fireTracked(ctx.getString(R.string.vehicle_climate), c, extra)
+            } else {
+                fireQuiet(ctx.getString(R.string.vehicle_climate)) { deps.control.send(c, extra) }
+            }
+        }, onDismiss = { showClimate = false })
     // Window/trunk actions close the sheet first, THEN fire — the snackbar host lives behind the modal
     // sheet, so a toast raised while the sheet is open isn't visible until it's dismissed.
     if (showWindows) WindowsSheet(
         sunroof = caps.sunroof, sunshade = caps.sunshade,
         windowsOpen = windowsOpen, windowsVenting = windowsVenting, sunroofOpen = climate?.sunroofOpen == true,
-        onCmd = { c, label -> showWindows = false; heroFx.onCommand(scope, c); fire(label) { deps.vehicleControl.send(c) } },
+        onCmd = { c, label -> showWindows = false; heroFx.onCommand(scope, c); fireTracked(label, c) },
         onDismiss = { showWindows = false })
     if (showFridge) FridgeSheet(
         isOn = fridgeOn, initialTemp = fridgeTemp,

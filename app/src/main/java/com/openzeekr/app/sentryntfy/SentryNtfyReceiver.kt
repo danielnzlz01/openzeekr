@@ -12,10 +12,10 @@ import com.openzeekr.app.util.Logx
 
 /**
  * Handles:
- *  - Notification buttons (`ACTION_LOAD_SNAPSHOT` to pull a deferred ~100 KB photo on-demand, and
- *    `ACTION_FLASH_HORN` to deter intruders directly from the alert banner).
- *  - Parked session lifecycle (`ACL_DISCONNECTED` starts lightweight periodic checks while parked;
- *    `ACL_CONNECTED` stops them immediately when you return to the car).
+ *  - Notification buttons (`ACTION_LOAD_SNAPSHOT`, `ACTION_FLASH_HORN`, `ACTION_MUTE_1H`,
+ *    `ACTION_MUTE_UNTIL_BACK`, `ACTION_MARK_REAL`, `ACTION_ARM_SENTRY_AND_SNAP`).
+ *  - Reconnect cleanup on `ACTION_ACL_CONNECTED` (clears "Mute until I'm back" and stops parked
+ *    ntfy polling). Note: starting parked watches on disconnect is coordinated by `ParkGateWorker`.
  */
 class SentryNtfyReceiver : BroadcastReceiver() {
 
@@ -24,7 +24,6 @@ class SentryNtfyReceiver : BroadcastReceiver() {
         val appCtx = context?.applicationContext ?: return
         val action = intent?.action ?: return
         val store = SentryNtfyStore.get(appCtx)
-        val cfg = store.current()
 
         when (action) {
             ACTION_LOAD_SNAPSHOT -> {
@@ -46,8 +45,40 @@ class SentryNtfyReceiver : BroadcastReceiver() {
                 Logx.d("sentryntfy", "cancelled Flash + Horn retry from notification")
             }
 
-            BluetoothDevice.ACTION_ACL_CONNECTED,
-            BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+            ACTION_MUTE_1H -> {
+                val until = (System.currentTimeMillis() / 1000L) + 3_600L
+                store.update { it.copy(mutedUntilSec = until) }
+                AutomationStatusNotifier.dismiss(appCtx, SentryNtfyWorker.NOTIF_ID_ALERT)
+                Logx.d("sentryntfy", "Sentry wind/foliage alerts muted for 1 hour")
+            }
+
+            ACTION_MUTE_UNTIL_BACK -> {
+                store.update { it.copy(mutedUntilBack = true) }
+                AutomationStatusNotifier.dismiss(appCtx, SentryNtfyWorker.NOTIF_ID_ALERT)
+                Logx.d("sentryntfy", "Sentry wind/foliage alerts muted until BT reconnect")
+            }
+
+            ACTION_MARK_REAL -> {
+                store.update { it.copy(mutedUntilSec = 0L, mutedUntilBack = false) }
+                val eventId = intent.getStringExtra(EXTRA_EVENT_ID).orEmpty()
+                SentryNtfyWorker.repostAsConfirmedReal(appCtx, eventId)
+                Logx.d("sentryntfy", "user marked burst as real incident (eventId=$eventId)")
+            }
+
+            ACTION_ARM_SENTRY_AND_SNAP -> {
+                val view = SnapshotView.fromWire(intent.getStringExtra(EXTRA_VIEW))
+                val quality = SnapshotQuality.fromWire(intent.getStringExtra(EXTRA_QUALITY))
+                Logx.d("sentryntfy", "Arm Sentry & retry snapshot requested ($view/$quality)")
+                SentryNtfyWorker.enqueueManualCommand(
+                    context = appCtx,
+                    cmd = SentryNtfyWorker.CMD_SNAP,
+                    view = view,
+                    quality = quality,
+                    armSentryFirst = true,
+                )
+            }
+
+            BluetoothDevice.ACTION_ACL_CONNECTED -> {
                 if (!BtAutoSentryStore.hasBluetoothConnectPermission(appCtx)) return
                 val dev = runCatching {
                     IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
@@ -58,15 +89,10 @@ class SentryNtfyReceiver : BroadcastReceiver() {
                 val targetMac = BtAutoSentryStore.get(appCtx).current().deviceMac
                 if (!BtAutoSentryStore.matchesTargetDevice(targetMac, mac, name, isBonded = bonded)) return
 
-                if (action == BluetoothDevice.ACTION_ACL_DISCONNECTED) {
-                    if (!cfg.enabled || !cfg.isConfigured) return
-                    Logx.d("sentryntfy", "car BT disconnected -> starting parked ntfy watch")
-                    SentryNtfyWorker.startParkedWatch(appCtx)
-                } else {
-                    Logx.d("sentryntfy", "car BT connected -> stopping parked ntfy watch")
-                    SentryNtfyWorker.stopParkedWatch(appCtx)
-                    AutomationStatusNotifier.dismiss(appCtx, SentryNtfyWorker.NOTIF_ID_ACTION)
-                }
+                Logx.d("sentryntfy", "car BT connected -> clearing mute & stopping parked ntfy watch")
+                store.clearMuteOnBtReconnect()
+                SentryNtfyWorker.stopParkedWatch(appCtx)
+                AutomationStatusNotifier.dismiss(appCtx, SentryNtfyWorker.NOTIF_ID_ACTION)
             }
         }
     }
@@ -75,6 +101,12 @@ class SentryNtfyReceiver : BroadcastReceiver() {
         const val ACTION_LOAD_SNAPSHOT = "com.openzeekr.app.sentryntfy.ACTION_LOAD_SNAPSHOT"
         const val ACTION_FLASH_HORN = "com.openzeekr.app.sentryntfy.ACTION_FLASH_HORN"
         const val ACTION_CANCEL_FLASH_RETRY = "com.openzeekr.app.sentryntfy.ACTION_CANCEL_FLASH_RETRY"
+        const val ACTION_MUTE_1H = "com.openzeekr.app.sentryntfy.ACTION_MUTE_1H"
+        const val ACTION_MUTE_UNTIL_BACK = "com.openzeekr.app.sentryntfy.ACTION_MUTE_UNTIL_BACK"
+        const val ACTION_MARK_REAL = "com.openzeekr.app.sentryntfy.ACTION_MARK_REAL"
+        const val ACTION_ARM_SENTRY_AND_SNAP = "com.openzeekr.app.sentryntfy.ACTION_ARM_SENTRY_AND_SNAP"
         const val EXTRA_EVENT_ID = "event_id"
+        const val EXTRA_VIEW = "snap_view"
+        const val EXTRA_QUALITY = "snap_quality"
     }
 }

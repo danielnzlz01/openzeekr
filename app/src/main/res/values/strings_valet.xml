@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <!-- Security Tab: Park Gate & Valet Mode -->
+    <string name="valet_card_title">Valet Mode &amp; Park Gate</string>
+    <string name="valet_card_sub">Hand over the key safely: watches movement, waits until parked &amp; settled, locks if forgotten, arms Sentry, and summarizes moves when you return.</string>
+    <string name="valet_active_toggle">Valet Mode active</string>
+    <string name="valet_active_sub_on">Active until car Bluetooth reconnects (max 12 h) · Phase: %1$s</string>
+    <string name="valet_active_sub_off">Off · Turn on when handing the key to a valet or wash attendant</string>
+    <string name="valet_live_stats">Moves: %1$d · Distance: %2$s km · Locked by app: %3$d · Alarms: %4$d</string>
+    <string name="valet_last_summary_label">Last valet session: %1$s</string>
+
+    <string name="valet_phase_handed">Handed over</string>
+    <string name="valet_phase_moving">Moving</string>
+    <string name="valet_phase_settled">Settled</string>
+    <string name="valet_phase_secured">Secured</string>
+    <string name="valet_phase_forgot_lock">Unlocked (waiting)</string>
+    <string name="valet_phase_open_part">Door/trunk open</string>
+
+    <string name="valet_unlocked_action_label">When settled &amp; left unlocked</string>
+    <string name="valet_action_ask">Ask (2m auto-lock)</string>
+    <string name="valet_action_auto">Auto-lock immediately</string>
+    <string name="valet_settled_delay_label">Settled delay (engine off &amp; 0 km/h)</string>
+    <string name="valet_settled_min_chip">%1$d min</string>
+    <string name="valet_auto_ext_wait_label">Extended wait if car moves without phone (Auto mode)</string>
+    <string name="valet_ext_30m">30 min</string>
+    <string name="valet_ext_1h">1 h</string>
+    <string name="valet_ext_2h">2 h</string>
+    <string name="valet_ext_3h">3 h</string>
+
+    <!-- Notifications & Actions -->
+    <string name="parkgate_notif_checking_title">Checking parked state…</string>
+    <string name="parkgate_notif_checking_body">Verifying doors, lock &amp; parked watches.</string>
+    <string name="parkgate_moving_no_phone_title">Car is moving without your phone. Valet?</string>
+    <string name="parkgate_moving_no_phone_body">%1$s is moving or powered on away from your phone. Extended park watch to %2$s.</string>
+    <string name="parkgate_still_unlocked_title">Car still unlocked</string>
+    <string name="parkgate_still_unlocked_body">%1$s is parked but still unlocked after %2$s.</string>
+    <string name="parkgate_still_open_body">%1$s is parked with %2$s open after %3$s.</string>
+    <string name="parkgate_action_lock_and_sentry">Lock + Sentry</string>
+    <string name="parkgate_action_enable_valet">Valet Mode</string>
+
+    <string name="valet_notif_active_title">Valet Mode active</string>
+    <string name="valet_notif_active_body">Watching %1$s · locks &amp; arms Sentry once settled for %2$d min.</string>
+    <string name="valet_notif_ask_title">Valet left it unlocked: Lock &amp; arm?</string>
+    <string name="valet_notif_ask_body">Settled for %1$d min with all doors closed. Auto-locking in 2 min unless dismissed.</string>
+    <string name="valet_notif_autolocked_title">Valet car locked &amp; secured</string>
+    <string name="valet_notif_autolocked_body">OpenZeekr locked %1$s and armed Sentry after %2$d min settled.</string>
+    <string name="valet_notif_open_part_title">Cannot lock valet car (%1$s open)</string>
+    <string name="valet_notif_open_part_body">%1$s is open — re-checking every 5 min.</string>
+    <string name="valet_notif_lock_failed_title">Valet lock not confirmed</string>
+    <string name="valet_notif_lock_failed_body">Lock command did not confirm on %1$s (%2$s). Re-checking shortly.</string>
+    <string name="valet_notif_return_title">Welcome back · Valet summary</string>
+    <string name="valet_action_leave_unlocked">Leave unlocked</string>
+    <string name="valet_action_end_valet">End Valet</string>
+
+    <!-- Valet Lock/Home Widget -->
+    <string name="valet_widget_label">Zeekr Valet Mode</string>
+    <string name="valet_widget_desc">1-tap Valet Mode toggle for key handovers</string>
+    <string name="valet_widget_on">Valet ON</string>
+    <string name="valet_widget_off">Valet</string>
+    <string name="valet_snackbar_enabled">Valet Mode enabled — watching until you reconnect</string>
+    <string name="valet_snackbar_disabled">Valet Mode ended</string>
+</resources>

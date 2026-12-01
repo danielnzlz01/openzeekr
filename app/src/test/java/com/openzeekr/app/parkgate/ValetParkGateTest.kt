@@ -1,0 +1,185 @@
+package com.openzeekr.app.parkgate
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ValetParkGateTest {
+
+    private fun snap(
+        speed: Int = 0,
+        engineOn: Boolean = false,
+        inUse: Boolean = false,
+        odoKm: Double? = 100.0,
+        locked: Boolean = false,
+        openPart: String? = null,
+    ) = CarParkSnapshot(
+        speedKmh = speed,
+        engineOn = engineOn,
+        inUse = inUse,
+        odometerKm = odoKm,
+        locked = locked,
+        openPart = openPart,
+        carLat = 19.4326,
+        carLon = -99.1332,
+    )
+
+    @Test fun valetCyclesHandedToMovingToSettledAskAndAutoLocksAfterTwoMinutesThenCyclesAgain() {
+        val t0 = 1_000_000L
+        val cfg = ValetModeConfig(
+            settledDelayMin = 5,
+            unlockedAction = ValetUnlockedAction.ASK,
+            autoExtendedWaitMin = 60,
+        )
+        var session = ActiveValetSession(
+            startedAtMs = t0,
+            phase = ValetPhase.HANDED,
+            initialOdometerKm = 100.0,
+            lastOdometerKm = 100.0,
+        )
+
+        // 1. Valet drives off -> MOVING (movesCount = 1)
+        val step1 = ValetModeStore.stepValetStateMachine(
+            session = session,
+            snap = snap(speed = 18, engineOn = true, odoKm = 100.4),
+            cfg = cfg,
+            nowMs = t0 + 30_000L,
+        )
+        session = step1.nextSession!!
+        assertEquals(ValetPhase.MOVING, session.phase)
+        assertEquals(1, session.movesCount)
+        assertEquals(ValetDirective.KeepPolling, step1.directive)
+
+        // 2. Valet parks (speed=0, engineOff, unlocked, closed) at t+1m -> starts 5m settled timer
+        val tPark = t0 + 60_000L
+        val step2 = ValetModeStore.stepValetStateMachine(
+            session = session,
+            snap = snap(speed = 0, engineOn = false, odoKm = 100.8, locked = false),
+            cfg = cfg,
+            nowMs = tPark,
+        )
+        session = step2.nextSession!!
+        assertEquals(tPark, session.settledCandidateSinceMs)
+        assertEquals(ValetDirective.KeepPolling, step2.directive)
+
+        // 3. After 5 min settled while still unlocked -> ASK prompt ("Valet left it unlocked: Lock & arm?")
+        val tSettled = tPark + 5 * 60_000L
+        val step3 = ValetModeStore.stepValetStateMachine(
+            session = session,
+            snap = snap(speed = 0, engineOn = false, odoKm = 100.8, locked = false),
+            cfg = cfg,
+            nowMs = tSettled,
+        )
+        session = step3.nextSession!!
+        assertEquals(ValetPhase.FORGOT_LOCK, session.phase)
+        assertEquals(ValetDirective.PromptAskToLock, step3.directive)
+
+        // 4. Owner doesn't respond within 2 min -> Auto-lock executes!
+        val step4 = ValetModeStore.stepValetStateMachine(
+            session = session,
+            snap = snap(speed = 0, engineOn = false, odoKm = 100.8, locked = false),
+            cfg = cfg,
+            nowMs = tSettled + 2 * 60_000L,
+        )
+        assertEquals(ValetDirective.ExecuteAutoLock("ask_timeout"), step4.directive)
+        session = step4.nextSession!!.copy(
+            phase = ValetPhase.SECURED,
+            lockedByAppCount = 1,
+            watchesArmedThisStop = true,
+            askPromptedAtMs = 0L,
+        )
+
+        // 5. Valet moves car a 2nd time to the pickup lane and locks it with the fob!
+        val tMove2 = tSettled + 20 * 60_000L
+        val step5 = ValetModeStore.stepValetStateMachine(
+            session = session,
+            snap = snap(speed = 12, engineOn = true, odoKm = 101.4, locked = false),
+            cfg = cfg,
+            nowMs = tMove2,
+        )
+        session = step5.nextSession!!
+        assertEquals(ValetPhase.MOVING, session.phase)
+        assertEquals(2, session.movesCount)
+
+        val tPark2 = tMove2 + 60_000L
+        session = ValetModeStore.stepValetStateMachine(
+            session = session,
+            snap = snap(speed = 0, engineOn = false, odoKm = 101.4, locked = true),
+            cfg = cfg,
+            nowMs = tPark2,
+        ).nextSession!!
+
+        val step6 = ValetModeStore.stepValetStateMachine(
+            session = session,
+            snap = snap(speed = 0, engineOn = false, odoKm = 101.4, locked = true),
+            cfg = cfg,
+            nowMs = tPark2 + 5 * 60_000L,
+        )
+        session = step6.nextSession!!
+        assertEquals(ValetPhase.SECURED, session.phase)
+        assertEquals(ValetDirective.ArmSecuredWatches, step6.directive)
+
+        // 6. Owner returns -> exact return summary!
+        val summary = ValetModeStore.formatReturnSummary(session, finalOdometerKm = 101.4)
+        assertEquals("Valet: 2 moves · 1.4 km · locked by OpenZeekr once · 0 Sentry alarms", summary)
+    }
+
+    @Test fun valetAutoModeLocksImmediatelyOnceSettledAndOpenPartNotifiesEveryFiveMinutes() {
+        val t0 = 5_000_000L
+        val autoCfg = ValetModeConfig(settledDelayMin = 3, unlockedAction = ValetUnlockedAction.AUTO)
+        var s = ActiveValetSession(startedAtMs = t0, settledCandidateSinceMs = t0)
+
+        // Open door prevents lock and schedules 5-min (300 s) re-check
+        val openStep = ValetModeStore.stepValetStateMachine(
+            session = s,
+            snap = snap(locked = false, openPart = "Rear left door"),
+            cfg = autoCfg,
+            nowMs = t0 + 3 * 60_000L,
+        )
+        assertEquals(ValetPhase.OPEN_PART, openStep.nextSession!!.phase)
+        assertEquals(ValetDirective.NotifyOpenPart("Rear left door"), openStep.directive)
+        assertEquals(300, openStep.nextPollDelaySec)
+
+        // Door closed while still unlocked in AUTO mode -> locks straight away!
+        val lockStep = ValetModeStore.stepValetStateMachine(
+            session = openStep.nextSession!!,
+            snap = snap(locked = false, openPart = null),
+            cfg = autoCfg,
+            nowMs = t0 + 8 * 60_000L,
+        )
+        assertEquals(ValetDirective.ExecuteAutoLock("auto"), lockStep.directive)
+    }
+
+    @Test fun valetExpiresAfterTwelveHoursAndPhoneWithin150mSuppressesMovingWithoutPhoneAlert() {
+        val t0 = 10_000L
+        val expired = ValetModeStore.stepValetStateMachine(
+            session = ActiveValetSession(startedAtMs = t0),
+            snap = snap(),
+            cfg = ValetModeConfig(),
+            nowMs = t0 + ValetModeStore.MAX_VALET_DURATION_MS + 1_000L,
+        )
+        assertNull(expired.nextSession)
+        assertEquals(ValetDirective.ExpiredMaxDuration, expired.directive)
+
+        // Phone right inside the car (~20 m GPS jitter) -> suppressed!
+        assertTrue(
+            ValetModeStore.isPhoneWithCar(
+                phoneLat = 19.4326,
+                phoneLon = -99.1332,
+                carLat = 19.4327,
+                carLon = -99.1332,
+            ),
+        )
+        // Phone 500 m away -> NOT with car -> Valet? alert fires!
+        assertFalse(
+            ValetModeStore.isPhoneWithCar(
+                phoneLat = 19.4326,
+                phoneLon = -99.1332,
+                carLat = 19.4380,
+                carLon = -99.1332,
+            ),
+        )
+    }
+}

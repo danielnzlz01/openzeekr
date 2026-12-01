@@ -70,37 +70,43 @@ class ZeekrFcmService : FirebaseMessagingService() {
             ?: ""
         val id = message.messageId ?: data["msgId"] ?: data["url"] ?: "$title:${System.currentTimeMillis()}"
 
+        val inboxMsg = InboxMessage(
+            id = id,
+            title = title,
+            body = body,
+            category = data["bizType"],
+            redirectUrl = deepLink,
+            imageUrl = null,
+            timeMs = message.sentTime.takeIf { it > 0 } ?: System.currentTimeMillis(),
+            read = false,
+            // Read named metadata fields from the query; never classify arbitrary URL text.
+            categoryHints = listOf("bizType", "category", "type", "groupType").flatMap { key ->
+                listOfNotNull(data[key], q[key]).filter { it.isNotBlank() }
+            },
+        )
+        val matchedPendingCommand = (applicationContext as? com.openzeekr.app.DepsHolder)
+            ?.deps
+            ?.commandTracker
+            ?.onIncomingMessage(inboxMsg, rawData = data, deepLinkQuery = q) == true
+
         // Decide whether this push should raise a NOTIFICATION. The stock message-centre sends many
         // silent data pushes (deliverRemoteControlPush: remote-control operation progress like TRS /
         // RSM / RCS) with empty title/content and showBanner=false — those drive in-app UI/toast, not
         // a notification, so posting them produces blank "notifications without message". Rule:
         //  - an FCM NOTIFICATION-payload message → always show (a real alert the server chose to banner);
-        //  - a data-only push → show only when showBanner=true, or (flag absent) when it has real text.
+        //  - a data-only push → show only when showBanner=true, or (flag absent) when it has real text;
+        //  - an operation record confirming an in-flight command we just sent updates in-app UI instead
+        //    of posting a duplicate notification.
         val showBanner = (data["showBanner"] ?: q["showBanner"])?.equals("true", ignoreCase = true)
         val hasContent = title != "Zeekr" || body.isNotBlank()
-        val shouldNotify = notif != null || showBanner == true || (showBanner == null && hasContent)
+        val shouldNotify = !matchedPendingCommand &&
+            (notif != null || showBanner == true || (showBanner == null && hasContent))
         if (!shouldNotify) {
-            Logx.d(TAG, "silent push (showBanner=$showBanner, no content) — not notifying")
+            Logx.d(TAG, "push suppressed from banner (matchedCmd=$matchedPendingCommand, showBanner=$showBanner)")
             return
         }
 
-        CarNotifier.notify(
-            this,
-            InboxMessage(
-                id = id,
-                title = title,
-                body = body,
-                category = data["bizType"],
-                redirectUrl = deepLink,
-                imageUrl = null,
-                timeMs = message.sentTime.takeIf { it > 0 } ?: System.currentTimeMillis(),
-                read = false,
-                // Read named metadata fields from the query; never classify arbitrary URL text.
-                categoryHints = listOf("bizType", "category", "type", "groupType").flatMap { key ->
-                    listOfNotNull(data[key], q[key]).filter { it.isNotBlank() }
-                },
-            ),
-        )
+        CarNotifier.notify(this, inboxMsg)
         com.openzeekr.app.sentryntfy.SentryNtfyWorker.enqueueFcmWakeup(this)
     }
 

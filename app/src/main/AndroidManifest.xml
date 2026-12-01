@@ -195,6 +195,24 @@
                 android:resource="@xml/sentry_lock_widget_info" />
         </receiver>
         <receiver
+            android:name=".parkgate.ValetLockWidgetReceiver"
+            android:exported="true"
+            android:label="@string/valet_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/valet_lock_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".parkgate.ParkGateReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+            </intent-filter>
+        </receiver>
+        <receiver
             android:name=".smartclimate.SmartClimateActionReceiver"
             android:exported="true">
             <intent-filter>
