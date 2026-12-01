@@ -277,6 +277,13 @@ fun SentryNtfySection(
                     selectedCapMb = cfg.dailyCapMb,
                     onSelect = { cap -> store.update { it.copy(dailyCapMb = cap) } },
                 )
+                StudioDivider()
+                StudioSwitchRow(
+                    title = stringResource(R.string.sentry_ntfy_save_gallery_title),
+                    checked = cfg.saveToGallery,
+                    subtitle = stringResource(R.string.sentry_ntfy_save_gallery_sub),
+                    onCheckedChange = { on -> store.update { it.copy(saveToGallery = on) } },
+                )
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioButton(
@@ -377,6 +384,28 @@ fun SentryNtfySection(
                         selectedCapMb = cfg.dailyCapMb,
                         onSelect = { cap -> store.update { it.copy(dailyCapMb = cap) } },
                     )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                stringResource(R.string.sentry_ntfy_save_gallery_title),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                stringResource(R.string.sentry_ntfy_save_gallery_sub),
+                                fontSize = 11.sp,
+                                color = Brand.muted,
+                            )
+                        }
+                        Switch(
+                            checked = cfg.saveToGallery,
+                            onCheckedChange = { on -> store.update { it.copy(saveToGallery = on) } },
+                            colors = brandSwitchColors(),
+                        )
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GhostButton(stringResource(R.string.sentry_ntfy_check_now), Modifier.weight(1f)) {
                             if (cfg.isConfigured) {

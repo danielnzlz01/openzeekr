@@ -51,4 +51,11 @@
     <string name="auto_sunshade_notif_running_body">Checking local sunrise/sunset &amp; sky conditions.</string>
     <string name="auto_sunshade_notif_opened_title">Sunshade opened</string>
     <string name="auto_sunshade_notif_closed_title">Sunshade closed</string>
+    <string name="auto_sunshade_in_car_title">Managed in-car by Zeekr Shortcut</string>
+    <string name="auto_sunshade_in_car_sub">Zeekr Shortcut opens offline on phone BT after sunset &amp; closes while driving; OpenZeekr only closes at sunrise if parked overnight after a night trip</string>
+    <string name="auto_sunshade_status_handled_in_car">Handled offline in-car by Zeekr Shortcut (%1$s)</string>
+    <string name="auto_sunshade_status_skipped_sunrise_no_night_trip">Sunrise skipped at %1$s (no night trip opened the shade)</string>
+    <string name="auto_sunshade_manual_trying_car">%1$s · trying car directly…</string>
+    <string name="auto_sunshade_manual_car_ok">%1$s ✓ (in-car)</string>
+    <string name="auto_sunshade_cloudy_fetch_err_detail">Sky check failed (%1$s)</string>
 </resources>

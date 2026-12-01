@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="widget_confirm_pill_on">On?</string>
+    <string name="widget_confirm_pill_off">Off?</string>
+    <string name="widget_confirm_tap_again">Tap again or confirm in notification</string>
+    <string name="widget_confirm_body">Tap Confirm below or tap the widget again within 12 s.</string>
+    <string name="widget_confirm_btn_enable">Enable</string>
+    <string name="widget_confirm_btn_disable">Disable</string>
+    <string name="widget_confirm_btn_cancel">Cancel</string>
+    <string name="widget_confirm_enable_cool">Enable Smart Cool (%1$s°)?</string>
+    <string name="widget_confirm_disable_cool">Disable Smart Cool (%1$s°)?</string>
+    <string name="widget_confirm_enable_heat">Enable Smart Heat (%1$s°)?</string>
+    <string name="widget_confirm_disable_heat">Disable Smart Heat (%1$s°)?</string>
+    <string name="widget_confirm_enable_valet">Enable Valet Mode?</string>
+    <string name="widget_confirm_disable_valet">Disable Valet Mode?</string>
+</resources>

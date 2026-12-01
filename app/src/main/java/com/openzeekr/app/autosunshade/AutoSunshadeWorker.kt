@@ -267,12 +267,57 @@ class AutoSunshadeWorker(
                 }
             }
 
-            // On Zeekr 7X, locking the car auto-closes the shade and Sunset never opens it while parked.
-            // Skip waking the car at Sunrise if it is already parked & locked!
+            // Track whenever a trip happens between sunset and sunrise (even if managed in-car by
+            // Zeekr Shortcut) so Sunrise knows whether the shade was opened overnight!
+            if (solar.desiredAction == SolarCalculator.SunshadeAction.OPEN && carBtConnected) {
+                store.markNightTripOpened(solar.currentPeriodKey)
+            }
+
+            val endingNightKey = AutoSunshadeStore.endingNightOpenPeriodKey(solar.currentPeriodKey)
+            val openedByNightTrip = endingNightKey != null && liveCfg.nightTripOpenedKey == endingNightKey
+
+            // When Zeekr Shortcut manages BT sunset/sunrise offline on the head unit:
+            //  - Night opens (BT_CONNECT or driving across sunset) are handled 100% offline in-car.
+            //  - Sunrise while driving (BT connected) is closed locally in-car.
+            //  - Sunrise while parked: close via cloud ONLY if a night trip opened the shade!
+            if (liveCfg.managedInCarByShortcut) {
+                if (effectiveAction == SolarCalculator.SunshadeAction.OPEN &&
+                    solar.desiredAction == SolarCalculator.SunshadeAction.OPEN
+                ) {
+                    val msg = applicationContext.getString(R.string.auto_sunshade_status_handled_in_car, timeStr)
+                    Logx.d("sunshade", "night open delegated to Zeekr Shortcut offline in-car ($trigger)")
+                    store.recordOutcome(summary = msg, completedPeriodKey = solar.currentPeriodKey)
+                    return Result.success()
+                }
+                if (trigger == TriggerSource.SOLAR_ALARM && effectiveAction == SolarCalculator.SunshadeAction.CLOSE) {
+                    if (!openedByNightTrip) {
+                        val msg = applicationContext.getString(R.string.auto_sunshade_status_skipped_sunrise_no_night_trip, timeStr)
+                        Logx.d("sunshade", "sunrise skipped (no night trip opened the shade) -> 0 cloud calls")
+                        store.recordOutcome(summary = msg, completedPeriodKey = solar.currentPeriodKey)
+                        return Result.success()
+                    }
+                    if (carBtConnected) {
+                        val msg = applicationContext.getString(R.string.auto_sunshade_status_handled_in_car, timeStr)
+                        Logx.d("sunshade", "driving sunrise close delegated to Zeekr Shortcut offline in-car")
+                        store.recordOutcome(summary = msg, completedPeriodKey = solar.currentPeriodKey)
+                        return Result.success()
+                    }
+                }
+            }
+
+            // Skip waking the car at Sunrise if parked & locked AND no night trip opened the shade.
+            // If a night trip opened it (e.g., key-fob lock keeps sunshade state as-is), close it!
             val lockStatus = status?.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus
-            if (AutoSunshadeStore.shouldSkipParkedLockedSunrise(trigger, effectiveAction, carBtConnected, lockStatus)) {
+            if (AutoSunshadeStore.shouldSkipParkedLockedSunrise(
+                    trigger = trigger,
+                    effectiveAction = effectiveAction,
+                    isCarBtConnected = carBtConnected,
+                    centralLockingStatus = lockStatus,
+                    openedByNightTrip = openedByNightTrip,
+                )
+            ) {
                 val msg = applicationContext.getString(R.string.auto_sunshade_status_skipped_sunrise_locked, timeStr)
-                Logx.d("sunshade", "sunrise SOLAR_ALARM skipped (car parked & locked) -> 0 motor cycles")
+                Logx.d("sunshade", "sunrise SOLAR_ALARM skipped (car parked & locked, no night trip) -> 0 motor cycles")
                 store.recordOutcome(summary = msg, completedPeriodKey = solar.currentPeriodKey)
                 return Result.success()
             }
@@ -330,27 +375,25 @@ class AutoSunshadeWorker(
                     localReqId = reqId
                     localBridgeSent = true
                     Logx.d("sunshade", "published local sunshade '$actionWire' to <topic>-cmd (reqId=$reqId)")
-                    // When driving across Sunset/Sunrise (`SOLAR_ALARM` with BT connected), the car is in Drive
-                    // where cloud TSP fails — await Zeekr Shortcut's local ECARX confirmation first!
-                    if (trigger == TriggerSource.SOLAR_ALARM) {
-                        val ack = SentryNtfyClient.awaitSunshadeAck(
-                            serverUrl = ntfyCfg.serverUrl,
-                            topic = ntfyCfg.topic,
-                            reqId = reqId,
-                            maxWaitMs = 4_500L,
+                    // Always await Zeekr Shortcut's local ECARX confirmation FIRST when in the car
+                    // (both SOLAR_ALARM and BT_CONNECT) so we don't fire a doomed cloud command in Drive!
+                    val ack = SentryNtfyClient.awaitSunshadeAck(
+                        serverUrl = ntfyCfg.serverUrl,
+                        topic = ntfyCfg.topic,
+                        reqId = reqId,
+                        maxWaitMs = 5_000L,
+                    )
+                    if (ack == true) {
+                        recordConfirmedSuccess(
+                            store = store,
+                            effectiveAction = effectiveAction,
+                            reason = applicationContext.getString(R.string.auto_sunshade_via_shortcut, baseReason),
+                            timeStr = timeStr,
+                            periodKey = solar.currentPeriodKey,
+                            nextOpenedCloudsKey = nextOpenedCloudsKey,
+                            retryAttempt = retryAttempt,
                         )
-                        if (ack == true) {
-                            recordConfirmedSuccess(
-                                store = store,
-                                effectiveAction = effectiveAction,
-                                reason = applicationContext.getString(R.string.auto_sunshade_via_shortcut, baseReason),
-                                timeStr = timeStr,
-                                periodKey = solar.currentPeriodKey,
-                                nextOpenedCloudsKey = nextOpenedCloudsKey,
-                                retryAttempt = retryAttempt,
-                            )
-                            return Result.success()
-                        }
+                        return Result.success()
                     }
                 } else {
                     Logx.w("sunshade", "local <topic>-cmd sunshade publish failed: ${pub.exceptionOrNull()?.message}")

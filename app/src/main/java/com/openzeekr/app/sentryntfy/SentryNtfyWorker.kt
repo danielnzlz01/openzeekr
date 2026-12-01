@@ -184,6 +184,9 @@ class SentryNtfyWorker(
                 viewWire = raw.viewTag?.wire ?: "all",
                 qualityWire = raw.qualityTag?.wire ?: "standard",
             )
+            if (savedFileName != null) {
+                SentryGalleryExporter.exportIfEnabled(applicationContext, store.photoFile(savedFileName!!), ev)
+            }
             newEvents += ev
             if (!isManual) {
                 if (isAlarm) {
@@ -243,6 +246,7 @@ class SentryNtfyWorker(
                 store.recordDownloadedBytes(bytes)
                 val updated = store.markPhotoDownloaded(ev.id, fileName)
                 if (updated != null) {
+                    SentryGalleryExporter.exportIfEnabled(applicationContext, store.photoFile(fileName), updated)
                     postEventNotification(applicationContext, store, updated, burstEval = null, silent = true)
                 }
                 return Result.success()
@@ -352,6 +356,7 @@ class SentryNtfyWorker(
                     store.update { it.copy(lastCarCaptureAtSec = System.currentTimeMillis() / 1000L) }
                     val updated = store.markPhotoDownloaded(ev.id, destFileName)
                     if (updated != null) {
+                        SentryGalleryExporter.exportIfEnabled(applicationContext, store.photoFile(destFileName), updated)
                         postEventNotification(applicationContext, store, updated, burstEval = null, silent = true)
                     }
                 }.onFailure {
@@ -459,6 +464,7 @@ class SentryNtfyWorker(
                         viewWire = view.wire,
                         qualityWire = quality.wire,
                     )
+                    SentryGalleryExporter.exportIfEnabled(applicationContext, store.photoFile(fileName), snapEvent)
                     store.recordDownloadedBytes(bytes)
                     store.update { cur ->
                         cur.copy(
