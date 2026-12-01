@@ -85,7 +85,23 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
                 val isConnect = action == BluetoothDevice.ACTION_ACL_CONNECTED
                 store.setCarBtConnected(isConnect)
 
-                if (!cfg.enabled || !cfg.btCatchUpEnabled) return
+                if (!cfg.enabled) return
+
+                // Stamp nightTripOpenedKey immediately offline (0 network required) on both BT connect
+                // and BT disconnect during nighttime so even an underground drive across sunset still
+                // triggers tomorrow morning's parked sunrise close!
+                val offlineSolar = SolarCalculator.evaluate(
+                    now = java.time.ZonedDateTime.now(),
+                    latDeg = cfg.cachedLat ?: Double.NaN,
+                    lonDeg = cfg.cachedLon ?: Double.NaN,
+                    sunriseOffsetMin = cfg.sunriseOffsetMin,
+                    sunsetOffsetMin = cfg.sunsetOffsetMin,
+                )
+                if (offlineSolar.desiredAction == SolarCalculator.SunshadeAction.OPEN) {
+                    store.markNightTripOpened(offlineSolar.currentPeriodKey)
+                }
+
+                if (!cfg.btCatchUpEnabled) return
 
                 if (isConnect) {
                     if (!store.tryAcquireBtConnectDebounce(mac)) {
@@ -96,7 +112,7 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
                     Logx.d("sunshade", "ACL_CONNECTED matched \"$label\" ($mac) -> enqueuing BT catch-up")
                     AutoSunshadeWorker.enqueueBtEvent(appCtx, TriggerSource.BT_CONNECT, label)
                 } else {
-                    // Locking the Zeekr 7X with the key fob automatically closes the sunshade ->
+                    // Locking the Zeekr 7X with the key fob keeps/closes the sunshade ->
                     // clear connect debounce & cloudy-open marker, cancel any pending BT work, and
                     // NEVER send redundant close commands on BT disconnect!
                     store.clearBtConnectDebounce(mac)

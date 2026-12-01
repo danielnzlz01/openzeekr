@@ -2,8 +2,8 @@ name: Sync Upstream & Release APK
 
 on:
   schedule:
-    # Check borconi/openzeekr every 4 hours for new stable releases
-    - cron: "37 */4 * * *"
+    # Check borconi/openzeekr once daily for new stable releases
+    - cron: "37 8 * * *"
   workflow_dispatch:
 
 permissions:

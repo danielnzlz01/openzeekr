@@ -21,4 +21,8 @@
     <attr name="previewLayoutTiny" format="reference" />
     <attr name="monotoneInitialLayoutTiny" format="reference" />
     <attr name="monotonePreviewLayoutTiny" format="reference" />
+    <attr name="initialLayoutSmall" format="reference" />
+    <attr name="previewLayoutSmall" format="reference" />
+    <attr name="monotoneInitialLayoutSmall" format="reference" />
+    <attr name="monotonePreviewLayoutSmall" format="reference" />
 </resources>

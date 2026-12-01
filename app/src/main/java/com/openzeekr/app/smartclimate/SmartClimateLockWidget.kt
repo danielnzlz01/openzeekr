@@ -47,6 +47,8 @@ object SmartClimateLockWidget {
             val opts = runCatching { mgr.getAppWidgetOptions(id) }.getOrNull()
             mgr.updateAppWidget(id, buildHeatViews(appCtx, cfg, isMonotoneHost(opts)))
         }
+
+        com.openzeekr.app.widget.GroupedLockWidgets.refreshAll(appCtx)
     }
 
     internal fun isMonotoneHost(options: Bundle?): Boolean =
@@ -71,7 +73,7 @@ object SmartClimateLockWidget {
             pending != null -> context.getString(
                 if (pending.turningOn) R.string.widget_confirm_pill_on else R.string.widget_confirm_pill_off,
             )
-            !isActive -> "${targetStr}°"
+            !isActive -> context.getString(R.string.widget_label_cool_idle)
             cfg.retryAttempt > 0 -> context.getString(R.string.smart_climate_widget_retry)
             isRapid -> "16°→${targetStr}°"
             else -> "ON ${targetStr}°"

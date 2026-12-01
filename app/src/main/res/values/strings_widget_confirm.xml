@@ -13,4 +13,18 @@
     <string name="widget_confirm_disable_heat">Disable Smart Heat (%1$s°)?</string>
     <string name="widget_confirm_enable_valet">Enable Valet Mode?</string>
     <string name="widget_confirm_disable_valet">Disable Valet Mode?</string>
+    <string name="widget_label_cool_idle">Cool</string>
+    <string name="widget_label_heat_idle">Heat</string>
+    <string name="widget_group_climate_label">Climate (Heat + Cool)</string>
+    <string name="widget_group_climate_desc">2×1 Lock Screen &amp; Home widget combining Smart Heat and Smart Cool.</string>
+    <string name="widget_group_security_label">Security (Sentry + Valet)</string>
+    <string name="widget_group_security_desc">2×1 Lock Screen &amp; Home widget combining Sentry live check and Valet Mode.</string>
+    <string name="widget_group_all4_label">Car Controls (4-in-1)</string>
+    <string name="widget_group_all4_desc">2×1 Lock Screen &amp; Home pill combining Heat, Cool, Sentry Check, and Valet Mode.</string>
+    <string name="sentry_check_tile_label">Sentry Check</string>
+    <string name="sentry_check_tile_checking">Checking…</string>
+    <string name="sentry_check_tile_tap">Tap to check</string>
+    <string name="valet_tile_label">Valet Mode</string>
+    <string name="valet_tile_sub_on">Active</string>
+    <string name="valet_tile_sub_off">Off</string>
 </resources>
