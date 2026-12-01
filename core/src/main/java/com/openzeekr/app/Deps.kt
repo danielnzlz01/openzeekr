@@ -104,6 +104,13 @@ class Deps(context: Context) {
     val schedule = com.openzeekr.app.remote.ScheduleRepository(config, apiClient)
     /** Live vehicle status (foreground poll, no push) — observed by the UI. */
     val vehicleState = VehicleStatusHolder(control, appScope)
+    /** End-to-end operation-record confirmation & before/after telemetry diagnostics (Plan v3 Part A). */
+    val commandTracker = com.openzeekr.app.remote.CommandExecutionTracker(
+        control = control,
+        inbox = inbox,
+        vehicleState = vehicleState,
+        scope = appScope,
+    )
     /** Per-VIN supported functions — drives which controls the UI shows. */
     val capabilities = CapabilityHolder(control, appScope)
 

@@ -54,10 +54,8 @@ class CabinOverheatReceiver : BroadcastReceiver() {
         if (!BtAutoSentryStore.matchesTargetDevice(targetMac, mac, name, isBonded = bonded)) return
 
         if (action == BluetoothDevice.ACTION_ACL_DISCONNECTED) {
-            if (!store.current().enabled) return
-            Logx.d("overheat", "car BT disconnected -> resetting session & starting parked overheat watch")
-            store.resetParkedSession()
-            CabinOverheatWorker.startParkedWatch(appCtx)
+            // ParkGateWorker starts the parked overheat watch once the car is confirmed parked + locked + closed.
+            Logx.d("overheat", "car BT disconnected -> parked watch start delegated to ParkGateWorker")
         } else {
             Logx.d("overheat", "car BT connected -> stopping parked overheat watch & rain retry")
             store.resetParkedSession()

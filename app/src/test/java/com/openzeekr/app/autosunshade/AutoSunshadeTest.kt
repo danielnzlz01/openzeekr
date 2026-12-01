@@ -144,7 +144,7 @@ class AutoSunshadeTest {
             ),
         )
 
-        // Sunrise was missed (car was offline/driving) -> BT connect or disconnect catches it up!
+        // Sunrise was missed (car was offline/driving) -> BT connect catches it up, while BT disconnect NEVER sends close (fob auto-closes)!
         assertTrue(
             AutoSunshadeStore.shouldDispatch(
                 TriggerSource.BT_CONNECT,
@@ -153,7 +153,7 @@ class AutoSunshadeTest {
                 lastCompletedPeriodKey = "2026-11-27:SUNSET",
             ),
         )
-        assertTrue(
+        assertFalse(
             AutoSunshadeStore.shouldDispatch(
                 TriggerSource.BT_DISCONNECT,
                 SolarCalculator.SunshadeAction.CLOSE,

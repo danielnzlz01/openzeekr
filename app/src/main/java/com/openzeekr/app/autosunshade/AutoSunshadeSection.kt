@@ -74,6 +74,8 @@ fun AutoSunshadeSection(
     val store = remember(ctx) { AutoSunshadeStore.get(ctx) }
     val cfg by store.state.collectAsState()
     val vehicleStatus by deps.vehicleState.state.collectAsState()
+    val trackStates by deps.commandTracker.states.collectAsState()
+    val sunshadeTrack = trackStates[com.openzeekr.app.remote.CommandExecutionTracker.TargetGroup.SUNSHADE]
     var busyCmd by remember { mutableStateOf<Command?>(null) }
     var checkingSky by remember { mutableStateOf(false) }
     var liveSky by remember { mutableStateOf<CloudySkyClient.SkySnapshot?>(null) }
@@ -122,20 +124,36 @@ fun AutoSunshadeSection(
     }
 
     fun sendManual(cmd: Command) {
-        if (busyCmd != null) return
+        if (busyCmd != null || sunshadeTrack is com.openzeekr.app.remote.CommandExecutionTracker.TrackState.WaitingForCar) {
+            snackbar(ctx.getString(R.string.cmd_track_busy))
+            return
+        }
         busyCmd = cmd
+        val label = ctx.getString(
+            if (cmd == Command.SUNSHADE_OPEN) R.string.vehicle_cmd_sunshade_open
+            else R.string.vehicle_cmd_sunshade_close,
+        )
         scope.launch {
-            val res = deps.control.send(cmd)
+            val res = deps.commandTracker.sendFromUi(
+                cmd = cmd,
+                trigger = "manual_schedule_tab",
+                onWaitingForCar = {
+                    snackbar(ctx.getString(R.string.cmd_track_waiting_snackbar, label))
+                },
+                onSettled = { outcome ->
+                    when (outcome) {
+                        is com.openzeekr.app.remote.CommandExecutionTracker.ExecutionOutcome.Confirmed -> {
+                            snackbar(ctx.getString(R.string.cmd_track_confirmed_snackbar, label))
+                        }
+                        is com.openzeekr.app.remote.CommandExecutionTracker.ExecutionOutcome.Failed -> {
+                            snackbar(ctx.getString(R.string.cmd_track_failed_snackbar, label, outcome.reason))
+                        }
+                    }
+                },
+            )
             busyCmd = null
-            when (res) {
-                is CallResult.Ok -> {
-                    val label = ctx.getString(
-                        if (cmd == Command.SUNSHADE_OPEN) R.string.vehicle_cmd_sunshade_open
-                        else R.string.vehicle_cmd_sunshade_close,
-                    )
-                    snackbar(label)
-                }
-                is CallResult.Err -> snackbar(res.message)
+            if (res is CallResult.Err) {
+                snackbar(res.message)
             }
         }
     }
@@ -355,20 +373,26 @@ fun AutoSunshadeSection(
                         color = Brand.muted,
                     )
                 }
+                SunshadeTrackStatusLine(sunshadeTrack)
 
+                val waitingCar = sunshadeTrack is com.openzeekr.app.remote.CommandExecutionTracker.TrackState.WaitingForCar
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioButton(
                         text = stringResource(R.string.auto_sunshade_test_open),
                         modifier = Modifier.weight(1f),
                         style = StudioButtonStyle.Tonal,
-                        busy = busyCmd == Command.SUNSHADE_OPEN,
+                        enabled = !waitingCar,
+                        busy = busyCmd == Command.SUNSHADE_OPEN ||
+                            (waitingCar && sunshadeTrack?.command == Command.SUNSHADE_OPEN),
                         onClick = { sendManual(Command.SUNSHADE_OPEN) },
                     )
                     StudioButton(
                         text = stringResource(R.string.auto_sunshade_test_close),
                         modifier = Modifier.weight(1f),
                         style = StudioButtonStyle.Tonal,
-                        busy = busyCmd == Command.SUNSHADE_CLOSE,
+                        enabled = !waitingCar,
+                        busy = busyCmd == Command.SUNSHADE_CLOSE ||
+                            (waitingCar && sunshadeTrack?.command == Command.SUNSHADE_CLOSE),
                         onClick = { sendManual(Command.SUNSHADE_CLOSE) },
                     )
                 }
@@ -523,6 +547,7 @@ fun AutoSunshadeSection(
                             color = Brand.muted,
                         )
                     }
+                    SunshadeTrackStatusLine(sunshadeTrack)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GhostButton(stringResource(R.string.auto_sunshade_test_open), Modifier.weight(1f)) {
                             sendManual(Command.SUNSHADE_OPEN)
@@ -653,6 +678,38 @@ private fun SkyCalibrationBlock(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SunshadeTrackStatusLine(track: com.openzeekr.app.remote.CommandExecutionTracker.TrackState?) {
+    when (track) {
+        is com.openzeekr.app.remote.CommandExecutionTracker.TrackState.WaitingForCar -> {
+            Text(
+                stringResource(R.string.cmd_track_waiting_inline, track.command.title),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Brand.accent,
+            )
+        }
+        is com.openzeekr.app.remote.CommandExecutionTracker.TrackState.Confirmed -> {
+            val sec = (track.latencyMs / 1000L).coerceAtLeast(1L)
+            Text(
+                stringResource(R.string.cmd_track_confirmed_inline, track.command.title, sec),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Brand.good,
+            )
+        }
+        is com.openzeekr.app.remote.CommandExecutionTracker.TrackState.Failed -> {
+            Text(
+                stringResource(R.string.cmd_track_failed_inline, track.command.title, track.reason),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Brand.crit,
+            )
+        }
+        null -> {}
     }
 }
 

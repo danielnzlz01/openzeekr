@@ -13,6 +13,17 @@
     <string name="sunshade_retry_body">Waiting for signal (%1$s) — next try in %2$ds</string>
     <string name="sunshade_fail_title">Sunshade couldn\'t update</string>
     <string name="sunshade_fail_body">Unreachable after retries (%1$s). Tap Retry when signal returns.</string>
+    <string name="sunshade_fail_body_diag">Car didn\'t execute (%1$s). Tap Retry to send again.</string>
+
+    <!-- Command Execution Tracker (Plan v3 Part A) -->
+    <string name="cmd_track_busy">Another command is still waiting for car confirmation…</string>
+    <string name="cmd_track_waiting_snackbar">%1$s · Sent… waiting for car</string>
+    <string name="cmd_track_confirmed_snackbar">%1$s ✓ Confirmed by car</string>
+    <string name="cmd_track_failed_snackbar">%1$s ✗ %2$s</string>
+    <string name="cmd_track_waiting_inline">⏳ %1$s: Sent… waiting for car (up to 90 s)</string>
+    <string name="cmd_track_confirmed_inline">✓ %1$s confirmed by car (%2$ds)</string>
+    <string name="cmd_track_failed_inline">✗ %1$s — %2$s</string>
+    <string name="cmd_track_timeout_notif_title">%1$s · Car didn\'t execute</string>
 
     <!-- Smart Climate -->
     <string name="smart_climate_widget_retry">Retry…</string>

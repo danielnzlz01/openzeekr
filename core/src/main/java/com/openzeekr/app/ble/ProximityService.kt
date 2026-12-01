@@ -504,7 +504,11 @@ class ProximityService : Service() {
                         } else {
                             msgs.filter { (it.timeMs ?: 0L) > lastSeen && !it.read }
                                 .sortedBy { it.timeMs }
-                                .forEach { CarNotifier.notify(this@ProximityService, it) }
+                                .forEach { m ->
+                                    if (!deps.commandTracker.onIncomingMessage(m)) {
+                                        CarNotifier.notify(this@ProximityService, m)
+                                    }
+                                }
                         }
                         if (newest > lastSeen) {
                             lastSeen = newest

@@ -39,6 +39,8 @@
     <string name="auto_sunshade_reason_manual">manual</string>
     <string name="auto_sunshade_status_opened">Opened (%1$s · %2$s)</string>
     <string name="auto_sunshade_status_closed">Closed (%1$s · %2$s)</string>
+    <string name="auto_sunshade_status_queued_car">Queued via Zeekr Shortcut (%1$s · %2$s)</string>
+    <string name="auto_sunshade_via_shortcut">%1$s · in-car</string>
     <string name="auto_sunshade_status_skipped_zone">Skipped inside %1$s</string>
     <string name="auto_sunshade_status_skipped_soc">Skipped (low battery %1$d%%)</string>
     <string name="auto_sunshade_status_skipped_hot_cabin">Kept closed on cloudy drive (cabin %1$d °C &gt;= %2$d °C · %3$s)</string>

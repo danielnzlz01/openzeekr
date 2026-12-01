@@ -7,7 +7,7 @@ import org.junit.Test
 
 class SentryNtfyTest {
 
-    @Test fun parsesNtfyDeepLinkHttpsUrlAndBareTopic() {
+    @Test fun parsesNtfyDeepLinkHttpsUrlBareTopicAndCommandTopic() {
         val (s1, t1) = SentryNtfyStore.parseTopicOrLink(
             "https://ntfy.sh",
             "ntfy://ntfy.example.com/zk7x_secret_topic_99?display=My+7X",
@@ -15,6 +15,7 @@ class SentryNtfyTest {
         assertEquals("https://ntfy.example.com", s1)
         assertEquals("zk7x_secret_topic_99", t1)
         assertTrue(SentryNtfyStore.isValidTopic(t1))
+        assertEquals("zk7x_secret_topic_99-cmd", SentryNtfyClient.commandTopic(t1))
 
         val (s2, t2) = SentryNtfyStore.parseTopicOrLink(
             "https://ntfy.sh",
@@ -31,96 +32,107 @@ class SentryNtfyTest {
         assertEquals("", SentryNtfyStore.normalizeServer("http://insecure.example.com"))
     }
 
-    @Test fun firstInBurstDownloadsFirstPhotoAndSuppressesFollowUpsWithinCooldown() {
-        // First trigger at t=1000s -> auto-download YES
+    @Test fun alwaysDownloadsEveryAlertPhotoUntilConfigurableDailyCapReached() {
+        val cap25Mb = 25
+        val mb = 1024L * 1024L
+
+        // Every alert photo downloads while under 25 MB daily cap (even back-to-back!)
         assertTrue(
             SentryNtfyStore.shouldAutoDownloadPhoto(
-                mode = PhotoDownloadMode.FIRST_IN_BURST,
+                mode = PhotoDownloadMode.ALWAYS_WITHIN_CAP,
                 hasAttachment = true,
-                eventTimeSec = 1_000L,
-                lastAutoPhotoAtSec = 0L,
-                burstCooldownMin = 10,
+                attachmentBytes = 95_000L,
+                todayDownloadedBytes = 10L * mb,
+                dailyCapMb = cap25Mb,
                 isUnmeteredWifi = false,
             ),
         )
 
-        // Second trigger 90s later (inside 10m = 600s window) -> suppressed (on-demand button only!)
+        // Once today's usage hits the 25 MB cap -> follow-ups become tap-to-load
         assertFalse(
             SentryNtfyStore.shouldAutoDownloadPhoto(
-                mode = PhotoDownloadMode.FIRST_IN_BURST,
+                mode = PhotoDownloadMode.ALWAYS_WITHIN_CAP,
                 hasAttachment = true,
-                eventTimeSec = 1_090L,
-                lastAutoPhotoAtSec = 1_000L,
-                burstCooldownMin = 10,
+                attachmentBytes = 95_000L,
+                todayDownloadedBytes = 25L * mb,
+                dailyCapMb = cap25Mb,
                 isUnmeteredWifi = true,
             ),
         )
 
-        // New incident 11m later (t=1660s >= 1000+600) -> auto-download YES again
+        // Unlimited cap (0) always allows auto-download
         assertTrue(
             SentryNtfyStore.shouldAutoDownloadPhoto(
-                mode = PhotoDownloadMode.FIRST_IN_BURST,
+                mode = PhotoDownloadMode.ALWAYS_WITHIN_CAP,
                 hasAttachment = true,
-                eventTimeSec = 1_660L,
-                lastAutoPhotoAtSec = 1_000L,
-                burstCooldownMin = 10,
+                attachmentBytes = 500_000L,
+                todayDownloadedBytes = 200L * mb,
+                dailyCapMb = 0,
                 isUnmeteredWifi = false,
             ),
         )
     }
 
-    @Test fun onDemandAndWifiOnlyModesEnforceDataBudget() {
-        // ON_DEMAND_ONLY never auto-downloads even on Wi-Fi with 0 prior photos
-        assertFalse(
-            SentryNtfyStore.shouldAutoDownloadPhoto(
-                mode = PhotoDownloadMode.ON_DEMAND_ONLY,
-                hasAttachment = true,
-                eventTimeSec = 2_000L,
-                lastAutoPhotoAtSec = 0L,
-                burstCooldownMin = 10,
-                isUnmeteredWifi = true,
-            ),
-        )
+    @Test fun burstEvaluationHandlesWindLeavesMuteActionsAndAlarmBypass() {
+        val t0 = 1_733_000_000L
 
-        // WIFI_ONLY blocks on cellular, allows on unmetered Wi-Fi (outside burst)
-        assertFalse(
-            SentryNtfyStore.shouldAutoDownloadPhoto(
-                mode = PhotoDownloadMode.WIFI_ONLY,
-                hasAttachment = true,
-                eventTimeSec = 2_000L,
-                lastAutoPhotoAtSec = 0L,
-                burstCooldownMin = 10,
-                isUnmeteredWifi = false,
-            ),
+        // 1st alert after quiet period -> Loud, no burst
+        val first = SentryNtfyStore.evaluateAlertBurst(
+            eventTimeSec = t0,
+            isAlarm = false,
+            priorAlertTimesDesc = emptyList(),
         )
-        assertTrue(
-            SentryNtfyStore.shouldAutoDownloadPhoto(
-                mode = PhotoDownloadMode.WIFI_ONLY,
-                hasAttachment = true,
-                eventTimeSec = 2_000L,
-                lastAutoPhotoAtSec = 0L,
-                burstCooldownMin = 10,
-                isUnmeteredWifi = true,
-            ),
+        assertFalse(first.isBurstFollowUp)
+        assertTrue(first.shouldAlertLoudly)
+        assertFalse(first.showMuteActions)
+
+        // 5 alerts within 14 min (consecutive gaps <= 10 min) -> Silent update, ×5 in 14 min, >=4 in 30m -> mute actions ON!
+        val priors = listOf(t0 + 660L, t0 + 480L, t0 + 240L, t0)
+        val fifth = SentryNtfyStore.evaluateAlertBurst(
+            eventTimeSec = t0 + 840L, // 14 min from t0
+            isAlarm = false,
+            priorAlertTimesDesc = priors,
+            quietWindowMin = 10,
         )
+        assertTrue(fifth.isBurstFollowUp)
+        assertEquals(5, fifth.countInBurst)
+        assertEquals(14, fifth.spanMinutes)
+        assertFalse(fifth.shouldAlertLoudly)
+        assertTrue(fifth.showMuteActions)
+
+        // ALARM (break-in / tamper) ALWAYS alerts loudly even while muted until back!
+        val alarmWhileMuted = SentryNtfyStore.evaluateAlertBurst(
+            eventTimeSec = t0 + 900L,
+            isAlarm = true,
+            priorAlertTimesDesc = priors + (t0 + 840L),
+            mutedUntilBack = true,
+        )
+        assertTrue(alarmWhileMuted.shouldAlertLoudly)
+        assertFalse(alarmWhileMuted.showMuteActions)
     }
 
-    @Test fun parsesNtfyNdjsonMessagesAndIgnoresKeepaliveEvents() {
+    @Test fun parsesNtfyNdjsonMessagesTagsAndManualReplies() {
         val sample = listOf(
             """{"id":"open1","time":1700000000,"event":"open","topic":"secret"}""",
             """{"id":"msgA","time":1700000010,"event":"message","topic":"secret","title":"Sentry Alert",""" +
-                """"message":"Motion near front-left","attachment":{"name":"sentry.jpg",""" +
+                """"tags":["car","warning","alarm"],"message":"Break-in detected","attachment":{"name":"sentry.jpg",""" +
                 """"url":"https://ntfy.sh/file/msgA.jpg","size":84210}}""",
             """{"id":"ka1","time":1700000020,"event":"keepalive","topic":"secret"}""",
-            """{"id":"msgB","time":1700000045,"event":"message","topic":"secret","title":"Sentry Alert","message":"Text-only fallback"}""",
+            """{"id":"snap1","time":1700000045,"event":"message","topic":"secret","title":"Live snapshot",""" +
+                """"tags":["car","camera","manual","req_r_123","view_front","q_high"],"message":"ok"}""",
         ).joinToString("\n")
 
         val parsed = SentryNtfyClient.parseNdjson(sample)
         assertEquals(2, parsed.size)
         assertEquals("msgA", parsed[0].id)
+        assertTrue(parsed[0].isAlarm)
+        assertFalse(parsed[0].isManualReply)
         assertEquals("https://ntfy.sh/file/msgA.jpg", parsed[0].attachmentUrl)
-        assertEquals(84_210L, parsed[0].attachmentBytes)
-        assertEquals("msgB", parsed[1].id)
-        assertEquals(null, parsed[1].attachmentUrl)
+
+        assertEquals("snap1", parsed[1].id)
+        assertTrue(parsed[1].isManualReply)
+        assertEquals("r_123", parsed[1].requestIdTag)
+        assertEquals(SnapshotView.FRONT, parsed[1].viewTag)
+        assertEquals(SnapshotQuality.HIGH, parsed[1].qualityTag)
     }
 }

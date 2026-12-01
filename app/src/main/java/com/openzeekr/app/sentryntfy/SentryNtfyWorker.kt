@@ -31,20 +31,24 @@ import com.openzeekr.app.resilience.CloudRetryPolicy
 import com.openzeekr.app.util.CarNotificationCategory
 import com.openzeekr.app.util.CarNotifier
 import com.openzeekr.app.util.Logx
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
- * Background worker for the `ntfy` Sentry photo bridge:
- *  - `MODE_POLL`: pulls new messages since the last cursor, applies the burst-cooldown +
- *    `PhotoDownloadMode` data budget, downloads at most the first snapshot in a burst when allowed,
- *    and posts a rich notification (with on-demand **Load snapshot** + **Flash + Horn** actions).
- *  - `MODE_DOWNLOAD_ONE`: downloads one specific event's JPEG on-demand with bounded retry and
- *    upgrades its alert banner in-place to `BigPictureStyle`.
- *  - `MODE_FLASH_HORN`: sends `Command.FLASH_HORN` with bounded offline retry and a single
- *    self-updating status banner.
+ * Background worker for the `ntfy` Sentry photo & on-demand snapshot bridge (Plan v3 Parts B & C):
+ *  - `MODE_POLL`: always downloads every alert photo into the gallery up to the user's daily MB cap,
+ *    folds multi-trigger wind/foliage bursts into a single silently-updating notification
+ *    ("Sentry ×5 in 14 min · likely wind/foliage"), surfaces `Mute 1 h` / `Mute until I'm back` /
+ *    `It's real` actions when >=4 alerts land in 30 min, and ALWAYS alerts loudly on `ALARM`!
+ *  - `MODE_DOWNLOAD_ONE`: downloads a deferred snapshot on-demand; if `ntfy.sh` already purged the
+ *    attachment after 3 hours (HTTP 404/410), automatically asks the car over `<topic>-cmd`
+ *    (`cmd = "event"`) for the original USB photo!
+ *  - `MODE_MANUAL_CMD`: sends `snap` / `enhance` (optionally arming Sentry first) to `<topic>-cmd`
+ *    and awaits the car's `manual,req_<id>` reply for up to 60 s.
+ *  - `MODE_FLASH_HORN`: triggers `Command.FLASH_HORN` with bounded offline retry.
  */
 class SentryNtfyWorker(
     appContext: Context,
@@ -67,6 +71,12 @@ class SentryNtfyWorker(
         val retryAttempt = inputData.getInt(KEY_RETRY_ATTEMPT, 0).coerceAtLeast(0)
         return when (inputData.getString(KEY_MODE) ?: MODE_POLL) {
             MODE_DOWNLOAD_ONE -> runDownloadOne(inputData.getString(KEY_EVENT_ID).orEmpty(), retryAttempt)
+            MODE_MANUAL_CMD -> runManualCommand(
+                cmd = inputData.getString(KEY_CMD).orEmpty().ifBlank { CMD_SNAP },
+                view = SnapshotView.fromWire(inputData.getString(KEY_VIEW)),
+                quality = SnapshotQuality.fromWire(inputData.getString(KEY_QUALITY)),
+                armSentryFirst = inputData.getBoolean(KEY_ARM_FIRST, false),
+            )
             MODE_FLASH_HORN -> runFlashHorn(retryAttempt)
             else -> runPoll(notifyNew = inputData.getBoolean(KEY_NOTIFY, true))
         }
@@ -91,50 +101,73 @@ class SentryNtfyWorker(
 
         val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
         val existingIds = cfg.events.map { it.id }.toHashSet()
-        val fresh = messages.filter { it.id !in existingIds }
+        // Ignore manual error replies (`runManualCommand` handles them) & silent sunshade acks
+        val fresh = messages.filter { it.id !in existingIds && !it.isErrorReply && !it.isSunshadeAck }
+        val lastId = messages.lastOrNull()?.id ?: cfg.lastCursorId
         if (fresh.isEmpty()) {
             store.update {
-                it.copy(lastSyncSummary = applicationContext.getString(R.string.sentry_ntfy_sync_none, timeStr))
+                it.copy(
+                    lastCursorId = lastId,
+                    lastSyncSummary = applicationContext.getString(R.string.sentry_ntfy_sync_none, timeStr),
+                )
             }
             return Result.success()
         }
 
         val wifiUnmetered = SentryNtfyStore.isUnmeteredWifi(applicationContext)
-        var runningAutoPhotoSec = cfg.lastAutoPhotoAtSec
+        var runningTodayBytes = cfg.todayDownloadedBytes
+        var runningLastCaptureSec = cfg.lastCarCaptureAtSec
+        val runningAlertTimes = cfg.events.filter { !it.isManualSnapshot }.map { it.timeSec }.toMutableList()
+
         val newEvents = ArrayList<SentryNtfyEvent>(fresh.size)
-        var latestLeadEvent: SentryNtfyEvent? = null
+        var latestAlertEvent: SentryNtfyEvent? = null
+        var latestBurstEval: BurstEvaluation? = null
+        var anyLoudInBatch = false
         var failedAutoDownloadId: String? = null
-        var burstSuppressedCount = 0
 
         for (raw in fresh) {
+            val isManual = raw.isManualReply
+            val isAlarm = !isManual && raw.isAlarm
             val hasAtt = !raw.attachmentUrl.isNullOrBlank()
-            val insideBurst = hasAtt && SentryNtfyStore.isInsideBurstWindow(
-                eventTimeSec = raw.timeSec,
-                lastAutoPhotoAtSec = runningAutoPhotoSec,
-                burstCooldownMin = cfg.burstCooldownMin,
-            )
-            val autoDownload = SentryNtfyStore.shouldAutoDownloadPhoto(
-                mode = cfg.photoMode,
-                hasAttachment = hasAtt,
-                eventTimeSec = raw.timeSec,
-                lastAutoPhotoAtSec = runningAutoPhotoSec,
-                burstCooldownMin = cfg.burstCooldownMin,
-                isUnmeteredWifi = wifiUnmetered,
-            )
+
+            val burstEval = if (!isManual) {
+                SentryNtfyStore.evaluateAlertBurst(
+                    eventTimeSec = raw.timeSec,
+                    isAlarm = isAlarm,
+                    priorAlertTimesDesc = runningAlertTimes,
+                    quietWindowMin = cfg.burstCooldownMin,
+                    mutedUntilSec = cfg.mutedUntilSec,
+                    mutedUntilBack = cfg.mutedUntilBack,
+                )
+            } else {
+                null
+            }
+
+            val autoDownload = if (isManual) {
+                hasAtt
+            } else {
+                SentryNtfyStore.shouldAutoDownloadPhoto(
+                    mode = cfg.photoMode,
+                    hasAttachment = hasAtt,
+                    attachmentBytes = raw.attachmentBytes,
+                    todayDownloadedBytes = runningTodayBytes,
+                    dailyCapMb = cfg.dailyCapMb,
+                    isUnmeteredWifi = wifiUnmetered,
+                )
+            }
 
             var savedFileName: String? = null
             if (autoDownload && raw.attachmentUrl != null) {
-                val fileName = "sentry_${raw.id}.jpg"
+                val fileName = if (isManual) "snap_${raw.id}.jpg" else "sentry_${raw.id}.jpg"
                 val dl = SentryNtfyClient.downloadSnapshot(raw.attachmentUrl, store.photoFile(fileName))
-                if (dl.isSuccess) {
+                dl.onSuccess { bytes ->
                     savedFileName = fileName
-                    runningAutoPhotoSec = maxOf(runningAutoPhotoSec, raw.timeSec)
-                } else {
-                    failedAutoDownloadId = raw.id
-                    Logx.w("sentryntfy", "auto snapshot download failed for id=${raw.id}: ${dl.exceptionOrNull()?.message}")
+                    runningTodayBytes += bytes
+                    runningLastCaptureSec = maxOf(runningLastCaptureSec, raw.timeSec)
+                }.onFailure { err ->
+                    if (!isManual) failedAutoDownloadId = raw.id
+                    Logx.w("sentryntfy", "auto snapshot download failed for id=${raw.id}: ${err.message}")
                 }
-            } else if (insideBurst) {
-                burstSuppressedCount++
             }
 
             val ev = SentryNtfyEvent(
@@ -145,84 +178,325 @@ class SentryNtfyWorker(
                 attachmentUrl = raw.attachmentUrl,
                 attachmentBytes = raw.attachmentBytes,
                 localFileName = savedFileName,
-                suppressedInBurst = insideBurst,
+                suppressedInBurst = burstEval?.isBurstFollowUp == true,
+                isAlarm = isAlarm,
+                isManualSnapshot = isManual,
+                viewWire = raw.viewTag?.wire ?: "all",
+                qualityWire = raw.qualityTag?.wire ?: "standard",
             )
             newEvents += ev
-            if (savedFileName != null || latestLeadEvent == null) {
-                latestLeadEvent = ev
+            if (!isManual) {
+                if (isAlarm) {
+                    com.openzeekr.app.parkgate.ValetModeStore.get(applicationContext).recordSentryAlarmDuringValet()
+                }
+                runningAlertTimes += raw.timeSec
+                latestAlertEvent = ev
+                latestBurstEval = burstEval
+                if (burstEval?.shouldAlertLoudly == true) {
+                    anyLoudInBatch = true
+                }
             }
         }
 
-        val lastId = messages.lastOrNull()?.id ?: cfg.lastCursorId
         store.update { cur ->
             cur.copy(
                 lastCursorId = lastId,
-                lastAutoPhotoAtSec = runningAutoPhotoSec,
+                todayDownloadedBytes = runningTodayBytes,
+                lastCarCaptureAtSec = runningLastCaptureSec,
                 events = (newEvents + cur.events),
                 lastSyncSummary = applicationContext.getString(R.string.sentry_ntfy_sync_new, newEvents.size, timeStr),
             )
         }
 
-        if (notifyNew && latestLeadEvent != null) {
-            postEventNotification(store, latestLeadEvent, burstSuppressedCount)
-            if (failedAutoDownloadId != null && failedAutoDownloadId == latestLeadEvent.id) {
+        val lead = latestAlertEvent
+        val eval = latestBurstEval
+        if (notifyNew && lead != null && eval != null) {
+            if (!eval.isMuted || lead.isAlarm) {
+                postEventNotification(
+                    context = applicationContext,
+                    store = store,
+                    event = lead,
+                    burstEval = eval,
+                    silent = !anyLoudInBatch,
+                )
+            }
+            if (failedAutoDownloadId != null && failedAutoDownloadId == lead.id) {
                 enqueueDownloadOne(applicationContext, failedAutoDownloadId, retryAttempt = 0, delaySec = 15)
             }
         }
         return Result.success()
     }
 
-    private fun runDownloadOne(eventId: String, retryAttempt: Int): Result {
+    private suspend fun runDownloadOne(eventId: String, retryAttempt: Int): Result {
         if (eventId.isBlank()) return Result.success()
         val store = SentryNtfyStore.get(applicationContext)
-        val ev = store.current().events.firstOrNull { it.id == eventId } ?: return Result.success()
-        val url = ev.attachmentUrl ?: return Result.success()
+        val cfg = store.current()
+        val ev = cfg.events.firstOrNull { it.id == eventId } ?: return Result.success()
+        val url = ev.attachmentUrl
         val fileName = "sentry_${ev.id}.jpg"
-        val res = SentryNtfyClient.downloadSnapshot(url, store.photoFile(fileName))
-        res.onSuccess { bytes ->
-            Logx.d("sentryntfy", "downloaded snapshot on-demand for id=${ev.id} (${bytes / 1024} KB, attempt=$retryAttempt)")
-            val updated = store.markPhotoDownloaded(ev.id, fileName)
-            if (updated != null) {
-                postEventNotification(store, updated, suppressedFollowUps = 0, silent = true)
+
+        if (!url.isNullOrBlank()) {
+            val res = SentryNtfyClient.downloadSnapshot(url, store.photoFile(fileName))
+            if (res.isSuccess) {
+                val bytes = res.getOrDefault(0L)
+                Logx.d("sentryntfy", "downloaded snapshot on-demand for id=${ev.id} (${bytes / 1024} KB)")
+                store.recordDownloadedBytes(bytes)
+                val updated = store.markPhotoDownloaded(ev.id, fileName)
+                if (updated != null) {
+                    postEventNotification(applicationContext, store, updated, burstEval = null, silent = true)
+                }
+                return Result.success()
             }
-        }.onFailure { e ->
-            Logx.w("sentryntfy", "on-demand snapshot failed for id=${ev.id} (attempt=$retryAttempt): ${e.message}")
+
+            val err = res.exceptionOrNull()
+            // Plan v3 Part B: if ntfy.sh deleted the attachment (3h expiry -> HTTP 404/410), ask the car for the USB original!
+            val ageSec = (System.currentTimeMillis() / 1000L) - ev.timeSec
+            if (SentryNtfyClient.isAttachmentExpiredError(err?.message) || ageSec >= 3 * 3600L) {
+                Logx.d("sentryntfy", "ntfy attachment expired for id=${ev.id} -> requesting original USB photo from car")
+                return recoverEventPhotoFromCarUsb(store, cfg, ev, fileName)
+            }
+
+            Logx.w("sentryntfy", "on-demand snapshot failed for id=${ev.id} (attempt=$retryAttempt): ${err?.message}")
             val schedule = CloudRetryPolicy.NTFY_SNAPSHOT_BACKOFF_SEC
             val nextDelaySec = CloudRetryPolicy.nextDelaySeconds(retryAttempt, schedule)
             if (nextDelaySec != null) {
                 val attemptNum = retryAttempt + 1
-                val note = applicationContext.getString(
-                    R.string.sentry_ntfy_loading_photo,
-                    attemptNum,
-                    schedule.size,
-                )
+                val note = applicationContext.getString(R.string.sentry_ntfy_loading_photo, attemptNum, schedule.size)
                 postEventNotification(
+                    context = applicationContext,
                     store = store,
                     event = ev,
-                    suppressedFollowUps = 0,
+                    burstEval = null,
                     silent = true,
                     statusNote = note,
                     showLoadingProgress = true,
                 )
-                enqueueDownloadOne(
-                    context = applicationContext,
-                    eventId = eventId,
-                    retryAttempt = attemptNum,
-                    delaySec = nextDelaySec,
-                )
+                enqueueDownloadOne(applicationContext, eventId, retryAttempt = attemptNum, delaySec = nextDelaySec)
             } else {
-                val reason = CloudRetryPolicy.friendlyReason(applicationContext, e.message)
+                val reason = CloudRetryPolicy.friendlyReason(applicationContext, err?.message)
                 val failNote = applicationContext.getString(R.string.sentry_ntfy_load_failed_note, reason)
                 postEventNotification(
+                    context = applicationContext,
                     store = store,
                     event = ev,
-                    suppressedFollowUps = 0,
+                    burstEval = null,
                     silent = true,
                     statusNote = failNote,
-                    showLoadingProgress = false,
                 )
             }
+            return Result.success()
         }
+
+        // No attachment URL at all -> try USB recovery directly
+        return recoverEventPhotoFromCarUsb(store, cfg, ev, fileName)
+    }
+
+    private suspend fun recoverEventPhotoFromCarUsb(
+        store: SentryNtfyStore,
+        cfg: SentryNtfyConfig,
+        ev: SentryNtfyEvent,
+        destFileName: String,
+    ): Result {
+        if (!cfg.isConfigured) return Result.success()
+        val reqId = SentryNtfyClient.newRequestId()
+        postEventNotification(
+            context = applicationContext,
+            store = store,
+            event = ev,
+            burstEval = null,
+            silent = true,
+            statusNote = applicationContext.getString(R.string.sentry_ntfy_usb_fetching_note),
+            showLoadingProgress = true,
+        )
+        val pub = SentryNtfyClient.publishSnapshotCommand(
+            serverUrl = cfg.serverUrl,
+            topic = cfg.topic,
+            cmd = CMD_EVENT,
+            reqId = reqId,
+            view = SnapshotView.ALL,
+            quality = SnapshotQuality.STANDARD,
+            eventTimeSec = ev.timeSec,
+            eventId = ev.id,
+        )
+        if (pub.isFailure) {
+            postEventNotification(
+                context = applicationContext,
+                store = store,
+                event = ev,
+                burstEval = null,
+                silent = true,
+                statusNote = applicationContext.getString(R.string.sentry_ntfy_usb_failed_note),
+            )
+            return Result.success()
+        }
+
+        for (waitSec in SNAPSHOT_POLL_INTERVALS_SEC) {
+            delay(waitSec * 1_000L)
+            val polled = SentryNtfyClient.pollMessages(cfg.serverUrl, cfg.topic, "5m").getOrNull().orEmpty()
+            val match = polled.lastOrNull { it.requestIdTag == reqId || it.targetEventIdTag == ev.id }
+            if (match != null) {
+                if (match.isErrorReply || match.attachmentUrl.isNullOrBlank()) {
+                    postEventNotification(
+                        context = applicationContext,
+                        store = store,
+                        event = ev,
+                        burstEval = null,
+                        silent = true,
+                        statusNote = match.message.ifBlank { applicationContext.getString(R.string.sentry_ntfy_usb_failed_note) },
+                    )
+                    return Result.success()
+                }
+                val dl = SentryNtfyClient.downloadSnapshot(match.attachmentUrl, store.photoFile(destFileName))
+                dl.onSuccess { bytes ->
+                    store.recordDownloadedBytes(bytes)
+                    store.update { it.copy(lastCarCaptureAtSec = System.currentTimeMillis() / 1000L) }
+                    val updated = store.markPhotoDownloaded(ev.id, destFileName)
+                    if (updated != null) {
+                        postEventNotification(applicationContext, store, updated, burstEval = null, silent = true)
+                    }
+                }.onFailure {
+                    postEventNotification(
+                        context = applicationContext,
+                        store = store,
+                        event = ev,
+                        burstEval = null,
+                        silent = true,
+                        statusNote = applicationContext.getString(R.string.sentry_ntfy_usb_failed_note),
+                    )
+                }
+                return Result.success()
+            }
+        }
+
+        postEventNotification(
+            context = applicationContext,
+            store = store,
+            event = ev,
+            burstEval = null,
+            silent = true,
+            statusNote = applicationContext.getString(R.string.sentry_ntfy_usb_timeout_note),
+        )
+        return Result.success()
+    }
+
+    private suspend fun runManualCommand(
+        cmd: String,
+        view: SnapshotView,
+        quality: SnapshotQuality,
+        armSentryFirst: Boolean,
+    ): Result {
+        val store = SentryNtfyStore.get(applicationContext)
+        val cfg = store.current()
+        if (!cfg.isConfigured) {
+            store.setManualStatus(ManualSnapshotStatus.Error(applicationContext.getString(R.string.sentry_ntfy_snap_not_configured)))
+            return Result.success()
+        }
+
+        val reqId = SentryNtfyClient.newRequestId()
+        store.setManualStatus(
+            ManualSnapshotStatus.Waiting(
+                reqId = reqId,
+                cmd = cmd,
+                view = view,
+                quality = quality,
+                startedAtMs = System.currentTimeMillis(),
+            ),
+        )
+
+        if (armSentryFirst) {
+            val deps = (applicationContext as? DepsHolder)?.deps
+            if (deps != null) {
+                when (val armRes = deps.control.send(Command.SENTINEL_ON)) {
+                    is CallResult.Ok -> {
+                        com.openzeekr.app.btautosentry.SentryLockWidget.updateState(applicationContext, armed = true)
+                        delay(6_000L) // Give head unit dark-recording & SnapshotCommands stream a moment to wake
+                    }
+                    is CallResult.Err -> {
+                        store.setManualStatus(ManualSnapshotStatus.Error(armRes.message))
+                        return Result.success()
+                    }
+                }
+            }
+        }
+
+        val pub = SentryNtfyClient.publishSnapshotCommand(
+            serverUrl = cfg.serverUrl,
+            topic = cfg.topic,
+            cmd = cmd,
+            reqId = reqId,
+            view = view,
+            quality = quality,
+        )
+        if (pub.isFailure) {
+            val reason = CloudRetryPolicy.friendlyReason(applicationContext, pub.exceptionOrNull()?.message)
+            store.setManualStatus(ManualSnapshotStatus.Error(reason))
+            return Result.success()
+        }
+
+        for (waitSec in SNAPSHOT_POLL_INTERVALS_SEC) {
+            delay(waitSec * 1_000L)
+            val polled = SentryNtfyClient.pollMessages(cfg.serverUrl, cfg.topic, "5m").getOrNull().orEmpty()
+            val match = polled.lastOrNull { it.requestIdTag == reqId }
+            if (match != null) {
+                if (match.isErrorReply || match.attachmentUrl.isNullOrBlank()) {
+                    val errText = match.message.ifBlank { applicationContext.getString(R.string.sentry_ntfy_snap_car_refused) }
+                    store.setManualStatus(ManualSnapshotStatus.Error(errText))
+                    return Result.success()
+                }
+                val fileName = "snap_${match.id}.jpg"
+                val dl = SentryNtfyClient.downloadSnapshot(match.attachmentUrl, store.photoFile(fileName))
+                dl.onSuccess { bytes ->
+                    val nowSec = System.currentTimeMillis() / 1000L
+                    val snapEvent = SentryNtfyEvent(
+                        id = match.id,
+                        timeSec = match.timeSec,
+                        title = match.title,
+                        message = match.message,
+                        attachmentUrl = match.attachmentUrl,
+                        attachmentBytes = bytes,
+                        localFileName = fileName,
+                        isManualSnapshot = true,
+                        viewWire = view.wire,
+                        qualityWire = quality.wire,
+                    )
+                    store.recordDownloadedBytes(bytes)
+                    store.update { cur ->
+                        cur.copy(
+                            lastCursorId = match.id,
+                            lastCarCaptureAtSec = nowSec,
+                            events = listOf(snapEvent) + cur.events.filterNot { it.id == snapEvent.id },
+                        )
+                    }
+                    store.setManualStatus(ManualSnapshotStatus.Ready(snapEvent.id, System.currentTimeMillis()))
+                }.onFailure { e ->
+                    store.setManualStatus(ManualSnapshotStatus.Error(CloudRetryPolicy.friendlyReason(applicationContext, e.message)))
+                }
+                return Result.success()
+            }
+        }
+
+        // 60 s timeout -> head unit asleep or Sentry + keep-recording not active!
+        store.setManualStatus(ManualSnapshotStatus.TimeoutHeadUnitAsleep(view = view, quality = quality))
+        val armRetryPi = PendingIntent.getBroadcast(
+            applicationContext,
+            REQ_ARM_AND_SNAP,
+            Intent(applicationContext, SentryNtfyReceiver::class.java).apply {
+                action = SentryNtfyReceiver.ACTION_ARM_SENTRY_AND_SNAP
+                putExtra(SentryNtfyReceiver.EXTRA_VIEW, view.wire)
+                putExtra(SentryNtfyReceiver.EXTRA_QUALITY, quality.wire)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        AutomationStatusNotifier.postFailure(
+            context = applicationContext,
+            notificationId = NOTIF_ID_SNAP_STATUS,
+            category = CarNotificationCategory.SECURITY,
+            title = applicationContext.getString(R.string.sentry_ntfy_snap_timeout_title),
+            body = applicationContext.getString(R.string.sentry_ntfy_snap_timeout_body),
+            alertUser = false,
+            retryActionLabel = applicationContext.getString(R.string.sentry_ntfy_action_arm_retry),
+            retryPendingIntent = armRetryPi,
+        )
         return Result.success()
     }
 
@@ -269,7 +543,7 @@ class SentryNtfyWorker(
                         attemptNumber = attemptNum,
                         maxRetries = schedule.size,
                         cancelActionLabel = applicationContext.getString(R.string.resilience_action_cancel),
-                        cancelPendingIntent = buildCancelFlashRetryIntent(),
+                        cancelPendingIntent = buildCancelFlashRetryIntent(applicationContext),
                     )
                     enqueueFlashHorn(
                         context = applicationContext,
@@ -285,7 +559,7 @@ class SentryNtfyWorker(
                         body = applicationContext.getString(R.string.sentry_ntfy_flash_fail_body, reason),
                         alertUser = true,
                         retryActionLabel = applicationContext.getString(R.string.resilience_action_retry),
-                        retryPendingIntent = buildFlashHornPendingIntent(),
+                        retryPendingIntent = buildFlashHornPendingIntent(applicationContext),
                     )
                 }
             }
@@ -293,144 +567,229 @@ class SentryNtfyWorker(
         return Result.success()
     }
 
-    private fun buildFlashHornPendingIntent(): PendingIntent =
-        PendingIntent.getBroadcast(
-            applicationContext,
-            REQ_FLASH_HORN,
-            Intent(applicationContext, SentryNtfyReceiver::class.java).apply {
-                action = SentryNtfyReceiver.ACTION_FLASH_HORN
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-    private fun buildCancelFlashRetryIntent(): PendingIntent =
-        PendingIntent.getBroadcast(
-            applicationContext,
-            REQ_CANCEL_FLASH_HORN,
-            Intent(applicationContext, SentryNtfyReceiver::class.java).apply {
-                action = SentryNtfyReceiver.ACTION_CANCEL_FLASH_RETRY
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-    private fun postEventNotification(
-        store: SentryNtfyStore,
-        event: SentryNtfyEvent,
-        suppressedFollowUps: Int,
-        silent: Boolean = false,
-        statusNote: String? = null,
-        showLoadingProgress: Boolean = false,
-    ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
-        CarNotifier.ensureChannels(applicationContext)
-
-        val launchPi = applicationContext.packageManager
-            .getLaunchIntentForPackage(applicationContext.packageName)
-            ?.let {
-                PendingIntent.getActivity(
-                    applicationContext,
-                    NOTIF_ID_ALERT,
-                    it.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
-            }
-
-        val bodyText = buildString {
-            append(event.message.ifBlank { applicationContext.getString(R.string.sentry_ntfy_default_msg) })
-            if (suppressedFollowUps > 0) {
-                append(" · ")
-                append(applicationContext.getString(R.string.sentry_ntfy_burst_note, suppressedFollowUps))
-            }
-            if (!statusNote.isNullOrBlank()) {
-                append("\n")
-                append(statusNote)
-            }
-        }
-
-        val bitmap = event.localFileName
-            ?.let { store.photoFile(it) }
-            ?.takeIf { it.exists() }
-            ?.let { f -> runCatching { BitmapFactory.decodeFile(f.absolutePath) }.getOrNull() }
-
-        val flashPi = buildFlashHornPendingIntent()
-
-        val builder = NotificationCompat.Builder(applicationContext, CarNotificationCategory.SECURITY.channelId)
-            .setSmallIcon(com.openzeekr.core.R.drawable.ic_logo)
-            .setContentTitle(event.title)
-            .setContentText(bodyText)
-            .setAutoCancel(!showLoadingProgress)
-            .setOngoing(showLoadingProgress)
-            .setSilent(silent)
-            .setOnlyAlertOnce(silent)
-            .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
-            .setProgress(if (showLoadingProgress) 1 else 0, 0, showLoadingProgress)
-            .addAction(0, applicationContext.getString(R.string.sentry_ntfy_action_flash_horn), flashPi)
-
-        if (launchPi != null) builder.setContentIntent(launchPi)
-
-        if (bitmap != null) {
-            builder.setLargeIcon(bitmap)
-            builder.setStyle(
-                NotificationCompat.BigPictureStyle()
-                    .bigPicture(bitmap)
-                    .bigLargeIcon(null as android.graphics.Bitmap?)
-                    .setSummaryText(bodyText),
-            )
-        } else {
-            builder.setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
-            if (event.hasRemotePhoto && !showLoadingProgress) {
-                val kb = ((event.attachmentBytes ?: 95_000L) + 1023L) / 1024L
-                val loadPi = PendingIntent.getBroadcast(
-                    applicationContext,
-                    event.id.hashCode(),
-                    Intent(applicationContext, SentryNtfyReceiver::class.java).apply {
-                        action = SentryNtfyReceiver.ACTION_LOAD_SNAPSHOT
-                        putExtra(SentryNtfyReceiver.EXTRA_EVENT_ID, event.id)
-                    },
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
-                builder.addAction(
-                    0,
-                    applicationContext.getString(R.string.sentry_ntfy_action_load_photo, kb),
-                    loadPi,
-                )
-            }
-        }
-
-        runCatching { NotificationManagerCompat.from(applicationContext).notify(NOTIF_ID_ALERT, builder.build()) }
-    }
-
     companion object {
         private const val KEY_MODE = "mode"
         private const val KEY_EVENT_ID = "event_id"
         private const val KEY_NOTIFY = "notify"
         private const val KEY_RETRY_ATTEMPT = "retry_attempt"
+        private const val KEY_CMD = "snap_cmd"
+        private const val KEY_VIEW = "snap_view"
+        private const val KEY_QUALITY = "snap_quality"
+        private const val KEY_ARM_FIRST = "arm_sentry_first"
 
         private const val MODE_POLL = "poll"
         private const val MODE_DOWNLOAD_ONE = "download_one"
+        private const val MODE_MANUAL_CMD = "manual_cmd"
         private const val MODE_FLASH_HORN = "flash_horn"
+
+        const val CMD_SNAP = "snap"
+        const val CMD_ENHANCE = "enhance"
+        const val CMD_EVENT = "event"
 
         private const val WORK_POLL_ONCE = "sentry_ntfy_poll_once"
         private const val WORK_FCM_FOLLOWUP = "sentry_ntfy_fcm_followup"
         private const val WORK_PARKED_WATCH = "sentry_ntfy_parked_watch"
         private const val WORK_DL_PREFIX = "sentry_ntfy_dl_"
         private const val WORK_FLASH = "sentry_ntfy_flash_horn"
+        private const val WORK_MANUAL_CMD = "sentry_ntfy_manual_cmd"
 
         private const val NOTIF_ID_SYNC = 42_710
-        private const val NOTIF_ID_ALERT = 42_711
+        internal const val NOTIF_ID_ALERT = 42_711
         private const val REQ_FLASH_HORN = 42_712
         internal const val NOTIF_ID_ACTION = 42_713
         private const val REQ_CANCEL_FLASH_HORN = 42_714
+        private const val REQ_MUTE_1H = 42_715
+        private const val REQ_MUTE_BACK = 42_716
+        private const val REQ_MARK_REAL = 42_717
+        private const val REQ_ARM_AND_SNAP = 42_718
+        private const val NOTIF_ID_SNAP_STATUS = 42_719
+
+        // Cumulative ~60s wait window: 3 + 4 + 6 + 9 + 12 + 13 + 13 = 60s
+        private val SNAPSHOT_POLL_INTERVALS_SEC = intArrayOf(3, 4, 6, 9, 12, 13, 13)
 
         private val NET_CONSTRAINTS = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
 
-        /** Immediate sync (e.g. "Check now" button in Security tab). */
+        internal fun repostAsConfirmedReal(context: Context, eventId: String) {
+            val appCtx = context.applicationContext
+            val store = SentryNtfyStore.get(appCtx)
+            val ev = store.current().events.firstOrNull { it.id == eventId }
+                ?: store.current().events.firstOrNull { !it.isManualSnapshot }
+                ?: return
+            postEventNotification(
+                context = appCtx,
+                store = store,
+                event = ev,
+                burstEval = null,
+                silent = false,
+            )
+        }
+
+        internal fun postEventNotification(
+            context: Context,
+            store: SentryNtfyStore,
+            event: SentryNtfyEvent,
+            burstEval: BurstEvaluation?,
+            silent: Boolean = false,
+            statusNote: String? = null,
+            showLoadingProgress: Boolean = false,
+        ) {
+            val appCtx = context.applicationContext
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(appCtx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
+            CarNotifier.ensureChannels(appCtx)
+
+            val launchPi = appCtx.packageManager
+                .getLaunchIntentForPackage(appCtx.packageName)
+                ?.let {
+                    PendingIntent.getActivity(
+                        appCtx,
+                        NOTIF_ID_ALERT,
+                        it.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    )
+                }
+
+            val titleText = when {
+                event.isAlarm -> appCtx.getString(R.string.sentry_ntfy_alarm_banner_title)
+                burstEval?.isBurstFollowUp == true -> appCtx.getString(
+                    R.string.sentry_ntfy_burst_banner_title,
+                    burstEval.countInBurst,
+                    burstEval.spanMinutes,
+                )
+                else -> event.title
+            }
+
+            val bodyText = buildString {
+                if (burstEval?.isBurstFollowUp == true && !event.isAlarm) {
+                    append(appCtx.getString(R.string.sentry_ntfy_burst_wind_sub))
+                    if (event.message.isNotBlank()) {
+                        append(" · ").append(event.message)
+                    }
+                } else {
+                    append(event.message.ifBlank { appCtx.getString(R.string.sentry_ntfy_default_msg) })
+                }
+                if (!statusNote.isNullOrBlank()) {
+                    append("\n").append(statusNote)
+                }
+            }
+
+            val bitmap = event.localFileName
+                ?.let { store.photoFile(it) }
+                ?.takeIf { it.exists() }
+                ?.let { f -> runCatching { BitmapFactory.decodeFile(f.absolutePath) }.getOrNull() }
+
+            val effectiveSilent = if (event.isAlarm) false else silent
+            val builder = NotificationCompat.Builder(appCtx, CarNotificationCategory.SECURITY.channelId)
+                .setSmallIcon(com.openzeekr.core.R.drawable.ic_logo)
+                .setContentTitle(titleText)
+                .setContentText(bodyText)
+                .setAutoCancel(!showLoadingProgress)
+                .setOngoing(showLoadingProgress)
+                .setSilent(effectiveSilent)
+                .setOnlyAlertOnce(effectiveSilent)
+                .setPriority(
+                    when {
+                        event.isAlarm -> NotificationCompat.PRIORITY_MAX
+                        effectiveSilent -> NotificationCompat.PRIORITY_LOW
+                        else -> NotificationCompat.PRIORITY_HIGH
+                    },
+                )
+                .setProgress(if (showLoadingProgress) 1 else 0, 0, showLoadingProgress)
+
+            if (launchPi != null) builder.setContentIntent(launchPi)
+
+            if (burstEval?.showMuteActions == true && !event.isAlarm) {
+                // >= 4 alerts in 30 min -> Mute 1 h · Mute until I'm back · It's real
+                builder.addAction(
+                    0,
+                    appCtx.getString(R.string.sentry_ntfy_action_mute_1h),
+                    PendingIntent.getBroadcast(
+                        appCtx,
+                        REQ_MUTE_1H,
+                        Intent(appCtx, SentryNtfyReceiver::class.java).setAction(SentryNtfyReceiver.ACTION_MUTE_1H),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    ),
+                )
+                builder.addAction(
+                    0,
+                    appCtx.getString(R.string.sentry_ntfy_action_mute_back),
+                    PendingIntent.getBroadcast(
+                        appCtx,
+                        REQ_MUTE_BACK,
+                        Intent(appCtx, SentryNtfyReceiver::class.java).setAction(SentryNtfyReceiver.ACTION_MUTE_UNTIL_BACK),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    ),
+                )
+                builder.addAction(
+                    0,
+                    appCtx.getString(R.string.sentry_ntfy_action_mark_real),
+                    PendingIntent.getBroadcast(
+                        appCtx,
+                        REQ_MARK_REAL,
+                        Intent(appCtx, SentryNtfyReceiver::class.java).apply {
+                            action = SentryNtfyReceiver.ACTION_MARK_REAL
+                            putExtra(SentryNtfyReceiver.EXTRA_EVENT_ID, event.id)
+                        },
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    ),
+                )
+            } else {
+                builder.addAction(0, appCtx.getString(R.string.sentry_ntfy_action_flash_horn), buildFlashHornPendingIntent(appCtx))
+                if (bitmap == null && event.hasRemotePhoto && !showLoadingProgress) {
+                    val kb = ((event.attachmentBytes ?: 95_000L) + 1023L) / 1024L
+                    val loadPi = PendingIntent.getBroadcast(
+                        appCtx,
+                        event.id.hashCode(),
+                        Intent(appCtx, SentryNtfyReceiver::class.java).apply {
+                            action = SentryNtfyReceiver.ACTION_LOAD_SNAPSHOT
+                            putExtra(SentryNtfyReceiver.EXTRA_EVENT_ID, event.id)
+                        },
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    )
+                    builder.addAction(0, appCtx.getString(R.string.sentry_ntfy_action_load_photo, kb), loadPi)
+                }
+            }
+
+            if (bitmap != null) {
+                builder.setLargeIcon(bitmap)
+                builder.setStyle(
+                    NotificationCompat.BigPictureStyle()
+                        .bigPicture(bitmap)
+                        .bigLargeIcon(null as android.graphics.Bitmap?)
+                        .setSummaryText(bodyText),
+                )
+            } else {
+                builder.setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
+            }
+
+            runCatching { NotificationManagerCompat.from(appCtx).notify(NOTIF_ID_ALERT, builder.build()) }
+        }
+
+        private fun buildFlashHornPendingIntent(context: Context): PendingIntent =
+            PendingIntent.getBroadcast(
+                context,
+                REQ_FLASH_HORN,
+                Intent(context, SentryNtfyReceiver::class.java).apply {
+                    action = SentryNtfyReceiver.ACTION_FLASH_HORN
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+        private fun buildCancelFlashRetryIntent(context: Context): PendingIntent =
+            PendingIntent.getBroadcast(
+                context,
+                REQ_CANCEL_FLASH_HORN,
+                Intent(context, SentryNtfyReceiver::class.java).apply {
+                    action = SentryNtfyReceiver.ACTION_CANCEL_FLASH_RETRY
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
         fun enqueueManualPoll(context: Context) {
             val req = OneTimeWorkRequestBuilder<SentryNtfyWorker>()
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
@@ -444,10 +803,34 @@ class SentryNtfyWorker(
             )
         }
 
-        /**
-         * Two-shot FCM wakeup: checks at `+4 s` for fast uploads AND schedules a `+60 s` follow-up
-         * so slow head-unit LTE uploads in underground garages are never missed.
-         */
+        fun enqueueManualCommand(
+            context: Context,
+            cmd: String,
+            view: SnapshotView,
+            quality: SnapshotQuality,
+            armSentryFirst: Boolean = false,
+        ) {
+            AutomationStatusNotifier.dismiss(context, NOTIF_ID_SNAP_STATUS)
+            val req = OneTimeWorkRequestBuilder<SentryNtfyWorker>()
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .setConstraints(NET_CONSTRAINTS)
+                .setInputData(
+                    workDataOf(
+                        KEY_MODE to MODE_MANUAL_CMD,
+                        KEY_CMD to cmd,
+                        KEY_VIEW to view.wire,
+                        KEY_QUALITY to quality.wire,
+                        KEY_ARM_FIRST to armSentryFirst,
+                    ),
+                )
+                .build()
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                WORK_MANUAL_CMD,
+                ExistingWorkPolicy.REPLACE,
+                req,
+            )
+        }
+
         fun enqueueFcmWakeup(context: Context) {
             val store = SentryNtfyStore.get(context)
             val cfg = store.current()
@@ -525,7 +908,6 @@ class SentryNtfyWorker(
             WorkManager.getInstance(context.applicationContext).cancelUniqueWork(WORK_FLASH)
         }
 
-        /** Lightweight 15-min parked check while away from the car; cancelled on BT reconnect. */
         fun startParkedWatch(context: Context) {
             val req = PeriodicWorkRequestBuilder<SentryNtfyWorker>(15, TimeUnit.MINUTES)
                 .setInitialDelay(2, TimeUnit.MINUTES)

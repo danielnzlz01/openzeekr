@@ -258,10 +258,8 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
                 SolarCalculator.SunshadeAction.OPEN -> true
                 SolarCalculator.SunshadeAction.CLOSE -> currentPeriodKey != lastCompletedPeriodKey
             }
-            TriggerSource.BT_DISCONNECT -> when (desiredAction) {
-                SolarCalculator.SunshadeAction.OPEN -> false
-                SolarCalculator.SunshadeAction.CLOSE -> currentPeriodKey != lastCompletedPeriodKey
-            }
+            // Key fob lock already closes the sunshade on the Zeekr 7X -> never dispatch on BT disconnect.
+            TriggerSource.BT_DISCONNECT -> false
             TriggerSource.MANUAL -> true
         }
 

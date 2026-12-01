@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,7 +58,6 @@ import com.openzeekr.app.ui.StudioCardTitle
 import com.openzeekr.app.ui.StudioDivider
 import com.openzeekr.app.ui.StudioNote
 import com.openzeekr.app.ui.StudioPill
-import com.openzeekr.app.ui.StudioSlider
 import com.openzeekr.app.ui.StudioSwitchRow
 import com.openzeekr.app.ui.StudioTextField
 import com.openzeekr.app.ui.brandSwitchColors
@@ -66,12 +66,12 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
 
 /**
- * Self-contained Security-tab card for the `zeekr-shortcut-car` -> `ntfy` Sentry Photo Bridge.
- * Supports both Studio and Classic looks with a 1-line hook in `SecurityScreen.kt`.
+ * Security-tab card for the `zeekr-shortcut-car` -> `ntfy` Sentry Alerts & On-Demand Snapshots Bridge
+ * (Plan v3 Parts B & C). Supports both Studio and Classic looks.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SentryNtfySection(
     deps: Deps,
@@ -82,6 +82,7 @@ fun SentryNtfySection(
     val scope = rememberCoroutineScope()
     val store = remember(ctx) { SentryNtfyStore.get(ctx) }
     val cfg by store.state.collectAsState()
+    val manualStatus by store.manualStatus.collectAsState()
 
     var topicDraft by remember(cfg.topic) { mutableStateOf(cfg.topic) }
     var serverDraft by remember(cfg.serverUrl) { mutableStateOf(cfg.serverUrl) }
@@ -141,6 +142,24 @@ fun SentryNtfySection(
         if (!on) SentryNtfyWorker.stopParkedWatch(ctx)
     }
 
+    fun fireManualSnap(cmd: String, armFirst: Boolean = false) {
+        SentryNtfyWorker.enqueueManualCommand(
+            context = ctx,
+            cmd = cmd,
+            view = cfg.selectedView,
+            quality = cfg.selectedQuality,
+            armSentryFirst = armFirst,
+        )
+    }
+
+    val nowSec = System.currentTimeMillis() / 1000L
+    val canEnhance = cfg.canEnhanceNow(nowSec)
+    val isMuted = cfg.isMutedAt(nowSec)
+    val usageStr = remember(cfg.todayDownloadedBytes, cfg.dailyCapMb) {
+        val used = SentryNtfyStore.formatUsageMb(cfg.todayDownloadedBytes)
+        if (cfg.dailyCapMb <= 0) "$used / ∞" else "$used / ${cfg.dailyCapMb} MB"
+    }
+
     if (Brand.isStudio) {
         StudioCard(modifier) {
             StudioCardTitle(
@@ -161,6 +180,34 @@ fun SentryNtfySection(
             )
 
             if (cfg.enabled) {
+                if (isMuted) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Brand.tint(Brand.energy))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.sentry_ntfy_muted_banner),
+                            fontSize = 12.sp,
+                            color = Brand.energy,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            stringResource(R.string.sentry_ntfy_unmute_btn),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Brand.accent,
+                            modifier = Modifier.clickable {
+                                store.update { it.copy(mutedUntilSec = 0L, mutedUntilBack = false) }
+                            },
+                        )
+                    }
+                }
+
                 StudioDivider()
                 StudioTextField(
                     value = topicDraft,
@@ -193,42 +240,43 @@ fun SentryNtfySection(
                 )
                 StudioNote(stringResource(R.string.sentry_ntfy_car_prereq_note), icon = Icons.Outlined.PhotoCamera)
 
-                StudioDivider()
-                Text(
-                    stringResource(R.string.sentry_ntfy_mode_label),
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Brand.muted,
-                )
-                ModeChipsRow(
-                    selected = cfg.photoMode,
-                    onSelect = { m -> store.update { it.copy(photoMode = m) } },
-                )
-
-                if (cfg.photoMode != PhotoDownloadMode.ON_DEMAND_ONLY) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(
-                                stringResource(R.string.sentry_ntfy_burst_label, cfg.burstCooldownMin),
-                                fontSize = 12.5.sp,
-                                color = Brand.muted,
-                            )
-                            Text(
-                                stringResource(R.string.sentry_ntfy_burst_budget_tag),
-                                fontSize = 11.5.sp,
-                                color = Brand.accent,
-                            )
-                        }
-                        StudioSlider(
-                            value = cfg.burstCooldownMin.toFloat(),
-                            onValueChange = { v -> store.update { it.copy(burstCooldownMin = v.roundToInt()) } },
-                            valueRange = SentryNtfyStore.MIN_BURST_COOLDOWN_MIN.toFloat()..SentryNtfyStore.MAX_BURST_COOLDOWN_MIN.toFloat(),
-                            steps = 28,
-                        )
-                    }
-                } else {
-                    StudioNote(stringResource(R.string.sentry_ntfy_ondemand_note), icon = Icons.Outlined.PhotoCamera)
+                // ---- Plan v3 Part C: On-demand snapshot & Enhance ----
+                if (cfg.isConfigured) {
+                    StudioDivider()
+                    OnDemandSnapshotBlock(
+                        selectedView = cfg.selectedView,
+                        selectedQuality = cfg.selectedQuality,
+                        canEnhance = canEnhance,
+                        manualStatus = manualStatus,
+                        isStudio = true,
+                        onSelectView = { v -> store.update { it.copy(selectedView = v) } },
+                        onSelectQuality = { q -> store.update { it.copy(selectedQuality = q) } },
+                        onSnapNow = { fireManualSnap(SentryNtfyWorker.CMD_SNAP) },
+                        onEnhance = { fireManualSnap(SentryNtfyWorker.CMD_ENHANCE) },
+                        onArmAndRetry = { fireManualSnap(SentryNtfyWorker.CMD_SNAP, armFirst = true) },
+                    )
                 }
+
+                // ---- Plan v3 Part B: Daily Auto-Download Cap & Today's Usage ----
+                StudioDivider()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(
+                        stringResource(R.string.sentry_ntfy_daily_cap_label),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Brand.muted,
+                    )
+                    Text(
+                        stringResource(R.string.sentry_ntfy_daily_usage_fmt, usageStr),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Brand.accent,
+                    )
+                }
+                DailyCapChipsRow(
+                    selectedCapMb = cfg.dailyCapMb,
+                    onSelect = { cap -> store.update { it.copy(dailyCapMb = cap) } },
+                )
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioButton(
@@ -259,7 +307,7 @@ fun SentryNtfySection(
                         fontWeight = FontWeight.SemiBold,
                         color = Brand.text,
                     )
-                    cfg.events.take(5).forEach { ev ->
+                    cfg.events.take(8).forEach { ev ->
                         SentryEventTile(
                             store = store,
                             event = ev,
@@ -307,23 +355,28 @@ fun SentryNtfySection(
                             pasteFromClipboard()
                         }
                     }
-                    ModeChipsRow(
-                        selected = cfg.photoMode,
-                        onSelect = { m -> store.update { it.copy(photoMode = m) } },
-                    )
-                    if (cfg.photoMode != PhotoDownloadMode.ON_DEMAND_ONLY) {
-                        Text(
-                            stringResource(R.string.sentry_ntfy_burst_label, cfg.burstCooldownMin),
-                            fontSize = 12.sp,
-                            color = Brand.muted,
-                        )
-                        Slider(
-                            value = cfg.burstCooldownMin.toFloat(),
-                            onValueChange = { v -> store.update { it.copy(burstCooldownMin = v.roundToInt()) } },
-                            valueRange = SentryNtfyStore.MIN_BURST_COOLDOWN_MIN.toFloat()..SentryNtfyStore.MAX_BURST_COOLDOWN_MIN.toFloat(),
-                            steps = 28,
+                    if (cfg.isConfigured) {
+                        OnDemandSnapshotBlock(
+                            selectedView = cfg.selectedView,
+                            selectedQuality = cfg.selectedQuality,
+                            canEnhance = canEnhance,
+                            manualStatus = manualStatus,
+                            isStudio = false,
+                            onSelectView = { v -> store.update { it.copy(selectedView = v) } },
+                            onSelectQuality = { q -> store.update { it.copy(selectedQuality = q) } },
+                            onSnapNow = { fireManualSnap(SentryNtfyWorker.CMD_SNAP) },
+                            onEnhance = { fireManualSnap(SentryNtfyWorker.CMD_ENHANCE) },
+                            onArmAndRetry = { fireManualSnap(SentryNtfyWorker.CMD_SNAP, armFirst = true) },
                         )
                     }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(stringResource(R.string.sentry_ntfy_daily_cap_label), fontSize = 12.sp, color = Brand.muted)
+                        Text(stringResource(R.string.sentry_ntfy_daily_usage_fmt, usageStr), fontSize = 11.5.sp, color = Brand.accent)
+                    }
+                    DailyCapChipsRow(
+                        selectedCapMb = cfg.dailyCapMb,
+                        onSelect = { cap -> store.update { it.copy(dailyCapMb = cap) } },
+                    )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GhostButton(stringResource(R.string.sentry_ntfy_check_now), Modifier.weight(1f)) {
                             if (cfg.isConfigured) {
@@ -337,7 +390,7 @@ fun SentryNtfySection(
                             }
                         }
                     }
-                    cfg.events.take(5).forEach { ev ->
+                    cfg.events.take(8).forEach { ev ->
                         SentryEventTile(
                             store = store,
                             event = ev,
@@ -360,6 +413,7 @@ fun SentryNtfySection(
                 ?.takeIf { it.exists() }
                 ?.let { f -> runCatching { BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() }.getOrNull() }
         }
+        val eventEnhanceable = (nowSec - ev.timeSec) in 0..SentryNtfyStore.ENHANCE_WINDOW_SEC
         AlertDialog(
             onDismissRequest = { expandedPhotoEvent = null },
             title = { Text(ev.title, fontWeight = FontWeight.SemiBold) },
@@ -374,6 +428,24 @@ fun SentryNtfySection(
                         )
                     }
                     if (ev.message.isNotBlank()) Text(ev.message, fontSize = 12.5.sp, color = Brand.muted)
+                    if (eventEnhanceable) {
+                        Text(
+                            stringResource(R.string.sentry_ntfy_modal_enhance_hint),
+                            fontSize = 11.5.sp,
+                            color = Brand.accent,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable {
+                                expandedPhotoEvent = null
+                                store.update { it.copy(selectedQuality = SnapshotQuality.HIGH) }
+                                SentryNtfyWorker.enqueueManualCommand(
+                                    context = ctx,
+                                    cmd = SentryNtfyWorker.CMD_ENHANCE,
+                                    view = cfg.selectedView,
+                                    quality = SnapshotQuality.HIGH,
+                                )
+                            },
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -399,38 +471,206 @@ fun SentryNtfySection(
 }
 
 @Composable
-private fun ModeChipsRow(
-    selected: PhotoDownloadMode,
-    onSelect: (PhotoDownloadMode) -> Unit,
+private fun OnDemandSnapshotBlock(
+    selectedView: SnapshotView,
+    selectedQuality: SnapshotQuality,
+    canEnhance: Boolean,
+    manualStatus: ManualSnapshotStatus,
+    isStudio: Boolean,
+    onSelectView: (SnapshotView) -> Unit,
+    onSelectQuality: (SnapshotQuality) -> Unit,
+    onSnapNow: () -> Unit,
+    onEnhance: () -> Unit,
+    onArmAndRetry: () -> Unit,
 ) {
-    val options = listOf(
-        PhotoDownloadMode.FIRST_IN_BURST to stringResource(R.string.sentry_ntfy_mode_burst),
-        PhotoDownloadMode.ON_DEMAND_ONLY to stringResource(R.string.sentry_ntfy_mode_ondemand),
-        PhotoDownloadMode.WIFI_ONLY to stringResource(R.string.sentry_ntfy_mode_wifi),
-    )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        options.forEach { (mode, label) ->
-            val active = mode == selected
-            val shape = RoundedCornerShape(12.dp)
-            Box(
-                Modifier
-                    .weight(1f)
-                    .clip(shape)
-                    .background(if (active) Brand.tint(Brand.accent) else Brand.surface2)
-                    .border(1.dp, if (active) Brand.accent else Color.Transparent, shape)
-                    .clickable { onSelect(mode) }
-                    .padding(horizontal = 6.dp, vertical = 9.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    label,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (active) Brand.accent else Brand.muted,
-                    maxLines = 1,
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            stringResource(R.string.sentry_ntfy_snap_header),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Brand.text,
+        )
+
+        val views = listOf(
+            SnapshotView.ALL to stringResource(R.string.sentry_ntfy_view_all),
+            SnapshotView.FRONT to stringResource(R.string.sentry_ntfy_view_front),
+            SnapshotView.REAR to stringResource(R.string.sentry_ntfy_view_rear),
+            SnapshotView.LEFT to stringResource(R.string.sentry_ntfy_view_left),
+            SnapshotView.RIGHT to stringResource(R.string.sentry_ntfy_view_right),
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            views.forEach { (v, label) ->
+                SelectableChip(
+                    label = label,
+                    active = v == selectedView,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSelectView(v) },
                 )
             }
         }
+
+        val qualities = listOf(
+            SnapshotQuality.QUICK to stringResource(R.string.sentry_ntfy_q_quick),
+            SnapshotQuality.STANDARD to stringResource(R.string.sentry_ntfy_q_standard),
+            SnapshotQuality.HIGH to stringResource(R.string.sentry_ntfy_q_high),
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            qualities.forEach { (q, label) ->
+                SelectableChip(
+                    label = label,
+                    active = q == selectedQuality,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSelectQuality(q) },
+                )
+            }
+        }
+
+        val isWaiting = manualStatus is ManualSnapshotStatus.Waiting
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (isStudio) {
+                StudioButton(
+                    text = stringResource(
+                        if (isWaiting) R.string.sentry_ntfy_snap_waiting_btn else R.string.sentry_ntfy_snap_btn,
+                    ),
+                    modifier = Modifier.weight(1f),
+                    busy = isWaiting,
+                    enabled = !isWaiting,
+                    onClick = onSnapNow,
+                )
+                if (canEnhance) {
+                    StudioButton(
+                        text = stringResource(R.string.sentry_ntfy_enhance_btn),
+                        modifier = Modifier.weight(1f),
+                        style = StudioButtonStyle.Tonal,
+                        enabled = !isWaiting,
+                        onClick = onEnhance,
+                    )
+                }
+            } else {
+                GhostButton(
+                    text = stringResource(
+                        if (isWaiting) R.string.sentry_ntfy_snap_waiting_btn else R.string.sentry_ntfy_snap_btn,
+                    ),
+                    modifier = Modifier.weight(1f),
+                    tint = Brand.accent,
+                ) {
+                    if (!isWaiting) onSnapNow()
+                }
+                if (canEnhance) {
+                    GhostButton(
+                        text = stringResource(R.string.sentry_ntfy_enhance_btn),
+                        modifier = Modifier.weight(1f),
+                        tint = Brand.good,
+                    ) {
+                        if (!isWaiting) onEnhance()
+                    }
+                }
+            }
+        }
+
+        when (manualStatus) {
+            is ManualSnapshotStatus.Waiting -> {
+                Text(
+                    stringResource(R.string.sentry_ntfy_snap_waiting_sub),
+                    fontSize = 11.5.sp,
+                    color = Brand.accent,
+                )
+            }
+            is ManualSnapshotStatus.Ready -> {
+                Text(
+                    stringResource(R.string.sentry_ntfy_snap_ready_sub),
+                    fontSize = 11.5.sp,
+                    color = Brand.good,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            is ManualSnapshotStatus.TimeoutHeadUnitAsleep -> {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Brand.surface2)
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.sentry_ntfy_snap_timeout_body),
+                        fontSize = 11.5.sp,
+                        color = Brand.energy,
+                    )
+                    if (isStudio) {
+                        StudioButton(
+                            text = stringResource(R.string.sentry_ntfy_action_arm_retry),
+                            modifier = Modifier.fillMaxWidth(),
+                            style = StudioButtonStyle.Tonal,
+                            onClick = onArmAndRetry,
+                        )
+                    } else {
+                        GhostButton(
+                            text = stringResource(R.string.sentry_ntfy_action_arm_retry),
+                            modifier = Modifier.fillMaxWidth(),
+                            tint = Brand.energy,
+                            onClick = onArmAndRetry,
+                        )
+                    }
+                }
+            }
+            is ManualSnapshotStatus.Error -> {
+                Text(manualStatus.message, fontSize = 11.5.sp, color = Brand.crit)
+            }
+            ManualSnapshotStatus.Idle -> {}
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DailyCapChipsRow(
+    selectedCapMb: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val unlimitedLabel = stringResource(R.string.sentry_ntfy_cap_unlimited)
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        SentryNtfyStore.DAILY_CAP_OPTIONS_MB.forEach { mb ->
+            val label = if (mb == 0) unlimitedLabel else "$mb MB"
+            SelectableChip(
+                label = label,
+                active = mb == selectedCapMb,
+                modifier = Modifier.padding(vertical = 1.dp),
+                onClick = { onSelect(mb) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SelectableChip(
+    label: String,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier
+            .clip(shape)
+            .background(if (active) Brand.tint(Brand.accent) else Brand.surface2)
+            .border(1.dp, if (active) Brand.accent else Color.Transparent, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (active) Brand.accent else Brand.muted,
+            maxLines = 1,
+        )
     }
 }
 
@@ -454,12 +694,27 @@ private fun SentryEventTile(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Brand.surface2)
+            .background(if (event.isAlarm) Brand.tint(Brand.crit) else Brand.surface2)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(event.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Brand.text, modifier = Modifier.weight(1f))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val prefix = when {
+                event.isAlarm -> "🚨 "
+                event.isManualSnapshot -> "📸 "
+                else -> ""
+            }
+            Text(
+                prefix + event.title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (event.isAlarm) Brand.crit else Brand.text,
+                modifier = Modifier.weight(1f),
+            )
             Text(timeStr, fontSize = 11.sp, color = Brand.muted)
         }
         if (event.message.isNotBlank()) {
@@ -479,9 +734,15 @@ private fun SentryEventTile(
                 )
             }
             event.hasRemotePhoto -> {
-                val kb = ((event.attachmentBytes ?: 95_000L) + 1023L) / 1024L
+                val ageHours = ((System.currentTimeMillis() / 1000L) - event.timeSec) / 3600L
+                val label = if (ageHours >= 3L) {
+                    stringResource(R.string.sentry_ntfy_action_load_usb)
+                } else {
+                    val kb = ((event.attachmentBytes ?: 95_000L) + 1023L) / 1024L
+                    stringResource(R.string.sentry_ntfy_action_load_photo, kb)
+                }
                 GhostButton(
-                    text = stringResource(R.string.sentry_ntfy_action_load_photo, kb),
+                    text = label,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = onLoadPhoto,
                 )

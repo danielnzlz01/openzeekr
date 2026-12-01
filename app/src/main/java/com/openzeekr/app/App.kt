@@ -26,6 +26,21 @@ class App : Application(), DepsHolder {
         // in Android settings even before the first message arrives.
         CarNotifier.ensureChannels(this)
         deps = Deps(this)
+        deps.commandTracker.isBtConnectedProvider = {
+            com.openzeekr.app.autosunshade.AutoSunshadeStore.get(this).isCarBtCurrentlyConnected(this)
+        }
+        deps.commandTracker.onUnconfirmedUiTimeout = { cmd, reason ->
+            if (!AppForeground.isForeground) {
+                com.openzeekr.app.resilience.AutomationStatusNotifier.postFailure(
+                    context = this,
+                    notificationId = 42_699,
+                    category = com.openzeekr.app.util.CarNotificationCategory.SECURITY,
+                    title = getString(R.string.cmd_track_timeout_notif_title, cmd.title),
+                    body = reason,
+                    alertUser = true,
+                )
+            }
+        }
         registerActivityLifecycleCallbacks(ForegroundTracker())
         // Arm the opt-in lock-screen force-unlock: registers the runtime ACTION_SCREEN_ON receiver (it
         // can't be manifest-declared) that, when the feature is enabled and the phone is still locked,

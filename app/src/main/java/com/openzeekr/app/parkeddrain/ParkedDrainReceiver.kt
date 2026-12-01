@@ -39,8 +39,8 @@ class ParkedDrainReceiver : BroadcastReceiver() {
 
         val nowMs = System.currentTimeMillis()
         if (action == BluetoothDevice.ACTION_ACL_DISCONNECTED) {
-            Logx.d("parkdrain", "car BT disconnected -> scheduling parked drain start snapshot")
-            ParkedDrainWorker.enqueueParkStart(appCtx, eventTimeMs = nowMs)
+            // ParkGateWorker records the start baseline once the car is confirmed parked + locked + closed.
+            Logx.d("parkdrain", "car BT disconnected -> baseline delegated to ParkGateWorker")
         } else {
             AutomationStatusNotifier.dismiss(appCtx, ParkedDrainWorker.NOTIF_ID_DRAIN_ALERT)
             if (store.current().activeSession != null) {

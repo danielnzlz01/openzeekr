@@ -143,7 +143,33 @@ fun ControlsScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     cmds.forEach { cmd ->
-                        CommandTile(cmd.title, iconFor(cmd), onClick = { fire(cmd.title) { deps.control.send(cmd) } })
+                        CommandTile(cmd.title, iconFor(cmd), onClick = {
+                            if (com.openzeekr.app.remote.CommandExecutionTracker.targetGroupOf(cmd) != null) {
+                                snackbar(context.getString(R.string.ctrl_fire_progress, cmd.title))
+                                scope.launch {
+                                    val res = deps.commandTracker.sendFromUi(
+                                        cmd = cmd,
+                                        trigger = "controls_tab",
+                                        onWaitingForCar = {
+                                            snackbar(context.getString(R.string.cmd_track_waiting_snackbar, cmd.title))
+                                        },
+                                        onSettled = { outcome ->
+                                            when (outcome) {
+                                                is com.openzeekr.app.remote.CommandExecutionTracker.ExecutionOutcome.Confirmed ->
+                                                    snackbar(context.getString(R.string.cmd_track_confirmed_snackbar, cmd.title))
+                                                is com.openzeekr.app.remote.CommandExecutionTracker.ExecutionOutcome.Failed ->
+                                                    snackbar(context.getString(R.string.cmd_track_failed_snackbar, cmd.title, outcome.reason))
+                                            }
+                                        },
+                                    )
+                                    if (res is CallResult.Err) {
+                                        snackbar(context.getString(R.string.ctrl_fire_err, cmd.title, res.message))
+                                    }
+                                }
+                            } else {
+                                fire(cmd.title) { deps.control.send(cmd) }
+                            }
+                        })
                     }
                 }
             }

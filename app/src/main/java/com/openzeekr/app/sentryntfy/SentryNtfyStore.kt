@@ -14,14 +14,44 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.net.URI
+import java.time.LocalDate
+import java.util.Locale
 
 enum class PhotoDownloadMode {
-    /** Auto-download only the first <=100 KB snapshot in each incident burst; follow-ups stay on-demand. */
+    /** Always auto-download every alert photo up to the configurable daily MB cap (Plan v3 default). */
+    ALWAYS_WITHIN_CAP,
+    /** Legacy compatibility alias mapped to [ALWAYS_WITHIN_CAP]. */
     FIRST_IN_BURST,
     /** Never auto-download photos; show a "Load snapshot" button in notification and gallery. */
     ON_DEMAND_ONLY,
-    /** Auto-download first-in-burst on unmetered Wi-Fi; switch to on-demand on cellular data. */
+    /** Auto-download on unmetered Wi-Fi (within daily cap); switch to on-demand on cellular data. */
     WIFI_ONLY,
+}
+
+enum class SnapshotView(val wire: String) {
+    ALL("all"),
+    FRONT("front"),
+    REAR("rear"),
+    LEFT("left"),
+    RIGHT("right"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String?): SnapshotView =
+            entries.firstOrNull { it.wire.equals(raw?.trim(), ignoreCase = true) } ?: ALL
+    }
+}
+
+enum class SnapshotQuality(val wire: String) {
+    QUICK("quick"),
+    STANDARD("standard"),
+    HIGH("high"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String?): SnapshotQuality =
+            entries.firstOrNull { it.wire.equals(raw?.trim(), ignoreCase = true) } ?: STANDARD
+    }
 }
 
 @Serializable
@@ -34,18 +64,61 @@ data class SentryNtfyEvent(
     val attachmentBytes: Long? = null,
     val localFileName: String? = null,
     val suppressedInBurst: Boolean = false,
+    val isAlarm: Boolean = false,
+    val isManualSnapshot: Boolean = false,
+    val viewWire: String = "all",
+    val qualityWire: String = "standard",
 ) {
     val hasRemotePhoto: Boolean get() = !attachmentUrl.isNullOrBlank()
     val hasLocalPhoto: Boolean get() = !localFileName.isNullOrBlank()
 }
 
+sealed interface ManualSnapshotStatus {
+    data object Idle : ManualSnapshotStatus
+    data class Waiting(
+        val reqId: String,
+        val cmd: String,
+        val view: SnapshotView,
+        val quality: SnapshotQuality,
+        val startedAtMs: Long,
+    ) : ManualSnapshotStatus
+    data class Ready(val eventId: String, val atMs: Long) : ManualSnapshotStatus
+    data class TimeoutHeadUnitAsleep(
+        val view: SnapshotView,
+        val quality: SnapshotQuality,
+    ) : ManualSnapshotStatus
+    data class Error(val message: String) : ManualSnapshotStatus
+}
+
+data class BurstEvaluation(
+    val isBurstFollowUp: Boolean,
+    val countInBurst: Int,
+    val spanMinutes: Int,
+    val countInLast30Min: Int,
+    val showMuteActions: Boolean,
+    val isMuted: Boolean,
+    val shouldAlertLoudly: Boolean,
+)
+
 data class SentryNtfyConfig(
     val enabled: Boolean = false,
     val serverUrl: String = SentryNtfyStore.DEFAULT_SERVER,
     val topic: String = "",
-    val photoMode: PhotoDownloadMode = PhotoDownloadMode.FIRST_IN_BURST,
-    /** Suppresses auto-downloading follow-up photos within N minutes of the first photo (1..30). */
+    val photoMode: PhotoDownloadMode = PhotoDownloadMode.ALWAYS_WITHIN_CAP,
+    /** Quiet-period threshold in minutes (default 10 min): follow-ups within this window update silently. */
     val burstCooldownMin: Int = SentryNtfyStore.DEFAULT_BURST_COOLDOWN_MIN,
+    /** Configurable daily auto-download cap in MB: 5 / 10 / 25 (default) / 50 / 100 / 0 (= Unlimited). */
+    val dailyCapMb: Int = SentryNtfyStore.DEFAULT_DAILY_CAP_MB,
+    val usageDayKey: String = "",
+    val todayDownloadedBytes: Long = 0L,
+    /** Notification mute state (bypassed by ALARM break-in/tamper events). */
+    val mutedUntilSec: Long = 0L,
+    val mutedUntilBack: Boolean = false,
+    /** Preferred on-demand snapshot selectors. */
+    val selectedView: SnapshotView = SnapshotView.ALL,
+    val selectedQuality: SnapshotQuality = SnapshotQuality.STANDARD,
+    /** Timestamp (epoch sec) of most recent car-side capture available for 15-min Enhance. */
+    val lastCarCaptureAtSec: Long = 0L,
     val lastCursorId: String = "",
     val lastAutoPhotoAtSec: Long = 0L,
     val events: List<SentryNtfyEvent> = emptyList(),
@@ -54,10 +127,16 @@ data class SentryNtfyConfig(
     val isConfigured: Boolean
         get() = SentryNtfyStore.normalizeServer(serverUrl).isNotEmpty() &&
             SentryNtfyStore.isValidTopic(topic)
+
+    fun canEnhanceNow(nowSec: Long = System.currentTimeMillis() / 1000L): Boolean =
+        lastCarCaptureAtSec > 0L && (nowSec - lastCarCaptureAtSec) in 0..SentryNtfyStore.ENHANCE_WINDOW_SEC
+
+    fun isMutedAt(nowSec: Long = System.currentTimeMillis() / 1000L): Boolean =
+        mutedUntilBack || (mutedUntilSec > nowSec)
 }
 
 /**
- * Encrypted, isolated store for the `zeekr-shortcut-car` -> `ntfy` Sentry photo bridge.
+ * Encrypted, isolated store for the `zeekr-shortcut-car` -> `ntfy` Sentry photo & snapshot bridge.
  * Never logs the secret topic name or full subscription URL.
  */
 class SentryNtfyStore private constructor(
@@ -69,7 +148,14 @@ class SentryNtfyStore private constructor(
     private val _state = MutableStateFlow(read())
     val state: StateFlow<SentryNtfyConfig> = _state.asStateFlow()
 
+    private val _manualStatus = MutableStateFlow<ManualSnapshotStatus>(ManualSnapshotStatus.Idle)
+    val manualStatus: StateFlow<ManualSnapshotStatus> = _manualStatus.asStateFlow()
+
     fun current(): SentryNtfyConfig = _state.value
+
+    fun setManualStatus(status: ManualSnapshotStatus) {
+        _manualStatus.value = status
+    }
 
     fun photoFile(fileName: String): File = File(photoDir.apply { mkdirs() }, File(fileName).name)
 
@@ -80,6 +166,23 @@ class SentryNtfyStore private constructor(
         write(next)
         _state.value = next
         return next
+    }
+
+    @Synchronized
+    fun recordDownloadedBytes(bytes: Long, todayKey: String = LocalDate.now().toString()) {
+        if (bytes <= 0L) return
+        update { cur ->
+            val base = if (cur.usageDayKey == todayKey) cur.todayDownloadedBytes else 0L
+            cur.copy(usageDayKey = todayKey, todayDownloadedBytes = base + bytes)
+        }
+    }
+
+    @Synchronized
+    fun clearMuteOnBtReconnect() {
+        val cur = _state.value
+        if (cur.mutedUntilBack || cur.mutedUntilSec > 0L) {
+            update { it.copy(mutedUntilBack = false, mutedUntilSec = 0L) }
+        }
     }
 
     @Synchronized
@@ -112,8 +215,9 @@ class SentryNtfyStore private constructor(
     }
 
     private fun read(): SentryNtfyConfig {
-        val modeName = prefs.getString(K_PHOTO_MODE, PhotoDownloadMode.FIRST_IN_BURST.name).orEmpty()
-        val mode = runCatching { PhotoDownloadMode.valueOf(modeName) }.getOrDefault(PhotoDownloadMode.FIRST_IN_BURST)
+        val modeName = prefs.getString(K_PHOTO_MODE, PhotoDownloadMode.ALWAYS_WITHIN_CAP.name).orEmpty()
+        val rawMode = runCatching { PhotoDownloadMode.valueOf(modeName) }.getOrDefault(PhotoDownloadMode.ALWAYS_WITHIN_CAP)
+        val effectiveMode = if (rawMode == PhotoDownloadMode.FIRST_IN_BURST) PhotoDownloadMode.ALWAYS_WITHIN_CAP else rawMode
         val rawEvents = prefs.getString(K_EVENTS_JSON, "[]").orEmpty()
         val parsedEvents = runCatching { json.decodeFromString<List<SentryNtfyEvent>>(rawEvents) }.getOrDefault(emptyList())
         return sanitize(
@@ -121,8 +225,16 @@ class SentryNtfyStore private constructor(
                 enabled = prefs.getBoolean(K_ENABLED, false),
                 serverUrl = prefs.getString(K_SERVER, DEFAULT_SERVER).orEmpty().ifBlank { DEFAULT_SERVER },
                 topic = prefs.getString(K_TOPIC, "").orEmpty(),
-                photoMode = mode,
+                photoMode = effectiveMode,
                 burstCooldownMin = prefs.getInt(K_BURST_MIN, DEFAULT_BURST_COOLDOWN_MIN),
+                dailyCapMb = prefs.getInt(K_DAILY_CAP_MB, DEFAULT_DAILY_CAP_MB),
+                usageDayKey = prefs.getString(K_USAGE_DAY, "").orEmpty(),
+                todayDownloadedBytes = prefs.getLong(K_TODAY_BYTES, 0L),
+                mutedUntilSec = prefs.getLong(K_MUTED_UNTIL_SEC, 0L),
+                mutedUntilBack = prefs.getBoolean(K_MUTED_UNTIL_BACK, false),
+                selectedView = SnapshotView.fromWire(prefs.getString(K_SEL_VIEW, "all")),
+                selectedQuality = SnapshotQuality.fromWire(prefs.getString(K_SEL_QUALITY, "standard")),
+                lastCarCaptureAtSec = prefs.getLong(K_LAST_CAPTURE_SEC, 0L),
                 lastCursorId = prefs.getString(K_LAST_CURSOR, "").orEmpty(),
                 lastAutoPhotoAtSec = prefs.getLong(K_LAST_AUTO_PHOTO_SEC, 0L),
                 events = parsedEvents,
@@ -138,6 +250,14 @@ class SentryNtfyStore private constructor(
             .putString(K_TOPIC, c.topic)
             .putString(K_PHOTO_MODE, c.photoMode.name)
             .putInt(K_BURST_MIN, c.burstCooldownMin)
+            .putInt(K_DAILY_CAP_MB, c.dailyCapMb)
+            .putString(K_USAGE_DAY, c.usageDayKey)
+            .putLong(K_TODAY_BYTES, c.todayDownloadedBytes)
+            .putLong(K_MUTED_UNTIL_SEC, c.mutedUntilSec)
+            .putBoolean(K_MUTED_UNTIL_BACK, c.mutedUntilBack)
+            .putString(K_SEL_VIEW, c.selectedView.wire)
+            .putString(K_SEL_QUALITY, c.selectedQuality.wire)
+            .putLong(K_LAST_CAPTURE_SEC, c.lastCarCaptureAtSec)
             .putString(K_LAST_CURSOR, c.lastCursorId)
             .putLong(K_LAST_AUTO_PHOTO_SEC, c.lastAutoPhotoAtSec)
             .putString(K_EVENTS_JSON, runCatching { json.encodeToString(c.events) }.getOrDefault("[]"))
@@ -150,7 +270,12 @@ class SentryNtfyStore private constructor(
         const val MIN_BURST_COOLDOWN_MIN = 1
         const val MAX_BURST_COOLDOWN_MIN = 30
         const val DEFAULT_BURST_COOLDOWN_MIN = 10
-        const val MAX_EVENTS = 20
+        const val DEFAULT_DAILY_CAP_MB = 25
+        val DAILY_CAP_OPTIONS_MB = listOf(5, 10, 25, 50, 100, 0) // 0 = Unlimited
+        const val MAX_EVENTS = 30
+        const val ENHANCE_WINDOW_SEC = 15 * 60L
+        const val BURST_ACTION_WINDOW_SEC = 30 * 60L
+        const val BURST_ACTION_MIN_COUNT = 4
 
         private const val PREFS_NAME = "openzeekr_sentry_ntfy.enc"
         private const val FALLBACK_PREFS_NAME = "openzeekr_sentry_ntfy.fallback"
@@ -161,6 +286,14 @@ class SentryNtfyStore private constructor(
         private const val K_TOPIC = "topic"
         private const val K_PHOTO_MODE = "photo_mode"
         private const val K_BURST_MIN = "burst_cooldown_min"
+        private const val K_DAILY_CAP_MB = "daily_cap_mb"
+        private const val K_USAGE_DAY = "usage_day_key"
+        private const val K_TODAY_BYTES = "today_downloaded_bytes"
+        private const val K_MUTED_UNTIL_SEC = "muted_until_sec"
+        private const val K_MUTED_UNTIL_BACK = "muted_until_back"
+        private const val K_SEL_VIEW = "selected_view"
+        private const val K_SEL_QUALITY = "selected_quality"
+        private const val K_LAST_CAPTURE_SEC = "last_car_capture_sec"
         private const val K_LAST_CURSOR = "last_cursor_id"
         private const val K_LAST_AUTO_PHOTO_SEC = "last_auto_photo_sec"
         private const val K_EVENTS_JSON = "events_json"
@@ -192,10 +325,16 @@ class SentryNtfyStore private constructor(
 
         internal fun sanitize(c: SentryNtfyConfig): SentryNtfyConfig {
             val normServer = normalizeServer(c.serverUrl).ifEmpty { DEFAULT_SERVER }
+            val validCap = if (c.dailyCapMb in DAILY_CAP_OPTIONS_MB) c.dailyCapMb else DEFAULT_DAILY_CAP_MB
+            val today = LocalDate.now().toString()
+            val normBytes = if (c.usageDayKey == today) c.todayDownloadedBytes.coerceAtLeast(0L) else 0L
             return c.copy(
                 serverUrl = normServer,
                 topic = c.topic.trim(),
                 burstCooldownMin = c.burstCooldownMin.coerceIn(MIN_BURST_COOLDOWN_MIN, MAX_BURST_COOLDOWN_MIN),
+                dailyCapMb = validCap,
+                usageDayKey = today,
+                todayDownloadedBytes = normBytes,
                 events = c.events.sortedByDescending { it.timeSec }.distinctBy { it.id }.take(MAX_EVENTS),
             )
         }
@@ -215,10 +354,6 @@ class SentryNtfyStore private constructor(
 
         fun isValidTopic(topic: String): Boolean = TOPIC_REGEX.matches(topic.trim())
 
-        /**
-         * Parses a pasted `ntfy://host/topic?display=...`, `https://host/topic`, or plain `topic`
-         * from `zeekr-shortcut-car`, returning `(normalizedServerUrl, topic)`.
-         */
         fun parseTopicOrLink(currentServer: String, rawInput: String): Pair<String, String> {
             val s = rawInput.trim()
             if (s.startsWith("ntfy://", ignoreCase = true) || s.startsWith("https://", ignoreCase = true)) {
@@ -241,28 +376,77 @@ class SentryNtfyStore private constructor(
         }
 
         /**
-         * Pure data-budget policy: decides whether an incoming alert's JPEG attachment should be
-         * auto-downloaded right away or kept as a zero-byte on-demand button.
+         * Plan v3 Part B: always auto-download every alert photo into the gallery while within the
+         * user's configurable daily MB cap (unless mode is explicitly ON_DEMAND_ONLY or cellular under WIFI_ONLY).
          */
         fun shouldAutoDownloadPhoto(
             mode: PhotoDownloadMode,
             hasAttachment: Boolean,
-            eventTimeSec: Long,
-            lastAutoPhotoAtSec: Long,
-            burstCooldownMin: Int,
+            attachmentBytes: Long?,
+            todayDownloadedBytes: Long,
+            dailyCapMb: Int,
             isUnmeteredWifi: Boolean,
         ): Boolean {
             if (!hasAttachment) return false
-            return when (mode) {
-                PhotoDownloadMode.ON_DEMAND_ONLY -> false
-                PhotoDownloadMode.WIFI_ONLY -> {
-                    if (!isUnmeteredWifi) false
-                    else !isInsideBurstWindow(eventTimeSec, lastAutoPhotoAtSec, burstCooldownMin)
-                }
-                PhotoDownloadMode.FIRST_IN_BURST -> {
-                    !isInsideBurstWindow(eventTimeSec, lastAutoPhotoAtSec, burstCooldownMin)
-                }
+            if (mode == PhotoDownloadMode.ON_DEMAND_ONLY) return false
+            if (mode == PhotoDownloadMode.WIFI_ONLY && !isUnmeteredWifi) return false
+            if (dailyCapMb <= 0) return true // 0 = Unlimited
+            val capBytes = dailyCapMb * 1024L * 1024L
+            val estBytes = (attachmentBytes ?: 95_000L).coerceAtLeast(1L)
+            return (todayDownloadedBytes + estBytes) <= capBytes
+        }
+
+        /**
+         * Evaluates burst grouping, silent notification updates, 30-min mute action visibility,
+         * and ALARM override (break-in / tamper ALWAYS alerts loudly, bypassing any mute!).
+         */
+        fun evaluateAlertBurst(
+            eventTimeSec: Long,
+            isAlarm: Boolean,
+            priorAlertTimesDesc: List<Long>,
+            quietWindowMin: Int = DEFAULT_BURST_COOLDOWN_MIN,
+            mutedUntilSec: Long = 0L,
+            mutedUntilBack: Boolean = false,
+            nowSec: Long = eventTimeSec,
+        ): BurstEvaluation {
+            val quietSec = quietWindowMin.coerceIn(MIN_BURST_COOLDOWN_MIN, MAX_BURST_COOLDOWN_MIN) * 60L
+            val sortedAsc = (priorAlertTimesDesc + eventTimeSec).sorted()
+
+            // Walk backward from the latest event while consecutive alerts are <= quietSec apart
+            var burstStartIdx = sortedAsc.lastIndex
+            while (burstStartIdx > 0 && (sortedAsc[burstStartIdx] - sortedAsc[burstStartIdx - 1]) <= quietSec) {
+                burstStartIdx--
             }
+            val countInBurst = sortedAsc.size - burstStartIdx
+            val spanSec = (sortedAsc.last() - sortedAsc[burstStartIdx]).coerceAtLeast(0L)
+            val spanMin = ((spanSec + 59L) / 60L).toInt().coerceAtLeast(1)
+
+            val cutoff30m = eventTimeSec - BURST_ACTION_WINDOW_SEC
+            val count30m = sortedAsc.count { it in cutoff30m..eventTimeSec }
+
+            val currentlyMuted = mutedUntilBack || (mutedUntilSec > nowSec)
+            val isFollowUp = countInBurst > 1
+            val loud = when {
+                isAlarm -> true // ALARM always loud, bypasses mute & burst silence!
+                currentlyMuted -> false
+                isFollowUp -> false // Burst follow-ups update silently in-place
+                else -> true // First alert after quiet period -> loud
+            }
+
+            return BurstEvaluation(
+                isBurstFollowUp = isFollowUp,
+                countInBurst = countInBurst,
+                spanMinutes = spanMin,
+                countInLast30Min = count30m,
+                showMuteActions = !isAlarm && count30m >= BURST_ACTION_MIN_COUNT,
+                isMuted = currentlyMuted,
+                shouldAlertLoudly = loud,
+            )
+        }
+
+        fun formatUsageMb(bytes: Long): String {
+            val mb = bytes.coerceAtLeast(0L) / (1024.0 * 1024.0)
+            return String.format(Locale.US, "%.1f MB", mb)
         }
 
         fun isInsideBurstWindow(

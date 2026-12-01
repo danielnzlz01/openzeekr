@@ -22,6 +22,8 @@ import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.remote.Command
 import com.openzeekr.app.resilience.AutomationStatusNotifier
 import com.openzeekr.app.resilience.CloudRetryPolicy
+import com.openzeekr.app.sentryntfy.SentryNtfyClient
+import com.openzeekr.app.sentryntfy.SentryNtfyStore
 import com.openzeekr.app.util.CarNotificationCategory
 import com.openzeekr.app.util.CarNotifier
 import com.openzeekr.app.util.Logx
@@ -92,31 +94,18 @@ class AutoSunshadeWorker(
                 sunriseOffsetMin = cfg.sunriseOffsetMin,
                 sunsetOffsetMin = cfg.sunsetOffsetMin,
             )
-            if (trigger == TriggerSource.BT_DISCONNECT &&
-                !AutoSunshadeStore.shouldDispatch(
-                    trigger = trigger,
-                    desiredAction = preState.desiredAction,
-                    currentPeriodKey = preState.currentPeriodKey,
-                    lastCompletedPeriodKey = cfg.lastCompletedPeriodKey,
-                )
-            ) {
-                Logx.d("sunshade", "BT_DISCONNECT skipped silently (${preState.desiredAction}, period=${preState.currentPeriodKey})")
+            if (trigger == TriggerSource.BT_DISCONNECT) {
+                // Locking with the key fob automatically closes the shade -> never send disconnect commands.
+                Logx.d("sunshade", "BT_DISCONNECT ignored (key fob auto-closes shade)")
                 return Result.success()
             }
 
-            // Small settle delay on initial Bluetooth events (skipped on subsequent offline retries).
-            if (retryAttempt == 0) {
-                when (trigger) {
-                    TriggerSource.BT_CONNECT -> delay(BT_CONNECT_SETTLE_MS)
-                    TriggerSource.BT_DISCONNECT -> delay(BT_DISCONNECT_SETTLE_MS)
-                    TriggerSource.SOLAR_ALARM -> {
-                        val waitMs = preState.nextEvent.triggerAt.toInstant().toEpochMilli() -
-                            preNow.toInstant().toEpochMilli()
-                        if (expectedPeriod == preState.nextEvent.periodKey && waitMs in 1L..EARLY_ALARM_TOLERANCE_MS) {
-                            delay(waitMs + 1_000L)
-                        }
-                    }
-                    TriggerSource.MANUAL -> Unit
+            // Zero delay on BT_CONNECT so cloud Park-gated commands fire at t = 0 ms before shifting to Drive!
+            if (retryAttempt == 0 && trigger == TriggerSource.SOLAR_ALARM) {
+                val waitMs = preState.nextEvent.triggerAt.toInstant().toEpochMilli() -
+                    preNow.toInstant().toEpochMilli()
+                if (expectedPeriod == preState.nextEvent.periodKey && waitMs in 1L..EARLY_ALARM_TOLERANCE_MS) {
+                    delay(waitMs + 1_000L)
                 }
             }
 
@@ -151,12 +140,20 @@ class AutoSunshadeWorker(
                 }
             }
 
-            // Fetch fresh vehicle status (refreshes GPS for exact solar times, checks SoC & Trusted Areas).
-            val status: VehicleStatusBean? = when (val st = deps.control.status()) {
-                is CallResult.Ok -> st.value
-                is CallResult.Err -> {
-                    Logx.w("sunshade", "status fetch failed ($trigger): ${st.message} (using cached status/coords)")
-                    deps.vehicleState.state.value
+            // Fast-path on nighttime BT_CONNECT: skip the slow cloud status() round-trip when cached GPS
+            // already proves it is after Sunset so we fire at t = 0 ms while the car is still in Park!
+            val skipCloudStatusForFastOpen = trigger == TriggerSource.BT_CONNECT &&
+                preState.desiredAction == SolarCalculator.SunshadeAction.OPEN &&
+                preCoords != null
+            val status: VehicleStatusBean? = if (skipCloudStatusForFastOpen) {
+                deps.vehicleState.state.value
+            } else {
+                when (val st = deps.control.status()) {
+                    is CallResult.Ok -> st.value
+                    is CallResult.Err -> {
+                        Logx.w("sunshade", "status fetch failed ($trigger): ${st.message} (using cached status/coords)")
+                        deps.vehicleState.state.value
+                    }
                 }
             }
 
@@ -310,41 +307,120 @@ class AutoSunshadeWorker(
             } else {
                 Command.SUNSHADE_CLOSE
             }
-            Logx.d("sunshade", "sending $cmd (trigger=$trigger, period=${solar.currentPeriodKey}, soc=${soc ?: "?"}%)")
+            val actionWire = if (effectiveAction == SolarCalculator.SunshadeAction.OPEN) "open" else "close"
+            val baseReason = reasonOverride ?: triggerLabel(trigger, deviceLabel)
+            Logx.d("sunshade", "sending $cmd (trigger=$trigger, period=${solar.currentPeriodKey}, bt=$carBtConnected, soc=${soc ?: "?"}%)")
 
-            when (val res = deps.control.send(cmd)) {
-                is CallResult.Ok -> {
-                    val reason = reasonOverride ?: triggerLabel(trigger, deviceLabel)
-                    val summary = if (effectiveAction == SolarCalculator.SunshadeAction.OPEN) {
-                        applicationContext.getString(R.string.auto_sunshade_status_opened, reason, timeStr)
-                    } else {
-                        applicationContext.getString(R.string.auto_sunshade_status_closed, reason, timeStr)
+            // Local in-car bridge via Zeekr Shortcut (`<topic>-cmd`): bypasses the cloud T-Box's
+            // Park-only restriction so driving across Sunset (or shifting straight into D) still works!
+            val ntfyCfg = SentryNtfyStore.get(applicationContext).current()
+            val canBridgeInCar = carBtConnected && ntfyCfg.isConfigured
+            var localReqId: String? = null
+            var localBridgeSent = false
+
+            if (canBridgeInCar) {
+                val reqId = SentryNtfyClient.newRequestId()
+                val pub = SentryNtfyClient.publishSunshadeCommand(
+                    serverUrl = ntfyCfg.serverUrl,
+                    topic = ntfyCfg.topic,
+                    action = actionWire,
+                    reqId = reqId,
+                )
+                if (pub.isSuccess) {
+                    localReqId = reqId
+                    localBridgeSent = true
+                    Logx.d("sunshade", "published local sunshade '$actionWire' to <topic>-cmd (reqId=$reqId)")
+                    // When driving across Sunset/Sunrise (`SOLAR_ALARM` with BT connected), the car is in Drive
+                    // where cloud TSP fails — await Zeekr Shortcut's local ECARX confirmation first!
+                    if (trigger == TriggerSource.SOLAR_ALARM) {
+                        val ack = SentryNtfyClient.awaitSunshadeAck(
+                            serverUrl = ntfyCfg.serverUrl,
+                            topic = ntfyCfg.topic,
+                            reqId = reqId,
+                            maxWaitMs = 4_500L,
+                        )
+                        if (ack == true) {
+                            recordConfirmedSuccess(
+                                store = store,
+                                effectiveAction = effectiveAction,
+                                reason = applicationContext.getString(R.string.auto_sunshade_via_shortcut, baseReason),
+                                timeStr = timeStr,
+                                periodKey = solar.currentPeriodKey,
+                                nextOpenedCloudsKey = nextOpenedCloudsKey,
+                                retryAttempt = retryAttempt,
+                            )
+                            return Result.success()
+                        }
                     }
-                    Logx.d("sunshade", "$cmd OK -> $summary")
-                    store.recordOutcome(
-                        summary = summary,
-                        completedPeriodKey = solar.currentPeriodKey,
-                        openedForCloudsPeriodKey = nextOpenedCloudsKey,
-                    )
-                    AutomationStatusNotifier.postCompleted(
-                        context = applicationContext,
-                        notificationId = NOTIF_ID_RESULT,
-                        category = CarNotificationCategory.SECURITY,
-                        title = applicationContext.getString(
-                            if (effectiveAction == SolarCalculator.SunshadeAction.OPEN) {
-                                R.string.auto_sunshade_notif_opened_title
-                            } else {
-                                R.string.auto_sunshade_notif_closed_title
-                            },
-                        ),
-                        body = summary,
-                        recoveredAfterAttempt = retryAttempt,
-                        silent = true,
+                } else {
+                    Logx.w("sunshade", "local <topic>-cmd sunshade publish failed: ${pub.exceptionOrNull()?.message}")
+                }
+            }
+
+            when (
+                val outcome = deps.commandTracker.sendAndAwaitConfirmation(
+                    cmd = cmd,
+                    trigger = trigger.name,
+                )
+            ) {
+                is com.openzeekr.app.remote.CommandExecutionTracker.ExecutionOutcome.Confirmed -> {
+                    Logx.d("sunshade", "$cmd CONFIRMED by car (${outcome.latencyMs}ms via ${outcome.source})")
+                    recordConfirmedSuccess(
+                        store = store,
+                        effectiveAction = effectiveAction,
+                        reason = baseReason,
+                        timeStr = timeStr,
+                        periodKey = solar.currentPeriodKey,
+                        nextOpenedCloudsKey = nextOpenedCloudsKey,
+                        retryAttempt = retryAttempt,
                     )
                 }
-                is CallResult.Err -> {
-                    val friendly = CloudRetryPolicy.friendlyReason(applicationContext, res.message)
-                    val nextDelaySec = if (CloudRetryPolicy.isTransient(res.message)) {
+                is com.openzeekr.app.remote.CommandExecutionTracker.ExecutionOutcome.Failed -> {
+                    // If cloud rejected/timed out because the driver already shifted into Drive, check if
+                    // Zeekr Shortcut's local ECARX bridge already actuated it (or queued it for 90s wake catch-up)!
+                    if (localBridgeSent && localReqId != null) {
+                        val ack = SentryNtfyClient.awaitSunshadeAck(
+                            serverUrl = ntfyCfg.serverUrl,
+                            topic = ntfyCfg.topic,
+                            reqId = localReqId,
+                            maxWaitMs = 3_500L,
+                        )
+                        if (ack == true) {
+                            Logx.d("sunshade", "$cmd confirmed locally via Zeekr Shortcut after cloud failure")
+                            recordConfirmedSuccess(
+                                store = store,
+                                effectiveAction = effectiveAction,
+                                reason = applicationContext.getString(R.string.auto_sunshade_via_shortcut, baseReason),
+                                timeStr = timeStr,
+                                periodKey = solar.currentPeriodKey,
+                                nextOpenedCloudsKey = nextOpenedCloudsKey,
+                                retryAttempt = retryAttempt,
+                            )
+                            return Result.success()
+                        }
+                        if (ack == null && carBtConnected) {
+                            val queuedMsg = applicationContext.getString(
+                                R.string.auto_sunshade_status_queued_car,
+                                baseReason,
+                                timeStr,
+                            )
+                            Logx.d("sunshade", "$cmd cloud missed Park window; queued on <topic>-cmd for head-unit wake catch-up")
+                            store.recordOutcome(
+                                summary = queuedMsg,
+                                completedPeriodKey = solar.currentPeriodKey,
+                                openedForCloudsPeriodKey = nextOpenedCloudsKey,
+                            )
+                            return Result.success()
+                        }
+                    }
+
+                    val friendly = if (outcome.timedOutWaitingForCar) {
+                        outcome.reason
+                    } else {
+                        CloudRetryPolicy.friendlyReason(applicationContext, outcome.reason)
+                    }
+                    val canRetry = outcome.isTransient && CloudRetryPolicy.isTransient(outcome.reason)
+                    val nextDelaySec = if (canRetry) {
                         CloudRetryPolicy.nextDelaySeconds(retryAttempt, CloudRetryPolicy.SUNSHADE_BACKOFF_SEC)
                     } else {
                         null
@@ -357,7 +433,7 @@ class AutoSunshadeWorker(
                             friendly,
                             nextDelaySec,
                         )
-                        Logx.w("sunshade", "$cmd transient error ($friendly) -> retry $nextAttemptNum/$maxRetries in ${nextDelaySec}s")
+                        Logx.w("sunshade", "$cmd unconfirmed/transient ($friendly) -> retry $nextAttemptNum/$maxRetries in ${nextDelaySec}s")
                         store.recordOutcome(summary = retryBody)
                         val cancelPi = PendingIntent.getBroadcast(
                             applicationContext,
@@ -395,7 +471,7 @@ class AutoSunshadeWorker(
                             timeStr,
                             friendly,
                         )
-                        Logx.w("sunshade", "$cmd terminal failure ($trigger): ${res.message}")
+                        Logx.w("sunshade", "$cmd terminal failure ($trigger): ${outcome.reason}")
                         store.recordOutcome(summary = summary)
                         val retryPi = PendingIntent.getBroadcast(
                             applicationContext,
@@ -413,8 +489,8 @@ class AutoSunshadeWorker(
                             notificationId = NOTIF_ID_RESULT,
                             category = CarNotificationCategory.SECURITY,
                             title = applicationContext.getString(R.string.sunshade_fail_title),
-                            body = applicationContext.getString(R.string.sunshade_fail_body, friendly),
-                            alertUser = false,
+                            body = applicationContext.getString(R.string.sunshade_fail_body_diag, friendly),
+                            alertUser = outcome.timedOutWaitingForCar,
                             retryActionLabel = applicationContext.getString(R.string.resilience_action_retry),
                             retryPendingIntent = retryPi,
                         )
@@ -429,6 +505,42 @@ class AutoSunshadeWorker(
                 AutoSunshadeScheduler.syncSchedule(applicationContext, ZonedDateTime.now().plusSeconds(2))
             }
         }
+    }
+
+    private fun recordConfirmedSuccess(
+        store: AutoSunshadeStore,
+        effectiveAction: SolarCalculator.SunshadeAction,
+        reason: String,
+        timeStr: String,
+        periodKey: String,
+        nextOpenedCloudsKey: String?,
+        retryAttempt: Int,
+    ) {
+        val summary = if (effectiveAction == SolarCalculator.SunshadeAction.OPEN) {
+            applicationContext.getString(R.string.auto_sunshade_status_opened, reason, timeStr)
+        } else {
+            applicationContext.getString(R.string.auto_sunshade_status_closed, reason, timeStr)
+        }
+        store.recordOutcome(
+            summary = summary,
+            completedPeriodKey = periodKey,
+            openedForCloudsPeriodKey = nextOpenedCloudsKey,
+        )
+        AutomationStatusNotifier.postCompleted(
+            context = applicationContext,
+            notificationId = NOTIF_ID_RESULT,
+            category = CarNotificationCategory.SECURITY,
+            title = applicationContext.getString(
+                if (effectiveAction == SolarCalculator.SunshadeAction.OPEN) {
+                    R.string.auto_sunshade_notif_opened_title
+                } else {
+                    R.string.auto_sunshade_notif_closed_title
+                },
+            ),
+            body = summary,
+            recoveredAfterAttempt = retryAttempt,
+            silent = true,
+        )
     }
 
     private fun scheduleRetry(
@@ -508,8 +620,6 @@ class AutoSunshadeWorker(
         private const val NOTIF_ID_RESULT = 42_612
         private const val REQ_RETRY_NOW = 42_613
         private const val REQ_CANCEL_RETRY = 42_614
-        private const val BT_CONNECT_SETTLE_MS = 5_000L
-        private const val BT_DISCONNECT_SETTLE_MS = 15_000L
         private const val EARLY_ALARM_TOLERANCE_MS = 90_000L
         private val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
         private val NET_CONSTRAINTS = Constraints.Builder()
