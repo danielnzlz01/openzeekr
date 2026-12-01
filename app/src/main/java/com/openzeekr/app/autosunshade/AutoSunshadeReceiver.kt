@@ -101,9 +101,9 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
                     store.markNightTripOpened(offlineSolar.currentPeriodKey)
                 }
 
-                if (!cfg.btCatchUpEnabled) return
-
                 if (isConnect) {
+                    AutoSunshadeWorker.cancelCloudyParkedWatch(appCtx)
+                    if (!cfg.btCatchUpEnabled && !cfg.cloudyDayOpenEnabled) return
                     if (!store.tryAcquireBtConnectDebounce(mac)) {
                         Logx.d("sunshade", "ACL_CONNECTED deduplicated (3m debounce) for $mac")
                         return
@@ -112,16 +112,21 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
                     Logx.d("sunshade", "ACL_CONNECTED matched \"$label\" ($mac) -> enqueuing BT catch-up")
                     AutoSunshadeWorker.enqueueBtEvent(appCtx, TriggerSource.BT_CONNECT, label)
                 } else {
-                    // Locking the Zeekr 7X with the key fob keeps/closes the sunshade ->
-                    // clear connect debounce & cloudy-open marker, cancel any pending BT work, and
-                    // NEVER send redundant close commands on BT disconnect!
                     store.clearBtConnectDebounce(mac)
-                    if (cfg.openedForCloudsPeriodKey.isNotEmpty()) {
-                        store.update { it.copy(openedForCloudsPeriodKey = "") }
-                    }
                     AutoSunshadeWorker.cancelBtWork(appCtx)
                     val label = name.ifBlank { mac }
-                    Logx.d("sunshade", "ACL_DISCONNECTED matched \"$label\" ($mac) -> cleared debounce (no disconnect close command)")
+                    // Keep openedForCloudsPeriodKey intact (key fob lock keeps sunshade state as-is).
+                    // If the shade was opened for clouds today and it is still daytime, start the
+                    // zero-car-wakeup weather watch so we close it ONLY if the sun breaks out later!
+                    if (cfg.cloudyDayOpenEnabled &&
+                        cfg.openedForCloudsPeriodKey.isNotEmpty() &&
+                        offlineSolar.desiredAction == SolarCalculator.SunshadeAction.CLOSE
+                    ) {
+                        Logx.d("sunshade", "ACL_DISCONNECTED ($label) with cloudy-opened shade -> starting Parked Cloudy-to-Sunny Watch")
+                        AutoSunshadeWorker.enqueueCloudyParkedWatch(appCtx, delayMin = AutoSunshadeWorker.CLOUDY_WATCH_INTERVAL_MIN)
+                    } else {
+                        Logx.d("sunshade", "ACL_DISCONNECTED matched \"$label\" ($mac) -> cleared debounce (no disconnect close command)")
+                    }
                 }
             }
         }

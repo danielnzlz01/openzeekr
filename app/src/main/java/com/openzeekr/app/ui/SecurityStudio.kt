@@ -163,6 +163,8 @@ internal fun StudioSentryAutoArm(
     onAddCurrent: () -> Unit,
     onAddOnMap: () -> Unit,
     showZones: Boolean = enabled,
+    coveredZoneNames: Set<String>? = null,
+    onToggleCovered: ((GeoZone) -> Unit)? = null,
 ) {
     StudioCard {
         StudioSwitchRow(stringResource(R.string.sec_auto_sentry_title), enabled,
@@ -172,6 +174,7 @@ internal fun StudioSentryAutoArm(
             StudioZoneList(
                 title = stringResource(R.string.sec_exclusion_zones_sentry), emptyHint = stringResource(R.string.sec_no_zones_sentry),
                 zones = zones, message = message, onRemove = onRemove, onAddCurrent = onAddCurrent, onAddOnMap = onAddOnMap,
+                coveredZoneNames = coveredZoneNames, onToggleCovered = onToggleCovered,
             )
         }
     }
@@ -194,12 +197,24 @@ internal fun StudioZoneList(
     modifier: Modifier = Modifier,
     /** An explanation of what the zones do and do not cover. */
     note: String? = null,
+    coveredZoneNames: Set<String>? = null,
+    onToggleCovered: ((GeoZone) -> Unit)? = null,
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Brand.muted)
         if (note != null) StudioNote(note, icon = Icons.Outlined.Info)
         if (zones.isEmpty()) Text(emptyHint, fontSize = 12.5.sp, color = Brand.muted)
-        else zones.forEach { zone -> ZoneRow(zone) { onRemove(zone) } }
+        else zones.forEach { zone ->
+            val isCovered = coveredZoneNames?.let {
+                com.openzeekr.app.autosunshade.AutoSunshadeStore.isZoneCovered(zone.name, it)
+            }
+            ZoneRow(
+                zone = zone,
+                isCovered = isCovered,
+                onToggleCovered = onToggleCovered?.let { fn -> { fn(zone) } },
+                onRemove = { onRemove(zone) },
+            )
+        }
         // One under the other: the labels are long in most languages.
         StudioButton(stringResource(R.string.sec_add_current_location).trim(), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal,
             icon = Icons.Filled.MyLocation, onClick = onAddCurrent)
@@ -211,18 +226,46 @@ internal fun StudioZoneList(
 }
 
 @Composable
-private fun ZoneRow(zone: GeoZone, onRemove: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(16.dp)).background(Brand.surface2)
+private fun ZoneRow(
+    zone: GeoZone,
+    isCovered: Boolean? = null,
+    onToggleCovered: (() -> Unit)? = null,
+    onRemove: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Brand.surface2)
             .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Icon(Icons.Filled.Place, null, tint = Brand.muted, modifier = Modifier.size(20.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(zoneTitle(zone), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
-            Text(zoneSummary(zone), fontSize = 12.5.sp, color = Brand.muted)
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 44.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(Icons.Filled.Place, null, tint = Brand.muted, modifier = Modifier.size(20.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(zoneTitle(zone), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
+                Text(zoneSummary(zone), fontSize = 12.5.sp, color = Brand.muted)
+            }
+            StudioIconButton(Icons.Filled.Delete, stringResource(R.string.sec_remove_zone), tint = Brand.crit, onClick = onRemove)
         }
-        StudioIconButton(Icons.Filled.Delete, stringResource(R.string.sec_remove_zone), tint = Brand.crit, onClick = onRemove)
+        if (isCovered != null && onToggleCovered != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                androidx.compose.material3.Checkbox(
+                    checked = isCovered,
+                    onCheckedChange = { onToggleCovered() },
+                    modifier = Modifier.size(28.dp),
+                )
+                Text(
+                    stringResource(R.string.auto_sunshade_covered_checkbox),
+                    fontSize = 12.sp,
+                    color = if (isCovered) Brand.good else Brand.muted,
+                )
+            }
+        }
     }
 }
 
