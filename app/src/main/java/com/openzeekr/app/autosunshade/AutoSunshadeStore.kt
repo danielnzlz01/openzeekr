@@ -240,7 +240,7 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
     companion object {
         const val MIN_OFFSET_MIN = -120
         const val MAX_OFFSET_MIN = 120
-        val OFFSET_PRESETS_MIN = listOf(-60, -30, -15, 0, 15, 30, 60, 90, 120)
+        val OFFSET_PRESETS_MIN = listOf(-120, -90, -60, -30, -15, 0, 15, 30, 60, 90, 120)
         const val MIN_CLOUDY_PCT = 70
         const val MAX_CLOUDY_PCT = 100
         const val DEFAULT_CLOUDY_MIN_PCT = 85

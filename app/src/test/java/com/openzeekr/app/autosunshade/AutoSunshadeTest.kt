@@ -379,6 +379,13 @@ class AutoSunshadeTest {
         assertTimeNear(dstDay.sunset.toLocalTime(), LocalTime.of(18, 55), toleranceMin = 4)
     }
 
+    @Test fun offsetPresetsAreSymmetricThrough120Minutes() {
+        assertEquals(
+            listOf(-120, -90, -60, -30, -15, 0, 15, 30, 60, 90, 120),
+            AutoSunshadeStore.OFFSET_PRESETS_MIN,
+        )
+    }
+
     private fun assertTimeNear(actual: LocalTime, expected: LocalTime, toleranceMin: Int) {
         val diff = kotlin.math.abs(actual.toSecondOfDay() - expected.toSecondOfDay())
         assertTrue(

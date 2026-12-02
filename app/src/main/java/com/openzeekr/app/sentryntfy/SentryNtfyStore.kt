@@ -189,17 +189,48 @@ class SentryNtfyStore private constructor(
     }
 
     @Synchronized
-    fun markPhotoDownloaded(eventId: String, fileName: String): SentryNtfyEvent? {
+    fun recordManualSnapshot(
+        event: SentryNtfyEvent,
+        downloadedBytes: Long,
+        capturedAtSec: Long,
+        todayKey: String = LocalDate.now().toString(),
+    ): SentryNtfyConfig = update { cur ->
+        val base = cur.effectiveTodayBytes(todayKey)
+        cur.copy(
+            usageDayKey = todayKey,
+            todayDownloadedBytes = base + downloadedBytes.coerceAtLeast(0L),
+            lastCarCaptureAtSec = maxOf(cur.lastCarCaptureAtSec, capturedAtSec),
+            events = listOf(event) + cur.events.filterNot { it.id == event.id },
+        )
+    }
+
+    @Synchronized
+    fun markPhotoDownloaded(
+        eventId: String,
+        fileName: String,
+        downloadedBytes: Long = 0L,
+        capturedAtSec: Long? = null,
+        todayKey: String = LocalDate.now().toString(),
+    ): SentryNtfyEvent? {
         var updatedEvent: SentryNtfyEvent? = null
         update { cur ->
             val mapped = cur.events.map { ev ->
                 if (ev.id == eventId) {
-                    ev.copy(localFileName = fileName).also { updatedEvent = it }
+                    ev.copy(
+                        localFileName = fileName,
+                        attachmentBytes = if (downloadedBytes > 0L) downloadedBytes else ev.attachmentBytes,
+                    ).also { updatedEvent = it }
                 } else {
                     ev
                 }
             }
-            cur.copy(events = mapped)
+            val base = cur.effectiveTodayBytes(todayKey)
+            cur.copy(
+                usageDayKey = if (downloadedBytes > 0L) todayKey else cur.usageDayKey,
+                todayDownloadedBytes = if (downloadedBytes > 0L) base + downloadedBytes else cur.todayDownloadedBytes,
+                lastCarCaptureAtSec = if (capturedAtSec != null) maxOf(cur.lastCarCaptureAtSec, capturedAtSec) else cur.lastCarCaptureAtSec,
+                events = mapped,
+            )
         }
         return updatedEvent
     }
@@ -211,10 +242,7 @@ class SentryNtfyStore private constructor(
     }
 
     private fun pruneOrphanPhotos(keepEvents: List<SentryNtfyEvent>) {
-        val keepNames = keepEvents.mapNotNull { it.localFileName }.toSet()
-        photoDir.listFiles()?.forEach { f ->
-            if (f.name !in keepNames) runCatching { f.delete() }
-        }
+        pruneOrphanPhotosIn(photoDir, keepEvents, System.currentTimeMillis())
     }
 
     private fun read(): SentryNtfyConfig {
@@ -279,6 +307,21 @@ class SentryNtfyStore private constructor(
         const val ENHANCE_WINDOW_SEC = 15 * 60L
         const val BURST_ACTION_WINDOW_SEC = 30 * 60L
         const val BURST_ACTION_MIN_COUNT = 4
+        const val ORPHAN_PRUNE_GRACE_MS = 60_000L
+
+        internal fun pruneOrphanPhotosIn(
+            photoDir: File,
+            keepEvents: List<SentryNtfyEvent>,
+            nowMs: Long = System.currentTimeMillis(),
+        ) {
+            val keepNames = keepEvents.mapNotNull { it.localFileName }.toSet()
+            photoDir.listFiles()?.forEach { f ->
+                if (f.name in keepNames) return@forEach
+                val ageMs = nowMs - f.lastModified()
+                if (ageMs in 0 until ORPHAN_PRUNE_GRACE_MS) return@forEach
+                runCatching { f.delete() }
+            }
+        }
 
         private const val PREFS_NAME = "openzeekr_sentry_ntfy.enc"
         private const val FALLBACK_PREFS_NAME = "openzeekr_sentry_ntfy.fallback"
