@@ -184,7 +184,6 @@ fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
         ) {
             SentryAutoArmSection(deps)
             com.openzeekr.app.btautosentry.BtAutoSentrySection(deps)
-            com.openzeekr.app.parkgate.ValetModeSection(deps, snackbar)
             com.openzeekr.app.sentryntfy.SentryNtfySection(deps, snackbar)
         }
     } else Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
@@ -198,7 +197,6 @@ fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
             // toggle rather than in Settings - it's a security control.
             SentryAutoArmSection(deps)
             com.openzeekr.app.btautosentry.BtAutoSentrySection(deps)
-            com.openzeekr.app.parkgate.ValetModeSection(deps, snackbar)
             com.openzeekr.app.sentryntfy.SentryNtfySection(deps, snackbar)
             // Owner-only (shared accounts are refused server-side). Both need the user's PIN.
             if (owner) {

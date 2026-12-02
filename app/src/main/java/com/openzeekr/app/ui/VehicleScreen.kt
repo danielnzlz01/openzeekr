@@ -126,14 +126,44 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     val status by deps.vehicleState.state.collectAsState()
     val cfg by deps.config.config.collectAsState()
     val caps by deps.capabilities.state.collectAsState()
+    val bridgeStore = remember(ctx) { com.openzeekr.app.carbridge.CarBridgeStore.get(ctx) }
+    val liveStatus by bridgeStore.liveStatus.collectAsState()
+    val ntfyCfg by remember(ctx) { com.openzeekr.app.sentryntfy.SentryNtfyStore.get(ctx).state }.collectAsState()
+    var pingingLive by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf<VehicleInfo?>(null) }
     var traffic by remember { mutableStateOf<com.openzeekr.app.net.model.TrafficReport?>(null) }
+
+    fun pingCarLiveStatus(showOfflineToast: Boolean) {
+        if (!ntfyCfg.isConfigured || pingingLive) return
+        pingingLive = true
+        scope.launch {
+            val live = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.openzeekr.app.sentryntfy.SentryNtfyClient.requestLiveStatus(
+                    serverUrl = ntfyCfg.serverUrl,
+                    topic = ntfyCfg.topic,
+                )
+            }
+            pingingLive = false
+            if (live != null) {
+                bridgeStore.updateLiveStatus(live)
+                if (bridgeStore.current().pendingSync) {
+                    com.openzeekr.app.carbridge.CarBridgeSyncWorker.flushIfPendingOnCarAwake(ctx)
+                }
+            } else if (showOfflineToast) {
+                snackbar(ctx.getString(R.string.live_dash_offline_toast))
+            }
+        }
+    }
+
     // Keyed on the ACTIVE vin so switching cars re-fetches identity (hero card model/colour),
     // status, capabilities and traffic for the newly-selected car — not just once at first load.
     LaunchedEffect(cfg.vin) {
         info = null   // clear the previous car's identity so the hero card doesn't show it stale
         deps.capabilities.reload()
         deps.vehicleState.refresh()
+        if (ntfyCfg.isConfigured) {
+            pingCarLiveStatus(showOfflineToast = false)
+        }
         when (val r = deps.control.vehicleInfo()) {
             is CallResult.Ok -> r.value?.let { vi ->
                 info = vi
@@ -157,14 +187,15 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     val safety = status?.additionalVehicleStatus?.drivingSafetyStatus
     val maint = status?.additionalVehicleStatus?.maintenanceStatus
     val climate = status?.additionalVehicleStatus?.climateStatus
+    val liveFresh = liveStatus?.takeIf { it.isFresh() }
 
     // Driving vs idle: engineStatus "engine-off" = parked; anything else = the car is on/in use. A live
     // road speed (> 0) means it's actually moving. When driving we surface the current speed on the hero
     // instead of the parked paint label. (speed is car-native km/h; convert to the user's unit.)
     val basic = status?.basicVehicleStatus
     val engineOn = basic?.engineStatus?.let { it.isNotBlank() && !it.equals("engine-off", ignoreCase = true) } ?: false
-    val speedKmh = basic?.speed?.takeIf { it > 0 }
-    val driving = engineOn || speedKmh != null
+    val speedKmh = liveFresh?.speedKmh?.takeIf { it > 0 } ?: basic?.speed?.takeIf { it > 0 }
+    val driving = engineOn || speedKmh != null || (liveFresh?.gear?.let { it != "P" && it.isNotBlank() } == true)
     val heroSpeed = speedKmh?.let { Units.speedValue(it, cfg.distanceUnit) }
     val heroSpeedUnit = Units.speedUnitLabel(cfg.distanceUnit)
 
@@ -174,8 +205,10 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     // crSetTemp on the rare model that does report it).
     val acOn = climate?.acOn == true
     val acTarget = climate?.crSetTemp?.toDoubleOrNull() ?: targetTemp
+    val effectiveCabinTempStr = liveFresh?.cabinC?.toString() ?: climate?.interiorTemp
+    val effectiveOutTempStr = liveFresh?.outC?.toString() ?: climate?.exteriorTemp
     val acHeating = acOn && run {
-        val inside = climate?.interiorTemp?.toDoubleOrNull()
+        val inside = effectiveCabinTempStr?.toDoubleOrNull()
         inside != null && inside < acTarget
     }
     val climateIcon = if (acHeating) Icons.Filled.WbSunny else Icons.Filled.AcUnit
@@ -189,17 +222,18 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     val windowLabel = when { windowsVenting -> stringResource(R.string.vehicle_label_vent); windowsOpen -> stringResource(R.string.vehicle_label_open); else -> stringResource(R.string.vehicle_label_windows) }
     val windowTint = if (windowsVenting) Brand.accent else Brand.energy
 
-    val locked = safety?.centralLockingStatus?.let { it == "1" } ?: true
+    val locked = liveFresh?.locked ?: safety?.centralLockingStatus?.let { it == "1" } ?: true
     val charging = elec?.chargingActive == true
     val plugged = elec?.pluggedIn == true
     val socStr = elec?.stateOfCharge?.takeIf { it.isNotBlank() } ?: elec?.chargeLevel
-    val soc = socStr?.toFloatOrNull()
-    val rangeStr = elec?.distanceToEmptyOnBatteryOnly?.takeIf { it.isNotBlank() && it != "0" }
+    val soc = liveFresh?.soc?.toFloat() ?: socStr?.toFloatOrNull()
+    val rangeStr = liveFresh?.rangeKm?.takeIf { it > 0 }?.toString()
+        ?: elec?.distanceToEmptyOnBatteryOnly?.takeIf { it.isNotBlank() && it != "0" }
         ?: status?.basicVehicleStatus?.distanceToEmpty
     val powerKw = elec?.chargePowerW?.let { it / 1000.0 }
     // Trunk tile reflects the car's real state (trunkOpenStatus: "0"=closed, non-zero=open):
     // open -> highlighted "Open" (energy), closed -> idle "Trunk".
-    val trunkOpen = safety?.trunkOpenStatus?.let { it.isNotBlank() && it != "0" } ?: false
+    val trunkOpen = liveFresh?.trunkOpen ?: safety?.trunkOpenStatus?.let { it.isNotBlank() && it != "0" } ?: false
 
     var showCharge by remember { mutableStateOf(false) }
     var showClimate by remember { mutableStateOf(false) }
@@ -299,16 +333,16 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     // (VehicleInfo.rightHandDrive), otherwise we go by the account's country.
     fun isOpen(s: String?) = !s.isNullOrBlank() && s != "0"
     val rhd = info?.rightHandDrive ?: (cfg.countryCode.uppercase() in RHD_COUNTRIES)
-    val drv = isOpen(safety?.doorOpenStatusDriver)
-    val drvRear = isOpen(safety?.doorOpenStatusDriverRear)
-    val pas = isOpen(safety?.doorOpenStatusPassenger)
-    val pasRear = isOpen(safety?.doorOpenStatusPassengerRear)
+    val drv = liveFresh?.doorDriverOpen ?: isOpen(safety?.doorOpenStatusDriver)
+    val drvRear = liveFresh?.doorRearLeftOpen ?: isOpen(safety?.doorOpenStatusDriverRear)
+    val pas = liveFresh?.doorPassengerOpen ?: isOpen(safety?.doorOpenStatusPassenger)
+    val pasRear = liveFresh?.doorRearRightOpen ?: isOpen(safety?.doorOpenStatusPassengerRear)
     val heroStatus = Hero3dStatus(
         doorNearFront = if (rhd) drv else pas,
         doorNearRear = if (rhd) drvRear else pasRear,
         doorFarFront = if (rhd) pas else drv,
         doorFarRear = if (rhd) pasRear else drvRear,
-        hood = isOpen(safety?.engineHoodOpenStatus),
+        hood = liveFresh?.frunkOpen ?: isOpen(safety?.engineHoodOpenStatus),
         tailgate = trunkOpen,
         window = when { windowsVenting -> 0.25f; windowsOpen -> 1f; else -> 0f },
         speedKmh = (speedKmh ?: 0).toFloat(),
@@ -341,6 +375,16 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
         // Persistent-401 / wrong-region banner (only shows after several consecutive auth rejections).
         AuthAlertBanner(deps)
+        if (ntfyCfg.isConfigured) {
+            com.openzeekr.app.carbridge.LiveTelemetryBar(
+                liveStatus = liveStatus,
+                pinging = pingingLive,
+                onPingNow = {
+                    scope.launch { deps.vehicleState.refresh() }
+                    pingCarLiveStatus(showOfflineToast = true)
+                },
+            )
+        }
         if (Brand.isStudio) {
             // The Studio look: same data, same commands, same sheets; only the layout is different.
             fun deg(v: String?) = v?.toDoubleOrNull()?.let { ctx.getString(R.string.vehicle_deg, Math.round(it).toString()) }
@@ -356,17 +400,17 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
                     phases = elec?.chargePhases, timeToFullMin = elec?.timeToFullyCharged,
                     chargeAmps = wholeOrNull(elec?.dcChargePileIAct) ?: wholeOrNull(elec?.chargeIAct),
                     chargeVolts = wholeOrNull(elec?.dcChargePileUAct) ?: wholeOrNull(elec?.chargeUAct),
-                    portOpen = elec?.chargePortOpen == true, chargeLimitPct = cfg.chargeLimitPct,
+                    portOpen = liveFresh?.chargePortOpen ?: (elec?.chargePortOpen == true), chargeLimitPct = cfg.chargeLimitPct,
                     driving = driving, speed = heroSpeed, speedUnit = heroSpeedUnit,
                     acOn = acOn, acHeating = acHeating,
-                    cabinTemp = deg(climate?.interiorTemp), outsideTemp = deg(climate?.exteriorTemp),
+                    cabinTemp = deg(effectiveCabinTempStr), outsideTemp = deg(effectiveOutTempStr),
                     windowsOpen = windowsOpen, windowsVenting = windowsVenting,
                     hasSunroof = caps.sunroof, hasSunshade = caps.sunshade,
                     trunkOpen = trunkOpen, trunkHint = trunkHint,
                     hasFrunk = caps.frunk, hasFridge = caps.fridge, fridgeOn = fridgeOn,
                     tyresKpa = listOf(maint?.tyreStatusDriver, maint?.tyreStatusPassenger, maint?.tyreStatusDriverRear, maint?.tyreStatusPassengerRear),
                     pressureUnit = cfg.pressureUnit,
-                    odometer = maint?.odometer?.let { Units.distance(it.toDouble(), cfg.distanceUnit) },
+                    odometer = (liveFresh?.odoKm ?: maint?.odometer)?.let { Units.distance(it.toDouble(), cfg.distanceUnit) },
                     lowVoltage = maint?.lowVoltageBattery?.toDouble(),
                     serviceDistance = maint?.distanceToService?.let { Units.distance(it.toDouble(), cfg.distanceUnit) },
                     serviceTime = maint?.daysToService?.let { d -> if (d >= 60) ctx.getString(R.string.vehicle_service_months, d / 30) else ctx.getString(R.string.vehicle_service_days, d) },

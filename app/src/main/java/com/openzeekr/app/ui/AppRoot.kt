@@ -42,6 +42,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.ChevronLeft
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
@@ -105,6 +107,8 @@ private enum class Tab(@StringRes val labelRes: Int, val icon: ImageVector) {
     VEHICLE(R.string.nav_tab_vehicle, Icons.Filled.DirectionsCar),
     PARKING(R.string.nav_tab_location, Icons.Filled.LocationOn),
     SECURITY(R.string.nav_tab_security, Icons.Filled.Shield),
+    AUTOMATIONS(R.string.nav_tab_automations, Icons.Filled.AutoAwesome),
+    TRACKERS(R.string.nav_tab_trackers, Icons.Filled.Insights),
     SCHEDULE(R.string.nav_tab_schedule, Icons.Filled.CalendarMonth),
     KEY(R.string.nav_tab_key, Icons.Filled.VpnKey),
     UPDATES(R.string.nav_tab_updates, Icons.Filled.SystemUpdate),
@@ -367,9 +371,14 @@ fun AppRoot(deps: Deps) {
             val navScope = rememberCoroutineScope()
             val density = LocalDensity.current
             val tabWidth = 78.dp
+            val bridgeCfg by remember(context) { com.openzeekr.app.carbridge.CarBridgeStore.get(context).state }.collectAsState()
             if (Brand.isStudio) {
-                // An app update is found under Settings: mark the arrow that leads to it.
-                StudioTabBar(tabs, selectedTab, attention = if (update != null) setOf(Tab.SETTINGS) else emptySet()) { selectedTab = it }
+                // An app update is found under Settings; pending car sync is under Automations.
+                val attentionTabs = buildSet {
+                    if (update != null) add(Tab.SETTINGS)
+                    if (bridgeCfg.pendingSync) add(Tab.AUTOMATIONS)
+                }
+                StudioTabBar(tabs, selectedTab, attention = attentionTabs) { selectedTab = it }
             } else Column {
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Brand.line))
                 BoxWithConstraints(
@@ -450,6 +459,8 @@ fun AppRoot(deps: Deps) {
             Tab.VEHICLE -> VehicleScreen(deps, snackbar, m)
             Tab.PARKING -> ParkingScreen(deps, m)
             Tab.SECURITY -> SecurityScreen(deps, snackbar, m)
+            Tab.AUTOMATIONS -> AutomationsScreen(deps, snackbar, m)
+            Tab.TRACKERS -> TrackersScreen(deps, snackbar, m)
             Tab.SCHEDULE -> ScheduleScreen(deps, snackbar, m)
             Tab.KEY -> androidx.compose.foundation.layout.Box(m) {
                 SetupScreen(

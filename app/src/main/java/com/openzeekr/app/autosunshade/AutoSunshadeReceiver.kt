@@ -80,6 +80,10 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
                 val isConnect = action == BluetoothDevice.ACTION_ACL_CONNECTED
                 store.setCarBtConnected(isConnect)
 
+                if (isConnect) {
+                    com.openzeekr.app.carbridge.CarBridgeSyncWorker.enqueueBtCatchUpIfPending(appCtx)
+                }
+
                 if (!cfg.enabled) return
 
                 // Stamp nightTripOpenedKey immediately offline (0 network required) on both BT connect

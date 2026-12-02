@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <!-- ===== New Tabs (Automations & Trackers) ===== -->
+    <string name="nav_tab_automations">Automations</string>
+    <string name="nav_tab_trackers">Trackers</string>
+    <string name="automations_subtitle">Car-synced automations, climate &amp; valet routines</string>
+    <string name="trackers_subtitle">Battery drain, trips &amp; charging insights</string>
+
+    <!-- ===== Car Bridge Confirmed Settings Sync ===== -->
+    <string name="car_bridge_sync_title">Car Sync (Zeekr Shortcut)</string>
+    <string name="car_bridge_sync_sub">Confirmed two-way sync over ntfy with Bluetooth catch-up</string>
+    <string name="car_bridge_sync_not_configured">Set up Sentry Camera Alerts (ntfy) in the Security tab to enable live car sync and telemetry.</string>
+    <string name="car_bridge_sync_pill_synced">✓ Synced</string>
+    <string name="car_bridge_sync_pill_pending">⏳ Pending</string>
+    <string name="car_bridge_sync_pill_syncing">Syncing…</string>
+    <string name="car_bridge_sync_pill_idle">Ready</string>
+    <string name="car_bridge_sync_status_synced">✓ Confirmed on car at %1$s</string>
+    <string name="car_bridge_sync_status_pending">⏳ Pending sync — will catch up automatically on Bluetooth connect or car wake (%1$s)</string>
+    <string name="car_bridge_sync_status_pending_short">⏳ Pending sync — will catch up on BT / wake</string>
+    <string name="car_bridge_sync_status_never">Not synced yet — tap Sync now while the car is awake</string>
+    <string name="car_bridge_sync_waiting_car">car asleep or offline</string>
+    <string name="car_bridge_sync_car_rejected">car rejected config</string>
+    <string name="car_bridge_sync_now_btn">Sync now</string>
+    <string name="car_bridge_sync_triggered">Syncing settings to car…</string>
+
+    <!-- ===== Smart Ready-to-Drive ===== -->
+    <string name="rtd_title">Smart Ready-to-Drive</string>
+    <string name="rtd_sub">Apply your preferred driving setup automatically in Zeekr Shortcut</string>
+    <string name="rtd_comfort_title">Default Drive Mode: Comfort</string>
+    <string name="rtd_comfort_sub">Switch to Comfort automatically once per drive when your phone connects</string>
+    <string name="rtd_climate_handoff_title">Keep Smart Heat/Cool running when I get in</string>
+    <string name="rtd_climate_handoff_sub">Hands off target temperature to native car HVAC on entry so A/C stays on for your whole drive</string>
+
+    <!-- ===== Trackers Tab ===== -->
+    <string name="trackers_charging_title">Charging Tracker</string>
+    <string name="trackers_charging_sub">AC/DC charging session history, energy added &amp; cost log</string>
+    <string name="trackers_coming_soon">Coming soon</string>
+
+    <!-- ===== Real-Time Cabin & Car Dashboard via ntfy ===== -->
+    <string name="live_dash_pill_live">● Live (Car)</string>
+    <string name="live_dash_pill_cloud">● Cloud</string>
+    <string name="live_dash_pill_pinging">Pinging car…</string>
+    <string name="live_dash_age_just_now">just now</string>
+    <string name="live_dash_age_sec">%1$ds ago</string>
+    <string name="live_dash_cabin_fmt">Cabin %1$s°C</string>
+    <string name="live_dash_out_fmt">Out %1$s°C</string>
+    <string name="live_dash_shade_fmt">Shade %1$d%%</string>
+    <string name="live_dash_batt_fmt">Batt %1$s°C</string>
+    <string name="live_dash_sentry_armed">Sentry Armed</string>
+    <string name="live_dash_sentry_alert">Sentry Alert</string>
+    <string name="live_dash_sentry_alarm">SENTRY ALARM</string>
+    <string name="live_dash_valet_active">Valet Active</string>
+    <string name="live_dash_open_prefix">Open: %1$s</string>
+    <string name="live_dash_part_driver">Driver door</string>
+    <string name="live_dash_part_passenger">Passenger door</string>
+    <string name="live_dash_part_rl">Rear-L door</string>
+    <string name="live_dash_part_rr">Rear-R door</string>
+    <string name="live_dash_part_frunk">Frunk</string>
+    <string name="live_dash_part_trunk">Trunk</string>
+    <string name="live_dash_offline_toast">Car did not reply (asleep or offline) — showing Cloud status</string>
+</resources>

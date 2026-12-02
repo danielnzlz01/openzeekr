@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- ===== Nuevas pestañas (Automatizaciones y Registros) ===== -->
+    <string name="nav_tab_automations">Automat.</string>
+    <string name="nav_tab_trackers">Registros</string>
+    <string name="automations_subtitle">Automatizaciones sincronizadas con el coche, clima y valet</string>
+    <string name="trackers_subtitle">Consumo estacionado, viajes e historial de carga</string>
+
+    <!-- ===== Sincronización confirmada con el coche ===== -->
+    <string name="car_bridge_sync_title">Sincronización (Zeekr Shortcut)</string>
+    <string name="car_bridge_sync_sub">Sincronización confirmada por ntfy con respaldo por Bluetooth</string>
+    <string name="car_bridge_sync_not_configured">Configura las alertas de cámara Centinela (ntfy) en Seguridad para activar la sincronización y telemetría en vivo.</string>
+    <string name="car_bridge_sync_pill_synced">✓ Sincronizado</string>
+    <string name="car_bridge_sync_pill_pending">⏳ Pendiente</string>
+    <string name="car_bridge_sync_pill_syncing">Sincronizando…</string>
+    <string name="car_bridge_sync_pill_idle">Listo</string>
+    <string name="car_bridge_sync_status_synced">✓ Confirmado en el coche a las %1$s</string>
+    <string name="car_bridge_sync_status_pending">⏳ Pendiente — se sincronizará al conectar Bluetooth o despertar el coche (%1$s)</string>
+    <string name="car_bridge_sync_status_pending_short">⏳ Pendiente — se reintentará por BT / señal</string>
+    <string name="car_bridge_sync_status_never">Sin sincronizar aún — toca Sincronizar cuando el coche esté despierto</string>
+    <string name="car_bridge_sync_waiting_car">coche dormido o sin señal</string>
+    <string name="car_bridge_sync_car_rejected">el coche rechazó los ajustes</string>
+    <string name="car_bridge_sync_now_btn">Sincronizar</string>
+    <string name="car_bridge_sync_triggered">Sincronizando ajustes con el coche…</string>
+
+    <!-- ===== Listo para conducir ===== -->
+    <string name="rtd_title">Listo para conducir</string>
+    <string name="rtd_sub">Aplica tu configuración preferida automáticamente en Zeekr Shortcut</string>
+    <string name="rtd_comfort_title">Modo de manejo por defecto: Comfort</string>
+    <string name="rtd_comfort_sub">Cambia a Comfort automáticamente una vez por viaje al conectar tu teléfono</string>
+    <string name="rtd_climate_handoff_title">Mantener Clima Inteligente al subir</string>
+    <string name="rtd_climate_handoff_sub">Transfiere la temperatura objetivo al clima del coche para mantenerlo encendido todo el trayecto</string>
+
+    <!-- ===== Pestaña Registros ===== -->
+    <string name="trackers_charging_title">Registro de carga</string>
+    <string name="trackers_charging_sub">Historial de cargas AC/DC, energía añadida y costo</string>
+    <string name="trackers_coming_soon">Próximamente</string>
+
+    <!-- ===== Tablero en vivo por ntfy ===== -->
+    <string name="live_dash_pill_live">● En vivo (Coche)</string>
+    <string name="live_dash_pill_cloud">● Nube</string>
+    <string name="live_dash_pill_pinging">Consultando coche…</string>
+    <string name="live_dash_age_just_now">ahora</string>
+    <string name="live_dash_age_sec">hace %1$ds</string>
+    <string name="live_dash_cabin_fmt">Cabina %1$s°C</string>
+    <string name="live_dash_out_fmt">Ext %1$s°C</string>
+    <string name="live_dash_shade_fmt">Cortina %1$d%%</string>
+    <string name="live_dash_batt_fmt">Bat %1$s°C</string>
+    <string name="live_dash_sentry_armed">Centinela activo</string>
+    <string name="live_dash_sentry_alert">Alerta Centinela</string>
+    <string name="live_dash_sentry_alarm">ALARMA CENTINELA</string>
+    <string name="live_dash_valet_active">Valet activo</string>
+    <string name="live_dash_open_prefix">Abierto: %1$s</string>
+    <string name="live_dash_part_driver">Puerta conductor</string>
+    <string name="live_dash_part_passenger">Puerta copiloto</string>
+    <string name="live_dash_part_rl">Trasera izq.</string>
+    <string name="live_dash_part_rr">Trasera der.</string>
+    <string name="live_dash_part_frunk">Cajuela delantera</string>
+    <string name="live_dash_part_trunk">Cajuela</string>
+    <string name="live_dash_offline_toast">El coche no respondió (dormido o sin señal) — mostrando estado en la Nube</string>
+</resources>
