@@ -101,8 +101,13 @@ class SentryNtfyWorker(
 
         val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
         val existingIds = cfg.events.map { it.id }.toHashSet()
-        // Ignore manual error replies (`runManualCommand` handles them) & silent sunshade acks
-        val fresh = messages.filter { it.id !in existingIds && !it.isErrorReply && !it.isSunshadeAck }
+        // If the car recently published anything on ntfy (live status, alert, ack), flush pending car_cfg sync!
+        val nowSec = System.currentTimeMillis() / 1000L
+        if (messages.any { (nowSec - it.timeSec) in 0L..300L }) {
+            com.openzeekr.app.carbridge.CarBridgeSyncWorker.flushIfPendingOnCarAwake(applicationContext)
+        }
+        // Ignore manual error replies (`runManualCommand` handles them) & silent control/status replies
+        val fresh = messages.filter { it.id !in existingIds && !it.isErrorReply && !it.isSilentControlReply }
         val lastId = messages.lastOrNull()?.id ?: cfg.lastCursorId
         if (fresh.isEmpty()) {
             store.update {

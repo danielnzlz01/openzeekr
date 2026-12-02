@@ -85,35 +85,19 @@ fun AutoSunshadeSection(
     val vehicleStatus by deps.vehicleState.state.collectAsState()
     val trackStates by deps.commandTracker.states.collectAsState()
     val sunshadeTrack = trackStates[com.openzeekr.app.remote.CommandExecutionTracker.TargetGroup.SUNSHADE]
+    val bridgeStore = remember(ctx) { com.openzeekr.app.carbridge.CarBridgeStore.get(ctx) }
+    val bridgeCfg by bridgeStore.state.collectAsState()
+    val ntfyCfg by remember(ctx) { com.openzeekr.app.sentryntfy.SentryNtfyStore.get(ctx).state }.collectAsState()
     var busyCmd by remember { mutableStateOf<Command?>(null) }
     var checkingSky by remember { mutableStateOf(false) }
     var liveSky by remember { mutableStateOf<CloudySkyClient.SkySnapshot?>(null) }
     var liveSkyError by remember { mutableStateOf<String?>(null) }
-    var offsetSyncJob by remember { mutableStateOf<Job?>(null) }
 
-    fun syncOffsetsToCar(riseMin: Int, setMin: Int) {
-        val ntfyCfg = com.openzeekr.app.sentryntfy.SentryNtfyStore.get(ctx).current()
+    fun syncOffsetsToCar(@Suppress("UNUSED_PARAMETER") riseMin: Int, @Suppress("UNUSED_PARAMETER") setMin: Int) {
         if (!ntfyCfg.isConfigured) return
-        offsetSyncJob?.cancel()
-        offsetSyncJob = scope.launch {
-            val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                com.openzeekr.app.sentryntfy.SentryNtfyClient.publishSunshadeOffsets(
-                    serverUrl = ntfyCfg.serverUrl,
-                    topic = ntfyCfg.topic,
-                    sunriseOffsetMin = riseMin,
-                    sunsetOffsetMin = setMin,
-                )
-            }
-            if (res.isSuccess) {
-                snackbar(
-                    ctx.getString(
-                        R.string.auto_sunshade_offsets_synced,
-                        formatOffset(riseMin),
-                        formatOffset(setMin),
-                    ),
-                )
-            }
-        }
+        bridgeStore.markDirty()
+        com.openzeekr.app.carbridge.CarBridgeSyncWorker.syncNow(ctx, force = true)
+        snackbar(ctx.getString(R.string.car_bridge_sync_triggered))
     }
 
     // opportunistically cache the car's live GPS (or native phone GPS) so sunrise/sunset preview is exact.
@@ -463,6 +447,21 @@ fun AutoSunshadeSection(
                     )
                 }
 
+                if (ntfyCfg.isConfigured) {
+                    val syncColor = when {
+                        bridgeCfg.syncingNow -> Brand.accent
+                        bridgeCfg.pendingSync -> Brand.energy
+                        bridgeCfg.isSynced -> Brand.good
+                        else -> Brand.muted
+                    }
+                    Text(
+                        text = com.openzeekr.app.ui.syncDetailLine(bridgeCfg),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = syncColor,
+                    )
+                }
+
                 if (solar.today.fallbackUsed) {
                     StudioNote(stringResource(R.string.auto_sunshade_fallback_coords_note), icon = Icons.Outlined.WbSunny)
                 }
@@ -685,6 +684,20 @@ fun AutoSunshadeSection(
                             syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
                         },
                     )
+                    if (ntfyCfg.isConfigured) {
+                        val syncColor = when {
+                            bridgeCfg.syncingNow -> Brand.accent
+                            bridgeCfg.pendingSync -> Brand.energy
+                            bridgeCfg.isSynced -> Brand.good
+                            else -> Brand.muted
+                        }
+                        Text(
+                            text = com.openzeekr.app.ui.syncDetailLine(bridgeCfg),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = syncColor,
+                        )
+                    }
                     if (cfg.lastActionSummary.isNotBlank()) {
                         Text(
                             stringResource(R.string.auto_sunshade_last_run, cfg.lastActionSummary),

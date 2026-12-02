@@ -65,6 +65,30 @@ object SentryNtfyClient {
             get() = tags.any { it.equals("sunshade", ignoreCase = true) } &&
                 tags.any { it.equals("ack", ignoreCase = true) }
 
+        val isCfgAck: Boolean
+            get() = tags.any { it.equals("cfg", ignoreCase = true) } &&
+                tags.any { it.equals("ack", ignoreCase = true) }
+
+        val isStatusReply: Boolean
+            get() = tags.any { it.equals("status", ignoreCase = true) } &&
+                tags.any { it.equals("car", ignoreCase = true) }
+
+        val isSecureAck: Boolean
+            get() = tags.any { it.equals("secure", ignoreCase = true) } &&
+                tags.any { it.equals("ack", ignoreCase = true) }
+
+        val isFindAck: Boolean
+            get() = tags.any { it.equals("find", ignoreCase = true) } &&
+                tags.any { it.equals("ack", ignoreCase = true) }
+
+        val isValetAlert: Boolean
+            get() = tags.any { it.equals("valet", ignoreCase = true) } &&
+                tags.any { it.equals("car", ignoreCase = true) }
+
+        /** Control/telemetry replies that should never pollute the Sentry camera alert list. */
+        val isSilentControlReply: Boolean
+            get() = isSunshadeAck || isCfgAck || isStatusReply || isSecureAck || isFindAck
+
         val isAckOk: Boolean
             get() = tags.any { it.equals("ok", ignoreCase = true) }
 
@@ -76,6 +100,9 @@ object SentryNtfyClient {
 
         val requestIdTag: String?
             get() = tags.firstOrNull { it.startsWith("req_") }?.removePrefix("req_")?.takeIf { it.isNotEmpty() }
+
+        val cfgVersionTag: Long?
+            get() = tags.firstOrNull { it.startsWith("v_") }?.removePrefix("v_")?.toLongOrNull()
 
         val targetEventIdTag: String?
             get() = tags.firstOrNull { it.startsWith("ev_") }?.removePrefix("ev_")?.takeIf { it.isNotEmpty() }
@@ -90,6 +117,12 @@ object SentryNtfyClient {
                 ?.removePrefix("q_")
                 ?.let { SnapshotQuality.fromWire(it) }
     }
+
+    data class CfgAckResult(
+        val ok: Boolean,
+        val carVersion: Long?,
+        val message: String,
+    )
 
     /** Derives `<topic>-cmd` identically to `zeekr-shortcut-car`'s `NtfyRequest.commandTopic`. */
     fun commandTopic(topic: String): String {
@@ -231,6 +264,100 @@ object SentryNtfyClient {
             val match = msgs.lastOrNull { it.isSunshadeAck && it.requestIdTag == reqId }
             if (match != null) {
                 return match.isAckOk
+            }
+        }
+        return null
+    }
+
+    /** Publishes a unified `cmd: "car_cfg"` JSON payload to `<topic>-cmd`. */
+    fun publishCarConfig(
+        serverUrl: String,
+        topic: String,
+        payloadJson: String,
+    ): Result<Unit> = runCatching {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        require(base.isNotEmpty() && cmdTopic.isNotEmpty()) { "Invalid ntfy server or topic" }
+        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: error("Malformed command URL")
+        val req = Request.Builder()
+            .url(url)
+            .post(payloadJson.toRequestBody(jsonMediaType))
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("car_cfg HTTP ${resp.code}")
+        }
+    }
+
+    /** Polls `<topic>` for `zeekr-shortcut-car`'s `car,cfg,ack,req_<id>,ok|error` confirmation. */
+    suspend fun awaitCfgAck(
+        serverUrl: String,
+        topic: String,
+        reqId: String,
+        maxWaitMs: Long = 8_000L,
+        since: String = "5m",
+    ): CfgAckResult? {
+        val deadline = System.currentTimeMillis() + maxWaitMs
+        while (System.currentTimeMillis() < deadline) {
+            kotlinx.coroutines.delay(1_200L)
+            val msgs = pollMessages(serverUrl, topic, since).getOrNull().orEmpty()
+            val match = msgs.lastOrNull { it.isCfgAck && it.requestIdTag == reqId }
+            if (match != null) {
+                return CfgAckResult(
+                    ok = match.isAckOk,
+                    carVersion = match.cfgVersionTag,
+                    message = match.message,
+                )
+            }
+        }
+        return null
+    }
+
+    /** Publishes a lightweight `cmd: "status"` live telemetry ping to `<topic>-cmd`. */
+    fun publishStatusPing(
+        serverUrl: String,
+        topic: String,
+        reqId: String = newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Result<Unit> = runCatching {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        require(base.isNotEmpty() && cmdTopic.isNotEmpty()) { "Invalid ntfy server or topic" }
+        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: error("Malformed command URL")
+        val payload = buildJsonObject {
+            put("cmd", "status")
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        val req = Request.Builder()
+            .url(url)
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("status ping HTTP ${resp.code}")
+        }
+    }
+
+    /**
+     * Pings `zeekr-shortcut-car` for an immediate local ECARX telemetry snapshot and awaits its
+     * `car,status,req_<id>` JSON reply for up to [maxWaitMs]. Returns `null` if the car is asleep.
+     */
+    suspend fun requestLiveStatus(
+        serverUrl: String,
+        topic: String,
+        maxWaitMs: Long = 5_000L,
+    ): com.openzeekr.app.carbridge.CarLiveStatus? {
+        val reqId = newRequestId()
+        if (publishStatusPing(serverUrl, topic, reqId).isFailure) return null
+        val deadline = System.currentTimeMillis() + maxWaitMs
+        while (System.currentTimeMillis() < deadline) {
+            kotlinx.coroutines.delay(950L)
+            val msgs = pollMessages(serverUrl, topic, "5m").getOrNull().orEmpty()
+            val match = msgs.lastOrNull { it.isStatusReply && it.requestIdTag == reqId }
+            if (match != null) {
+                return com.openzeekr.app.carbridge.CarBridgeStore.parseLiveStatusJson(
+                    rawJson = match.message,
+                    receivedAtMs = System.currentTimeMillis(),
+                )
             }
         }
         return null

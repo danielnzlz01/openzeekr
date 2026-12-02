@@ -1,0 +1,415 @@
+package com.openzeekr.app.carbridge
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.openzeekr.app.autosunshade.AutoSunshadeStore
+import com.openzeekr.app.parkgate.ValetModeStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+
+/**
+ * Live telemetry snapshot reported directly by `zeekr-shortcut-car` over `ntfy` (`cmd: "status"`).
+ * Complements Zeekr Cloud polling with low-latency local ECARX readings (cabin temp, sunshade %,
+ * battery temp, doors/trunk/frunk mask, Sentry risk tier, and car-side `cfgVersion`).
+ */
+data class CarLiveStatus(
+    val carTsSec: Long,
+    val receivedAtMs: Long,
+    val cfgVersion: Long = 0L,
+    val valetActive: Boolean = false,
+    val cabinC: Double? = null,
+    val outC: Double? = null,
+    val soc: Int? = null,
+    val rangeKm: Int? = null,
+    val battC: Double? = null,
+    val odoKm: Int? = null,
+    val speedKmh: Int? = null,
+    val gear: String? = null,
+    val sentry: Int? = null,
+    val driveMode: Int? = null,
+    val doorsMask: Int = 0,
+    val chargePortOpen: Boolean? = null,
+    val shadeStep: Int? = null,
+    val shadePct: Int? = null,
+    val locked: Boolean? = null,
+) {
+    fun isFresh(nowMs: Long = System.currentTimeMillis(), maxAgeMs: Long = FRESH_WINDOW_MS): Boolean =
+        receivedAtMs > 0L && (nowMs - receivedAtMs) in 0L..maxAgeMs
+
+    val doorDriverOpen: Boolean get() = (doorsMask and 1) != 0
+    val doorPassengerOpen: Boolean get() = (doorsMask and 2) != 0
+    val doorRearLeftOpen: Boolean get() = (doorsMask and 4) != 0
+    val doorRearRightOpen: Boolean get() = (doorsMask and 8) != 0
+    val frunkOpen: Boolean get() = (doorsMask and 16) != 0
+    val trunkOpen: Boolean get() = (doorsMask and 32) != 0
+    val anyDoorOpen: Boolean get() = doorsMask != 0
+
+    companion object {
+        const val FRESH_WINDOW_MS = 90_000L
+    }
+}
+
+/**
+ * Persisted configuration and confirmation state for two-way `OpenZeekr <-> zeekr-shortcut-car`
+ * synchronization via `ntfy` (`cmd: "car_cfg"` / `car,cfg,ack`).
+ */
+data class CarBridgeConfig(
+    val localCfgVersion: Long = 0L,
+    val syncedCfgVersion: Long = 0L,
+    val lastSyncedAtMs: Long = 0L,
+    val lastSyncAttemptAtMs: Long = 0L,
+    val lastSyncError: String = "",
+    val syncingNow: Boolean = false,
+
+    // Smart Ready-to-Drive (Phase 2 car-side execution)
+    val defaultComfortOnConnect: Boolean = false,
+    val preserveSmartClimateHandoff: Boolean = true,
+
+    // Sentry Auto-Deterrence (Phase 3 car-side execution)
+    val autoDeterOnAlarm: Boolean = true,
+    val autoDeterOnAlert: Boolean = false,
+    val deterVoiceEnabled: Boolean = true,
+    val deterChimeEnabled: Boolean = true,
+    val deterLightsEnabled: Boolean = true,
+    /** Bundled voice language: `"es"` (default Spanish) or `"en"` (English). */
+    val voiceLang: String = CarBridgeStore.DEFAULT_VOICE_LANG,
+
+    // Offline Car-Side Valet Guard rules (Phase 4 car-side execution)
+    val valetMaxSpeedKmh: Int = CarBridgeStore.DEFAULT_VALET_MAX_SPEED_KMH,
+    val valetAutoLockIdleMin: Int = CarBridgeStore.DEFAULT_VALET_IDLE_LOCK_MIN,
+    val valetEnforceComfort: Boolean = true,
+    val valetCabinWarnings: Boolean = true,
+) {
+    /** True when local settings changed since the car last confirmed `car,cfg,ack`. */
+    val pendingSync: Boolean
+        get() = localCfgVersion > 0L && localCfgVersion > syncedCfgVersion
+
+    val isSynced: Boolean
+        get() = localCfgVersion > 0L && syncedCfgVersion >= localCfgVersion
+}
+
+/**
+ * Isolated store for car-bridge settings, sync confirmation state, and ephemeral live telemetry.
+ * Completely independent from upstream `ConfigStore` so upstream merges stay conflict-free.
+ */
+class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
+
+    private val lock = Any()
+    private val _state = MutableStateFlow(read())
+    val state: StateFlow<CarBridgeConfig> = _state.asStateFlow()
+
+    private val _liveStatus = MutableStateFlow<CarLiveStatus?>(null)
+    val liveStatus: StateFlow<CarLiveStatus?> = _liveStatus.asStateFlow()
+
+    fun current(): CarBridgeConfig = _state.value
+    fun currentLiveStatus(): CarLiveStatus? = _liveStatus.value
+
+    fun update(transform: (CarBridgeConfig) -> CarBridgeConfig): CarBridgeConfig = synchronized(lock) {
+        val next = sanitize(transform(_state.value))
+        write(next)
+        _state.value = next
+        next
+    }
+
+    /** Updates settings AND bumps [CarBridgeConfig.localCfgVersion] so the car knows a sync is needed. */
+    fun updateCarSetting(
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+        transform: (CarBridgeConfig) -> CarBridgeConfig,
+    ): CarBridgeConfig = synchronized(lock) {
+        val prev = _state.value
+        val nextVer = maxOf(prev.localCfgVersion + 1L, nowSec.coerceAtLeast(1L))
+        val next = sanitize(transform(prev).copy(localCfgVersion = nextVer, lastSyncError = ""))
+        write(next)
+        _state.value = next
+        next
+    }
+
+    /** Bumps [CarBridgeConfig.localCfgVersion] when external stores (Sunshade / Valet) change. */
+    fun markDirty(nowSec: Long = System.currentTimeMillis() / 1000L): CarBridgeConfig = synchronized(lock) {
+        val prev = _state.value
+        val nextVer = maxOf(prev.localCfgVersion + 1L, nowSec.coerceAtLeast(1L))
+        val next = prev.copy(localCfgVersion = nextVer, lastSyncError = "")
+        write(next)
+        _state.value = next
+        next
+    }
+
+    fun setSyncing(syncing: Boolean) = synchronized(lock) {
+        val cur = _state.value
+        if (cur.syncingNow != syncing) {
+            _state.value = cur.copy(syncingNow = syncing)
+        }
+    }
+
+    fun recordSyncConfirmed(
+        confirmedVersion: Long,
+        nowMs: Long = System.currentTimeMillis(),
+    ): CarBridgeConfig = synchronized(lock) {
+        val cur = _state.value
+        val effLocal = maxOf(cur.localCfgVersion, confirmedVersion.coerceAtLeast(1L))
+        val effSynced = maxOf(cur.syncedCfgVersion, confirmedVersion.coerceAtLeast(1L))
+        val next = cur.copy(
+            localCfgVersion = effLocal,
+            syncedCfgVersion = effSynced,
+            lastSyncedAtMs = nowMs,
+            lastSyncAttemptAtMs = nowMs,
+            lastSyncError = "",
+            syncingNow = false,
+        )
+        write(next)
+        _state.value = next
+        next
+    }
+
+    fun recordSyncPending(
+        error: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): CarBridgeConfig = synchronized(lock) {
+        val cur = _state.value
+        val next = cur.copy(
+            lastSyncAttemptAtMs = nowMs,
+            lastSyncError = error.trim(),
+            syncingNow = false,
+        )
+        write(next)
+        _state.value = next
+        next
+    }
+
+    fun updateLiveStatus(status: CarLiveStatus) {
+        _liveStatus.value = status
+        if (status.cfgVersion > 0L) {
+            synchronized(lock) {
+                val cur = _state.value
+                if (status.cfgVersion > cur.syncedCfgVersion) {
+                    val next = cur.copy(
+                        syncedCfgVersion = status.cfgVersion,
+                        lastSyncedAtMs = if (cur.lastSyncedAtMs == 0L) status.receivedAtMs else cur.lastSyncedAtMs,
+                    )
+                    write(next)
+                    _state.value = next
+                }
+            }
+        }
+    }
+
+    /**
+     * Builds the unified `cmd: "car_cfg"` JSON payload combining `CarBridgeStore`,
+     * `AutoSunshadeStore`, and `ValetModeStore`.
+     */
+    fun buildCarConfigPayloadJson(
+        context: Context,
+        reqId: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): String {
+        val bridge = current()
+        val sun = AutoSunshadeStore.get(context).current()
+        val valet = ValetModeStore.get(context).current()
+        val valetSession = valet.activeSession
+        val valetExpiresAtSec = if (valetSession != null) {
+            (valetSession.startedAtMs / 1000L) + 12L * 3600L
+        } else {
+            0L
+        }
+        val effectiveVersion = if (bridge.localCfgVersion > 0L) bridge.localCfgVersion else nowSec.coerceAtLeast(1L)
+        return buildCarConfigPayloadJson(
+            reqId = reqId,
+            cfgVersion = effectiveVersion,
+            nowSec = nowSec,
+            sunriseOffsetMin = sun.sunriseOffsetMin,
+            sunsetOffsetMin = sun.sunsetOffsetMin,
+            bridge = bridge,
+            valetActive = valetSession != null,
+            valetExpiresAtSec = valetExpiresAtSec,
+        )
+    }
+
+    private fun read(): CarBridgeConfig = sanitize(
+        CarBridgeConfig(
+            localCfgVersion = prefs.getLong(K_LOCAL_VER, 0L),
+            syncedCfgVersion = prefs.getLong(K_SYNCED_VER, 0L),
+            lastSyncedAtMs = prefs.getLong(K_LAST_SYNCED_MS, 0L),
+            lastSyncAttemptAtMs = prefs.getLong(K_LAST_ATTEMPT_MS, 0L),
+            lastSyncError = prefs.getString(K_LAST_ERR, "").orEmpty(),
+            defaultComfortOnConnect = prefs.getBoolean(K_COMFORT_DEFAULT, false),
+            preserveSmartClimateHandoff = prefs.getBoolean(K_CLIMATE_HANDOFF, true),
+            autoDeterOnAlarm = prefs.getBoolean(K_DETER_ALARM, true),
+            autoDeterOnAlert = prefs.getBoolean(K_DETER_ALERT, false),
+            deterVoiceEnabled = prefs.getBoolean(K_DETER_VOICE, true),
+            deterChimeEnabled = prefs.getBoolean(K_DETER_CHIME, true),
+            deterLightsEnabled = prefs.getBoolean(K_DETER_LIGHTS, true),
+            voiceLang = prefs.getString(K_VOICE_LANG, DEFAULT_VOICE_LANG).orEmpty(),
+            valetMaxSpeedKmh = prefs.getInt(K_VALET_MAX_SPEED, DEFAULT_VALET_MAX_SPEED_KMH),
+            valetAutoLockIdleMin = prefs.getInt(K_VALET_IDLE_MIN, DEFAULT_VALET_IDLE_LOCK_MIN),
+            valetEnforceComfort = prefs.getBoolean(K_VALET_COMFORT, true),
+            valetCabinWarnings = prefs.getBoolean(K_VALET_CABIN_WARN, true),
+        ),
+    )
+
+    private fun write(c: CarBridgeConfig) {
+        prefs.edit().apply {
+            putLong(K_LOCAL_VER, c.localCfgVersion)
+            putLong(K_SYNCED_VER, c.syncedCfgVersion)
+            putLong(K_LAST_SYNCED_MS, c.lastSyncedAtMs)
+            putLong(K_LAST_ATTEMPT_MS, c.lastSyncAttemptAtMs)
+            putString(K_LAST_ERR, c.lastSyncError)
+            putBoolean(K_COMFORT_DEFAULT, c.defaultComfortOnConnect)
+            putBoolean(K_CLIMATE_HANDOFF, c.preserveSmartClimateHandoff)
+            putBoolean(K_DETER_ALARM, c.autoDeterOnAlarm)
+            putBoolean(K_DETER_ALERT, c.autoDeterOnAlert)
+            putBoolean(K_DETER_VOICE, c.deterVoiceEnabled)
+            putBoolean(K_DETER_CHIME, c.deterChimeEnabled)
+            putBoolean(K_DETER_LIGHTS, c.deterLightsEnabled)
+            putString(K_VOICE_LANG, c.voiceLang)
+            putInt(K_VALET_MAX_SPEED, c.valetMaxSpeedKmh)
+            putInt(K_VALET_IDLE_MIN, c.valetAutoLockIdleMin)
+            putBoolean(K_VALET_COMFORT, c.valetEnforceComfort)
+            putBoolean(K_VALET_CABIN_WARN, c.valetCabinWarnings)
+        }.apply()
+    }
+
+    companion object {
+        const val DEFAULT_VALET_MAX_SPEED_KMH = 30
+        const val DEFAULT_VALET_IDLE_LOCK_MIN = 5
+        const val DEFAULT_VOICE_LANG = "es"
+        val VALET_SPEED_PRESETS_KMH = listOf(20, 30, 40, 50)
+        val VALET_IDLE_PRESETS_MIN = listOf(3, 5, 10, 15)
+
+        private const val PREFS_NAME = "oz_car_bridge"
+        private const val K_LOCAL_VER = "local_cfg_ver"
+        private const val K_SYNCED_VER = "synced_cfg_ver"
+        private const val K_LAST_SYNCED_MS = "last_synced_ms"
+        private const val K_LAST_ATTEMPT_MS = "last_attempt_ms"
+        private const val K_LAST_ERR = "last_sync_err"
+        private const val K_COMFORT_DEFAULT = "rtd_comfort_default"
+        private const val K_CLIMATE_HANDOFF = "rtd_climate_handoff"
+        private const val K_DETER_ALARM = "deter_alarm"
+        private const val K_DETER_ALERT = "deter_alert"
+        private const val K_DETER_VOICE = "deter_voice"
+        private const val K_DETER_CHIME = "deter_chime"
+        private const val K_DETER_LIGHTS = "deter_lights"
+        private const val K_VOICE_LANG = "voice_lang"
+        private const val K_VALET_MAX_SPEED = "valet_max_speed_kmh"
+        private const val K_VALET_IDLE_MIN = "valet_idle_lock_min"
+        private const val K_VALET_COMFORT = "valet_enforce_comfort"
+        private const val K_VALET_CABIN_WARN = "valet_cabin_warnings"
+
+        private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+        @Volatile
+        private var instance: CarBridgeStore? = null
+
+        fun get(context: Context): CarBridgeStore =
+            instance ?: synchronized(this) {
+                instance ?: CarBridgeStore(
+                    context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+                ).also { instance = it }
+            }
+
+        fun sanitize(c: CarBridgeConfig): CarBridgeConfig = c.copy(
+            localCfgVersion = c.localCfgVersion.coerceAtLeast(0L),
+            syncedCfgVersion = c.syncedCfgVersion.coerceAtLeast(0L),
+            voiceLang = if (c.voiceLang.equals("en", ignoreCase = true)) "en" else "es",
+            valetMaxSpeedKmh = c.valetMaxSpeedKmh.coerceIn(15, 120),
+            valetAutoLockIdleMin = c.valetAutoLockIdleMin.coerceIn(2, 30),
+        )
+
+        /** Pure payload serializer (shared by runtime worker and unit tests). */
+        fun buildCarConfigPayloadJson(
+            reqId: String,
+            cfgVersion: Long,
+            nowSec: Long,
+            sunriseOffsetMin: Int,
+            sunsetOffsetMin: Int,
+            bridge: CarBridgeConfig,
+            valetActive: Boolean,
+            valetExpiresAtSec: Long,
+        ): String = buildJsonObject {
+            put("cmd", "car_cfg")
+            put("reqId", reqId)
+            put("cfgVersion", cfgVersion.coerceAtLeast(1L))
+            put("ts", nowSec)
+            putJsonObject("sunshade") {
+                put("riseOffsetMin", sunriseOffsetMin.coerceIn(-120, 120))
+                put("setOffsetMin", sunsetOffsetMin.coerceIn(-120, 120))
+            }
+            putJsonObject("readyToDrive") {
+                put("defaultComfortOnConnect", bridge.defaultComfortOnConnect)
+                put("preserveSmartClimateHandoff", bridge.preserveSmartClimateHandoff)
+            }
+            putJsonObject("deterrence") {
+                put("autoDeterOnAlarm", bridge.autoDeterOnAlarm)
+                put("autoDeterOnAlert", bridge.autoDeterOnAlert)
+                put("voiceEnabled", bridge.deterVoiceEnabled)
+                put("chimeEnabled", bridge.deterChimeEnabled)
+                put("lightsEnabled", bridge.deterLightsEnabled)
+                put("lang", if (bridge.voiceLang.equals("en", ignoreCase = true)) "en" else "es")
+            }
+            putJsonObject("valet") {
+                put("active", valetActive)
+                put("expiresAtSec", if (valetActive) valetExpiresAtSec.coerceAtLeast(0L) else 0L)
+                put("maxSpeedKmh", bridge.valetMaxSpeedKmh.coerceIn(15, 120))
+                put("autoLockIdleMin", bridge.valetAutoLockIdleMin.coerceIn(2, 30))
+                put("enforceComfort", bridge.valetEnforceComfort)
+                put("cabinWarnings", bridge.valetCabinWarnings)
+            }
+        }.toString()
+
+        /** Pure parser for `zeekr-shortcut-car`'s `car,status` JSON body. */
+        fun parseLiveStatusJson(rawJson: String, receivedAtMs: Long = System.currentTimeMillis()): CarLiveStatus? {
+            val trimmed = rawJson.trim()
+            if (trimmed.isEmpty() || !trimmed.startsWith("{")) return null
+            val obj = runCatching { json.parseToJsonElement(trimmed).jsonObject }.getOrNull() ?: return null
+            val ts = obj.longOf("ts") ?: (receivedAtMs / 1000L)
+            return CarLiveStatus(
+                carTsSec = ts,
+                receivedAtMs = receivedAtMs,
+                cfgVersion = obj.longOf("cfgVersion") ?: 0L,
+                valetActive = obj.boolOf("valet") ?: false,
+                cabinC = obj.doubleOf("cabinC"),
+                outC = obj.doubleOf("outC"),
+                soc = obj.intOf("soc"),
+                rangeKm = obj.intOf("rangeKm"),
+                battC = obj.doubleOf("battC"),
+                odoKm = obj.intOf("odoKm"),
+                speedKmh = obj.intOf("speedKmh"),
+                gear = obj.strOf("gear"),
+                sentry = obj.intOf("sentry"),
+                driveMode = obj.intOf("driveMode"),
+                doorsMask = obj.intOf("doorsMask") ?: 0,
+                chargePortOpen = obj.boolOf("chargePortOpen"),
+                shadeStep = obj.intOf("shadeStep"),
+                shadePct = obj.intOf("shadePct"),
+                locked = obj.boolOf("locked"),
+            )
+        }
+
+        private fun JsonObject.strOf(key: String): String? =
+            (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+
+        private fun JsonObject.intOf(key: String): Int? =
+            (this[key] as? JsonPrimitive)?.intOrNull
+
+        private fun JsonObject.longOf(key: String): Long? =
+            (this[key] as? JsonPrimitive)?.longOrNull
+
+        private fun JsonObject.doubleOf(key: String): Double? =
+            (this[key] as? JsonPrimitive)?.doubleOrNull
+
+        private fun JsonObject.boolOf(key: String): Boolean? =
+            (this[key] as? JsonPrimitive)?.booleanOrNull
+    }
+}
