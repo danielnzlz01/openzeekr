@@ -1,11 +1,9 @@
 package com.openzeekr.app.parkeddrain
 
 import android.content.Context
-import androidx.core.app.NotificationCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
-import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -23,7 +21,6 @@ import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.resilience.AutomationStatusNotifier
 import com.openzeekr.app.resilience.CloudRetryPolicy
 import com.openzeekr.app.util.CarNotificationCategory
-import com.openzeekr.app.util.CarNotifier
 import com.openzeekr.app.util.Logx
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -34,8 +31,8 @@ import kotlin.math.roundToInt
  * Passive, zero-extra-wake-up Parked Drain Tracker worker + live-status observer.
  *
  * Lifecycle:
- *  - On car Bluetooth disconnect ([enqueueParkStart], +15 s settle delay): captures one start
- *    snapshot (SOC, range, odometer, ambient temp, Trusted Area, Sentry state).
+ *  - Start baseline: recorded by `ParkGateWorker` ([recordBaselineFromParkGate]) once the car is
+ *    confirmed parked, sharing the same single status fetch.
  *  - While parked: NEVER wakes the car on a timer; passively observes snapshots whenever the user
  *    opens OpenZeekr ([onLiveStatus]) or other automations refresh status.
  *  - On car Bluetooth reconnect ([enqueueParkEnd], +20 s walk-by debounce): ignores brief walk-by
@@ -46,18 +43,6 @@ class ParkedDrainWorker(
     appContext: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
-
-    override suspend fun getForegroundInfo(): ForegroundInfo {
-        CarNotifier.ensureChannels(applicationContext)
-        val notif = NotificationCompat.Builder(applicationContext, CarNotificationCategory.CHARGING.channelId)
-            .setSmallIcon(com.openzeekr.core.R.drawable.ic_logo)
-            .setContentTitle(applicationContext.getString(R.string.drain_checking))
-            .setPriority(NotificationCompat.PRIORITY_MIN)
-            .setSilent(true)
-            .setOngoing(true)
-            .build()
-        return ForegroundInfo(NOTIF_ID_PROGRESS, notif)
-    }
 
     override suspend fun doWork(): Result {
         val deps = (applicationContext as? DepsHolder)?.deps ?: return Result.failure()
@@ -73,64 +58,9 @@ class ParkedDrainWorker(
         val eventTimeMs = inputData.getLong(KEY_EVENT_TIME_MS, System.currentTimeMillis())
 
         return when (mode) {
-            MODE_START -> handleParkStart(deps, store, eventTimeMs, retryAttempt)
             MODE_END -> handleParkEnd(deps, store, eventTimeMs, retryAttempt)
             else -> Result.success()
         }
-    }
-
-    private suspend fun handleParkStart(
-        deps: Deps,
-        store: ParkedDrainStore,
-        disconnectTimeMs: Long,
-        retryAttempt: Int,
-    ): Result {
-        // If user already reconnected to the car before the settle delay elapsed, skip starting a park.
-        if (BtAutoSentryStore.get(applicationContext).isTargetDeviceConnected(applicationContext)) {
-            Logx.d("parkdrain", "start cancelled: car BT already reconnected")
-            return Result.success()
-        }
-
-        val nowMs = System.currentTimeMillis()
-        val timeStr = ZonedDateTime.now().toLocalTime().format(TIME_FMT)
-        val liveResult = deps.control.status()
-        val status = when (liveResult) {
-            is CallResult.Ok -> liveResult.value
-            is CallResult.Err -> {
-                // Fall back to fresh foreground cache (< 5 min old) if phone/car is temporarily offline.
-                val cached = deps.vehicleState.state.value
-                val cachedAgeMs = cached?.updateTime?.let { nowMs - it } ?: Long.MAX_VALUE
-                if (cached != null && cachedAgeMs in 0..MAX_CACHED_START_AGE_MS) {
-                    Logx.d("parkdrain", "start offline (${liveResult.message}) -> using fresh cached status")
-                    cached
-                } else {
-                    // Preserve a pending active park so when network returns we can still capture start SOC.
-                    val existing = store.current().activeSession
-                    if (existing == null) {
-                        store.update {
-                            it.copy(
-                                activeSession = ActiveParkSession(startTimeMs = disconnectTimeMs),
-                                lastSummary = applicationContext.getString(R.string.drain_status_started_pending, timeStr),
-                            )
-                        }
-                    }
-                    val nextDelay = if (CloudRetryPolicy.isTransient(liveResult.message)) {
-                        START_END_RETRY_SEC.getOrNull(retryAttempt)
-                    } else {
-                        null
-                    }
-                    if (nextDelay != null) {
-                        Logx.w("parkdrain", "start status failed (${liveResult.message}) -> retry #${retryAttempt + 1} in ${nextDelay}s")
-                        enqueueParkStart(applicationContext, disconnectTimeMs, delaySec = nextDelay, retryAttempt = retryAttempt + 1)
-                    }
-                    return Result.success()
-                }
-            }
-        }
-
-        val sentryConfirmed = fetchSentryArmedBestEffort(deps)
-        startOrRefreshActivePark(applicationContext, deps, store, status, disconnectTimeMs, sentryConfirmed)
-        return Result.success()
     }
 
     private suspend fun handleParkEnd(
@@ -198,16 +128,11 @@ class ParkedDrainWorker(
         private const val KEY_MODE = "mode"
         private const val KEY_RETRY_ATTEMPT = "retry_attempt"
         private const val KEY_EVENT_TIME_MS = "event_time_ms"
-        private const val MODE_START = "start"
         private const val MODE_END = "end"
-        private const val WORK_START = "parked_drain_start"
         private const val WORK_END = "parked_drain_end"
-        private const val NOTIF_ID_PROGRESS = 42_910
         internal const val NOTIF_ID_DRAIN_ALERT = 42_911
 
-        private const val START_SETTLE_DELAY_SEC = 15
         private const val END_DEBOUNCE_DELAY_SEC = 20
-        private const val MAX_CACHED_START_AGE_MS = 5 * 60_000L
         private const val MAX_END_FINALIZE_LAG_MS = 5 * 60_000L
         private val START_END_RETRY_SEC = intArrayOf(30, 60, 120)
 
@@ -217,35 +142,7 @@ class ParkedDrainWorker(
             .build()
 
         fun cancelPendingWork(context: Context) {
-            val wm = WorkManager.getInstance(context.applicationContext)
-            wm.cancelUniqueWork(WORK_START)
-            wm.cancelUniqueWork(WORK_END)
-        }
-
-        fun enqueueParkStart(
-            context: Context,
-            eventTimeMs: Long = System.currentTimeMillis(),
-            delaySec: Int = START_SETTLE_DELAY_SEC,
-            retryAttempt: Int = 0,
-        ) {
-            val wm = WorkManager.getInstance(context.applicationContext)
-            wm.cancelUniqueWork(WORK_END)
-            val req = OneTimeWorkRequestBuilder<ParkedDrainWorker>()
-                .setConstraints(NET_CONSTRAINTS)
-                .setInitialDelay(delaySec.toLong(), TimeUnit.SECONDS)
-                .setInputData(
-                    workDataOf(
-                        KEY_MODE to MODE_START,
-                        KEY_EVENT_TIME_MS to eventTimeMs,
-                        KEY_RETRY_ATTEMPT to retryAttempt,
-                    ),
-                )
-                .build()
-            wm.enqueueUniqueWork(
-                WORK_START,
-                if (retryAttempt > 0) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
-                req,
-            )
+            WorkManager.getInstance(context.applicationContext).cancelUniqueWork(WORK_END)
         }
 
         fun enqueueParkEnd(
@@ -255,7 +152,6 @@ class ParkedDrainWorker(
             retryAttempt: Int = 0,
         ) {
             val wm = WorkManager.getInstance(context.applicationContext)
-            wm.cancelUniqueWork(WORK_START)
             val req = OneTimeWorkRequestBuilder<ParkedDrainWorker>()
                 .setConstraints(NET_CONSTRAINTS)
                 .setInitialDelay(delaySec.toLong(), TimeUnit.SECONDS)

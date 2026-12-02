@@ -218,12 +218,11 @@ class SmartHeatLockWidgetReceiver : AppWidgetProvider() {
 }
 
 /**
- * Handles Lock Screen / AOD widget taps, notification Stop/Retry taps, and automatic stop when you
- * enter the car (`BluetoothDevice.ACTION_ACL_CONNECTED`).
+ * Non-exported receiver (`android:exported="false"`) for internal Lock Screen / AOD widget taps
+ * and Smart Climate notification Stop/Retry buttons.
  */
 class SmartClimateActionReceiver : BroadcastReceiver() {
 
-    @SuppressLint("MissingPermission")
     override fun onReceive(context: Context?, intent: Intent?) {
         val appCtx = context?.applicationContext ?: return
         when (intent?.action) {
@@ -257,24 +256,6 @@ class SmartClimateActionReceiver : BroadcastReceiver() {
                     reasonSummary = appCtx.getString(R.string.smart_climate_status_stopped_user, timeStr),
                 )
             }
-            BluetoothDevice.ACTION_ACL_CONNECTED -> {
-                if (!BtAutoSentryStore.hasBluetoothConnectPermission(appCtx)) return
-                val dev = runCatching {
-                    IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-                }.getOrNull() ?: return
-                val mac = runCatching { dev.address?.trim() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return
-                val bonded = runCatching { dev.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
-                val name = runCatching { dev.name?.trim().orEmpty() }.getOrDefault("")
-                val targetMac = BtAutoSentryStore.get(appCtx).current().deviceMac
-                if (!BtAutoSentryStore.matchesTargetDevice(targetMac, mac, name, isBonded = bonded)) return
-
-                val timeStr = LocalTime.now().format(TIME_FMT)
-                Logx.d("smartclimate", "car Bluetooth connected -> completing Hold Until In Car & cancelling any pending offline stop")
-                SmartClimateWorker.onCarBluetoothConnected(
-                    context = appCtx,
-                    reasonSummary = appCtx.getString(R.string.smart_climate_status_stopped_bt, timeStr),
-                )
-            }
         }
     }
 
@@ -284,6 +265,35 @@ class SmartClimateActionReceiver : BroadcastReceiver() {
         const val ACTION_RETRY_START = "com.openzeekr.app.smartclimate.RETRY_START"
         const val ACTION_STOP_USER = "com.openzeekr.app.smartclimate.STOP_USER"
         const val EXTRA_MODE = "extra_mode"
-        private val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
+        internal val TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
+    }
+}
+
+/**
+ * Exported receiver (`android:exported="true"`) listening ONLY for car Bluetooth
+ * `ACTION_ACL_CONNECTED` so Smart Climate Hold completes cleanly when you enter the car.
+ */
+class SmartClimateBtReceiver : BroadcastReceiver() {
+
+    @SuppressLint("MissingPermission")
+    override fun onReceive(context: Context?, intent: Intent?) {
+        val appCtx = context?.applicationContext ?: return
+        if (intent?.action != BluetoothDevice.ACTION_ACL_CONNECTED) return
+        if (!BtAutoSentryStore.hasBluetoothConnectPermission(appCtx)) return
+        val dev = runCatching {
+            IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+        }.getOrNull() ?: return
+        val mac = runCatching { dev.address?.trim() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return
+        val bonded = runCatching { dev.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
+        val name = runCatching { dev.name?.trim().orEmpty() }.getOrDefault("")
+        val targetMac = BtAutoSentryStore.get(appCtx).current().deviceMac
+        if (!BtAutoSentryStore.matchesTargetDevice(targetMac, mac, name, isBonded = bonded)) return
+
+        val timeStr = LocalTime.now().format(SmartClimateActionReceiver.TIME_FMT)
+        Logx.d("smartclimate", "car Bluetooth connected -> completing Hold Until In Car & cancelling any pending offline stop")
+        SmartClimateWorker.onCarBluetoothConnected(
+            context = appCtx,
+            reasonSummary = appCtx.getString(R.string.smart_climate_status_stopped_bt, timeStr),
+        )
     }
 }

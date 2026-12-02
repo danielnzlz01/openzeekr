@@ -46,9 +46,6 @@ object RainCheckClient {
             .build()
     }
 
-    fun isCurrentlyDry(lat: Double, lon: Double): Boolean =
-        checkWeather(lat, lon) == WeatherVerdict.DRY
-
     fun checkWeather(lat: Double, lon: Double): WeatherVerdict {
         if (!SolarCalculator.isValidCoordinate(lat, lon)) return WeatherVerdict.UNKNOWN
 

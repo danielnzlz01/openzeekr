@@ -86,8 +86,8 @@ jobs:
                   f.write("has_update=false\n")
           PY
 
-      - name: Merge upstream release into master (or open conflict issue safely)
-        id: merge
+      - name: Merge upstream release locally (or open conflict issue safely)
+        id: local_merge
         if: steps.check.outputs.has_update == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -100,15 +100,12 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           if git merge --no-edit "refs/tags/${UPSTREAM_TAG}"; then
-            git tag -f "${FORK_TAG}" HEAD
-            git push origin master
-            git push origin "refs/tags/${FORK_TAG}"
-            echo "merged=true" >> "${GITHUB_OUTPUT}"
-            echo "Cleanly merged ${UPSTREAM_TAG} and tagged ${FORK_TAG}."
+            echo "clean_merge=true" >> "${GITHUB_OUTPUT}"
+            echo "Cleanly merged ${UPSTREAM_TAG} locally; running verification before push."
           else
             CONFLICTS=$(git diff --name-only --diff-filter=U || true)
             git merge --abort || true
-            echo "merged=false" >> "${GITHUB_OUTPUT}"
+            echo "clean_merge=false" >> "${GITHUB_OUTPUT}"
 
             TITLE="Upstream OpenZeekr ${UPSTREAM_TAG} has merge conflicts"
             if ! gh issue list --state open --search "\"${TITLE}\" in:title" --json number --jq 'length' | grep -qx '[1-9][0-9]*'; then
@@ -119,12 +116,68 @@ jobs:
           ${CONFLICTS}
           \`\`\`
 
-          \`master\` was left untouched. Resolve the merge locally (or ask Antigravity to merge \`borconi/openzeekr\` \`${UPSTREAM_TAG}\`) and tag \`${FORK_TAG}\`.
+          \`master\` was left untouched. Resolve the merge locally and tag \`${FORK_TAG}\`.
           EOF
               )
               gh issue create --title "${TITLE}" --body "${BODY}"
             fi
             echo "::warning::Merge conflicts detected for ${UPSTREAM_TAG}; opened tracking issue and skipped release."
+          fi
+
+      - name: Set up JDK 17 for merge verification
+        if: steps.local_merge.outputs.clean_merge == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK packages for verification
+        if: steps.local_merge.outputs.clean_merge == 'true'
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          SDKMANAGER=$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)
+          NDK_VER=$(grep '^openzeekr.ndkVersion=' gradle.properties | cut -d= -f2 | tr -d '\r')
+          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null || true
+          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;${NDK_VER}" \
+            "cmake;3.22.1"
+
+      - name: Set up Gradle cache for verification
+        if: steps.local_merge.outputs.clean_merge == 'true'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify merged build, tests & lint before pushing
+        id: merge
+        if: steps.local_merge.outputs.clean_merge == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPSTREAM_TAG: ${{ steps.check.outputs.upstream_tag }}
+          FORK_TAG: ${{ steps.check.outputs.fork_tag }}
+          UPSTREAM_URL: ${{ steps.check.outputs.upstream_url }}
+        run: |
+          set -euo pipefail
+          if ./gradlew verifyTest :app:lintDebug -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8"; then
+            git tag -f "${FORK_TAG}" HEAD
+            git push origin master
+            git push origin "refs/tags/${FORK_TAG}"
+            echo "merged=true" >> "${GITHUB_OUTPUT}"
+            echo "Verified and pushed merged ${UPSTREAM_TAG} as ${FORK_TAG}."
+          else
+            echo "merged=false" >> "${GITHUB_OUTPUT}"
+            TITLE="Upstream OpenZeekr ${UPSTREAM_TAG} failed verification after merge"
+            if ! gh issue list --state open --search "\"${TITLE}\" in:title" --json number --jq 'length' | grep -qx '[1-9][0-9]*'; then
+              BODY=$(cat <<EOF
+          Automatic sync merged upstream **${UPSTREAM_TAG}** (${UPSTREAM_URL}) cleanly without git conflicts, but \`./gradlew verifyTest :app:lintDebug\` failed.
+
+          \`master\` was left untouched (nothing was pushed). Check the Actions run logs, adapt the fork to upstream API changes, and tag \`${FORK_TAG}\`.
+          EOF
+              )
+              gh issue create --title "${TITLE}" --body "${BODY}"
+            fi
+            echo "::warning::Post-merge verification failed for ${UPSTREAM_TAG}; master was NOT pushed."
           fi
 
   build-and-release:

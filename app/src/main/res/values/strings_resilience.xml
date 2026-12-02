@@ -12,7 +12,6 @@
     <string name="sunshade_retry_title">Sunshade · Retrying (%1$d/%2$d)</string>
     <string name="sunshade_retry_body">Waiting for signal (%1$s) — next try in %2$ds</string>
     <string name="sunshade_fail_title">Sunshade couldn\'t update</string>
-    <string name="sunshade_fail_body">Unreachable after retries (%1$s). Tap Retry when signal returns.</string>
     <string name="sunshade_fail_body_diag">Car didn\'t execute (%1$s). Tap Retry to send again.</string>
 
     <!-- Command Execution Tracker (Plan v3 Part A) -->

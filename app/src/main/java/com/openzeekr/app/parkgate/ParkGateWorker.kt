@@ -688,7 +688,7 @@ class ParkGateWorker(
         val valetPi = PendingIntent.getBroadcast(
             applicationContext,
             REQ_ENABLE_VALET,
-            Intent(applicationContext, ParkGateReceiver::class.java).apply {
+            Intent(applicationContext, ParkGateActionReceiver::class.java).apply {
                 action = ParkGateReceiver.ACTION_ENABLE_VALET
                 putExtra(ParkGateReceiver.EXTRA_DEVICE_NAME, deviceLabel)
             },
@@ -725,7 +725,7 @@ class ParkGateWorker(
         val lockPi = PendingIntent.getBroadcast(
             applicationContext,
             REQ_LOCK_AND_SENTRY,
-            Intent(applicationContext, ParkGateReceiver::class.java).apply {
+            Intent(applicationContext, ParkGateActionReceiver::class.java).apply {
                 action = ParkGateReceiver.ACTION_LOCK_AND_SENTRY
                 putExtra(ParkGateReceiver.EXTRA_DEVICE_NAME, deviceLabel)
             },
@@ -757,7 +757,7 @@ class ParkGateWorker(
         val lockPi = PendingIntent.getBroadcast(
             applicationContext,
             REQ_LOCK_AND_SENTRY,
-            Intent(applicationContext, ParkGateReceiver::class.java).apply {
+            Intent(applicationContext, ParkGateActionReceiver::class.java).apply {
                 action = ParkGateReceiver.ACTION_LOCK_AND_SENTRY
                 putExtra(ParkGateReceiver.EXTRA_DEVICE_NAME, deviceLabel)
             },
@@ -791,7 +791,7 @@ class ParkGateWorker(
         val lockPi = PendingIntent.getBroadcast(
             applicationContext,
             REQ_LOCK_AND_SENTRY,
-            Intent(applicationContext, ParkGateReceiver::class.java).apply {
+            Intent(applicationContext, ParkGateActionReceiver::class.java).apply {
                 action = ParkGateReceiver.ACTION_LOCK_AND_SENTRY
                 putExtra(ParkGateReceiver.EXTRA_DEVICE_NAME, deviceLabel)
             },
@@ -800,7 +800,7 @@ class ParkGateWorker(
         val skipPi = PendingIntent.getBroadcast(
             applicationContext,
             REQ_KEEP_UNLOCKED,
-            Intent(applicationContext, ParkGateReceiver::class.java).apply {
+            Intent(applicationContext, ParkGateActionReceiver::class.java).apply {
                 action = ParkGateReceiver.ACTION_KEEP_UNLOCKED
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -957,7 +957,7 @@ class ParkGateWorker(
             val endPi = PendingIntent.getBroadcast(
                 appCtx,
                 REQ_END_VALET,
-                Intent(appCtx, ParkGateReceiver::class.java).apply {
+                Intent(appCtx, ParkGateActionReceiver::class.java).apply {
                     action = ParkGateReceiver.ACTION_STOP_VALET
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,

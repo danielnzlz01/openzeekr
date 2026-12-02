@@ -88,7 +88,6 @@ class AutoSunshadeWorker(
                 return runCloudyParkedWatch(deps, store)
             }
 
-            // Early quick check before touching the network on BT_DISCONNECT at night.
             val preNow = ZonedDateTime.now()
             val preCoords = resolveFastCoords(store, deps.vehicleState.state.value)
             val preState = SolarCalculator.evaluate(
@@ -98,10 +97,6 @@ class AutoSunshadeWorker(
                 sunriseOffsetMin = cfg.sunriseOffsetMin,
                 sunsetOffsetMin = cfg.sunsetOffsetMin,
             )
-            if (trigger == TriggerSource.BT_DISCONNECT) {
-                Logx.d("sunshade", "BT_DISCONNECT ignored (no disconnect close command)")
-                return Result.success()
-            }
 
             // Zero delay on BT_CONNECT so cloud Park-gated commands fire at t = 0 ms before shifting to Drive!
             if (retryAttempt == 0 && trigger == TriggerSource.SOLAR_ALARM) {
@@ -533,7 +528,7 @@ class AutoSunshadeWorker(
                         val cancelPi = PendingIntent.getBroadcast(
                             applicationContext,
                             REQ_CANCEL_RETRY,
-                            Intent(applicationContext, AutoSunshadeReceiver::class.java).apply {
+                            Intent(applicationContext, AutoSunshadeInternalReceiver::class.java).apply {
                                 action = AutoSunshadeReceiver.ACTION_CANCEL_RETRY
                             },
                             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -571,7 +566,7 @@ class AutoSunshadeWorker(
                         val retryPi = PendingIntent.getBroadcast(
                             applicationContext,
                             REQ_RETRY_NOW,
-                            Intent(applicationContext, AutoSunshadeReceiver::class.java).apply {
+                            Intent(applicationContext, AutoSunshadeInternalReceiver::class.java).apply {
                                 action = AutoSunshadeReceiver.ACTION_RETRY_NOW
                                 putExtra(AutoSunshadeReceiver.EXTRA_TRIGGER, trigger.name)
                                 putExtra(AutoSunshadeReceiver.EXTRA_DEVICE_NAME, deviceLabel)
@@ -850,7 +845,6 @@ class AutoSunshadeWorker(
     private fun triggerLabel(trigger: TriggerSource, deviceLabel: String): String = when (trigger) {
         TriggerSource.SOLAR_ALARM -> applicationContext.getString(R.string.auto_sunshade_reason_solar)
         TriggerSource.BT_CONNECT -> applicationContext.getString(R.string.auto_sunshade_reason_bt_connect, deviceLabel)
-        TriggerSource.BT_DISCONNECT -> applicationContext.getString(R.string.auto_sunshade_reason_bt_disconnect, deviceLabel)
         TriggerSource.CLOUDY_PARKED_WATCH -> applicationContext.getString(R.string.auto_sunshade_reason_parked_sunny_breakout)
         TriggerSource.MANUAL -> applicationContext.getString(R.string.auto_sunshade_reason_manual)
     }

@@ -5,7 +5,7 @@
     <string name="overheat_toggle">Enable Cabin Overheat Protection</string>
     <string name="overheat_safe_vent_title">Stage 1 · Vent windows in Trusted Areas only</string>
     <string name="overheat_safe_vent_sub">Cracks windows + runs fan at Home/Work when Open-Meteo reports dry skies. Never opens windows in public parking.</string>
-    <string name="overheat_no_safe_zones_note">Add Home/Work under Security → Exclusion zones to enable Stage 1 window venting; until then only sealed Stage 2 A/C will run.</string>
+    <string name="overheat_no_safe_zones_note">Add Home/Work under Security → Trusted Areas to enable Stage 1 window venting; until then only sealed Stage 2 A/C will run.</string>
     <string name="overheat_vent_thresh_label">Stage 1 (Safe-Zone Vent)</string>
     <string name="overheat_ac_thresh_label">Stage 2 (Sealed Full A/C)</string>
     <string name="overheat_soc_floor_label">Battery safety floor</string>

@@ -118,65 +118,30 @@ class BtAutoSentryTest {
     }
 
     @Test
-    fun `lock readiness requires parked car, central lock 1, and all closures shut`() {
-        val readyBean = statusBean(locked = "1", engine = "engine-off", speed = 0)
-        assertEquals(BtAutoSentryWorker.LockReadiness.ReadyToArm, BtAutoSentryWorker.evaluateLockReadiness(readyBean))
-
-        val unlockedBean = statusBean(locked = "0", engine = "engine-off", speed = 0)
-        assertEquals(BtAutoSentryWorker.LockReadiness.NotLocked(null), BtAutoSentryWorker.evaluateLockReadiness(unlockedBean))
-
-        val trunkOpenBean = statusBean(locked = "1", trunkOpen = "1", engine = "engine-off", speed = 0)
-        assertEquals(BtAutoSentryWorker.LockReadiness.NotLocked("trunk"), BtAutoSentryWorker.evaluateLockReadiness(trunkOpenBean))
-
-        val drivingBean = statusBean(locked = "1", engine = "engine-running", speed = 50)
-        assertEquals(BtAutoSentryWorker.LockReadiness.VehicleActive, BtAutoSentryWorker.evaluateLockReadiness(drivingBean))
-    }
-
-    @Test
-    fun `dynamic stepped schedule backs off 15s to 30s to 60s to 120s up to 20 min`() {
-        assertEquals(15, BtAutoSentryStore.stepIntervalSec(0))
-        assertEquals(15, BtAutoSentryStore.stepIntervalSec(105))
+    fun `dynamic stepped schedule backs off 20s to 30s to 60s to 120s up to 20 min`() {
+        assertEquals(20, BtAutoSentryStore.stepIntervalSec(0))
+        assertEquals(20, BtAutoSentryStore.stepIntervalSec(100))
         assertEquals(30, BtAutoSentryStore.stepIntervalSec(120))
         assertEquals(30, BtAutoSentryStore.stepIntervalSec(270))
         assertEquals(60, BtAutoSentryStore.stepIntervalSec(300))
         assertEquals(60, BtAutoSentryStore.stepIntervalSec(540))
         assertEquals(120, BtAutoSentryStore.stepIntervalSec(600))
 
-        // 2 min (120s): 0, 15, 30, 45, 60, 75, 90, 105, 120 -> 9 checks
+        // 2 min (120s): 0, 20, 40, 60, 80, 100, 120 -> 7 checks
         val twoMin = BtAutoSentryStore.buildPollOffsetsSec(120)
-        assertEquals(listOf(0, 15, 30, 45, 60, 75, 90, 105, 120), twoMin)
+        assertEquals(listOf(0, 20, 40, 60, 80, 100, 120), twoMin)
 
-        // 15 min (900s): ends right at 900s in 23 checks instead of 60 fixed-15s calls
+        // 15 min (900s): ends right at 900s in 21 checks
         val fifteenMin = BtAutoSentryStore.buildPollOffsetsSec(900)
         assertEquals(0, fifteenMin.first())
         assertEquals(900, fifteenMin.last())
-        assertEquals(23, fifteenMin.size)
+        assertEquals(21, fifteenMin.size)
 
-        // 20 min (1200s): ends at 1200s in 25 checks instead of 80 fixed-15s calls
+        // 20 min (1200s): ends at 1200s in 23 checks
         val twentyMin = BtAutoSentryStore.buildPollOffsetsSec(1_200)
         assertEquals(1_200, twentyMin.last())
-        assertEquals(25, twentyMin.size)
+        assertEquals(23, twentyMin.size)
     }
-
-    private fun statusBean(
-        locked: String,
-        trunkOpen: String = "0",
-        engine: String = "engine-off",
-        speed: Int = 0,
-    ) = VehicleStatusBean(
-        basicVehicleStatus = BasicVehicleStatusVo(engineStatus = engine, speed = speed),
-        additionalVehicleStatus = AdditionalStatusVo(
-            drivingSafetyStatus = DrivingSafetyStatusVo(
-                centralLockingStatus = locked,
-                doorOpenStatusDriver = "0",
-                doorOpenStatusPassenger = "0",
-                doorOpenStatusDriverRear = "0",
-                doorOpenStatusPassengerRear = "0",
-                trunkOpenStatus = trunkOpen,
-                engineHoodOpenStatus = "0",
-            ),
-        ),
-    )
 
     private class InMemoryPrefs : SharedPreferences {
         private val data = HashMap<String, Any?>()

@@ -674,7 +674,7 @@ class CabinOverheatWorker(
         }
 
         private fun buildCloseWindowsNowIntent(appContext: Context, zoneLabel: String): PendingIntent {
-            val intent = Intent(appContext, CabinOverheatReceiver::class.java).apply {
+            val intent = Intent(appContext, CabinOverheatActionReceiver::class.java).apply {
                 action = CabinOverheatReceiver.ACTION_CLOSE_WINDOWS_NOW
                 putExtra(CabinOverheatReceiver.EXTRA_ZONE_NAME, zoneLabel)
             }
@@ -687,7 +687,7 @@ class CabinOverheatWorker(
         }
 
         private fun buildCancelRainRetryIntent(appContext: Context): PendingIntent {
-            val intent = Intent(appContext, CabinOverheatReceiver::class.java).apply {
+            val intent = Intent(appContext, CabinOverheatActionReceiver::class.java).apply {
                 action = CabinOverheatReceiver.ACTION_CANCEL_RAIN_RETRY
             }
             return PendingIntent.getBroadcast(
@@ -780,19 +780,6 @@ class CabinOverheatWorker(
                 WORK_URGENT_CLOSE,
                 if (retryAttempt > 0) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
                 builder.build(),
-            )
-        }
-
-        fun enqueueManualCheck(context: Context) {
-            val req = OneTimeWorkRequestBuilder<CabinOverheatWorker>()
-                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                .setConstraints(NET_CONSTRAINTS)
-                .setInputData(workDataOf(KEY_MANUAL to true))
-                .build()
-            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-                WORK_MANUAL,
-                ExistingWorkPolicy.REPLACE,
-                req,
             )
         }
     }
