@@ -81,13 +81,17 @@ object SentryNtfyClient {
             get() = tags.any { it.equals("find", ignoreCase = true) } &&
                 tags.any { it.equals("ack", ignoreCase = true) }
 
+        val isWarnAck: Boolean
+            get() = tags.any { it.equals("warn", ignoreCase = true) } &&
+                tags.any { it.equals("ack", ignoreCase = true) }
+
         val isValetAlert: Boolean
             get() = tags.any { it.equals("valet", ignoreCase = true) } &&
                 tags.any { it.equals("car", ignoreCase = true) }
 
         /** Control/telemetry replies that should never pollute the Sentry camera alert list. */
         val isSilentControlReply: Boolean
-            get() = isSunshadeAck || isCfgAck || isStatusReply || isSecureAck || isFindAck
+            get() = isSunshadeAck || isCfgAck || isStatusReply || isSecureAck || isFindAck || isWarnAck
 
         val isAckOk: Boolean
             get() = tags.any { it.equals("ok", ignoreCase = true) }
@@ -471,6 +475,99 @@ object SentryNtfyClient {
             kotlinx.coroutines.delay(1_100L)
             val msgs = pollMessages(serverUrl, topic, "5m").getOrNull().orEmpty()
             val match = msgs.lastOrNull { it.isFindAck && it.requestIdTag == reqId }
+            if (match != null) {
+                return ActionAckResult(ok = match.isAckOk, message = match.message)
+            }
+        }
+        return null
+    }
+
+    /** Sends a bundled spoken/chime preset (`cmd: "warn"`) to `<topic>-cmd`. */
+    fun publishWarnPreset(
+        serverUrl: String,
+        topic: String,
+        preset: String,
+        lang: String,
+        chime: Boolean,
+        lights: Boolean,
+        target: String = "exterior",
+        reqId: String = newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Result<Unit> = runCatching {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        require(base.isNotEmpty() && cmdTopic.isNotEmpty()) { "Invalid ntfy server or topic" }
+        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: error("Malformed command URL")
+        val payload = buildJsonObject {
+            put("cmd", "warn")
+            put("reqId", reqId)
+            put("preset", preset)
+            put("lang", if (lang.equals("en", ignoreCase = true)) "en" else "es")
+            put("chime", chime)
+            put("lights", lights)
+            put("target", target)
+            put("ts", nowSec)
+        }.toString()
+        val req = Request.Builder().url(url).post(payload.toRequestBody(jsonMediaType)).build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("warn HTTP ${resp.code}")
+        }
+    }
+
+    /**
+     * Uploads a phone-synthesized 16 kHz mono WAV attachment (`cmd: "warn_audio"`) to `<topic>-cmd`
+     * via `PUT` so `zeekr-shortcut-car` resamples it to 48 kHz and plays it on the exterior speaker.
+     */
+    fun publishWarnCustomAudio(
+        serverUrl: String,
+        topic: String,
+        wavBytes: ByteArray,
+        chime: Boolean,
+        lights: Boolean,
+        target: String = "exterior",
+        reqId: String = newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Result<Unit> = runCatching {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        require(base.isNotEmpty() && cmdTopic.isNotEmpty()) { "Invalid ntfy server or topic" }
+        require(wavBytes.size in 45..com.openzeekr.app.carbridge.PhoneTtsWavSynthesizer.MAX_WAV_BYTES) {
+            "Invalid WAV size (${wavBytes.size} bytes)"
+        }
+        val metaJson = buildJsonObject {
+            put("cmd", "warn_audio")
+            put("reqId", reqId)
+            put("chime", chime)
+            put("lights", lights)
+            put("target", target)
+            put("ts", nowSec)
+        }.toString()
+        val url = "$base/$cmdTopic".toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.addQueryParameter("filename", "warn.wav")
+            ?.addQueryParameter("message", metaJson)
+            ?.build()
+            ?: error("Malformed warn_audio URL")
+        val req = Request.Builder()
+            .url(url)
+            .put(wavBytes.toRequestBody("audio/wav".toMediaType()))
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("warn_audio HTTP ${resp.code}")
+        }
+    }
+
+    suspend fun awaitWarnAck(
+        serverUrl: String,
+        topic: String,
+        reqId: String,
+        maxWaitMs: Long = 10_000L,
+    ): ActionAckResult? {
+        val deadline = System.currentTimeMillis() + maxWaitMs
+        while (System.currentTimeMillis() < deadline) {
+            kotlinx.coroutines.delay(1_200L)
+            val msgs = pollMessages(serverUrl, topic, "5m").getOrNull().orEmpty()
+            val match = msgs.lastOrNull { it.isWarnAck && it.requestIdTag == reqId }
             if (match != null) {
                 return ActionAckResult(ok = match.isAckOk, message = match.message)
             }

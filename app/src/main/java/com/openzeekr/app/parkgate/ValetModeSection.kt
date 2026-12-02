@@ -204,6 +204,88 @@ fun ValetModeSection(
                 }
             }
         }
+
+        // Offline Car-Side Valet Guard (synced to Zeekr Shortcut via car_cfg)
+        val bridgeStore = remember(context) { com.openzeekr.app.carbridge.CarBridgeStore.get(context) }
+        val bridge by bridgeStore.state.collectAsState()
+        val ntfyCfg by remember(context) { com.openzeekr.app.sentryntfy.SentryNtfyStore.get(context).state }.collectAsState()
+
+        fun updateCarValet(transform: (com.openzeekr.app.carbridge.CarBridgeConfig) -> com.openzeekr.app.carbridge.CarBridgeConfig) {
+            bridgeStore.updateCarSetting(transform = transform)
+            if (ntfyCfg.isConfigured) {
+                com.openzeekr.app.carbridge.CarBridgeSyncWorker.syncNow(context, force = true)
+            }
+        }
+
+        StudioDivider()
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                stringResource(R.string.valet_car_guard_header),
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Brand.accent,
+            )
+            Text(
+                stringResource(R.string.valet_car_guard_sub),
+                fontSize = 11.5.sp,
+                color = Brand.muted,
+            )
+
+            Text(
+                stringResource(R.string.valet_max_speed_label),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Brand.text,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.openzeekr.app.carbridge.CarBridgeStore.VALET_SPEED_PRESETS_KMH.forEach { kmh ->
+                    FilterChip(
+                        selected = bridge.valetMaxSpeedKmh == kmh,
+                        onClick = { updateCarValet { it.copy(valetMaxSpeedKmh = kmh) } },
+                        label = { Text(stringResource(R.string.valet_speed_chip, kmh), fontSize = 12.sp) },
+                    )
+                }
+            }
+
+            Text(
+                stringResource(R.string.valet_idle_lock_label),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Brand.text,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.openzeekr.app.carbridge.CarBridgeStore.VALET_IDLE_PRESETS_MIN.forEach { mins ->
+                    FilterChip(
+                        selected = bridge.valetAutoLockIdleMin == mins,
+                        onClick = { updateCarValet { it.copy(valetAutoLockIdleMin = mins) } },
+                        label = { Text(stringResource(R.string.valet_settled_min_chip, mins), fontSize = 12.sp) },
+                    )
+                }
+            }
+
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.valet_enforce_comfort_title), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    Text(stringResource(R.string.valet_enforce_comfort_sub), fontSize = 11.sp, color = Brand.muted)
+                }
+                Switch(
+                    checked = bridge.valetEnforceComfort,
+                    onCheckedChange = { on -> updateCarValet { it.copy(valetEnforceComfort = on) } },
+                    colors = brandSwitchColors(Brand.good),
+                )
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.valet_cabin_warn_title), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    Text(stringResource(R.string.valet_cabin_warn_sub), fontSize = 11.sp, color = Brand.muted)
+                }
+                Switch(
+                    checked = bridge.valetCabinWarnings,
+                    onCheckedChange = { on -> updateCarValet { it.copy(valetCabinWarnings = on) } },
+                    colors = brandSwitchColors(Brand.good),
+                )
+            }
+        }
     }
 
     val subText = if (active != null) {

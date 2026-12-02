@@ -44,6 +44,7 @@ class SentryNtfyReceiver : BroadcastReceiver() {
         const val ACTION_MUTE_UNTIL_BACK = "com.openzeekr.app.sentryntfy.ACTION_MUTE_UNTIL_BACK"
         const val ACTION_MARK_REAL = "com.openzeekr.app.sentryntfy.ACTION_MARK_REAL"
         const val ACTION_ARM_SENTRY_AND_SNAP = "com.openzeekr.app.sentryntfy.ACTION_ARM_SENTRY_AND_SNAP"
+        const val ACTION_WARN_PRESET = "com.openzeekr.app.sentryntfy.ACTION_WARN_PRESET"
         const val EXTRA_EVENT_ID = "event_id"
         const val EXTRA_VIEW = "snap_view"
         const val EXTRA_QUALITY = "snap_quality"
@@ -70,6 +71,11 @@ class SentryNtfyActionReceiver : BroadcastReceiver() {
             SentryNtfyReceiver.ACTION_FLASH_HORN -> {
                 Logx.d("sentryntfy", "Flash + Horn triggered from Sentry ntfy notification")
                 SentryNtfyWorker.enqueueFlashHorn(appCtx)
+            }
+
+            SentryNtfyReceiver.ACTION_WARN_PRESET -> {
+                Logx.d("sentryntfy", "Exterior Warn triggered from Sentry ntfy notification")
+                SentryNtfyWorker.enqueueWarnPreset(appCtx)
             }
 
             SentryNtfyReceiver.ACTION_CANCEL_FLASH_RETRY -> {
