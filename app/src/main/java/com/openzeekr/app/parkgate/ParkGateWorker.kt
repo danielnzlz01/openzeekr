@@ -1008,6 +1008,8 @@ class ParkGateWorker(
             postValetActiveNotification(appCtx, label)
             enqueueValetPoll(appCtx, label, delaySec = delaySec, append = false)
             ValetLockWidget.refreshAll(appCtx)
+            com.openzeekr.app.carbridge.CarBridgeStore.get(appCtx).markDirty()
+            com.openzeekr.app.carbridge.CarBridgeSyncWorker.syncNow(appCtx, force = true)
         }
 
         /**
@@ -1025,6 +1027,8 @@ class ParkGateWorker(
             )
             cancelValetLoop(appCtx)
             ValetLockWidget.refreshAll(appCtx)
+            com.openzeekr.app.carbridge.CarBridgeStore.get(appCtx).markDirty()
+            com.openzeekr.app.carbridge.CarBridgeSyncWorker.syncNow(appCtx, force = true)
             return summary
         }
 

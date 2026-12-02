@@ -71,4 +71,47 @@
     <string name="car_action_find_lights_progress">Flashing lights to locate car…</string>
     <string name="car_action_find_lights_ok">Lights flashed</string>
     <string name="car_action_find_lights_err">Could not flash lights: %1$s</string>
+
+    <!-- ===== Exterior Speaker Warn & Sentry Auto-Deterrence ===== -->
+    <string name="deter_card_title">Exterior Speaker &amp; Sentry Deterrence</string>
+    <string name="deter_card_sub">Automatic offline car deterrence on Sentry events + remote exterior speaker warnings</string>
+    <string name="deter_lang_label">Spoken voice language</string>
+    <string name="deter_lang_es">Español</string>
+    <string name="deter_lang_en">English</string>
+    <string name="deter_on_alarm_title">Auto-deter on Sentry Alarm (Tier 4)</string>
+    <string name="deter_on_alarm_sub">Fires locally on break-in / tamper alarms (after 2 s owner check, 60 s cooldown)</string>
+    <string name="deter_on_alert_title">Also auto-deter on Sentry Alert (Tier 3)</string>
+    <string name="deter_on_alert_sub">Opt-in: fires on routine motion near the car (off by default)</string>
+    <string name="deter_chime_title">Exterior warning chime</string>
+    <string name="deter_voice_title">Exterior spoken warning</string>
+    <string name="deter_lights_title">Flash hazard + rear fog + welcome lights</string>
+    <string name="deter_open_warn_btn">🔊 Warn via Exterior Speaker</string>
+    <string name="deter_warn_dialog_title">🔊 Exterior Speaker Warn</string>
+    <string name="deter_warn_presets_label">Quick presets</string>
+    <string name="deter_preset_sentry">Recording (default)</string>
+    <string name="deter_preset_step_back">Step back</string>
+    <string name="deter_preset_owner_watching">Owner watching live</string>
+    <string name="deter_preset_chime">Chime only</string>
+    <string name="deter_warn_custom_label">Custom spoken message</string>
+    <string name="deter_warn_custom_hint">Type any message to speak outside the car…</string>
+    <string name="deter_warn_opt_chime">Prepend attention chime</string>
+    <string name="deter_warn_opt_lights">Also flash warning lights</string>
+    <string name="deter_warn_speak_btn">Speak custom message</string>
+    <string name="deter_warn_sending">Sending exterior warning to car…</string>
+    <string name="deter_warn_synthesizing">Synthesizing voice clip…</string>
+    <string name="deter_warn_confirmed">✓ Exterior warning played on car</string>
+    <string name="deter_warn_queued">Warning sent to car (awaiting confirmation)</string>
+    <string name="deter_warn_failed">Could not play exterior warning: %1$s</string>
+    <string name="deter_notif_action_warn">🔊 Warn</string>
+
+    <!-- ===== Offline Car-Side Valet Guard (Zeekr Shortcut) ===== -->
+    <string name="valet_car_guard_header">Offline Car Guard (works underground)</string>
+    <string name="valet_car_guard_sub">Synced to Zeekr Shortcut so the car enforces limits, warns in-cabin, and locks itself even without LTE signal.</string>
+    <string name="valet_max_speed_label">Max speed alert &amp; cabin warning</string>
+    <string name="valet_speed_chip">%1$d km/h</string>
+    <string name="valet_idle_lock_label">Underground auto-close, lock &amp; Sentry after idle</string>
+    <string name="valet_enforce_comfort_title">Lock Drive Mode to Comfort</string>
+    <string name="valet_enforce_comfort_sub">Reverts automatically to Comfort if the valet switches to Standard/Sport</string>
+    <string name="valet_cabin_warn_title">Spoken in-car &amp; trunk warnings</string>
+    <string name="valet_cabin_warn_sub">Plays speed, trunk/frunk, and passenger/rear seat reminders locally</string>
 </resources>

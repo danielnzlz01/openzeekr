@@ -185,6 +185,7 @@ fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
             SentryAutoArmSection(deps)
             com.openzeekr.app.btautosentry.BtAutoSentrySection(deps)
             com.openzeekr.app.sentryntfy.SentryNtfySection(deps, snackbar)
+            com.openzeekr.app.carbridge.SentryDeterrenceSection(snackbar)
         }
     } else Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
         Label(stringResource(R.string.sec_header))
@@ -198,6 +199,7 @@ fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
             SentryAutoArmSection(deps)
             com.openzeekr.app.btautosentry.BtAutoSentrySection(deps)
             com.openzeekr.app.sentryntfy.SentryNtfySection(deps, snackbar)
+            com.openzeekr.app.carbridge.SentryDeterrenceSection(snackbar)
             // Owner-only (shared accounts are refused server-side). Both need the user's PIN.
             if (owner) {
                 SecRow(Icons.Filled.Inventory2, stringResource(R.string.sec_glovebox_lock),

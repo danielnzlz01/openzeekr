@@ -78,6 +78,7 @@ class SentryNtfyWorker(
                 armSentryFirst = inputData.getBoolean(KEY_ARM_FIRST, false),
             )
             MODE_FLASH_HORN -> runFlashHorn(retryAttempt)
+            MODE_WARN_PRESET -> runWarnPreset()
             else -> runPoll(notifyNew = inputData.getBoolean(KEY_NOTIFY, true))
         }
     }
@@ -106,8 +107,23 @@ class SentryNtfyWorker(
         if (messages.any { (nowSec - it.timeSec) in 0L..300L }) {
             com.openzeekr.app.carbridge.CarBridgeSyncWorker.flushIfPendingOnCarAwake(applicationContext)
         }
-        // Ignore manual error replies (`runManualCommand` handles them) & silent control/status replies
-        val fresh = messages.filter { it.id !in existingIds && !it.isErrorReply && !it.isSilentControlReply }
+        // Surface car-side offline ValetGuard alerts prominently without polluting Sentry photo gallery
+        val valetAlerts = messages.filter { it.isValetAlert && it.id != cfg.lastCursorId }
+        val latestValet = valetAlerts.lastOrNull()
+        if (notifyNew && latestValet != null) {
+            AutomationStatusNotifier.postFailure(
+                context = applicationContext,
+                notificationId = NOTIF_ID_VALET_CAR,
+                category = CarNotificationCategory.SECURITY,
+                title = latestValet.title,
+                body = latestValet.message,
+                alertUser = true,
+            )
+        }
+        // Ignore manual error replies, silent control/status replies, and car valet alerts
+        val fresh = messages.filter {
+            it.id !in existingIds && !it.isErrorReply && !it.isSilentControlReply && !it.isValetAlert
+        }
         val lastId = messages.lastOrNull()?.id ?: cfg.lastCursorId
         if (fresh.isEmpty()) {
             store.update {
@@ -593,6 +609,39 @@ class SentryNtfyWorker(
         return Result.success()
     }
 
+    private suspend fun runWarnPreset(): Result {
+        val ntfyCfg = SentryNtfyStore.get(applicationContext).current()
+        if (!ntfyCfg.isConfigured) return Result.success()
+        val bridge = com.openzeekr.app.carbridge.CarBridgeStore.get(applicationContext).current()
+        val reqId = SentryNtfyClient.newRequestId()
+        val pub = SentryNtfyClient.publishWarnPreset(
+            serverUrl = ntfyCfg.serverUrl,
+            topic = ntfyCfg.topic,
+            preset = "sentry",
+            lang = bridge.voiceLang,
+            chime = true,
+            lights = true,
+            reqId = reqId,
+        )
+        if (pub.isSuccess) {
+            val ack = SentryNtfyClient.awaitWarnAck(ntfyCfg.serverUrl, ntfyCfg.topic, reqId, maxWaitMs = 9_000L)
+            val body = when {
+                ack == null -> applicationContext.getString(R.string.deter_warn_queued)
+                ack.ok -> applicationContext.getString(R.string.deter_warn_confirmed)
+                else -> applicationContext.getString(R.string.deter_warn_failed, ack.message)
+            }
+            AutomationStatusNotifier.postCompleted(
+                context = applicationContext,
+                notificationId = NOTIF_ID_ACTION,
+                category = CarNotificationCategory.SECURITY,
+                title = applicationContext.getString(R.string.deter_notif_action_warn),
+                body = body,
+                silent = true,
+            )
+        }
+        return Result.success()
+    }
+
     companion object {
         private const val KEY_MODE = "mode"
         private const val KEY_EVENT_ID = "event_id"
@@ -607,6 +656,7 @@ class SentryNtfyWorker(
         private const val MODE_DOWNLOAD_ONE = "download_one"
         private const val MODE_MANUAL_CMD = "manual_cmd"
         private const val MODE_FLASH_HORN = "flash_horn"
+        private const val MODE_WARN_PRESET = "warn_preset"
 
         const val CMD_SNAP = "snap"
         const val CMD_ENHANCE = "enhance"
@@ -617,6 +667,7 @@ class SentryNtfyWorker(
         private const val WORK_PARKED_WATCH = "sentry_ntfy_parked_watch"
         private const val WORK_DL_PREFIX = "sentry_ntfy_dl_"
         private const val WORK_FLASH = "sentry_ntfy_flash_horn"
+        private const val WORK_WARN = "sentry_ntfy_warn_preset"
         private const val WORK_MANUAL_CMD = "sentry_ntfy_manual_cmd"
 
         private const val NOTIF_ID_SYNC = 42_710
@@ -629,6 +680,8 @@ class SentryNtfyWorker(
         private const val REQ_MARK_REAL = 42_717
         private const val REQ_ARM_AND_SNAP = 42_718
         private const val NOTIF_ID_SNAP_STATUS = 42_719
+        private const val REQ_WARN_PRESET = 42_720
+        private const val NOTIF_ID_VALET_CAR = 42_721
 
         // Cumulative ~60s wait window: 3 + 4 + 6 + 9 + 12 + 13 + 13 = 60s
         private val SNAPSHOT_POLL_INTERVALS_SEC = intArrayOf(3, 4, 6, 9, 12, 13, 13)
@@ -770,6 +823,7 @@ class SentryNtfyWorker(
                     ),
                 )
             } else {
+                builder.addAction(0, appCtx.getString(R.string.deter_notif_action_warn), buildWarnPendingIntent(appCtx))
                 builder.addAction(0, appCtx.getString(R.string.sentry_ntfy_action_flash_horn), buildFlashHornPendingIntent(appCtx))
                 if (bitmap == null && event.hasRemotePhoto && !showLoadingProgress) {
                     val kb = ((event.attachmentBytes ?: 95_000L) + 1023L) / 1024L
@@ -799,6 +853,29 @@ class SentryNtfyWorker(
             }
 
             runCatching { NotificationManagerCompat.from(appCtx).notify(NOTIF_ID_ALERT, builder.build()) }
+        }
+
+        private fun buildWarnPendingIntent(context: Context): PendingIntent =
+            PendingIntent.getBroadcast(
+                context,
+                REQ_WARN_PRESET,
+                Intent(context, SentryNtfyActionReceiver::class.java).apply {
+                    action = SentryNtfyReceiver.ACTION_WARN_PRESET
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+        fun enqueueWarnPreset(context: Context) {
+            val req = OneTimeWorkRequestBuilder<SentryNtfyWorker>()
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .setConstraints(NET_CONSTRAINTS)
+                .setInputData(workDataOf(KEY_MODE to MODE_WARN_PRESET))
+                .build()
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                WORK_WARN,
+                ExistingWorkPolicy.REPLACE,
+                req,
+            )
         }
 
         private fun buildFlashHornPendingIntent(context: Context): PendingIntent =

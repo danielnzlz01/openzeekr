@@ -143,4 +143,49 @@ class CarBridgeTest {
         assertFalse(synced.pendingSync)
         assertTrue(synced.isSynced)
     }
+
+    @Test
+    fun phoneTtsWavSynthesizer_normalizes48kStereoTo16kMonoWav() {
+        val sr = 48_000
+        val frames = 480 // 10 ms -> should become 160 frames at 16 kHz
+        val dataBytes = frames * 4 // stereo 16-bit
+        val buf = java.nio.ByteBuffer.allocate(44 + dataBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        buf.put("RIFF".toByteArray(Charsets.US_ASCII))
+        buf.putInt(36 + dataBytes)
+        buf.put("WAVE".toByteArray(Charsets.US_ASCII))
+        buf.put("fmt ".toByteArray(Charsets.US_ASCII))
+        buf.putInt(16)
+        buf.putShort(1)
+        buf.putShort(2) // stereo
+        buf.putInt(sr)
+        buf.putInt(sr * 4)
+        buf.putShort(4)
+        buf.putShort(16)
+        buf.put("data".toByteArray(Charsets.US_ASCII))
+        buf.putInt(dataBytes)
+        for (i in 0 until frames) {
+            val s = (kotlin.math.sin(2.0 * Math.PI * 500.0 * i / sr) * 12000).toInt().toShort()
+            buf.putShort(s)
+            buf.putShort(s)
+        }
+        val out = PhoneTtsWavSynthesizer.normalizeTo16kMonoWav(buf.array())
+        assertEquals(44 + 160 * 2, out.size)
+        val outBuf = java.nio.ByteBuffer.wrap(out).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        assertEquals(1.toShort(), outBuf.getShort(22)) // mono
+        assertEquals(16_000, outBuf.getInt(24)) // 16 kHz
+    }
+
+    @Test
+    fun ntfyClient_recognizesWarnAckAndCarValetAlerts() {
+        val ndjson = listOf(
+            """{"id":"w1","time":1700000010,"event":"message","title":"Exterior warning played","message":"ok","tags":["car","warn","ack","req_w1","ok"]}""",
+            """{"id":"v1","time":1700000011,"event":"message","title":"Valet speed alert","message":"42 km/h","tags":["car","valet","warning"]}""",
+        ).joinToString("\n")
+        val msgs = SentryNtfyClient.parseNdjson(ndjson)
+        assertEquals(2, msgs.size)
+        assertTrue(msgs[0].isWarnAck)
+        assertTrue(msgs[0].isSilentControlReply)
+        assertTrue(msgs[1].isValetAlert)
+        assertFalse(msgs[1].isSilentControlReply)
+    }
 }

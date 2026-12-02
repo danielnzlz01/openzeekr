@@ -545,6 +545,8 @@ fun SentryNtfySection(
         }
     }
 
+    var showWarnFromModal by remember { mutableStateOf(false) }
+
     expandedPhotoEvent?.let { ev ->
         var bmp by remember(ev.localFileName) { mutableStateOf<ImageBitmap?>(null) }
         LaunchedEffect(ev.localFileName) {
@@ -587,6 +589,18 @@ fun SentryNtfySection(
                             },
                         )
                     }
+                    if (cfg.isConfigured) {
+                        Text(
+                            stringResource(R.string.deter_open_warn_btn),
+                            fontSize = 12.sp,
+                            color = Brand.energy,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable {
+                                expandedPhotoEvent = null
+                                showWarnFromModal = true
+                            },
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -607,6 +621,13 @@ fun SentryNtfySection(
                     Text(stringResource(R.string.sched_cancel))
                 }
             },
+        )
+    }
+
+    if (showWarnFromModal) {
+        com.openzeekr.app.carbridge.RemoteWarnDialog(
+            onDismiss = { showWarnFromModal = false },
+            snackbar = snackbar,
         )
     }
 }

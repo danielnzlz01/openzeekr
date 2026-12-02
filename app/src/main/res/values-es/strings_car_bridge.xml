@@ -71,4 +71,47 @@
     <string name="car_action_find_lights_progress">Destellando luces para ubicar el coche…</string>
     <string name="car_action_find_lights_ok">Luces destelladas</string>
     <string name="car_action_find_lights_err">No se pudieron destellar las luces: %1$s</string>
+
+    <!-- ===== Altavoz exterior y disuasión Centinela ===== -->
+    <string name="deter_card_title">Altavoz exterior y disuasión Centinela</string>
+    <string name="deter_card_sub">Disuasión local automática en eventos Centinela + avisos remotos por el altavoz exterior</string>
+    <string name="deter_lang_label">Idioma de los avisos de voz</string>
+    <string name="deter_lang_es">Español</string>
+    <string name="deter_lang_en">English</string>
+    <string name="deter_on_alarm_title">Auto-disuasión en Alarma Centinela (Nivel 4)</string>
+    <string name="deter_on_alarm_sub">Actúa localmente ante intento de intrusión/golpe (tras 2 s de verificación, espera 60 s)</string>
+    <string name="deter_on_alert_title">También en Alerta Centinela (Nivel 3)</string>
+    <string name="deter_on_alert_sub">Opcional: actúa ante movimiento cercano rutinario (desactivado por defecto)</string>
+    <string name="deter_chime_title">Tono de advertencia exterior</string>
+    <string name="deter_voice_title">Mensaje de voz exterior</string>
+    <string name="deter_lights_title">Destellar intermitentes + niebla trasera + bienvenida</string>
+    <string name="deter_open_warn_btn">🔊 Advertir por altavoz exterior</string>
+    <string name="deter_warn_dialog_title">🔊 Aviso por altavoz exterior</string>
+    <string name="deter_warn_presets_label">Mensajes rápidos</string>
+    <string name="deter_preset_sentry">Estás siendo grabado</string>
+    <string name="deter_preset_step_back">Aléjate del vehículo</string>
+    <string name="deter_preset_owner_watching">Propietario mirando en vivo</string>
+    <string name="deter_preset_chime">Solo tono</string>
+    <string name="deter_warn_custom_label">Mensaje personalizado</string>
+    <string name="deter_warn_custom_hint">Escribe un mensaje para reproducir fuera del coche…</string>
+    <string name="deter_warn_opt_chime">Incluir tono de atención</string>
+    <string name="deter_warn_opt_lights">Destellar luces de advertencia</string>
+    <string name="deter_warn_speak_btn">Reproducir mensaje</string>
+    <string name="deter_warn_sending">Enviando aviso al coche…</string>
+    <string name="deter_warn_synthesizing">Sintetizando voz…</string>
+    <string name="deter_warn_confirmed">✓ Aviso reproducido en el coche</string>
+    <string name="deter_warn_queued">Aviso enviado al coche (esperando confirmación)</string>
+    <string name="deter_warn_failed">No se pudo reproducir el aviso: %1$s</string>
+    <string name="deter_notif_action_warn">🔊 Advertir</string>
+
+    <!-- ===== Guardia Valet offline en el coche (Zeekr Shortcut) ===== -->
+    <string name="valet_car_guard_header">Guardia Valet local (funciona en sótano)</string>
+    <string name="valet_car_guard_sub">Sincronizado a Zeekr Shortcut para limitar velocidad, avisar en cabina y cerrarse solo aunque no haya señal LTE.</string>
+    <string name="valet_max_speed_label">Límite de velocidad y aviso en cabina</string>
+    <string name="valet_speed_chip">%1$d km/h</string>
+    <string name="valet_idle_lock_label">Auto-cierre, bloqueo y Centinela tras inactividad</string>
+    <string name="valet_enforce_comfort_title">Mantener modo de manejo en Comfort</string>
+    <string name="valet_enforce_comfort_sub">Regresa automáticamente a Comfort si el valet cambia a Standard/Sport</string>
+    <string name="valet_cabin_warn_title">Avisos de voz en cabina y cajuela</string>
+    <string name="valet_cabin_warn_sub">Reproduce alertas locales de velocidad, cajuela y asientos traseros/copiloto</string>
 </resources>
