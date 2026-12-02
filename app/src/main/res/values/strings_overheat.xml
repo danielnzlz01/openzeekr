@@ -28,4 +28,6 @@
     <string name="overheat_status_cmd_failed">Cabin %1$d °C at %2$s · cooling command failed (%3$s)</string>
     <string name="overheat_status_not_ready">Sign in and select a vehicle to check cabin temperature</string>
     <string name="overheat_daylight_window">Active during daylight: %1$s – %2$s (synced with Auto Sunshade sunrise/sunset)</string>
+    <string name="overheat_status_sunset_sealed">Daylight ended at %1$s · sealed vented windows for the night</string>
+    <string name="overheat_status_fan_only">Cabin %1$d °C in %2$s · window vent failed, running cabin fan (%3$s)</string>
 </resources>

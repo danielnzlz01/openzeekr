@@ -22,7 +22,12 @@ class CloudRetryPolicyTest {
     fun `classifies auth unlocked and unsupported errors as permanent`() {
         assertFalse(CloudRetryPolicy.isTransient("079020: Invalid token"))
         assertFalse(CloudRetryPolicy.isTransient("HTTP 401 Unauthorized"))
+        assertFalse(CloudRetryPolicy.isTransient("HTTP 400 Bad Request"))
+        assertFalse(CloudRetryPolicy.isTransient("HTTP 404 Not Found"))
+        assertFalse(CloudRetryPolicy.isTransient("Token expired"))
+        assertFalse(CloudRetryPolicy.isTransient("Not signed in"))
         assertFalse(CloudRetryPolicy.isTransient("Vehicle is not locked"))
+        assertTrue(CloudRetryPolicy.isTransient("Vehicle is not locked", requireLocked = false))
         assertFalse(CloudRetryPolicy.isTransient("Feature unavailable in region"))
     }
 

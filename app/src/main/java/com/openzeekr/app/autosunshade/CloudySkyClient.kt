@@ -270,7 +270,7 @@ object CloudySkyClient {
 
     internal fun describeSky(snapshot: SkySnapshot): String = when {
         snapshot.weatherCode in 95..99 -> "storm · ${snapshot.cloudCoverPct}%"
-        snapshot.weatherCode in 71..86 -> "snow · ${snapshot.cloudCoverPct}%"
+        snapshot.weatherCode in 71..77 || snapshot.weatherCode in 85..86 -> "snow · ${snapshot.cloudCoverPct}%"
         snapshot.weatherCode in 51..67 || snapshot.weatherCode in 80..82 -> "rain · ${snapshot.cloudCoverPct}%"
         snapshot.weatherCode in 45..48 -> "fog · ${snapshot.cloudCoverPct}%"
         else -> "${snapshot.cloudCoverPct}% cloudy"

@@ -48,7 +48,29 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
                 AutoSunshadeWorker.cancelAllRetries(appCtx)
             }
 
-            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_BOOT_COMPLETED -> {
+                store.setCarBtConnected(false)
+                BtAutoSentryStore.get(appCtx).clearAllAclConnected()
+                if (cfg.enabled) {
+                    Logx.d("sunshade", "BOOT_COMPLETED -> cleared stale BT flags & re-arming sunrise/sunset schedule")
+                    AutoSunshadeScheduler.syncSchedule(appCtx)
+                }
+            }
+
+            android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                val state = intent.getIntExtra(
+                    android.bluetooth.BluetoothAdapter.EXTRA_STATE,
+                    android.bluetooth.BluetoothAdapter.ERROR,
+                )
+                if (state == android.bluetooth.BluetoothAdapter.STATE_OFF ||
+                    state == android.bluetooth.BluetoothAdapter.STATE_TURNING_OFF
+                ) {
+                    store.setCarBtConnected(false)
+                    BtAutoSentryStore.get(appCtx).clearAllAclConnected()
+                    Logx.d("sunshade", "Bluetooth adapter turned off -> cleared persisted car ACL flags")
+                }
+            }
+
             Intent.ACTION_TIMEZONE_CHANGED,
             Intent.ACTION_TIME_CHANGED -> {
                 if (cfg.enabled) {
@@ -115,11 +137,15 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
                     store.clearBtConnectDebounce(mac)
                     AutoSunshadeWorker.cancelBtWork(appCtx)
                     val label = name.ifBlank { mac }
-                    // Keep openedForCloudsPeriodKey intact (key fob lock keeps sunshade state as-is).
-                    // If the shade was opened for clouds today and it is still daytime, start the
-                    // zero-car-wakeup weather watch so we close it ONLY if the sun breaks out later!
-                    if (cfg.cloudyDayOpenEnabled &&
-                        cfg.openedForCloudsPeriodKey.isNotEmpty() &&
+                    val valetActive = com.openzeekr.app.parkgate.ValetModeStore.get(appCtx).current().isValetActive
+                    // Clear any stale openedForCloudsPeriodKey from a prior day so it can't trigger a spurious close!
+                    if (cfg.openedForCloudsPeriodKey.isNotEmpty() &&
+                        cfg.openedForCloudsPeriodKey != offlineSolar.currentPeriodKey
+                    ) {
+                        store.update { it.copy(openedForCloudsPeriodKey = "") }
+                    } else if (!valetActive &&
+                        cfg.cloudyDayOpenEnabled &&
+                        cfg.openedForCloudsPeriodKey == offlineSolar.currentPeriodKey &&
                         offlineSolar.desiredAction == SolarCalculator.SunshadeAction.CLOSE
                     ) {
                         Logx.d("sunshade", "ACL_DISCONNECTED ($label) with cloudy-opened shade -> starting Parked Cloudy-to-Sunny Watch")

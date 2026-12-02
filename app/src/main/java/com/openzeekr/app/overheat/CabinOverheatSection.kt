@@ -84,7 +84,13 @@ fun CabinOverheatSection(
             }
         }
     }
-    val daylightLabel = remember(sunshadeCfg, vehicleStatus) {
+    val daylightLabel = remember(
+        sunshadeCfg.cachedLat,
+        sunshadeCfg.cachedLon,
+        sunshadeCfg.sunriseOffsetMin,
+        sunshadeCfg.sunsetOffsetMin,
+        vehicleStatus?.basicVehicleStatus?.position,
+    ) {
         val carCoords = BtAutoSentryLocation.extractTrustedCarCoords(vehicleStatus?.basicVehicleStatus?.position)
         val lat = carCoords?.first ?: sunshadeCfg.cachedLat ?: Double.NaN
         val lon = carCoords?.second ?: sunshadeCfg.cachedLon ?: Double.NaN
@@ -100,10 +106,23 @@ fun CabinOverheatSection(
         ctx.getString(R.string.overheat_daylight_window, today.sunrise.format(fmt), today.sunset.format(fmt))
     }
 
+    fun applyEnabled(on: Boolean) {
+        store.update { it.copy(enabled = on) }
+        if (on) {
+            if (!AutoSunshadeStore.get(ctx).isCarBtCurrentlyConnected(ctx)) {
+                CabinOverheatWorker.startParkedWatch(ctx)
+            }
+        } else {
+            CabinOverheatWorker.stopParkedWatch(ctx)
+            CabinOverheatWorker.cancelUrgentClose(ctx)
+            com.openzeekr.app.resilience.AutomationStatusNotifier.dismiss(ctx, CabinOverheatWorker.NOTIF_ID_RESULT)
+        }
+    }
+
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) {
-        store.update { it.copy(enabled = true) }
+        applyEnabled(true)
     }
 
     fun setEnabled(on: Boolean) {
@@ -114,7 +133,9 @@ fun CabinOverheatSection(
                 ) {
                     add(Manifest.permission.BLUETOOTH_CONNECT)
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !com.openzeekr.app.resilience.AutomationStatusNotifier.canPost(ctx)
+                ) {
                     add(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
@@ -123,8 +144,7 @@ fun CabinOverheatSection(
                 return
             }
         }
-        store.update { it.copy(enabled = on) }
-        if (!on) CabinOverheatWorker.stopParkedWatch(ctx)
+        applyEnabled(on)
     }
 
     if (Brand.isStudio) {
@@ -257,6 +277,13 @@ fun CabinOverheatSection(
                             colors = brandSwitchColors(),
                         )
                     }
+                    if (cfg.safeZoneVentEnabled && appCfg.sentryExclusionZones.isEmpty()) {
+                        Text(
+                            stringResource(R.string.overheat_no_safe_zones_note),
+                            fontSize = 11.sp,
+                            color = Brand.energy,
+                        )
+                    }
                     if (cfg.safeZoneVentEnabled) {
                         Text("${stringResource(R.string.overheat_vent_thresh_label)}: ${cfg.ventThresholdC} °C", fontSize = 12.sp, color = Brand.muted)
                         Slider(
@@ -273,11 +300,19 @@ fun CabinOverheatSection(
                         valueRange = CabinOverheatStore.MIN_AC_C.toFloat()..CabinOverheatStore.MAX_AC_C.toFloat(),
                         steps = 9,
                     )
+                    Text("${stringResource(R.string.overheat_soc_floor_label)}: ${cfg.minSocPct}%", fontSize = 12.sp, color = Brand.muted)
+                    Slider(
+                        value = cfg.minSocPct.toFloat(),
+                        onValueChange = { v -> store.update { it.copy(minSocPct = (v / 5f).roundToInt() * 5) } },
+                        valueRange = CabinOverheatStore.MIN_SOC_FLOOR.toFloat()..CabinOverheatStore.MAX_SOC_FLOOR.toFloat(),
+                        steps = 4,
+                    )
                     GhostButton(
                         stringResource(if (checking) R.string.overheat_checking_toast else R.string.overheat_check_now),
                         Modifier.fillMaxWidth(),
+                        enabled = !checking,
                     ) {
-                        if (!checking) runManualCheck()
+                        runManualCheck()
                     }
                 }
             }

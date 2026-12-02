@@ -126,6 +126,7 @@ object WidgetConfirmGuard {
             .remove("${action.name}_on")
             .apply()
         expireRunnables.remove(action)?.let { mainHandler.removeCallbacks(it) }
+        cancelExpireAlarm(appCtx, action)
         runCatching { NotificationManagerCompat.from(appCtx).cancel(action.notifId) }
     }
 
@@ -215,12 +216,39 @@ object WidgetConfirmGuard {
     internal fun refreshWidgetsFor(context: Context, action: GuardedAction) {
         val appCtx = context.applicationContext
         when (action) {
-            GuardedAction.SMART_COOL, GuardedAction.SMART_HEAT -> {
+            GuardedAction.SMART_COOL -> {
+                SmartClimateLockWidget.refreshAll(appCtx)
+                QuickActionWidget.refreshAllAsync(
+                    appCtx,
+                    clearStaleConfirmStatus = pendingFor(appCtx, GuardedAction.SMART_COOL) == null,
+                )
+            }
+            GuardedAction.SMART_HEAT -> {
                 SmartClimateLockWidget.refreshAll(appCtx)
             }
             GuardedAction.VALET -> {
                 ValetLockWidget.refreshAll(appCtx)
             }
+        }
+    }
+
+    private fun expirePendingIntent(context: Context, action: GuardedAction): PendingIntent {
+        val intent = Intent(context, WidgetConfirmReceiver::class.java).apply {
+            this.action = WidgetConfirmReceiver.ACTION_EXPIRE
+            putExtra(WidgetConfirmReceiver.EXTRA_ACTION, action.name)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            action.reqBase + 3,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun cancelExpireAlarm(context: Context, action: GuardedAction) {
+        runCatching {
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager ?: return
+            am.cancel(expirePendingIntent(context, action))
         }
     }
 
@@ -233,6 +261,16 @@ object WidgetConfirmGuard {
         }
         expireRunnables[action] = r
         mainHandler.postDelayed(r, ARM_WINDOW_MS + 250L)
+
+        // Process-death / Samsung Freecess backup alarm so pills never get stuck on "On?"/"Off?".
+        runCatching {
+            val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager ?: return@runCatching
+            am.set(
+                android.app.AlarmManager.ELAPSED_REALTIME,
+                android.os.SystemClock.elapsedRealtime() + ARM_WINDOW_MS + 500L,
+                expirePendingIntent(appCtx, action),
+            )
+        }
     }
 
     private fun postConfirmNotification(context: Context, pending: PendingConfirmation) {
@@ -332,14 +370,25 @@ class WidgetConfirmReceiver : BroadcastReceiver() {
         when (intent?.action) {
             ACTION_CONFIRM -> {
                 val pending = WidgetConfirmGuard.pendingFor(appCtx, guarded)
-                val turningOn = pending?.turningOn ?: intent.getBooleanExtra(EXTRA_TURNING_ON, true)
+                if (pending == null) {
+                    Logx.d("widget", "ignoring expired confirmation for $guarded")
+                    WidgetConfirmGuard.clearPending(appCtx, guarded)
+                    WidgetConfirmGuard.refreshWidgetsFor(appCtx, guarded)
+                    return
+                }
                 WidgetConfirmGuard.clearPending(appCtx, guarded)
-                WidgetConfirmGuard.executeAction(appCtx, guarded, turningOn)
+                WidgetConfirmGuard.executeAction(appCtx, guarded, pending.turningOn)
                 WidgetConfirmGuard.refreshWidgetsFor(appCtx, guarded)
             }
             ACTION_CANCEL -> {
                 WidgetConfirmGuard.clearPending(appCtx, guarded)
                 WidgetConfirmGuard.refreshWidgetsFor(appCtx, guarded)
+            }
+            ACTION_EXPIRE -> {
+                if (WidgetConfirmGuard.pendingFor(appCtx, guarded) == null) {
+                    WidgetConfirmGuard.clearPending(appCtx, guarded)
+                    WidgetConfirmGuard.refreshWidgetsFor(appCtx, guarded)
+                }
             }
         }
     }
@@ -347,6 +396,7 @@ class WidgetConfirmReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_CONFIRM = "com.openzeekr.app.widget.CONFIRM_ACTION"
         const val ACTION_CANCEL = "com.openzeekr.app.widget.CANCEL_ACTION"
+        const val ACTION_EXPIRE = "com.openzeekr.app.widget.EXPIRE_ACTION"
         const val EXTRA_ACTION = "extra_guarded_action"
         const val EXTRA_TURNING_ON = "extra_turning_on"
     }

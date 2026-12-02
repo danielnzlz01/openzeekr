@@ -53,6 +53,13 @@ object CarNotifier {
         channelsRegistered = true
     }
 
+    /** Re-registers notification channel names/descriptions after an in-app language change. */
+    @Synchronized
+    fun refreshChannels(ctx: Context) {
+        channelsRegistered = false
+        ensureChannels(ctx)
+    }
+
     /** Post one car message. No-ops (via runCatching) if POST_NOTIFICATIONS isn't granted. */
     fun notify(ctx: Context, msg: InboxMessage) {
         ensureChannels(ctx)

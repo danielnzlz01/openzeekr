@@ -239,34 +239,16 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
         snackbar(ctx.getString(R.string.vehicle_cmd_progress, label))
         scope.launch {
             if ((cmd == Command.SUNSHADE_OPEN || cmd == Command.SUNSHADE_CLOSE) && extra.isEmpty()) {
-                val ntfyCfg = com.openzeekr.app.sentryntfy.SentryNtfyStore.get(ctx).current()
-                val carBtConnected = com.openzeekr.app.autosunshade.AutoSunshadeStore.get(ctx)
-                    .isCarBtCurrentlyConnected(ctx)
-                if (carBtConnected && ntfyCfg.isConfigured) {
-                    val actionWire = if (cmd == Command.SUNSHADE_OPEN) "open" else "close"
-                    val reqId = com.openzeekr.app.sentryntfy.SentryNtfyClient.newRequestId()
-                    val localOk = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        val pub = com.openzeekr.app.sentryntfy.SentryNtfyClient.publishSunshadeCommand(
-                            serverUrl = ntfyCfg.serverUrl,
-                            topic = ntfyCfg.topic,
-                            action = actionWire,
-                            reqId = reqId,
-                        )
-                        if (pub.isSuccess) {
-                            com.openzeekr.app.sentryntfy.SentryNtfyClient.awaitSunshadeAck(
-                                serverUrl = ntfyCfg.serverUrl,
-                                topic = ntfyCfg.topic,
-                                reqId = reqId,
-                                maxWaitMs = 6_000L,
-                            ) == true
-                        } else {
-                            false
-                        }
-                    }
-                    if (localOk) {
+                when (com.openzeekr.app.autosunshade.tryLocalSunshadeBridge(ctx, cmd)) {
+                    com.openzeekr.app.autosunshade.LocalSunshadeBridgeOutcome.CONFIRMED -> {
                         snackbar(ctx.getString(R.string.auto_sunshade_manual_car_ok, label))
                         return@launch
                     }
+                    com.openzeekr.app.autosunshade.LocalSunshadeBridgeOutcome.QUEUED_IN_CAR -> {
+                        snackbar(ctx.getString(R.string.auto_sunshade_manual_car_queued, label))
+                        return@launch
+                    }
+                    com.openzeekr.app.autosunshade.LocalSunshadeBridgeOutcome.FALLBACK_TO_CLOUD -> Unit
                 }
             }
 

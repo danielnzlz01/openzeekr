@@ -77,6 +77,7 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
 
     fun current(): AutoSunshadeConfig = _state.value
 
+    @Synchronized
     fun update(transform: (AutoSunshadeConfig) -> AutoSunshadeConfig): AutoSunshadeConfig {
         val next = sanitize(transform(_state.value))
         write(next)
@@ -124,6 +125,15 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
                 cur.coveredZoneNames + clean
             }
             cur.copy(coveredZoneNames = next)
+        }
+    }
+
+    fun removeCoveredZone(zoneName: String) {
+        val clean = zoneName.trim()
+        if (clean.isEmpty()) return
+        update { cur ->
+            val next = cur.coveredZoneNames.filterNot { it.equals(clean, ignoreCase = true) }.toSet()
+            if (next.size == cur.coveredZoneNames.size) cur else cur.copy(coveredZoneNames = next)
         }
     }
 

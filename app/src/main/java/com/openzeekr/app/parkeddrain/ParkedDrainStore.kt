@@ -265,7 +265,8 @@ class ParkedDrainStore private constructor(private val prefs: SharedPreferences)
                 return FinalizeParkOutcome.DiscardDroveAway
             }
 
-            val temps = listOfNotNull(active.startExteriorTempC, active.lastExteriorTempC, endExteriorTempC)
+            val midExt = active.lastExteriorTempC.takeIf { active.lastUpdateTimeMs > active.startTimeMs }
+            val temps = listOfNotNull(active.startExteriorTempC, midExt, endExteriorTempC)
             val avgExt = if (temps.isNotEmpty()) temps.average() else null
 
             return FinalizeParkOutcome.Recorded(

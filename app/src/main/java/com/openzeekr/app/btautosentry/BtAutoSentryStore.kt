@@ -101,6 +101,15 @@ class BtAutoSentryStore internal constructor(private val prefs: SharedPreference
         }
     }
 
+    /** Clears all persisted `acl_up_*` flags (called on phone reboot or Bluetooth adapter turn-off). */
+    fun clearAllAclConnected() {
+        synchronized(lock) {
+            val edit = prefs.edit()
+            prefs.all.keys.filter { it.startsWith(KEY_ACL_PREFIX) }.forEach { edit.remove(it) }
+            edit.apply()
+        }
+    }
+
     /** True if [mac] reconnected after the last disconnect broadcast. */
     fun isAclConnected(mac: String): Boolean {
         val norm = normalizeMac(mac) ?: return false

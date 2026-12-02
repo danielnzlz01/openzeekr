@@ -34,32 +34,42 @@ object CloudRetryPolicy {
     /** Sentry `ntfy` Flash + Horn retry schedule: 10s -> 25s. */
     val FLASH_HORN_BACKOFF_SEC = intArrayOf(10, 25)
 
-    fun classify(rawMessage: String?): FailureKind {
+    private val HTTP_5XX_RE = Regex("""\b(?:http\s*)?(500|502|503|504)\b""")
+
+    fun classify(rawMessage: String?, requireLocked: Boolean = true): FailureKind {
         val msg = rawMessage?.trim()?.lowercase(Locale.ROOT).orEmpty()
         if (msg.isEmpty()) return FailureKind.TRANSIENT_NETWORK_OR_OFFLINE
 
-        // Permanent auth, region, capability, or car-unlocked rejections that retrying won't fix.
-        val permanentTokens = listOf(
-            "079020",
-            "036708",
-            "http 401",
-            "http 403",
-            "unauthorized",
-            "invalid token",
-            "sign in",
-            "not locked",
-            "unlocked",
-            "unavailable in region",
-            "not supported",
-        )
+        // Permanent auth, region, capability, or (optionally) car-unlocked rejections that retrying won't fix.
+        val permanentTokens = buildList {
+            add("079020")
+            add("036708")
+            add("http 400")
+            add("http 401")
+            add("http 403")
+            add("http 404")
+            add("unauthorized")
+            add("invalid token")
+            add("token expired")
+            add("session expired")
+            add("not signed in")
+            add("no vin")
+            add("sign in")
+            add("unavailable in region")
+            add("not supported")
+            if (requireLocked) {
+                add("not locked")
+                add("unlocked")
+            }
+        }
         if (permanentTokens.any { it in msg }) {
             return FailureKind.PERMANENT
         }
         return FailureKind.TRANSIENT_NETWORK_OR_OFFLINE
     }
 
-    fun isTransient(rawMessage: String?): Boolean =
-        classify(rawMessage) == FailureKind.TRANSIENT_NETWORK_OR_OFFLINE
+    fun isTransient(rawMessage: String?, requireLocked: Boolean = true): Boolean =
+        classify(rawMessage, requireLocked) == FailureKind.TRANSIENT_NETWORK_OR_OFFLINE
 
     /**
      * Returns the delay in seconds before retry [attemptIndex] (`0` = 1st retry after initial
@@ -81,7 +91,7 @@ object CloudRetryPolicy {
                 context.getString(R.string.resilience_err_no_signal)
             "timeout" in lower || "timed out" in lower || "sockettimeout" in lower ->
                 context.getString(R.string.resilience_err_timeout)
-            "500" in lower || "502" in lower || "503" in lower || "504" in lower ->
+            HTTP_5XX_RE.containsMatchIn(lower) ->
                 context.getString(R.string.resilience_err_server)
             msg.isBlank() -> context.getString(R.string.resilience_err_no_signal)
             msg.length > 48 -> msg.take(45) + "…"

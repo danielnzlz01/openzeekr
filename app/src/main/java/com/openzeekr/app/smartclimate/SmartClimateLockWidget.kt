@@ -127,7 +127,7 @@ object SmartClimateLockWidget {
             pending != null -> context.getString(
                 if (pending.turningOn) R.string.widget_confirm_pill_on else R.string.widget_confirm_pill_off,
             )
-            !isActive -> "Heat"
+            !isActive -> context.getString(R.string.widget_label_heat_idle)
             cfg.retryAttempt > 0 -> context.getString(R.string.smart_climate_widget_retry)
             isRapid -> "28°→${targetStr}°"
             else -> "ON ${targetStr}°"

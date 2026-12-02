@@ -25,8 +25,7 @@ class SentryCheckTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        SentryLockWidget.setState(applicationContext, SentryLockWidget.DisplayState.SYNCING)
-        SentryStatusRefreshWorker.enqueue(applicationContext)
+        SentryLockWidget.requestLiveSync(applicationContext)
         syncTile()
     }
 
@@ -85,6 +84,7 @@ class ValetModeTileService : TileService() {
         super.onClick()
         val appCtx = applicationContext
         val currentlyActive = ValetModeStore.get(appCtx).current().isValetActive
+        WidgetConfirmGuard.clearPending(appCtx, WidgetConfirmGuard.GuardedAction.VALET)
         WidgetConfirmGuard.executeAction(appCtx, WidgetConfirmGuard.GuardedAction.VALET, turningOn = !currentlyActive)
         ValetLockWidget.refreshAll(appCtx)
         syncTile()

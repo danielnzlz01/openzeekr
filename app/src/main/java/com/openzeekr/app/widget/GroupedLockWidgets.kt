@@ -104,7 +104,8 @@ object GroupedLockWidgets {
         )
 
     internal fun buildClimateViews(context: Context, monotone: Boolean): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.widget_group_climate_small)
+        val layoutRes = if (monotone) R.layout.widget_group_climate_mono else R.layout.widget_group_climate_small
+        val views = RemoteViews(context.packageName, layoutRes)
         val cfg = SmartClimateStore.get(context).current()
         val targetStr = SmartClimateStore.formatCompactTemp(cfg.targetTempC)
 
@@ -174,7 +175,8 @@ object GroupedLockWidgets {
     }
 
     internal fun buildSecurityViews(context: Context, monotone: Boolean): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.widget_group_security_small)
+        val layoutRes = if (monotone) R.layout.widget_group_security_mono else R.layout.widget_group_security_small
+        val views = RemoteViews(context.packageName, layoutRes)
 
         // Left slot: Sentry live status check
         val sentryState = SentryLockWidget.currentState(context)
@@ -254,24 +256,31 @@ object GroupedLockWidgets {
     }
 
     internal fun buildAllInOneViews(context: Context, monotone: Boolean): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.widget_group_all4_small)
+        val layoutRes = if (monotone) R.layout.widget_group_all4_mono else R.layout.widget_group_all4_small
+        val views = RemoteViews(context.packageName, layoutRes)
         val cfg = SmartClimateStore.get(context).current()
         val sentryState = SentryLockWidget.currentState(context)
         val lastArmed = SentryLockWidget.lastConfirmedArmed(context)
         val sentryArmed = sentryState == SentryLockWidget.DisplayState.ARMED ||
             (sentryState == SentryLockWidget.DisplayState.OFFLINE && lastArmed == true)
         val valetActive = ValetModeStore.get(context).current().isValetActive
+        val brightText = Color.WHITE
+        val dimText = Color.parseColor("#99FFFFFF")
 
         val heatActive = cfg.activeMode == SmartClimateStore.Mode.HEAT
         val heatPending = WidgetConfirmGuard.pendingFor(context, WidgetConfirmGuard.GuardedAction.SMART_HEAT)
         views.setTextViewText(
             R.id.label_heat,
             when {
-                heatPending != null -> if (heatPending.turningOn) "On?" else "Off?"
+                heatPending != null -> context.getString(
+                    if (heatPending.turningOn) R.string.widget_confirm_pill_on else R.string.widget_confirm_pill_off,
+                )
+                heatActive && cfg.retryAttempt > 0 -> "↻"
                 heatActive -> "ON"
                 else -> "·"
             },
         )
+        views.setTextColor(R.id.label_heat, if (heatActive || heatPending != null) brightText else dimText)
         views.setInt(
             R.id.slot_heat,
             "setBackgroundResource",
@@ -289,11 +298,15 @@ object GroupedLockWidgets {
         views.setTextViewText(
             R.id.label_cool,
             when {
-                coolPending != null -> if (coolPending.turningOn) "On?" else "Off?"
+                coolPending != null -> context.getString(
+                    if (coolPending.turningOn) R.string.widget_confirm_pill_on else R.string.widget_confirm_pill_off,
+                )
+                coolActive && cfg.retryAttempt > 0 -> "↻"
                 coolActive -> "ON"
                 else -> "·"
             },
         )
+        views.setTextColor(R.id.label_cool, if (coolActive || coolPending != null) brightText else dimText)
         views.setInt(
             R.id.slot_cool,
             "setBackgroundResource",
@@ -324,6 +337,14 @@ object GroupedLockWidgets {
                 else -> "·"
             },
         )
+        views.setTextColor(
+            R.id.label_sentry,
+            if (sentryArmed || sentryState == SentryLockWidget.DisplayState.SYNCING || sentryState == SentryLockWidget.DisplayState.OFFLINE) {
+                brightText
+            } else {
+                dimText
+            },
+        )
         views.setInt(
             R.id.slot_sentry,
             "setBackgroundResource",
@@ -350,11 +371,14 @@ object GroupedLockWidgets {
         views.setTextViewText(
             R.id.label_valet,
             when {
-                valetPending != null -> if (valetPending.turningOn) "On?" else "Off?"
+                valetPending != null -> context.getString(
+                    if (valetPending.turningOn) R.string.widget_confirm_pill_on else R.string.widget_confirm_pill_off,
+                )
                 valetActive -> "ON"
                 else -> "·"
             },
         )
+        views.setTextColor(R.id.label_valet, if (valetActive || valetPending != null) brightText else dimText)
         views.setInt(
             R.id.slot_valet,
             "setBackgroundResource",

@@ -107,7 +107,9 @@ fun ParkedDrainSection(
                 ) {
                     add(Manifest.permission.BLUETOOTH_CONNECT)
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !com.openzeekr.app.resilience.AutomationStatusNotifier.canPost(ctx)
+                ) {
                     add(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
@@ -115,8 +117,12 @@ fun ParkedDrainSection(
                 permLauncher.launch(missing.toTypedArray())
                 return
             }
+            store.update { it.copy(enabled = true) }
+        } else {
+            store.update { it.copy(enabled = false, activeSession = null) }
+            ParkedDrainWorker.cancelPendingWork(ctx)
+            com.openzeekr.app.resilience.AutomationStatusNotifier.dismiss(ctx, ParkedDrainWorker.NOTIF_ID_DRAIN_ALERT)
         }
-        store.update { it.copy(enabled = on) }
     }
 
     fun runRefresh() {
@@ -161,8 +167,15 @@ fun ParkedDrainSection(
         }
     }
 
-    val nowMs = System.currentTimeMillis()
     val active = cfg.activeSession
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    androidx.compose.runtime.LaunchedEffect(active?.startTimeMs) {
+        nowMs = System.currentTimeMillis()
+        while (active != null) {
+            kotlinx.coroutines.delay(60_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
     val pillText = when {
         !cfg.enabled -> stringResource(R.string.sec_off)
         active != null -> stringResource(R.string.drain_pill_parked, ParkedDrainStore.formatDuration(active.elapsedMs(nowMs)))
@@ -343,8 +356,9 @@ fun ParkedDrainSection(
                             stringResource(R.string.drain_start_or_check_now)
                         },
                         modifier = Modifier.fillMaxWidth(),
+                        enabled = !checking,
                     ) {
-                        if (!checking) runRefresh()
+                        runRefresh()
                     }
                     SentryComparisonBlock(stats = stats)
                     if (cfg.history.isEmpty()) {
@@ -376,6 +390,33 @@ fun ParkedDrainSection(
                             GhostButton(stringResource(R.string.drain_export_csv), Modifier.weight(1f)) { exportCsv() }
                             GhostButton(stringResource(R.string.drain_clear), Modifier.weight(0.6f)) { showClearConfirm = true }
                         }
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.drain_alert_toggle), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                            Text(stringResource(R.string.drain_alert_sub), color = Brand.muted, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = cfg.highDrainAlertEnabled,
+                            onCheckedChange = { on -> store.update { it.copy(highDrainAlertEnabled = on) } },
+                            colors = brandSwitchColors(),
+                        )
+                    }
+                    if (cfg.highDrainAlertEnabled) {
+                        Text(
+                            "${stringResource(R.string.drain_alert_thresh_label)}: ${String.format(Locale.US, "%.1f%%/h", cfg.highDrainPctPerHour)}",
+                            fontSize = 12.sp,
+                            color = Brand.muted,
+                        )
+                        Slider(
+                            value = cfg.highDrainPctPerHour.toFloat(),
+                            onValueChange = { v ->
+                                val snapped = ((v * 2f).roundToInt() / 2.0)
+                                store.update { it.copy(highDrainPctPerHour = snapped) }
+                            },
+                            valueRange = ParkedDrainStore.MIN_ALERT_PCT_PER_HR.toFloat()..ParkedDrainStore.MAX_ALERT_PCT_PER_HR.toFloat(),
+                            steps = 8,
+                        )
                     }
                     Text(
                         "${stringResource(R.string.drain_battery_size_label)}: ${cfg.batteryCapacityKwh} kWh",

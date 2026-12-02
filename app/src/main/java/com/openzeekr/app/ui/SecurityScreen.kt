@@ -265,7 +265,9 @@ private fun SentryAutoArmSection(deps: Deps) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val btSentry by remember(ctx) { com.openzeekr.app.btautosentry.BtAutoSentryStore.get(ctx) }.state.collectAsState()
-    val showZones = cfg.autoSentryOnLock || btSentry.enabled
+    val sunshadeStore = remember(ctx) { com.openzeekr.app.autosunshade.AutoSunshadeStore.get(ctx) }
+    val sunshadeCfg by sunshadeStore.state.collectAsState()
+    val showZones = cfg.autoSentryOnLock || btSentry.enabled || sunshadeCfg.enabled
     var msg by remember { mutableStateOf("") }
     // A freshly-captured location waiting for the user to name it (null = no add in progress).
     var pending by remember { mutableStateOf<android.location.Location?>(null) }
@@ -309,16 +311,19 @@ private fun SentryAutoArmSection(deps: Deps) {
 
     // The actions, worked out once: the Classic section and the Studio card both call these.
     val onAutoArm: (Boolean) -> Unit = { on -> store.update { it.copy(autoSentryOnLock = on) } }
-    val onRemoveZone: (GeoZone) -> Unit = { zone -> store.removeSentryExclusionZone(zone) }
+    val onRemoveZone: (GeoZone) -> Unit = { zone ->
+        store.removeSentryExclusionZone(zone)
+        sunshadeStore.removeCoveredZone(zone.name)
+    }
     // "Add current location": ask for the location permission first when it is missing.
     val onAddCurrent: () -> Unit = {
         if (hasLocationPerm()) captureLocation() else permLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     }
     val onAddOnMap: () -> Unit = { openMapPicker() }
-
-    val sunshadeStore = remember(ctx) { com.openzeekr.app.autosunshade.AutoSunshadeStore.get(ctx) }
-    val sunshadeCfg by sunshadeStore.state.collectAsState()
-    val onToggleCovered: (GeoZone) -> Unit = { zone -> sunshadeStore.toggleCoveredZone(zone.name) }
+    val onToggleCovered: (GeoZone) -> Unit = { zone ->
+        val key = zone.name.trim()
+        if (key.isNotEmpty()) sunshadeStore.toggleCoveredZone(key)
+    }
 
     if (Brand.isStudio) {
         StudioSentryAutoArm(
@@ -368,21 +373,26 @@ private fun SentryAutoArmSection(deps: Deps) {
                                 Icon(Icons.Filled.Delete, stringResource(R.string.sec_remove_zone), tint = Brand.crit, modifier = Modifier.size(18.dp))
                             }
                         }
-                        Row(
-                            Modifier.fillMaxWidth().padding(start = 20.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            androidx.compose.material3.Checkbox(
-                                checked = isCovered,
-                                onCheckedChange = { onToggleCovered(zone) },
-                                modifier = Modifier.size(26.dp),
-                            )
-                            Text(
-                                stringResource(R.string.auto_sunshade_covered_checkbox),
-                                fontSize = 11.5.sp,
-                                color = if (isCovered) Brand.good else Brand.muted,
-                            )
+                        if (zone.name.isNotBlank()) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onToggleCovered(zone) }
+                                    .padding(start = 20.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                androidx.compose.material3.Checkbox(
+                                    checked = isCovered,
+                                    onCheckedChange = { onToggleCovered(zone) },
+                                    modifier = Modifier.size(26.dp),
+                                )
+                                Text(
+                                    stringResource(R.string.auto_sunshade_covered_checkbox),
+                                    fontSize = 11.5.sp,
+                                    color = if (isCovered) Brand.good else Brand.muted,
+                                )
+                            }
                         }
                     }
                 }

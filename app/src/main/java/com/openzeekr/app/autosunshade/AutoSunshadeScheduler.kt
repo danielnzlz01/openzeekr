@@ -97,7 +97,7 @@ object AutoSunshadeScheduler {
         val pi = buildAlarmPendingIntent(appCtx, "", SolarCalculator.SunshadeAction.CLOSE)
         runCatching { am?.cancel(pi) }
         WorkManager.getInstance(appCtx).cancelUniqueWork(WORK_BACKUP)
-        AutoSunshadeWorker.cancelBtWork(appCtx)
+        AutoSunshadeWorker.cancelAllRetries(appCtx)
         Logx.d("sunshade", "cancelled all Auto Sunshade alarms and pending work")
     }
 

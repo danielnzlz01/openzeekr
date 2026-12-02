@@ -39,8 +39,9 @@ object AppLanguageManager {
     }
 
     fun applyLanguage(context: Context, tag: String) {
+        val appCtx = context.applicationContext
         val clean = normalizeTag(tag)
-        context.applicationContext
+        appCtx
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_LANG_TAG, clean)
@@ -55,10 +56,23 @@ object AppLanguageManager {
             }
             mgr.applicationLocales = target
         } else {
-            if (clean.isNotBlank()) {
-                Locale.setDefault(Locale.forLanguageTag(clean))
+            val targetLocale = if (clean.isNotBlank()) {
+                Locale.forLanguageTag(clean)
+            } else {
+                android.content.res.Resources.getSystem().configuration.locales[0] ?: Locale.getDefault()
             }
+            Locale.setDefault(targetLocale)
             findActivity(context)?.recreate()
+        }
+
+        // Refresh channel labels, home/lock-screen widgets, and Quick Settings tiles for the new locale.
+        runCatching {
+            val localizedCtx = wrapContext(appCtx)
+            com.openzeekr.app.util.CarNotifier.refreshChannels(localizedCtx)
+            com.openzeekr.app.smartclimate.SmartClimateLockWidget.refreshAll(localizedCtx)
+            com.openzeekr.app.btautosentry.SentryLockWidget.refreshAll(localizedCtx)
+            com.openzeekr.app.parkgate.ValetLockWidget.refreshAll(localizedCtx)
+            com.openzeekr.app.smartclimate.SmartClimateTileService.requestRefresh(localizedCtx)
         }
     }
 

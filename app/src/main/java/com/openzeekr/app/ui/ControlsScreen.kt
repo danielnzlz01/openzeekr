@@ -166,6 +166,19 @@ fun ControlsScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
                             if (com.openzeekr.app.remote.CommandExecutionTracker.targetGroupOf(cmd) != null) {
                                 snackbar(context.getString(R.string.ctrl_fire_progress, cmd.title))
                                 scope.launch {
+                                    if (cmd == Command.SUNSHADE_OPEN || cmd == Command.SUNSHADE_CLOSE) {
+                                        when (com.openzeekr.app.autosunshade.tryLocalSunshadeBridge(context, cmd)) {
+                                            com.openzeekr.app.autosunshade.LocalSunshadeBridgeOutcome.CONFIRMED -> {
+                                                snackbar(context.getString(R.string.auto_sunshade_manual_car_ok, cmd.title))
+                                                return@launch
+                                            }
+                                            com.openzeekr.app.autosunshade.LocalSunshadeBridgeOutcome.QUEUED_IN_CAR -> {
+                                                snackbar(context.getString(R.string.auto_sunshade_manual_car_queued, cmd.title))
+                                                return@launch
+                                            }
+                                            com.openzeekr.app.autosunshade.LocalSunshadeBridgeOutcome.FALLBACK_TO_CLOUD -> Unit
+                                        }
+                                    }
                                     val res = deps.commandTracker.sendFromUi(
                                         cmd = cmd,
                                         trigger = "controls_tab",
