@@ -135,6 +135,9 @@ data class SentryNtfyConfig(
 
     fun isMutedAt(nowSec: Long = System.currentTimeMillis() / 1000L): Boolean =
         mutedUntilBack || (mutedUntilSec > nowSec)
+
+    fun effectiveTodayBytes(todayKey: String = LocalDate.now().toString()): Long =
+        if (usageDayKey == todayKey) todayDownloadedBytes.coerceAtLeast(0L) else 0L
 }
 
 /**
@@ -174,7 +177,7 @@ class SentryNtfyStore private constructor(
     fun recordDownloadedBytes(bytes: Long, todayKey: String = LocalDate.now().toString()) {
         if (bytes <= 0L) return
         update { cur ->
-            val base = if (cur.usageDayKey == todayKey) cur.todayDownloadedBytes else 0L
+            val base = cur.effectiveTodayBytes(todayKey)
             cur.copy(usageDayKey = todayKey, todayDownloadedBytes = base + bytes)
         }
     }
@@ -217,9 +220,9 @@ class SentryNtfyStore private constructor(
     }
 
     private fun read(): SentryNtfyConfig {
-        val modeName = prefs.getString(K_PHOTO_MODE, PhotoDownloadMode.ALWAYS_WITHIN_CAP.name).orEmpty()
-        val rawMode = runCatching { PhotoDownloadMode.valueOf(modeName) }.getOrDefault(PhotoDownloadMode.ALWAYS_WITHIN_CAP)
-        val effectiveMode = if (rawMode == PhotoDownloadMode.FIRST_IN_BURST) PhotoDownloadMode.ALWAYS_WITHIN_CAP else rawMode
+        // Plan v3 retired legacy download mode selectors (ON_DEMAND_ONLY, WIFI_ONLY, FIRST_IN_BURST)
+        // in favour of configurable daily MB caps -> migrate all legacy modes so nobody is trapped!
+        val effectiveMode = PhotoDownloadMode.ALWAYS_WITHIN_CAP
         val rawEvents = prefs.getString(K_EVENTS_JSON, "[]").orEmpty()
         val parsedEvents = runCatching { json.decodeFromString<List<SentryNtfyEvent>>(rawEvents) }.getOrDefault(emptyList())
         return sanitize(

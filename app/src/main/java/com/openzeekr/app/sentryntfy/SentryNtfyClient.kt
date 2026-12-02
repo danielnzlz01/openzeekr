@@ -138,7 +138,6 @@ object SentryNtfyClient {
 
         val req = Request.Builder()
             .url(url)
-            .header("Cache", "no")
             .post(payload.toRequestBody(jsonMediaType))
             .build()
         http.newCall(req).execute().use { resp ->
@@ -223,11 +222,12 @@ object SentryNtfyClient {
         topic: String,
         reqId: String,
         maxWaitMs: Long = 4_500L,
+        since: String = "5m",
     ): Boolean? {
         val deadline = System.currentTimeMillis() + maxWaitMs
         while (System.currentTimeMillis() < deadline) {
             kotlinx.coroutines.delay(1_100L)
-            val msgs = pollMessages(serverUrl, topic, "90s").getOrNull().orEmpty()
+            val msgs = pollMessages(serverUrl, topic, since).getOrNull().orEmpty()
             val match = msgs.lastOrNull { it.isSunshadeAck && it.requestIdTag == reqId }
             if (match != null) {
                 return match.isAckOk
@@ -302,7 +302,7 @@ object SentryNtfyClient {
                 error("Snapshot exceeds ${MAX_SNAPSHOT_BYTES / 1024} KB budget")
             }
             val stream = resp.body?.byteStream() ?: error("Empty snapshot body")
-            val tmp = File(destFile.parentFile?.apply { mkdirs() }, "${destFile.name}.part")
+            val tmp = File(destFile.parentFile?.apply { mkdirs() }, "${destFile.name}.${java.util.UUID.randomUUID()}.part")
             var total = 0L
             val header = ByteArray(2)
             var headerRead = 0

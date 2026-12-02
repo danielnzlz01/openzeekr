@@ -26,7 +26,10 @@ import com.openzeekr.app.resilience.CloudRetryPolicy
 import com.openzeekr.app.util.CarNotificationCategory
 import com.openzeekr.app.util.CarNotifier
 import com.openzeekr.app.util.Logx
+import com.openzeekr.app.btautosentry.BtAutoSentryStore
 import com.openzeekr.app.widget.QuickActionWidget
+import com.openzeekr.app.widget.WidgetConfirmGuard
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,7 +48,8 @@ import java.util.concurrent.TimeUnit
  * Includes resilient fallbacks & a single self-updating notification (`NOTIF_ID_HOLD`):
  *  - Initial start retries (`15s -> 45s -> 90s`) when waking a sleeping/offline car (`088028`).
  *  - Guaranteed Hard-Stop retries (`15s -> 30s -> 60s -> 2m`) so tapping Stop in an elevator
- *    still shuts off A/C, seat vent, and cabin fan as soon as signal returns.
+ *    still shuts off A/C, seat vent, and cabin fan as soon as signal returns (cancelled automatically
+ *    if you enter the car before signal returns).
  */
 class SmartClimateWorker(
     appContext: Context,
@@ -54,16 +58,22 @@ class SmartClimateWorker(
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
         CarNotifier.ensureChannels(applicationContext)
-        val cfg = SmartClimateStore.get(applicationContext).current()
-        val targetStr = SmartClimateStore.formatCompactTemp(cfg.targetTempC)
-        val titleRes = if (cfg.activeMode == SmartClimateStore.Mode.HEAT) {
-            R.string.smart_climate_notif_title_heat
+        val action = inputData.getString(KEY_ACTION) ?: ACTION_CYCLE
+        val titleText = if (action == ACTION_STOP_REMOTE) {
+            applicationContext.getString(R.string.smart_climate_action_stop_now)
         } else {
-            R.string.smart_climate_notif_title_cool
+            val cfg = SmartClimateStore.get(applicationContext).current()
+            val targetStr = SmartClimateStore.formatCompactTemp(cfg.targetTempC)
+            val titleRes = if (cfg.activeMode == SmartClimateStore.Mode.HEAT) {
+                R.string.smart_climate_notif_title_heat
+            } else {
+                R.string.smart_climate_notif_title_cool
+            }
+            applicationContext.getString(titleRes, targetStr)
         }
         val notif = NotificationCompat.Builder(applicationContext, CarNotificationCategory.VEHICLE.channelId)
             .setSmallIcon(com.openzeekr.core.R.drawable.ic_logo)
-            .setContentTitle(applicationContext.getString(titleRes, targetStr))
+            .setContentTitle(titleText)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setSilent(true)
             .setOngoing(true)
@@ -103,30 +113,31 @@ class SmartClimateWorker(
         }
 
         val isInitial = inputData.getBoolean(KEY_IS_INITIAL, false)
-        val status = when (val st = deps.control.status()) {
-            is CallResult.Ok -> st.value
-            is CallResult.Err -> {
-                Logx.w("smartclimate", "status poll failed (${st.message}), falling back to cached state")
-                deps.vehicleState.state.value
-            }
+        val statusResult = deps.control.status()
+        val liveStatus = (statusResult as? CallResult.Ok)?.value
+        if (statusResult is CallResult.Err) {
+            Logx.w("smartclimate", "status poll failed (${statusResult.message}); using neutral driving fields")
         }
 
         // Re-check store in case user cancelled while status() was in flight!
         val latestCfg = store.current()
-        if (latestCfg.activeMode == SmartClimateStore.Mode.OFF) {
+        if (isStopped || latestCfg.activeMode == SmartClimateStore.Mode.OFF) {
             dismissHoldNotification(applicationContext)
             refreshSurfaces(applicationContext)
             return Result.success()
         }
+        val sessionMode = latestCfg.activeMode
+        val sessionStartedAt = latestCfg.startedAtMs
 
-        val basic = status?.basicVehicleStatus
+        // Only trust live status for speed/engineOn/interiorTempC (stale foreground cache can falsely look like driving!)
+        val basic = liveStatus?.basicVehicleStatus
         val speedKmh = basic?.speed ?: 0
         val engineOn = basic?.engineStatus?.let {
             it.isNotBlank() && !it.equals("engine-off", ignoreCase = true) && it != "0"
         } ?: false
-        val climate = status?.additionalVehicleStatus?.climateStatus
+        val climate = liveStatus?.additionalVehicleStatus?.climateStatus
         val interiorTempC = climate?.interiorTemp?.trim()?.toDoubleOrNull()
-        val ev = status?.additionalVehicleStatus?.electricVehicleStatus
+        val ev = (liveStatus ?: deps.vehicleState.state.value)?.additionalVehicleStatus?.electricVehicleStatus
         val socPct = ev?.stateOfCharge?.trim()?.toIntOrNull()
             ?: ev?.chargeLevel?.trim()?.toIntOrNull()
         val seatCoolSupported = deps.capabilities.state.value.seatCool
@@ -146,65 +157,39 @@ class SmartClimateWorker(
 
         when (decision) {
             is SmartClimateStore.CycleDecision.StopMaxHold -> {
-                store.update {
-                    it.copy(
-                        activeMode = SmartClimateStore.Mode.OFF,
-                        startedAtMs = 0L,
-                        currentSetpointSentC = 0.0,
-                        seatVentSentInSession = false,
-                        retryAttempt = 0,
-                        lastSummary = applicationContext.getString(
-                            R.string.smart_climate_status_stopped_max,
-                            decision.maxMinutes,
-                            timeStr,
-                        ),
-                    )
-                }
-                cancelRenewalWork(applicationContext)
-                sendHardStopCommands()
-                dismissHoldNotification(applicationContext)
-                refreshSurfaces(applicationContext)
+                stopHold(
+                    context = applicationContext,
+                    sendAcOff = true,
+                    reasonSummary = applicationContext.getString(
+                        R.string.smart_climate_status_stopped_max,
+                        decision.maxMinutes,
+                        timeStr,
+                    ),
+                )
                 return Result.success()
             }
 
             SmartClimateStore.CycleDecision.StopVehicleActive -> {
                 // User is in the car driving -> stop phone renewal loop WITHOUT turning off their A/C!
-                store.update {
-                    it.copy(
-                        activeMode = SmartClimateStore.Mode.OFF,
-                        startedAtMs = 0L,
-                        currentSetpointSentC = 0.0,
-                        seatVentSentInSession = false,
-                        retryAttempt = 0,
-                        lastSummary = applicationContext.getString(R.string.smart_climate_status_stopped_driving, timeStr),
-                    )
-                }
-                cancelRenewalWork(applicationContext)
-                dismissHoldNotification(applicationContext)
-                refreshSurfaces(applicationContext)
+                stopHold(
+                    context = applicationContext,
+                    sendAcOff = false,
+                    reasonSummary = applicationContext.getString(R.string.smart_climate_status_stopped_driving, timeStr),
+                )
                 return Result.success()
             }
 
             is SmartClimateStore.CycleDecision.StopLowSoc -> {
-                store.update {
-                    it.copy(
-                        activeMode = SmartClimateStore.Mode.OFF,
-                        startedAtMs = 0L,
-                        currentSetpointSentC = 0.0,
-                        seatVentSentInSession = false,
-                        retryAttempt = 0,
-                        lastSummary = applicationContext.getString(
-                            R.string.smart_climate_status_stopped_soc,
-                            decision.socPct,
-                            decision.minSocPct,
-                            timeStr,
-                        ),
-                    )
-                }
-                cancelRenewalWork(applicationContext)
-                if (!isInitial) sendHardStopCommands()
-                dismissHoldNotification(applicationContext)
-                refreshSurfaces(applicationContext)
+                stopHold(
+                    context = applicationContext,
+                    sendAcOff = !isInitial,
+                    reasonSummary = applicationContext.getString(
+                        R.string.smart_climate_status_stopped_soc,
+                        decision.socPct,
+                        decision.minSocPct,
+                        timeStr,
+                    ),
+                )
                 return Result.success()
             }
 
@@ -217,7 +202,13 @@ class SmartClimateWorker(
                 )
                 when (val res = deps.control.send(Command.CLIMATE_ZAF, acParams)) {
                     is CallResult.Ok -> {
-                        var seatSent = latestCfg.seatVentSentInSession
+                        // Verify session was not stopped or switched while send() was in flight!
+                        val postCfg = store.current()
+                        if (isStopped || postCfg.activeMode != sessionMode || postCfg.startedAtMs != sessionStartedAt) {
+                            return Result.success()
+                        }
+
+                        var seatSent = postCfg.seatVentSentInSession
                         if (decision.enableDriverSeatVent) {
                             delay(800L)
                             val seatParams = listOf(
@@ -229,23 +220,28 @@ class SmartClimateWorker(
                             if (deps.control.send(Command.CLIMATE_ZAF, seatParams) is CallResult.Ok) {
                                 seatSent = true
                             }
-                        } else if (seatSent && !decision.isRapidPhase) {
+                        } else if (seatSent && (!decision.isRapidPhase || postCfg.activeMode != SmartClimateStore.Mode.COOL)) {
                             delay(800L)
                             deps.control.send(Command.CLIMATE_ZAF, listOf(ServiceParameter("SV.11", "false")))
                             seatSent = false
                         }
 
-                        val elapsedMin = if (latestCfg.startedAtMs > 0L) {
-                            ((nowMs - latestCfg.startedAtMs).coerceAtLeast(0L) / 60_000L).toInt()
+                        val afterSeatCfg = store.current()
+                        if (isStopped || afterSeatCfg.activeMode != sessionMode || afterSeatCfg.startedAtMs != sessionStartedAt) {
+                            return Result.success()
+                        }
+
+                        val elapsedMin = if (afterSeatCfg.startedAtMs > 0L) {
+                            ((nowMs - afterSeatCfg.startedAtMs).coerceAtLeast(0L) / 60_000L).toInt()
                         } else {
                             0
                         }
-                        val targetLabel = SmartClimateStore.formatCompactTemp(latestCfg.targetTempC)
+                        val targetLabel = SmartClimateStore.formatCompactTemp(afterSeatCfg.targetTempC)
                         val cabinLabel = interiorTempC?.let {
                             String.format(Locale.US, "%.0f °C", it)
                         } ?: "—"
                         val baseSummary = buildActiveSummary(
-                            mode = latestCfg.activeMode,
+                            mode = afterSeatCfg.activeMode,
                             isRapid = decision.isRapidPhase,
                             targetLabel = targetLabel,
                             cabinLabel = cabinLabel,
@@ -258,6 +254,7 @@ class SmartClimateWorker(
                         }
 
                         val updated = store.update {
+                            if (it.activeMode != sessionMode || it.startedAtMs != sessionStartedAt) return@update it
                             it.copy(
                                 currentSetpointSentC = decision.setpointC,
                                 lastCabinTempC = interiorTempC,
@@ -266,14 +263,21 @@ class SmartClimateWorker(
                                 lastSummary = summary,
                             )
                         }
+                        if (updated.activeMode != sessionMode || updated.startedAtMs != sessionStartedAt) {
+                            return Result.success()
+                        }
                         deps.vehicleState.refreshAfterCommand()
                         postHoldNotification(updated, summary)
                         refreshSurfaces(applicationContext)
-                        scheduleNextRenewal(applicationContext)
+                        scheduleNextRenewal(applicationContext, append = !isInitial)
                         Logx.d("smartclimate", "sent ZAF AC.temp=$tempParam (cabin=$cabinLabel) -> scheduled 10m renewal")
                     }
 
                     is CallResult.Err -> {
+                        val postCfg = store.current()
+                        if (isStopped || postCfg.activeMode != sessionMode || postCfg.startedAtMs != sessionStartedAt) {
+                            return Result.success()
+                        }
                         val friendly = CloudRetryPolicy.friendlyReason(applicationContext, res.message)
                         Logx.w("smartclimate", "ZAF command failed (initial=$isInitial, attempt=$retryAttempt): ${res.message}")
                         if (isInitial) {
@@ -291,6 +295,7 @@ class SmartClimateWorker(
                                     nextDelaySec,
                                 )
                                 store.update {
+                                    if (it.activeMode != sessionMode || it.startedAtMs != sessionStartedAt) return@update it
                                     it.copy(retryAttempt = nextAttemptNum, lastSummary = retryBody)
                                 }
                                 refreshSurfaces(applicationContext)
@@ -311,8 +316,9 @@ class SmartClimateWorker(
                                 )
                                 scheduleInitialRetry(nextAttemptNum, nextDelaySec)
                             } else {
-                                val failedMode = latestCfg.activeMode
+                                val failedMode = sessionMode
                                 store.update {
+                                    if (it.activeMode != sessionMode || it.startedAtMs != sessionStartedAt) return@update it
                                     it.copy(
                                         activeMode = SmartClimateStore.Mode.OFF,
                                         startedAtMs = 0L,
@@ -345,9 +351,31 @@ class SmartClimateWorker(
                                     retryPendingIntent = retryPi,
                                 )
                             }
-                        } else {
+                        } else if (CloudRetryPolicy.isTransient(res.message)) {
                             // Transient network blip during an already-active hold session -> retry in 3 min.
-                            scheduleNextRenewal(applicationContext, delayMinutes = 3L)
+                            scheduleNextRenewal(applicationContext, delayMinutes = 3L, append = true)
+                        } else {
+                            // Permanent auth/config error during renewal -> stop hold and alert user once.
+                            store.update {
+                                if (it.activeMode != sessionMode || it.startedAtMs != sessionStartedAt) return@update it
+                                it.copy(
+                                    activeMode = SmartClimateStore.Mode.OFF,
+                                    startedAtMs = 0L,
+                                    currentSetpointSentC = 0.0,
+                                    seatVentSentInSession = false,
+                                    retryAttempt = 0,
+                                    lastSummary = applicationContext.getString(R.string.smart_climate_status_err, friendly),
+                                )
+                            }
+                            refreshSurfaces(applicationContext)
+                            AutomationStatusNotifier.postFailure(
+                                context = applicationContext,
+                                notificationId = NOTIF_ID_HOLD,
+                                category = CarNotificationCategory.VEHICLE,
+                                title = applicationContext.getString(R.string.smart_climate_fail_start_title),
+                                body = applicationContext.getString(R.string.smart_climate_fail_start_body, friendly),
+                                alertUser = true,
+                            )
                         }
                     }
                 }
@@ -357,12 +385,27 @@ class SmartClimateWorker(
     }
 
     private suspend fun executeHardStop(retryAttempt: Int): Result {
-        // Abort stop-retry if user started a brand new Smart Climate session in the meantime!
+        // Abort stop-retry if user started a brand new Smart Climate session or already entered the car!
         if (SmartClimateStore.get(applicationContext).current().activeMode != SmartClimateStore.Mode.OFF) {
             return Result.success()
         }
+        val requestedAtMs = inputData.getLong(KEY_STOP_REQUESTED_AT_MS, 0L)
+        if (requestedAtMs > 0L && (System.currentTimeMillis() - requestedAtMs) > MAX_STOP_STALE_MS) {
+            Logx.d("smartclimate", "skipping stale offline hard-stop (>15m old; ZAF window already expired)")
+            dismissHoldNotification(applicationContext)
+            return Result.success()
+        }
+        if (BtAutoSentryStore.get(applicationContext).isTargetDeviceConnected(applicationContext)) {
+            Logx.d("smartclimate", "skipping queued offline hard-stop: car Bluetooth is now connected")
+            dismissHoldNotification(applicationContext)
+            return Result.success()
+        }
+
         when (val res = sendHardStopCommands()) {
             is CallResult.Ok -> {
+                if (isStopped || SmartClimateStore.get(applicationContext).current().activeMode != SmartClimateStore.Mode.OFF) {
+                    return Result.success()
+                }
                 val timeStr = LocalTime.now().format(TIME_FMT)
                 if (retryAttempt > 0) {
                     AutomationStatusNotifier.postCompleted(
@@ -380,6 +423,9 @@ class SmartClimateWorker(
                 refreshSurfaces(applicationContext)
             }
             is CallResult.Err -> {
+                if (isStopped || SmartClimateStore.get(applicationContext).current().activeMode != SmartClimateStore.Mode.OFF) {
+                    return Result.success()
+                }
                 val friendly = CloudRetryPolicy.friendlyReason(applicationContext, res.message)
                 val nextDelaySec = if (CloudRetryPolicy.isTransient(res.message)) {
                     CloudRetryPolicy.nextDelaySeconds(retryAttempt, CloudRetryPolicy.CLIMATE_STOP_BACKOFF_SEC)
@@ -409,7 +455,7 @@ class SmartClimateWorker(
                         attemptNumber = nextAttemptNum,
                         maxRetries = maxRetries,
                     )
-                    scheduleStopRetry(nextAttemptNum, nextDelaySec)
+                    scheduleStopRetry(nextAttemptNum, nextDelaySec, requestedAtMs)
                 } else {
                     Logx.w("smartclimate", "Hard-stop AC=false exhausted retries: ${res.message}")
                     AutomationStatusNotifier.postFailure(
@@ -441,7 +487,10 @@ class SmartClimateWorker(
 
         val acOff = runCatching {
             deps.control.send(Command.CLIMATE_ZAF, listOf(ServiceParameter("AC", "false")))
-        }.getOrElse { CallResult.Err(it.message ?: "Network error") }
+        }.getOrElse {
+            if (it is CancellationException) throw it
+            CallResult.Err(it.message ?: "Network error")
+        }
         if (acOff is CallResult.Err) return acOff
 
         runCatching {
@@ -453,12 +502,13 @@ class SmartClimateWorker(
                     ServiceParameter("SH.11", "false"),
                 ),
             )
-        }
+        }.onFailure { if (it is CancellationException) throw it }
         runCatching {
             delay(600L)
             deps.control.send(Command.CABIN_OFF)
-        }
+        }.onFailure { if (it is CancellationException) throw it }
         runCatching { deps.vehicleState.refreshAfterCommand() }
+            .onFailure { if (it is CancellationException) throw it }
         return acOff
     }
 
@@ -478,7 +528,7 @@ class SmartClimateWorker(
             .enqueueUniqueWork(WORK_IMMEDIATE, ExistingWorkPolicy.APPEND_OR_REPLACE, req)
     }
 
-    private fun scheduleStopRetry(nextAttempt: Int, delaySec: Int) {
+    private fun scheduleStopRetry(nextAttempt: Int, delaySec: Int, requestedAtMs: Long) {
         val req = OneTimeWorkRequestBuilder<SmartClimateWorker>()
             .setInitialDelay(delaySec.toLong(), TimeUnit.SECONDS)
             .setConstraints(NET_CONSTRAINTS)
@@ -486,6 +536,7 @@ class SmartClimateWorker(
                 workDataOf(
                     KEY_ACTION to ACTION_STOP_REMOTE,
                     KEY_RETRY_ATTEMPT to nextAttempt,
+                    KEY_STOP_REQUESTED_AT_MS to requestedAtMs,
                 ),
             )
             .build()
@@ -556,7 +607,7 @@ class SmartClimateWorker(
                 buildStopPendingIntent(),
             )
             .build()
-        NotificationManagerCompat.from(applicationContext).notify(NOTIF_ID_HOLD, notif)
+        runCatching { NotificationManagerCompat.from(applicationContext).notify(NOTIF_ID_HOLD, notif) }
     }
 
     companion object {
@@ -566,9 +617,11 @@ class SmartClimateWorker(
         private const val KEY_ACTION = "action"
         private const val KEY_IS_INITIAL = "is_initial"
         private const val KEY_RETRY_ATTEMPT = "retry_attempt"
+        private const val KEY_STOP_REQUESTED_AT_MS = "stop_requested_at_ms"
         private const val ACTION_CYCLE = "cycle"
         private const val ACTION_STOP_REMOTE = "stop_remote"
         private const val RENEW_INTERVAL_MINUTES = 10L
+        private const val MAX_STOP_STALE_MS = 15 * 60_000L
         private const val NOTIF_ID_PROGRESS = 4400
         private const val NOTIF_ID_HOLD = 4401
         private const val REQ_OPEN_APP = 4410
@@ -600,6 +653,8 @@ class SmartClimateWorker(
         fun startMode(context: Context, mode: SmartClimateStore.Mode) {
             if (mode == SmartClimateStore.Mode.OFF) return
             val appCtx = context.applicationContext
+            WidgetConfirmGuard.clearPending(appCtx, WidgetConfirmGuard.GuardedAction.SMART_COOL)
+            WidgetConfirmGuard.clearPending(appCtx, WidgetConfirmGuard.GuardedAction.SMART_HEAT)
             val store = SmartClimateStore.get(appCtx)
             val nowMs = System.currentTimeMillis()
             val cfg = store.current()
@@ -643,6 +698,21 @@ class SmartClimateWorker(
         }
 
         /**
+         * Called on car `ACTION_ACL_CONNECTED`. Always cancels any queued offline `WORK_STOP` (so
+         * tapping Stop in an underground garage never shuts off A/C mid-drive once signal returns),
+         * and cleanly finishes any active Hold Until In Car session without shutting off A/C.
+         */
+        fun onCarBluetoothConnected(context: Context, reasonSummary: String) {
+            val appCtx = context.applicationContext
+            WorkManager.getInstance(appCtx).cancelUniqueWork(WORK_STOP)
+            if (SmartClimateStore.get(appCtx).current().activeMode != SmartClimateStore.Mode.OFF) {
+                stopHold(context = appCtx, sendAcOff = false, reasonSummary = reasonSummary)
+            } else {
+                dismissHoldNotification(appCtx)
+            }
+        }
+
+        /**
          * Stops any active hold session.
          * - When [sendAcOff] is `true` (manual widget/tile/button stop), sends `CLIMATE_ZAF(AC=false)`
          *   + seat cooling/heating off + `CABIN_OFF` with automatic offline retries.
@@ -651,6 +721,8 @@ class SmartClimateWorker(
          */
         fun stopHold(context: Context, sendAcOff: Boolean, reasonSummary: String) {
             val appCtx = context.applicationContext
+            WidgetConfirmGuard.clearPending(appCtx, WidgetConfirmGuard.GuardedAction.SMART_COOL)
+            WidgetConfirmGuard.clearPending(appCtx, WidgetConfirmGuard.GuardedAction.SMART_HEAT)
             val store = SmartClimateStore.get(appCtx)
             val prev = store.current()
             if (prev.activeMode == SmartClimateStore.Mode.OFF && !sendAcOff) return
@@ -679,6 +751,7 @@ class SmartClimateWorker(
                         workDataOf(
                             KEY_ACTION to ACTION_STOP_REMOTE,
                             KEY_RETRY_ATTEMPT to 0,
+                            KEY_STOP_REQUESTED_AT_MS to System.currentTimeMillis(),
                         ),
                     )
                     .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
@@ -688,7 +761,11 @@ class SmartClimateWorker(
             }
         }
 
-        private fun scheduleNextRenewal(context: Context, delayMinutes: Long = RENEW_INTERVAL_MINUTES) {
+        private fun scheduleNextRenewal(
+            context: Context,
+            delayMinutes: Long = RENEW_INTERVAL_MINUTES,
+            append: Boolean = false,
+        ) {
             val req = OneTimeWorkRequestBuilder<SmartClimateWorker>()
                 .setInitialDelay(delayMinutes, TimeUnit.MINUTES)
                 .setInputData(
@@ -700,8 +777,11 @@ class SmartClimateWorker(
                 )
                 .setConstraints(NET_CONSTRAINTS)
                 .build()
-            WorkManager.getInstance(context.applicationContext)
-                .enqueueUniqueWork(WORK_RENEW, ExistingWorkPolicy.REPLACE, req)
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                WORK_RENEW,
+                if (append) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
+                req,
+            )
         }
 
         private fun cancelRenewalWork(context: Context) {
@@ -709,7 +789,7 @@ class SmartClimateWorker(
         }
 
         internal fun dismissHoldNotification(context: Context) {
-            NotificationManagerCompat.from(context.applicationContext).cancel(NOTIF_ID_HOLD)
+            runCatching { NotificationManagerCompat.from(context.applicationContext).cancel(NOTIF_ID_HOLD) }
         }
 
         /** Refreshes Lock Screen / AOD brief widgets, Quick Settings Tiles, and Glance Home widgets. */

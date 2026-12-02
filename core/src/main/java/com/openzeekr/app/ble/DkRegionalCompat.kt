@@ -95,16 +95,18 @@ class DkRegionalCompat internal constructor(
         if (root.str("code") != "000000" || !arr.isNullOrEmpty()) return primary
 
         // Primary type=2 returned 000000 with empty [] -> retry once with type=1 (LA/global owner key list).
-        val payload = buildJsonObject {
-            put("deviceId", deviceIdProvider())
-            put("dkType", dkType)
-            put("signature", signProvider())
-            put("type", 1)
-        }.toString()
-        val altReq = req.newBuilder()
-            .post(payload.toRequestBody(JSON_MEDIA))
-            .build()
-        val altResp = runCatching { chain.proceed(altReq) }.getOrNull() ?: return primary
+        val altResp = runCatching {
+            val payload = buildJsonObject {
+                put("deviceId", deviceIdProvider())
+                put("dkType", dkType)
+                put("signature", signProvider())
+                put("type", 1)
+            }.toString()
+            val altReq = req.newBuilder()
+                .post(payload.toRequestBody(JSON_MEDIA))
+                .build()
+            chain.proceed(altReq)
+        }.getOrNull() ?: return primary
         val altBody = runCatching { altResp.peekBody(256_000).string() }.getOrNull()
         val altRoot = parseObj(altBody)
         val altArr = altRoot?.get("data") as? JsonArray

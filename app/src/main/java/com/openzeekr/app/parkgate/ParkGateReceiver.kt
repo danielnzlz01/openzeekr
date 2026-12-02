@@ -33,12 +33,7 @@ class ParkGateReceiver : BroadcastReceiver() {
 
             ACTION_ENABLE_VALET -> {
                 val label = intent.getStringExtra(EXTRA_DEVICE_NAME).orEmpty().ifBlank { "Zeekr" }
-                val cachedOdo = (appCtx as? DepsHolder)?.deps?.vehicleState?.state?.value
-                    ?.additionalVehicleStatus?.maintenanceStatus?.odometer
-                valetStore.startValetSession(initialOdometerKm = cachedOdo)
-                ValetLockWidget.refreshAll(appCtx)
-                ParkGateWorker.cancelAutomaticGate(appCtx)
-                ParkGateWorker.enqueueValetPoll(appCtx, label, delaySec = 5)
+                ParkGateWorker.startValetFromUser(appCtx, deviceName = label, delaySec = 5)
                 Logx.d("parkgate", "Valet Mode enabled from 'Car moving without phone' notification")
             }
 
@@ -49,9 +44,7 @@ class ParkGateReceiver : BroadcastReceiver() {
             }
 
             ACTION_STOP_VALET -> {
-                valetStore.finishValetSession()
-                ParkGateWorker.cancelValetLoop(appCtx)
-                ValetLockWidget.refreshAll(appCtx)
+                ParkGateWorker.stopValetFromUser(appCtx)
                 Logx.d("parkgate", "Valet Mode stopped from notification/widget")
             }
 
@@ -67,7 +60,8 @@ class ParkGateReceiver : BroadcastReceiver() {
                 if (!BtAutoSentryStore.matchesTargetDevice(targetMac, mac, name, isBonded = bonded)) return
 
                 ParkGateWorker.cancelAutomaticGate(appCtx)
-                if (valetStore.current().isValetActive) {
+                val activeValet = valetStore.current().activeSession
+                if (activeValet != null && activeValet.sawBtDisconnect) {
                     Logx.d("parkgate", "car BT reconnected while Valet Mode active -> finalizing return summary")
                     ParkGateWorker.enqueueValetReconnectFinish(appCtx)
                 }

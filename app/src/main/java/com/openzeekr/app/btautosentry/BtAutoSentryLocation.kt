@@ -44,6 +44,7 @@ object BtAutoSentryLocation {
         status: VehicleStatusBean?,
         zones: List<GeoZone>,
     ): ZoneVerdict {
+        if (zones.isEmpty()) return ZoneVerdict.OutsideZones(source = "no-zones-configured")
         val carFix = extractTrustedCarCoords(status?.basicVehicleStatus?.position)
         if (carFix != null) {
             return classifyPoint(carFix.first, carFix.second, zones, source = "vehicle-cloud-gps")

@@ -125,7 +125,26 @@ fun ControlsScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
                 QuickAction(stringResource(R.string.ctrl_unlock), Icons.Filled.LockOpen, Modifier.weight(1f),
                     accent = MaterialTheme.colorScheme.primary) { door(lockIt = false) }
                 QuickAction(stringResource(R.string.ctrl_lock), Icons.Filled.Lock, Modifier.weight(1f)) { door(lockIt = true) }
-                QuickAction(stringResource(R.string.ctrl_climate), Icons.Filled.Thermostat, Modifier.weight(1f)) { fire(context.getString(R.string.ctrl_climate_on)) { deps.control.send(Command.AC_ON) } }
+                QuickAction(stringResource(R.string.ctrl_climate), Icons.Filled.Thermostat, Modifier.weight(1f)) {
+                    val label = context.getString(R.string.ctrl_climate_on)
+                    snackbar(context.getString(R.string.ctrl_fire_progress, label))
+                    scope.launch {
+                        val res = deps.commandTracker.sendFromUi(
+                            cmd = Command.AC_ON,
+                            trigger = "controls_quick_action",
+                            onWaitingForCar = { snackbar(context.getString(R.string.cmd_track_waiting_snackbar, label)) },
+                            onSettled = { outcome ->
+                                when (outcome) {
+                                    is com.openzeekr.app.remote.CommandExecutionTracker.ExecutionOutcome.Confirmed ->
+                                        snackbar(context.getString(R.string.cmd_track_confirmed_snackbar, label))
+                                    is com.openzeekr.app.remote.CommandExecutionTracker.ExecutionOutcome.Failed ->
+                                        snackbar(context.getString(R.string.cmd_track_failed_snackbar, label, outcome.reason))
+                                }
+                            },
+                        )
+                        if (res is CallResult.Err) snackbar(context.getString(R.string.ctrl_fire_err, label, res.message))
+                    }
+                }
                 QuickAction(stringResource(R.string.ctrl_locate), Icons.Filled.Campaign, Modifier.weight(1f)) { fire(context.getString(R.string.ctrl_flash_horn)) { deps.control.send(Command.FLASH_HORN) } }
             }
         }

@@ -153,4 +153,96 @@ class CommandExecutionTrackerTest {
         assertTrue(diagStale.reason.contains("Car offline"))
         assertTrue(diagStale.isTransient)
     }
+
+    @Test
+    fun `spanish feminine participles defrost failure words polarity conflicts and target groups work cleanly`() {
+        val sentAt = 1_733_000_000_000L
+        fun testMsg(id: String, title: String, body: String, offsetMs: Long = 4_000L) = InboxMessage(
+            id = id,
+            title = title,
+            body = body,
+            category = "VEHICLE",
+            redirectUrl = null,
+            imageUrl = null,
+            timeMs = sentAt + offsetMs,
+            read = false,
+        )
+
+        // Spanish feminine/plural participles match!
+        val winClosed = testMsg("es1", "Registro de operaciones", "Ventanas cerradas correctamente", 3_000L)
+        assertTrue(
+            CommandExecutionTracker.matchesOperationRecord(
+                group = CommandExecutionTracker.TargetGroup.WINDOWS,
+                polarity = CommandExecutionTracker.ActionPolarity.CLOSE_OR_OFF,
+                expectedOpId = null,
+                sentAtMs = sentAt,
+                msg = winClosed,
+            ),
+        )
+
+        // Spanish Defrost has its own group & matches "desempañador encendido"
+        assertEquals(
+            CommandExecutionTracker.TargetGroup.DEFROST,
+            CommandExecutionTracker.targetGroupOf(Command.DEFROST_ON),
+        )
+        assertEquals(
+            CommandExecutionTracker.TargetGroup.CABIN_VENT,
+            CommandExecutionTracker.targetGroupOf(Command.CABIN_ON),
+        )
+        val defrostMsg = testMsg("es2", "Registro de operaciones", "Desempañador del parabrisas encendido")
+        assertTrue(
+            CommandExecutionTracker.matchesOperationRecord(
+                group = CommandExecutionTracker.TargetGroup.DEFROST,
+                polarity = CommandExecutionTracker.ActionPolarity.OPEN_OR_ON,
+                expectedOpId = null,
+                sentAtMs = sentAt,
+                msg = defrostMsg,
+            ),
+        )
+
+        // Masculine "fallido" and English "timed out" must NOT confirm as success!
+        val failedEs = testMsg("es3", "Registro de operaciones", "Abrir el parasol fallido", 5_000L)
+        assertFalse(
+            CommandExecutionTracker.matchesOperationRecord(
+                group = CommandExecutionTracker.TargetGroup.SUNSHADE,
+                polarity = CommandExecutionTracker.ActionPolarity.OPEN_OR_ON,
+                expectedOpId = null,
+                sentAtMs = sentAt,
+                msg = failedEs,
+            ),
+        )
+        val timedOutEn = testMsg("en1", "Operation record", "Open sunshade timed out", 5_000L)
+        assertFalse(
+            CommandExecutionTracker.matchesOperationRecord(
+                group = CommandExecutionTracker.TargetGroup.SUNSHADE,
+                polarity = CommandExecutionTracker.ActionPolarity.OPEN_OR_ON,
+                expectedOpId = null,
+                sentAtMs = sentAt,
+                msg = timedOutEn,
+            ),
+        )
+
+        // Polarity conflict: "Se inició el cierre del parasol" must NOT confirm an OPEN!
+        val startedClose = testMsg("es4", "Registro de operaciones", "Se inició el cierre del parasol")
+        assertFalse(
+            CommandExecutionTracker.matchesOperationRecord(
+                group = CommandExecutionTracker.TargetGroup.SUNSHADE,
+                polarity = CommandExecutionTracker.ActionPolarity.OPEN_OR_ON,
+                expectedOpId = null,
+                sentAtMs = sentAt,
+                msg = startedClose,
+            ),
+        )
+
+        // Stale/empty before snapshot must report "Car was moving" instead of false "started moving mid-command"
+        val emptyBefore = CommandExecutionTracker.TelemetrySnapshot(capturedAtMs = sentAt)
+        val drivingAfter = CommandExecutionTracker.TelemetrySnapshot(
+            capturedAtMs = sentAt + 90_000L,
+            statusUpdateTimeMs = sentAt + 88_000L,
+            speedKmh = 72,
+            engineStatus = "running",
+        )
+        val diag = CommandExecutionTracker.diagnoseTimeoutFailure(emptyBefore, drivingAfter)
+        assertEquals("Car was moving (72 km/h)", diag.reason)
+    }
 }

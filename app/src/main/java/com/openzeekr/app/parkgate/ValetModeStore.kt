@@ -64,6 +64,19 @@ data class ActiveValetSession(
     val lastNotifiedOpenPart: String = "",
     /** True once ParkGate baseline/watches + Sentry have been armed for the current SECURED stop. */
     val watchesArmedThisStop: Boolean = false,
+    /**
+     * True once car Bluetooth has been observed disconnected during this Valet session.
+     * Prevents Valet Mode from immediately self-terminating 10 s after manual handover while the
+     * owner is still standing next to the car with phone BT connected.
+     */
+    val sawBtDisconnect: Boolean = true,
+    /** Failed automatic lock attempts for the current stop (resets on MOVING or SECURED). */
+    val autoLockAttemptsThisStop: Int = 0,
+    /** Last known parked car GPS coordinates to detect sub-km moves when integer odometer hasn't ticked. */
+    val lastParkedLat: Double? = null,
+    val lastParkedLon: Double? = null,
+    /** Consecutive SECURED polls for adaptive backoff (3m -> 5m -> 10m -> 15m). */
+    val securedPollsCount: Int = 0,
 )
 
 data class ValetModeConfig(
@@ -104,41 +117,80 @@ data class ValetStepResult(
  */
 class ValetModeStore private constructor(private val prefs: SharedPreferences) {
 
+    private val lock = Any()
     private val _state = MutableStateFlow(read())
     val state: StateFlow<ValetModeConfig> = _state.asStateFlow()
+    @Volatile private var lastAlarmRecordedAtMs: Long = 0L
 
     fun current(): ValetModeConfig = _state.value
 
-    fun update(transform: (ValetModeConfig) -> ValetModeConfig): ValetModeConfig {
+    fun update(transform: (ValetModeConfig) -> ValetModeConfig): ValetModeConfig = synchronized(lock) {
         val next = sanitize(transform(_state.value))
         write(next)
         _state.value = next
-        return next
+        next
     }
 
-    fun startValetSession(initialOdometerKm: Number? = null, nowMs: Long = System.currentTimeMillis()): ActiveValetSession {
+    fun startValetSession(
+        initialOdometerKm: Number? = null,
+        sawBtDisconnect: Boolean = true,
+        nowMs: Long = System.currentTimeMillis(),
+    ): ActiveValetSession = synchronized(lock) {
         val odo = initialOdometerKm?.toDouble()
         val session = ActiveValetSession(
             startedAtMs = nowMs,
             phase = ValetPhase.HANDED,
             initialOdometerKm = odo,
             lastOdometerKm = odo,
+            sawBtDisconnect = sawBtDisconnect,
         )
         update { it.copy(activeSession = session) }
-        return session
+        session
+    }
+
+    fun markBtDisconnected() {
+        update { cur ->
+            val s = cur.activeSession ?: return@update cur
+            if (s.sawBtDisconnect) return@update cur
+            cur.copy(activeSession = s.copy(sawBtDisconnect = true))
+        }
+    }
+
+    /**
+     * Atomically computes and persists a Valet state-machine step against the live session.
+     * Returns `null` if the session was ended or replaced while `status()` was in flight,
+     * preventing lost updates or session resurrection.
+     */
+    fun stepAndPersist(
+        expectedStartedAtMs: Long,
+        snap: CarParkSnapshot,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Pair<ActiveValetSession, ValetStepResult>? = synchronized(lock) {
+        val cur = _state.value
+        val live = cur.activeSession ?: return null
+        if (live.startedAtMs != expectedStartedAtMs) return null
+        val step = stepValetStateMachine(live, snap, cur, nowMs)
+        if (step.directive != ValetDirective.ExpiredMaxDuration && step.nextSession != null) {
+            val next = sanitize(cur.copy(activeSession = step.nextSession))
+            write(next)
+            _state.value = next
+        }
+        live to step
     }
 
     /** Ends Valet Mode on BT reconnect (or manual stop) and returns the formatted summary if a session existed. */
-    fun finishValetSession(finalOdometerKm: Number? = null): String? {
+    fun finishValetSession(finalOdometerKm: Number? = null): String? = synchronized(lock) {
         val existing = _state.value.activeSession ?: return null
         val summary = formatReturnSummary(existing, finalOdometerKm?.toDouble())
-        update {
-            it.copy(
+        val next = sanitize(
+            _state.value.copy(
                 activeSession = null,
                 lastReturnSummary = summary,
-            )
-        }
-        return summary
+            ),
+        )
+        write(next)
+        _state.value = next
+        summary
     }
 
     fun markLockedByAppAndSecured() {
@@ -148,6 +200,8 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
                 activeSession = s.copy(
                     phase = ValetPhase.SECURED,
                     askPromptedAtMs = 0L,
+                    autoLockAttemptsThisStop = 0,
+                    securedPollsCount = 0,
                     lockedByAppCount = s.lockedByAppCount + 1,
                     watchesArmedThisStop = true,
                     lastNotifiedOpenPart = "",
@@ -156,12 +210,23 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
         }
     }
 
+    fun recordAutoLockAttempt(): Int = synchronized(lock) {
+        val cur = _state.value
+        val s = cur.activeSession ?: return 0
+        val nextAttempts = s.autoLockAttemptsThisStop + 1
+        val next = sanitize(cur.copy(activeSession = s.copy(autoLockAttemptsThisStop = nextAttempts)))
+        write(next)
+        _state.value = next
+        nextAttempts
+    }
+
     fun markWatchesArmedForStop() {
         update { cur ->
             val s = cur.activeSession ?: return@update cur
             cur.copy(
                 activeSession = s.copy(
                     phase = ValetPhase.SECURED,
+                    autoLockAttemptsThisStop = 0,
                     watchesArmedThisStop = true,
                     lastNotifiedOpenPart = "",
                 ),
@@ -181,11 +246,16 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
         }
     }
 
-    fun recordSentryAlarmDuringValet() {
-        update { cur ->
-            val s = cur.activeSession ?: return@update cur
-            cur.copy(activeSession = s.copy(sentryAlarmsCount = s.sentryAlarmsCount + 1))
+    fun recordSentryAlarmDuringValet(nowMs: Long = System.currentTimeMillis()) = synchronized(lock) {
+        if (lastAlarmRecordedAtMs > 0L && (nowMs - lastAlarmRecordedAtMs) in 0 until ALARM_DEDUPE_WINDOW_MS) {
+            return@synchronized
         }
+        val cur = _state.value
+        val s = cur.activeSession ?: return@synchronized
+        lastAlarmRecordedAtMs = nowMs
+        val next = sanitize(cur.copy(activeSession = s.copy(sentryAlarmsCount = s.sentryAlarmsCount + 1)))
+        write(next)
+        _state.value = next
     }
 
     private fun read(): ValetModeConfig {
@@ -193,6 +263,8 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
         val session = if (hasActive) {
             val initOdo = if (prefs.contains(K_INIT_ODO)) Double.fromBits(prefs.getLong(K_INIT_ODO, 0L)) else null
             val lastOdo = if (prefs.contains(K_LAST_ODO)) Double.fromBits(prefs.getLong(K_LAST_ODO, 0L)) else null
+            val parkedLat = if (prefs.contains(K_PARKED_LAT)) Double.fromBits(prefs.getLong(K_PARKED_LAT, 0L)) else null
+            val parkedLon = if (prefs.contains(K_PARKED_LON)) Double.fromBits(prefs.getLong(K_PARKED_LON, 0L)) else null
             ActiveValetSession(
                 startedAtMs = prefs.getLong(K_STARTED_MS, System.currentTimeMillis()),
                 phase = runCatching {
@@ -208,6 +280,11 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
                 sentryAlarmsCount = prefs.getInt(K_ALARMS_COUNT, 0),
                 lastNotifiedOpenPart = prefs.getString(K_LAST_OPEN_PART, "").orEmpty(),
                 watchesArmedThisStop = prefs.getBoolean(K_WATCHES_ARMED, false),
+                sawBtDisconnect = prefs.getBoolean(K_SAW_BT_DISCONNECT, true),
+                autoLockAttemptsThisStop = prefs.getInt(K_AUTO_LOCK_ATTEMPTS, 0),
+                lastParkedLat = parkedLat,
+                lastParkedLon = parkedLon,
+                securedPollsCount = prefs.getInt(K_SECURED_POLLS, 0),
             )
         } else {
             null
@@ -234,8 +311,23 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
             val s = c.activeSession
             if (s == null) {
                 putBoolean(K_ACTIVE, false)
+                remove(K_STARTED_MS)
+                remove(K_PHASE)
                 remove(K_INIT_ODO)
                 remove(K_LAST_ODO)
+                remove(K_SETTLED_SINCE_MS)
+                remove(K_ASK_AT_MS)
+                remove(K_SKIPPED_STOP)
+                remove(K_MOVES)
+                remove(K_LOCKED_COUNT)
+                remove(K_ALARMS_COUNT)
+                remove(K_LAST_OPEN_PART)
+                remove(K_WATCHES_ARMED)
+                remove(K_SAW_BT_DISCONNECT)
+                remove(K_AUTO_LOCK_ATTEMPTS)
+                remove(K_PARKED_LAT)
+                remove(K_PARKED_LON)
+                remove(K_SECURED_POLLS)
             } else {
                 putBoolean(K_ACTIVE, true)
                 putLong(K_STARTED_MS, s.startedAtMs)
@@ -250,6 +342,11 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
                 putInt(K_ALARMS_COUNT, s.sentryAlarmsCount)
                 putString(K_LAST_OPEN_PART, s.lastNotifiedOpenPart)
                 putBoolean(K_WATCHES_ARMED, s.watchesArmedThisStop)
+                putBoolean(K_SAW_BT_DISCONNECT, s.sawBtDisconnect)
+                putInt(K_AUTO_LOCK_ATTEMPTS, s.autoLockAttemptsThisStop)
+                if (s.lastParkedLat != null) putLong(K_PARKED_LAT, s.lastParkedLat.toBits()) else remove(K_PARKED_LAT)
+                if (s.lastParkedLon != null) putLong(K_PARKED_LON, s.lastParkedLon.toBits()) else remove(K_PARKED_LON)
+                putInt(K_SECURED_POLLS, s.securedPollsCount)
             }
         }.apply()
     }
@@ -262,8 +359,11 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
 
         const val ASK_AUTO_LOCK_TIMEOUT_MS = 2 * 60_000L // 2 minutes
         const val MAX_VALET_DURATION_MS = 12 * 60 * 60_000L // 12 hours
+        const val MAX_AUTO_LOCK_ATTEMPTS = 3
         const val PHONE_WITH_CAR_RADIUS_METERS = 150.0
         const val ODOMETER_MOVE_THRESHOLD_KM = 0.08 // ~80 m
+        const val GPS_MOVE_THRESHOLD_METERS = 50.0 // detects sub-km reparks when integer odometer hasn't ticked
+        private const val ALARM_DEDUPE_WINDOW_MS = 20_000L
 
         private const val PREFS_NAME = "openzeekr_valet_parkgate.prefs"
         private const val K_SETTLED_DELAY_MIN = "settled_delay_min"
@@ -283,6 +383,11 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
         private const val K_ALARMS_COUNT = "valet_alarms_count"
         private const val K_LAST_OPEN_PART = "valet_last_open_part"
         private const val K_WATCHES_ARMED = "valet_watches_armed"
+        private const val K_SAW_BT_DISCONNECT = "valet_saw_bt_disconnect"
+        private const val K_AUTO_LOCK_ATTEMPTS = "valet_auto_lock_attempts"
+        private const val K_PARKED_LAT = "valet_parked_lat"
+        private const val K_PARKED_LON = "valet_parked_lon"
+        private const val K_SECURED_POLLS = "valet_secured_polls"
 
         @Volatile private var INSTANCE: ValetModeStore? = null
 
@@ -315,13 +420,16 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
                     !it.equals("off", ignoreCase = true) &&
                     it != "0"
             } ?: false
+            // Zeekr SEA usageMode: 0=Abandoned, 1=Inactive, 2=Convenience (parked), 3=Active, 13=Driving.
             val usage = basic?.usageMode?.trim().orEmpty()
             val inUse = usage.isNotEmpty() &&
                 usage != "0" &&
+                usage != "1" &&
+                usage != "2" &&
                 !usage.equals("abandoned", ignoreCase = true) &&
                 !usage.equals("inactive", ignoreCase = true) &&
                 !usage.equals("convenience", ignoreCase = true) &&
-                (usage.equals("driving", ignoreCase = true) || usage.equals("active", ignoreCase = true) || usage == "2" || usage == "3" || usage == "13")
+                (usage.equals("driving", ignoreCase = true) || usage.equals("active", ignoreCase = true) || usage == "3" || usage == "13")
 
             val safety = bean.additionalVehicleStatus?.drivingSafetyStatus
             val openPart = when {
@@ -372,7 +480,14 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
             val a = sin(dLat / 2) * sin(dLat / 2) +
                 cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) *
                 sin(dLon / 2) * sin(dLon / 2)
-            return 2 * r * atan2(sqrt(a), sqrt(1.0 - a))
+            return 2 * r * atan2(sqrt(a.coerceIn(0.0, 1.0)), sqrt((1.0 - a).coerceAtLeast(0.0)))
+        }
+
+        internal fun securedPollDelaySec(securedPollsCount: Int): Int = when {
+            securedPollsCount <= 2 -> 180 // first ~9 min: 3 min
+            securedPollsCount <= 5 -> 300 // next ~15 min: 5 min
+            securedPollsCount <= 9 -> 600 // next ~40 min: 10 min
+            else -> 900                   // steady state: 15 min (prevents TCU drain over 12h)
         }
 
         /**
@@ -396,6 +511,12 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
             val prevOdo = session.lastOdometerKm ?: snap.odometerKm
             val odoIncreased = prevOdo != null && snap.odometerKm != null &&
                 (snap.odometerKm - prevOdo) >= ODOMETER_MOVE_THRESHOLD_KM
+            val gpsMoved = session.lastParkedLat != null && session.lastParkedLon != null &&
+                snap.carLat != null && snap.carLon != null &&
+                haversineMeters(session.lastParkedLat, session.lastParkedLon, snap.carLat, snap.carLon) >= GPS_MOVE_THRESHOLD_METERS
+            val distanceMoved = odoIncreased || gpsMoved
+            val nextLat = snap.carLat ?: session.lastParkedLat
+            val nextLon = snap.carLon ?: session.lastParkedLon
 
             if (snap.isMovingOrActive) {
                 val enteredNewMove = session.phase != ValetPhase.MOVING
@@ -408,7 +529,11 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
                     askPromptedAtMs = 0L,
                     userSkippedLockThisStop = false,
                     watchesArmedThisStop = false,
+                    autoLockAttemptsThisStop = 0,
+                    securedPollsCount = 0,
                     lastNotifiedOpenPart = "",
+                    lastParkedLat = nextLat,
+                    lastParkedLon = nextLon,
                     movesCount = nextMoves,
                 )
                 return ValetStepResult(
@@ -419,9 +544,9 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
             }
 
             // Car is now stationary, engine off, and not in use.
-            // If odometer increased between polls (e.g. final 400 m into a parking bay, or quick re-park),
+            // If odometer or GPS moved between polls (e.g. final 400 m into a parking bay, or quick re-park),
             // record the new move if we weren't already in MOVING and start a fresh N-min settled timer at nowMs!
-            val baseSession = if (odoIncreased) {
+            val baseSession = if (distanceMoved) {
                 val quickMove = if (session.phase != ValetPhase.MOVING) session.movesCount + 1 else max(1, session.movesCount)
                 session.copy(
                     phase = ValetPhase.MOVING,
@@ -429,11 +554,18 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
                     askPromptedAtMs = 0L,
                     userSkippedLockThisStop = false,
                     watchesArmedThisStop = false,
+                    autoLockAttemptsThisStop = 0,
+                    securedPollsCount = 0,
                     lastNotifiedOpenPart = "",
+                    lastParkedLat = nextLat,
+                    lastParkedLon = nextLon,
                     movesCount = quickMove,
                 )
             } else {
-                session
+                session.copy(
+                    lastParkedLat = nextLat,
+                    lastParkedLon = nextLon,
+                )
             }
 
             val candidateStart = if (baseSession.settledCandidateSinceMs > 0L) baseSession.settledCandidateSinceMs else nowMs
@@ -459,19 +591,22 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
             // 1. Already locked & all doors/trunk closed -> Secured!
             if (snap.locked && snap.openPart == null) {
                 val needArm = !baseSession.watchesArmedThisStop
+                val nextSecuredCount = if (needArm) 1 else baseSession.securedPollsCount + 1
                 val updated = baseSession.copy(
                     phase = ValetPhase.SECURED,
                     initialOdometerKm = seedInitOdo,
                     lastOdometerKm = snap.odometerKm ?: prevOdo,
                     settledCandidateSinceMs = candidateStart,
                     askPromptedAtMs = 0L,
+                    autoLockAttemptsThisStop = 0,
+                    securedPollsCount = nextSecuredCount,
                     lastNotifiedOpenPart = "",
                     watchesArmedThisStop = true,
                 )
                 return ValetStepResult(
                     nextSession = updated,
                     directive = if (needArm) ValetDirective.ArmSecuredWatches else ValetDirective.KeepPolling,
-                    nextPollDelaySec = 180, // Check every 3 min while secured in case valet moves it again
+                    nextPollDelaySec = securedPollDelaySec(nextSecuredCount),
                 )
             }
 
@@ -504,8 +639,29 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
                 return ValetStepResult(
                     nextSession = updated,
                     directive = ValetDirective.KeepPolling,
-                    nextPollDelaySec = 180,
+                    nextPollDelaySec = 300,
                 )
+            }
+
+            // Cap automatic lock attempts per stop to avoid 12-hour 60s alarm/command storms in dead zones.
+            if (baseSession.autoLockAttemptsThisStop >= MAX_AUTO_LOCK_ATTEMPTS) {
+                val updated = baseSession.copy(
+                    phase = ValetPhase.FORGOT_LOCK,
+                    initialOdometerKm = seedInitOdo,
+                    lastOdometerKm = snap.odometerKm ?: prevOdo,
+                    settledCandidateSinceMs = candidateStart,
+                )
+                return ValetStepResult(
+                    nextSession = updated,
+                    directive = ValetDirective.KeepPolling,
+                    nextPollDelaySec = 300,
+                )
+            }
+
+            val retryBackoffSec = when (baseSession.autoLockAttemptsThisStop) {
+                0 -> 60
+                1 -> 180
+                else -> 300
             }
 
             return when (cfg.unlockedAction) {
@@ -519,7 +675,7 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
                     ValetStepResult(
                         nextSession = updated,
                         directive = ValetDirective.ExecuteAutoLock("auto"),
-                        nextPollDelaySec = 60,
+                        nextPollDelaySec = retryBackoffSec,
                     )
                 }
                 ValetUnlockedAction.ASK -> {
@@ -546,7 +702,7 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
                         ValetStepResult(
                             nextSession = updated,
                             directive = ValetDirective.ExecuteAutoLock("ask_timeout"),
-                            nextPollDelaySec = 60,
+                            nextPollDelaySec = retryBackoffSec,
                         )
                     } else {
                         val remSec = ((ASK_AUTO_LOCK_TIMEOUT_MS - (nowMs - baseSession.askPromptedAtMs)) / 1000L)

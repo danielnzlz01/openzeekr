@@ -199,18 +199,12 @@ object WidgetConfirmGuard {
                 val store = ValetModeStore.get(appCtx)
                 if (turningOn) {
                     if (!store.current().isValetActive) {
-                        val cachedOdo = (appCtx as? DepsHolder)?.deps?.vehicleState?.state?.value
-                            ?.additionalVehicleStatus?.maintenanceStatus?.odometer
-                        val deviceName = BtAutoSentryStore.get(appCtx).current().deviceName.ifBlank { "Zeekr" }
-                        store.startValetSession(initialOdometerKm = cachedOdo)
-                        ParkGateWorker.cancelAutomaticGate(appCtx)
-                        ParkGateWorker.enqueueValetPoll(appCtx, deviceName, delaySec = 10)
+                        ParkGateWorker.startValetFromUser(appCtx, delaySec = 10)
                         Logx.d("parkgate", "Valet Mode turned ON (confirmed)")
                     }
                 } else {
                     if (store.current().isValetActive) {
-                        store.finishValetSession()
-                        ParkGateWorker.cancelValetLoop(appCtx)
+                        ParkGateWorker.stopValetFromUser(appCtx)
                         Logx.d("parkgate", "Valet Mode turned OFF (confirmed)")
                     }
                 }

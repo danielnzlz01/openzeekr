@@ -107,7 +107,12 @@ class ZeekrFcmService : FirebaseMessagingService() {
         }
 
         CarNotifier.notify(this, inboxMsg)
-        com.openzeekr.app.sentryntfy.SentryNtfyWorker.enqueueFcmWakeup(this)
+        if (com.openzeekr.app.util.CarNotificationCategory.forMessage(inboxMsg) ==
+            com.openzeekr.app.util.CarNotificationCategory.SECURITY
+        ) {
+            com.openzeekr.app.parkgate.ValetModeStore.get(applicationContext).recordSentryAlarmDuringValet()
+            com.openzeekr.app.sentryntfy.SentryNtfyWorker.enqueueFcmWakeup(this)
+        }
     }
 
     /** Parse a `zeekr-overseas://…?a=b&c=d` deep-link query into key→value (URL-decoded). The stock

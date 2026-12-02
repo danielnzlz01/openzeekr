@@ -182,4 +182,63 @@ class ValetParkGateTest {
             ),
         )
     }
+
+    @Test fun valetCapsAutoLockRetriesDetectsSubKmGpsReparksAndBacksOffSecuredPolls() {
+        val t0 = 100_000L
+        val autoCfg = ValetModeConfig(settledDelayMin = 3, unlockedAction = ValetUnlockedAction.AUTO)
+
+        // 1. After 3 failed auto-lock attempts, stops issuing ExecuteAutoLock (no 12h alarm storm!)
+        val exhaustedSession = ActiveValetSession(
+            startedAtMs = t0,
+            phase = ValetPhase.FORGOT_LOCK,
+            settledCandidateSinceMs = t0,
+            autoLockAttemptsThisStop = ValetModeStore.MAX_AUTO_LOCK_ATTEMPTS,
+        )
+        val exhaustedStep = ValetModeStore.stepValetStateMachine(
+            session = exhaustedSession,
+            snap = snap(locked = false),
+            cfg = autoCfg,
+            nowMs = t0 + 5 * 60_000L,
+        )
+        assertEquals(ValetDirective.KeepPolling, exhaustedStep.directive)
+        assertEquals(300, exhaustedStep.nextPollDelaySec)
+
+        // 2. Sub-km GPS displacement (~110 m) with unchanged integer odometer still detects a new move!
+        val securedAtSpotA = ActiveValetSession(
+            startedAtMs = t0,
+            phase = ValetPhase.SECURED,
+            initialOdometerKm = 100.0,
+            lastOdometerKm = 100.0,
+            settledCandidateSinceMs = t0,
+            watchesArmedThisStop = true,
+            lastParkedLat = 19.4326,
+            lastParkedLon = -99.1332,
+            securedPollsCount = 6,
+        )
+        val reparkedSpotB = CarParkSnapshot(
+            speedKmh = 0,
+            engineOn = false,
+            inUse = false,
+            odometerKm = 100.0,
+            locked = true,
+            openPart = null,
+            carLat = 19.4336, // ~111 m north
+            carLon = -99.1332,
+        )
+        val gpsMoveStep = ValetModeStore.stepValetStateMachine(
+            session = securedAtSpotA,
+            snap = reparkedSpotB,
+            cfg = autoCfg,
+            nowMs = t0 + 10 * 60_000L,
+        )
+        assertEquals(ValetPhase.MOVING, gpsMoveStep.nextSession!!.phase)
+        assertEquals(1, gpsMoveStep.nextSession!!.movesCount)
+        assertFalse(gpsMoveStep.nextSession!!.watchesArmedThisStop)
+
+        // 3. SECURED polling backs off 180s -> 300s -> 600s -> 900s
+        assertEquals(180, ValetModeStore.securedPollDelaySec(1))
+        assertEquals(300, ValetModeStore.securedPollDelaySec(3))
+        assertEquals(600, ValetModeStore.securedPollDelaySec(7))
+        assertEquals(900, ValetModeStore.securedPollDelaySec(12))
+    }
 }
