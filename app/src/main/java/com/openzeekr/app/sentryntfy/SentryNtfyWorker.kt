@@ -252,8 +252,7 @@ class SentryNtfyWorker(
             if (res.isSuccess) {
                 val bytes = res.getOrDefault(0L)
                 Logx.d("sentryntfy", "downloaded snapshot on-demand for id=${ev.id} (${bytes / 1024} KB)")
-                store.recordDownloadedBytes(bytes)
-                val updated = store.markPhotoDownloaded(ev.id, fileName)
+                val updated = store.markPhotoDownloaded(ev.id, fileName, downloadedBytes = bytes)
                 if (updated != null) {
                     SentryGalleryExporter.exportIfEnabled(applicationContext, store.photoFile(fileName), updated)
                     postEventNotification(applicationContext, store, updated, burstEval = null, silent = true)
@@ -365,9 +364,12 @@ class SentryNtfyWorker(
                 }
                 val dl = SentryNtfyClient.downloadSnapshot(match.attachmentUrl, store.photoFile(destFileName))
                 dl.onSuccess { bytes ->
-                    store.recordDownloadedBytes(bytes)
-                    store.update { it.copy(lastCarCaptureAtSec = System.currentTimeMillis() / 1000L) }
-                    val updated = store.markPhotoDownloaded(ev.id, destFileName)
+                    val updated = store.markPhotoDownloaded(
+                        eventId = ev.id,
+                        fileName = destFileName,
+                        downloadedBytes = bytes,
+                        capturedAtSec = System.currentTimeMillis() / 1000L,
+                    )
                     if (updated != null) {
                         SentryGalleryExporter.exportIfEnabled(applicationContext, store.photoFile(destFileName), updated)
                         postEventNotification(applicationContext, store, updated, burstEval = null, silent = true)
@@ -477,16 +479,15 @@ class SentryNtfyWorker(
                         viewWire = match.viewTag?.wire ?: view.wire,
                         qualityWire = match.qualityTag?.wire ?: quality.wire,
                     )
-                    SentryGalleryExporter.exportIfEnabled(applicationContext, store.photoFile(fileName), snapEvent)
-                    store.recordDownloadedBytes(bytes)
                     // Never overwrite lastCursorId here: runPoll deduplicates by event ID and must not skip
                     // unread Sentry alerts/alarms that arrived between the previous poll and match.id.
-                    store.update { cur ->
-                        cur.copy(
-                            lastCarCaptureAtSec = maxOf(cur.lastCarCaptureAtSec, nowSec),
-                            events = listOf(snapEvent) + cur.events.filterNot { it.id == snapEvent.id },
-                        )
-                    }
+                    // Commit event + downloaded bytes atomically so pruneOrphanPhotos keeps snap_<id>.jpg!
+                    store.recordManualSnapshot(
+                        event = snapEvent,
+                        downloadedBytes = bytes,
+                        capturedAtSec = nowSec,
+                    )
+                    SentryGalleryExporter.exportIfEnabled(applicationContext, store.photoFile(fileName), snapEvent)
                     store.setManualStatus(ManualSnapshotStatus.Ready(snapEvent.id, System.currentTimeMillis()))
                 }.onFailure { e ->
                     store.setManualStatus(ManualSnapshotStatus.Error(CloudRetryPolicy.friendlyReason(applicationContext, e.message)))

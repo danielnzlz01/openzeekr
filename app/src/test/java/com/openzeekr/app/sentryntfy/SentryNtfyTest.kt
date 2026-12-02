@@ -135,4 +135,40 @@ class SentryNtfyTest {
         assertEquals(SnapshotView.FRONT, parsed[1].viewTag)
         assertEquals(SnapshotQuality.HIGH, parsed[1].qualityTag)
     }
+
+    @Test fun pruneOrphanPhotosKeepsReferencedAndFreshInFlightFilesAndDeletesStaleOrphans() {
+        val dir = kotlin.io.path.createTempDirectory("sentry_prune_test").toFile()
+        try {
+            val nowMs = 1_760_000_000_000L
+            val keptFile = java.io.File(dir, "snap_keep.jpg").apply {
+                writeBytes(byteArrayOf(1, 2, 3))
+                setLastModified(nowMs - 300_000L) // 5 min old, referenced
+            }
+            val freshInFlight = java.io.File(dir, "snap_inflight.jpg").apply {
+                writeBytes(byteArrayOf(4, 5, 6))
+                setLastModified(nowMs - 5_000L) // 5 s old, not yet in events
+            }
+            val staleOrphan = java.io.File(dir, "snap_old_orphan.jpg").apply {
+                writeBytes(byteArrayOf(7, 8, 9))
+                setLastModified(nowMs - 120_000L) // 2 min old, not referenced
+            }
+
+            val events = listOf(
+                SentryNtfyEvent(
+                    id = "keep",
+                    timeSec = nowMs / 1000L,
+                    title = "Live snapshot",
+                    message = "ok",
+                    localFileName = keptFile.name,
+                ),
+            )
+            SentryNtfyStore.pruneOrphanPhotosIn(dir, events, nowMs)
+
+            assertTrue("Referenced snapshot must remain on disk", keptFile.exists())
+            assertTrue("Fresh in-flight download within 60 s grace window must not be pruned", freshInFlight.exists())
+            assertFalse("Stale unreferenced orphan must be pruned", staleOrphan.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

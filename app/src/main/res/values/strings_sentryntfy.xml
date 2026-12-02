@@ -41,7 +41,8 @@
     <string name="sentry_ntfy_q_high">High</string>
     <string name="sentry_ntfy_snap_btn">📸 Take snapshot</string>
     <string name="sentry_ntfy_snap_waiting_btn">Capturing…</string>
-    <string name="sentry_ntfy_enhance_btn">🔍 Enhance</string>
+    <string name="sentry_ntfy_enhance_btn">🔍 Enhance (High)</string>
+    <string name="sentry_ntfy_enhance_already_high_hint">Already captured this angle at High — pick a single camera view (e.g. Front) to zoom in &amp; enhance.</string>
     <string name="sentry_ntfy_modal_enhance_hint">🔍 Enhance this moment in High quality</string>
     <string name="sentry_ntfy_snap_waiting_sub">Waiting for car head unit reply (up to 60 s)…</string>
     <string name="sentry_ntfy_snap_ready_sub">✓ Snapshot received and saved below</string>
@@ -51,10 +52,12 @@
     <string name="sentry_ntfy_snap_timeout_body">Head unit appears asleep. It responds while you\'re in the car or parked with Sentry + Keep recording on.</string>
     <string name="sentry_ntfy_action_arm_retry">Arm Sentry &amp; retry</string>
 
-    <string name="sentry_ntfy_check_now">Check now</string>
-    <string name="sentry_ntfy_clear">Clear</string>
+    <string name="sentry_ntfy_check_now">Sync alerts</string>
+    <string name="sentry_ntfy_clear">Clear list</string>
+    <string name="sentry_ntfy_cleared_toast">In-app gallery cleared (DCIM/Sentry photos kept)</string>
     <string name="sentry_ntfy_checking_toast">Checking ntfy for Sentry alerts…</string>
     <string name="sentry_ntfy_loading_photo_toast">Fetching camera snapshot…</string>
+    <string name="sentry_ntfy_loading_photo_btn">Loading photo…</string>
     <string name="sentry_ntfy_flash_sent_toast">Flash + Horn sent</string>
     <string name="sentry_ntfy_recent_header">Gallery (%1$d)</string>
     <string name="sentry_ntfy_default_msg">Sentry mode triggered while parked</string>
