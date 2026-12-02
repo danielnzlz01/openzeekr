@@ -58,4 +58,17 @@
     <string name="live_dash_part_frunk">Frunk</string>
     <string name="live_dash_part_trunk">Trunk</string>
     <string name="live_dash_offline_toast">Car did not reply (asleep or offline) — showing Cloud status</string>
+
+    <!-- ===== Close & Secure All + Find My Car (Flash Lights) ===== -->
+    <string name="car_action_secure_all_btn">Close &amp; Secure All</string>
+    <string name="car_action_find_lights_btn">Find (Flash)</string>
+    <string name="car_action_secure_all_progress">Closing windows, doors, trunk &amp; locking…</string>
+    <string name="car_action_secure_all_ok_title">✓ Car closed &amp; locked</string>
+    <string name="car_action_secure_all_ok_body">Verified closed and locked (%1$s).</string>
+    <string name="car_action_secure_all_warn_title">Close &amp; Secure incomplete</string>
+    <string name="car_action_secure_all_warn_body">Could not verify everything closed: %1$s</string>
+    <string name="car_action_secure_all_cloud_fallback">Car head unit asleep — securing via Zeekr Cloud…</string>
+    <string name="car_action_find_lights_progress">Flashing lights to locate car…</string>
+    <string name="car_action_find_lights_ok">Lights flashed</string>
+    <string name="car_action_find_lights_err">Could not flash lights: %1$s</string>
 </resources>
