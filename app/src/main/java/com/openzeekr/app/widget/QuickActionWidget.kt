@@ -57,6 +57,7 @@ import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.remote.Command
 import com.openzeekr.app.ui.theme.ThemeKeys
 import com.openzeekr.app.util.Logx
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 
 /**
@@ -96,9 +97,36 @@ class QuickActionWidget : GlanceAppWidget() {
     }
 
     companion object {
+        private val refreshScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default,
+        )
+
         /** Redraw every placed widget, e.g. after the theme setting changed. */
         suspend fun refreshAll(context: Context) {
             runCatching { QuickActionWidget().updateAll(context) }
+        }
+
+        /** Fire-and-forget redraw safe to call from BroadcastReceivers / non-suspend hooks. */
+        fun refreshAllAsync(context: Context, clearStaleConfirmStatus: Boolean = false) {
+            val appCtx = context.applicationContext
+            refreshScope.launch {
+                runCatching {
+                    if (clearStaleConfirmStatus) {
+                        val confirmMsg = appCtx.getString(R.string.widget_confirm_tap_again)
+                        val mgr = androidx.glance.appwidget.GlanceAppWidgetManager(appCtx)
+                        for (id in mgr.getGlanceIds(QuickActionWidget::class.java)) {
+                            updateAppWidgetState(appCtx, PreferencesGlanceStateDefinition, id) { prefs ->
+                                if (prefs[StatusKey] == confirmMsg) {
+                                    prefs.toMutablePreferences().apply { remove(StatusKey) }
+                                } else {
+                                    prefs
+                                }
+                            }
+                        }
+                    }
+                    QuickActionWidget().updateAll(appCtx)
+                }
+            }
         }
 
         // Layout thresholds against the ACTUAL widget size. A 4-wide cell is ~250dp (2-wide ~120dp),
@@ -108,6 +136,7 @@ class QuickActionWidget : GlanceAppWidget() {
         val WIDE_MIN = 190.dp
         val ROW5_MIN = 275.dp
         val TALL_MIN = 90.dp
+        internal const val OPTIMISTIC_LOCK_TTL_MS = 60_000L
     }
 }
 
@@ -120,11 +149,12 @@ private const val SMART_COOL_ACTION = "SMART_COOL_HOLD"
 internal val StatusKey = stringPreferencesKey("oz_widget_status")
 
 /** Last widget-driven lock state, so the Lock/Unlock toggle flips right after a tap (the car's own
- *  status poll lags). Set only on a successful LOCK/UNLOCK from the widget. */
+ *  status poll lags). Set only on a successful LOCK/UNLOCK from the widget, with a 60 s TTL. */
 internal val LockedKey = booleanPreferencesKey("oz_widget_locked")
+internal val LockedUpdatedAtKey = androidx.datastore.preferences.core.longPreferencesKey("oz_widget_locked_at_ms")
 
-/** Last widget-driven Sentry state, so the Sentry toggle flips right after a tap (no reliable live
- *  readback). Set only on a successful SENTINEL_ON/OFF from the widget. */
+/** Last widget-driven Sentry state, so the Sentry toggle flips right after a tap (fallback when no
+ *  confirmed state exists in `SentryLockWidget`). Set only on a successful SENTINEL_ON/OFF. */
 internal val SentryKey = booleanPreferencesKey("oz_widget_sentry")
 
 /**
@@ -209,9 +239,12 @@ private fun WidgetBody() {
     // a null (state not polled yet) falls through to Lock, the safe default.
     val liveLocked = deps?.vehicleState?.state?.collectAsState()?.value
         ?.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus == "1"
-    // Prefer the last widget-driven lock state so the toggle flips the instant you tap it (the car's
-    // own status poll lags a lock/unlock); fall back to the car's reported state when nothing cached.
-    val locked = prefs[LockedKey] ?: liveLocked
+    // Prefer the widget-driven optimistic lock state for 60 s so the toggle flips immediately on tap,
+    // then defer back to live car telemetry so external lock/unlock changes stay accurate.
+    val optimisticAtMs = prefs[LockedUpdatedAtKey] ?: 0L
+    val optimisticFresh = optimisticAtMs > 0L &&
+        (System.currentTimeMillis() - optimisticAtMs) in 0L..QuickActionWidget.OPTIMISTIC_LOCK_TTL_MS
+    val locked = if (optimisticFresh) (prefs[LockedKey] ?: liveLocked) else liveLocked
     val lockToggle = if (locked)
         ActionSpec(Command.UNLOCK, R.drawable.ic_widget_unlock, w.energy, context.getString(R.string.vehicle_unlock))
     else
@@ -225,20 +258,29 @@ private fun WidgetBody() {
     val smartCfg = com.openzeekr.app.smartclimate.SmartClimateStore.get(context).state.collectAsState().value
     val targetStr = com.openzeekr.app.smartclimate.SmartClimateStore.formatCompactTemp(smartCfg.targetTempC)
     val smartCoolActive = smartCfg.activeMode == com.openzeekr.app.smartclimate.SmartClimateStore.Mode.COOL
+    val smartCoolPending = WidgetConfirmGuard.pendingFor(context, WidgetConfirmGuard.GuardedAction.SMART_COOL)
     val smartCoolToggle = ActionSpec(
         actionName = SMART_COOL_ACTION,
         iconRes = R.drawable.ic_widget_cool,
-        tint = if (smartCoolActive) w.good else w.accent,
-        label = if (smartCoolActive) {
-            context.getString(R.string.widget_smart_cool_on_short, targetStr)
-        } else {
-            context.getString(R.string.widget_smart_cool_short, targetStr)
+        tint = when {
+            smartCoolPending != null -> w.energy
+            smartCoolActive -> w.good
+            else -> w.accent
+        },
+        label = when {
+            smartCoolPending != null -> context.getString(
+                if (smartCoolPending.turningOn) R.string.widget_confirm_pill_on else R.string.widget_confirm_pill_off,
+            )
+            smartCoolActive -> context.getString(R.string.widget_smart_cool_on_short, targetStr)
+            else -> context.getString(R.string.widget_smart_cool_short, targetStr)
         },
     )
 
-    // Single Sentry on/off TOGGLE (optimistic: Sentry has no reliable live readback, so the last
-    // widget-driven state drives the tile; default off -> the tile offers "Sentry on").
-    val sentryActive = prefs[SentryKey] ?: false
+    // Single Sentry on/off TOGGLE: prefer live/confirmed state from SentryLockWidget so Auto-Sentry,
+    // SecurityScreen, and BT reconnects keep this widget in sync.
+    val sentryActive = com.openzeekr.app.btautosentry.SentryLockWidget.lastConfirmedArmed(context)
+        ?: prefs[SentryKey]
+        ?: false
     val sentryToggle = if (sentryActive)
         ActionSpec(Command.SENTINEL_OFF, R.drawable.ic_widget_sentry_off, w.muted, context.getString(R.string.widget_sentry_off_short))
     else
@@ -422,8 +464,14 @@ class CommandActionCallback : ActionCallback {
         setStatusAndRender(context, glanceId, text) { prefs ->
             // On a SUCCESSFUL toggle command, remember the new state so the tile flips right away.
             if (result is CallResult.Ok) when (cmd) {
-                Command.LOCK -> prefs[LockedKey] = true
-                Command.UNLOCK -> prefs[LockedKey] = false
+                Command.LOCK -> {
+                    prefs[LockedKey] = true
+                    prefs[LockedUpdatedAtKey] = System.currentTimeMillis()
+                }
+                Command.UNLOCK -> {
+                    prefs[LockedKey] = false
+                    prefs[LockedUpdatedAtKey] = System.currentTimeMillis()
+                }
                 Command.SENTINEL_ON -> {
                     prefs[SentryKey] = true
                     com.openzeekr.app.btautosentry.SentryLockWidget.updateState(context, armed = true)

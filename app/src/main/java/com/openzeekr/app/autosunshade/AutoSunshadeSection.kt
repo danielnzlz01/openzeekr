@@ -143,7 +143,9 @@ fun AutoSunshadeSection(
                 ) {
                     add(Manifest.permission.BLUETOOTH_CONNECT)
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !com.openzeekr.app.resilience.AutomationStatusNotifier.canPost(ctx)
+                ) {
                     add(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
@@ -167,35 +169,23 @@ fun AutoSunshadeSection(
             else R.string.vehicle_cmd_sunshade_close,
         )
         scope.launch {
-            val ntfyCfg = com.openzeekr.app.sentryntfy.SentryNtfyStore.get(ctx).current()
-            val carBtConnected = store.isCarBtCurrentlyConnected(ctx)
-            if (carBtConnected && ntfyCfg.isConfigured) {
-                val actionWire = if (cmd == Command.SUNSHADE_OPEN) "open" else "close"
-                val reqId = com.openzeekr.app.sentryntfy.SentryNtfyClient.newRequestId()
-                snackbar(ctx.getString(R.string.auto_sunshade_manual_trying_car, label))
-                val localOk = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    val pub = com.openzeekr.app.sentryntfy.SentryNtfyClient.publishSunshadeCommand(
-                        serverUrl = ntfyCfg.serverUrl,
-                        topic = ntfyCfg.topic,
-                        action = actionWire,
-                        reqId = reqId,
-                    )
-                    if (pub.isSuccess) {
-                        com.openzeekr.app.sentryntfy.SentryNtfyClient.awaitSunshadeAck(
-                            serverUrl = ntfyCfg.serverUrl,
-                            topic = ntfyCfg.topic,
-                            reqId = reqId,
-                            maxWaitMs = 6_000L,
-                        ) == true
-                    } else {
-                        false
-                    }
-                }
-                if (localOk) {
+            val bridgeOutcome = tryLocalSunshadeBridge(
+                ctx = ctx,
+                cmd = cmd,
+                onAttempting = { snackbar(ctx.getString(R.string.auto_sunshade_manual_trying_car, label)) },
+            )
+            when (bridgeOutcome) {
+                LocalSunshadeBridgeOutcome.CONFIRMED -> {
                     busyCmd = null
                     snackbar(ctx.getString(R.string.auto_sunshade_manual_car_ok, label))
                     return@launch
                 }
+                LocalSunshadeBridgeOutcome.QUEUED_IN_CAR -> {
+                    busyCmd = null
+                    snackbar(ctx.getString(R.string.auto_sunshade_manual_car_queued, label))
+                    return@launch
+                }
+                LocalSunshadeBridgeOutcome.FALLBACK_TO_CLOUD -> Unit
             }
 
             val res = deps.commandTracker.sendFromUi(
@@ -328,7 +318,10 @@ fun AutoSunshadeSection(
                     title = stringResource(R.string.auto_sunshade_in_car_title),
                     checked = cfg.managedInCarByShortcut,
                     subtitle = stringResource(R.string.auto_sunshade_in_car_sub),
-                    onCheckedChange = { on -> store.update { it.copy(managedInCarByShortcut = on) } },
+                    onCheckedChange = { on ->
+                        val next = store.update { it.copy(managedInCarByShortcut = on) }
+                        if (on) syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
+                    },
                 )
                 if (!cfg.managedInCarByShortcut) {
                     StudioDivider()
@@ -417,9 +410,9 @@ fun AutoSunshadeSection(
                         onValueChange = { v ->
                             val snapped = (v / 5f).roundToInt() * 5
                             store.update { it.copy(sunriseOffsetMin = snapped) }
-                            AutoSunshadeScheduler.syncSchedule(ctx)
                         },
                         onValueChangeFinished = {
+                            AutoSunshadeScheduler.syncSchedule(ctx)
                             val cur = store.current()
                             syncOffsetsToCar(cur.sunriseOffsetMin, cur.sunsetOffsetMin)
                         },
@@ -449,9 +442,9 @@ fun AutoSunshadeSection(
                         onValueChange = { v ->
                             val snapped = (v / 5f).roundToInt() * 5
                             store.update { it.copy(sunsetOffsetMin = snapped) }
-                            AutoSunshadeScheduler.syncSchedule(ctx)
                         },
                         onValueChangeFinished = {
+                            AutoSunshadeScheduler.syncSchedule(ctx)
                             val cur = store.current()
                             syncOffsetsToCar(cur.sunriseOffsetMin, cur.sunsetOffsetMin)
                         },
@@ -546,7 +539,10 @@ fun AutoSunshadeSection(
                         }
                         Switch(
                             checked = cfg.managedInCarByShortcut,
-                            onCheckedChange = { on -> store.update { it.copy(managedInCarByShortcut = on) } },
+                            onCheckedChange = { on ->
+                                val next = store.update { it.copy(managedInCarByShortcut = on) }
+                                if (on) syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
+                            },
                             colors = brandSwitchColors(),
                         )
                     }
@@ -643,9 +639,9 @@ fun AutoSunshadeSection(
                         onValueChange = { v ->
                             val snapped = (v / 5f).roundToInt() * 5
                             store.update { it.copy(sunriseOffsetMin = snapped) }
-                            AutoSunshadeScheduler.syncSchedule(ctx)
                         },
                         onValueChangeFinished = {
+                            AutoSunshadeScheduler.syncSchedule(ctx)
                             val cur = store.current()
                             syncOffsetsToCar(cur.sunriseOffsetMin, cur.sunsetOffsetMin)
                         },
@@ -670,9 +666,9 @@ fun AutoSunshadeSection(
                         onValueChange = { v ->
                             val snapped = (v / 5f).roundToInt() * 5
                             store.update { it.copy(sunsetOffsetMin = snapped) }
-                            AutoSunshadeScheduler.syncSchedule(ctx)
                         },
                         onValueChangeFinished = {
+                            AutoSunshadeScheduler.syncSchedule(ctx)
                             val cur = store.current()
                             syncOffsetsToCar(cur.sunriseOffsetMin, cur.sunsetOffsetMin)
                         },
@@ -695,11 +691,22 @@ fun AutoSunshadeSection(
                         )
                     }
                     SunshadeTrackStatusLine(sunshadeTrack)
+                    val classicWaiting = busyCmd != null ||
+                        sunshadeTrack is com.openzeekr.app.remote.CommandExecutionTracker.TrackState.WaitingForCar
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GhostButton(stringResource(R.string.auto_sunshade_test_open), Modifier.weight(1f)) {
+                        GhostButton(
+                            stringResource(R.string.auto_sunshade_test_open),
+                            Modifier.weight(1f),
+                            enabled = !classicWaiting,
+                        ) {
                             sendManual(Command.SUNSHADE_OPEN)
                         }
-                        GhostButton(stringResource(R.string.auto_sunshade_test_close), Modifier.weight(1f), tint = Brand.good) {
+                        GhostButton(
+                            stringResource(R.string.auto_sunshade_test_close),
+                            Modifier.weight(1f),
+                            enabled = !classicWaiting,
+                            tint = Brand.good,
+                        ) {
                             sendManual(Command.SUNSHADE_CLOSE)
                         }
                     }
@@ -950,4 +957,49 @@ private fun formatOffset(min: Int): String = when {
     min < 0 -> "${min} min"
     else -> "0 min"
 }
+
+internal enum class LocalSunshadeBridgeOutcome {
+    CONFIRMED,
+    QUEUED_IN_CAR,
+    FALLBACK_TO_CLOUD,
+}
+
+internal suspend fun tryLocalSunshadeBridge(
+    ctx: android.content.Context,
+    cmd: Command,
+    onAttempting: (() -> Unit)? = null,
+): LocalSunshadeBridgeOutcome {
+    if (cmd != Command.SUNSHADE_OPEN && cmd != Command.SUNSHADE_CLOSE) {
+        return LocalSunshadeBridgeOutcome.FALLBACK_TO_CLOUD
+    }
+    val store = AutoSunshadeStore.get(ctx)
+    val ntfyCfg = com.openzeekr.app.sentryntfy.SentryNtfyStore.get(ctx).current()
+    if (!ntfyCfg.isConfigured || !store.isCarBtCurrentlyConnected(ctx)) {
+        return LocalSunshadeBridgeOutcome.FALLBACK_TO_CLOUD
+    }
+    onAttempting?.invoke()
+    val actionWire = if (cmd == Command.SUNSHADE_OPEN) "open" else "close"
+    val reqId = com.openzeekr.app.sentryntfy.SentryNtfyClient.newRequestId()
+    val ack = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val pub = com.openzeekr.app.sentryntfy.SentryNtfyClient.publishSunshadeCommand(
+            serverUrl = ntfyCfg.serverUrl,
+            topic = ntfyCfg.topic,
+            action = actionWire,
+            reqId = reqId,
+        )
+        if (!pub.isSuccess) return@withContext false
+        com.openzeekr.app.sentryntfy.SentryNtfyClient.awaitSunshadeAck(
+            serverUrl = ntfyCfg.serverUrl,
+            topic = ntfyCfg.topic,
+            reqId = reqId,
+            maxWaitMs = 6_000L,
+        )
+    }
+    return when {
+        ack == true -> LocalSunshadeBridgeOutcome.CONFIRMED
+        ack == null && store.current().managedInCarByShortcut -> LocalSunshadeBridgeOutcome.QUEUED_IN_CAR
+        else -> LocalSunshadeBridgeOutcome.FALLBACK_TO_CLOUD
+    }
+}
+
 

@@ -23,6 +23,6 @@
     app:monotoneWidgetSize="small"
     app:initialLayoutSmall="@layout/widget_group_climate_small"
     app:previewLayoutSmall="@layout/widget_group_climate_small"
-    app:monotoneInitialLayoutSmall="@layout/widget_group_climate_small"
-    app:monotonePreviewLayoutSmall="@layout/widget_group_climate_small"
+    app:monotoneInitialLayoutSmall="@layout/widget_group_climate_mono"
+    app:monotonePreviewLayoutSmall="@layout/widget_group_climate_mono"
     tools:targetApi="31" />

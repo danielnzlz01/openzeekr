@@ -142,9 +142,9 @@ class ParkedDrainWorker(
         val active = store.current().activeSession ?: return Result.success()
         val nowMs = System.currentTimeMillis()
 
-        // Guard against stale late retries (> 5 min after reconnect) so driving drain never leaks into parked drain!
-        if ((nowMs - reconnectTimeMs) > MAX_END_FINALIZE_LAG_MS && retryAttempt > 0) {
-            Logx.w("parkdrain", "skipping stale end retry (${(nowMs - reconnectTimeMs) / 1000}s after reconnect)")
+        // Guard against stale late ends (> 5 min after reconnect) so driving drain never leaks into parked drain!
+        if ((nowMs - reconnectTimeMs) > MAX_END_FINALIZE_LAG_MS) {
+            Logx.w("parkdrain", "skipping stale end (${(nowMs - reconnectTimeMs) / 1000}s after reconnect)")
             store.update {
                 it.copy(
                     activeSession = null,
@@ -189,7 +189,8 @@ class ParkedDrainWorker(
             return Result.success()
         }
 
-        finalizeActiveWithStatus(applicationContext, store, active, status, endTimeMs = nowMs)
+        val effectiveEndMs = reconnectTimeMs.coerceAtLeast(active.startTimeMs)
+        finalizeActiveWithStatus(applicationContext, store, active, status, endTimeMs = effectiveEndMs)
         return Result.success()
     }
 
@@ -215,6 +216,12 @@ class ParkedDrainWorker(
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
 
+        fun cancelPendingWork(context: Context) {
+            val wm = WorkManager.getInstance(context.applicationContext)
+            wm.cancelUniqueWork(WORK_START)
+            wm.cancelUniqueWork(WORK_END)
+        }
+
         fun enqueueParkStart(
             context: Context,
             eventTimeMs: Long = System.currentTimeMillis(),
@@ -234,7 +241,11 @@ class ParkedDrainWorker(
                     ),
                 )
                 .build()
-            wm.enqueueUniqueWork(WORK_START, ExistingWorkPolicy.REPLACE, req)
+            wm.enqueueUniqueWork(
+                WORK_START,
+                if (retryAttempt > 0) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
+                req,
+            )
         }
 
         fun enqueueParkEnd(
@@ -256,7 +267,11 @@ class ParkedDrainWorker(
                     ),
                 )
                 .build()
-            wm.enqueueUniqueWork(WORK_END, ExistingWorkPolicy.REPLACE, req)
+            wm.enqueueUniqueWork(
+                WORK_END,
+                if (retryAttempt > 0) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
+                req,
+            )
         }
 
         /**
@@ -351,6 +366,7 @@ class ParkedDrainWorker(
             )
             val odometerJumped = active.startOdometerKm != null && odo != null &&
                 (odo - active.startOdometerKm) > ParkedDrainStore.MAX_PARKED_ODOMETER_DRIFT_KM
+            val resolvedSentry = sentryConfirmed ?: (SentryLockWidget.lastConfirmedArmed(appCtx) == true)
 
             // If we were waiting for an offline start snapshot, backfill startSocPct cleanly before anything else.
             if (active.startSocPct == null && soc != null && !isDriving) {
@@ -360,12 +376,12 @@ class ParkedDrainWorker(
                     startExteriorTempC = extTemp,
                     startInteriorTempC = intTemp,
                     startOdometerKm = odo,
-                    lastUpdateTimeMs = nowMs,
+                    lastUpdateTimeMs = active.startTimeMs,
                     lastSocPct = soc,
                     lastRangeKm = rangeKm,
                     lastExteriorTempC = extTemp,
                     lastOdometerKm = odo,
-                    sentryArmed = active.sentryArmed || sentryConfirmed == true || SentryLockWidget.lastConfirmedArmed(appCtx) == true,
+                    sentryArmed = active.sentryArmed || resolvedSentry,
                     wasCharged = active.wasCharged || isChargingNow,
                 )
                 store.update {
@@ -385,7 +401,7 @@ class ParkedDrainWorker(
 
             val startSoc = active.startSocPct
             val charged = active.wasCharged || isChargingNow || (startSoc != null && soc != null && soc > startSoc + 0.5)
-            val sentryOn = active.sentryArmed || sentryConfirmed == true || SentryLockWidget.lastConfirmedArmed(appCtx) == true
+            val sentryOn = active.sentryArmed || resolvedSentry
 
             val alert = if (cfg.highDrainAlertEnabled) {
                 ParkedDrainStore.evaluateHighDrainAlert(
@@ -485,7 +501,7 @@ class ParkedDrainWorker(
             } else {
                 ""
             }
-            val sentryOn = sentryConfirmed == true || SentryLockWidget.lastConfirmedArmed(appCtx) == true
+            val sentryOn = sentryConfirmed ?: (SentryLockWidget.lastConfirmedArmed(appCtx) == true)
             val timeStr = ZonedDateTime.now().toLocalTime().format(TIME_FMT)
             val session = ActiveParkSession(
                 startTimeMs = startTimeMs,
@@ -494,7 +510,7 @@ class ParkedDrainWorker(
                 startExteriorTempC = extTemp,
                 startInteriorTempC = intTemp,
                 startOdometerKm = odo,
-                lastUpdateTimeMs = System.currentTimeMillis(),
+                lastUpdateTimeMs = startTimeMs,
                 lastSocPct = soc,
                 lastRangeKm = rangeKm,
                 lastExteriorTempC = extTemp,

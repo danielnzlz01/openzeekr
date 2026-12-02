@@ -62,7 +62,7 @@ object AutomationStatusNotifier {
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setProgress(maxRetries.coerceAtLeast(1), attemptNumber.coerceAtLeast(1), true)
+            .setProgress(maxRetries.coerceAtLeast(1), attemptNumber.coerceAtLeast(1), false)
             .setContentIntent(defaultOpenAppIntent(appCtx, notificationId))
 
         if (!cancelActionLabel.isNullOrBlank() && cancelPendingIntent != null) {

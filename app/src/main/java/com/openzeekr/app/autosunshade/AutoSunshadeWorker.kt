@@ -118,28 +118,50 @@ class AutoSunshadeWorker(
 
             val carBtConnected = store.isCarBtCurrentlyConnected(applicationContext)
 
-            // Option 1 (zero-wear parked sunset): if Sunset fires while the car is parked (BT not
-            // connected), skip BEFORE touching the cloud — BT_CONNECT opens it on your next night drive.
-            if (trigger == TriggerSource.SOLAR_ALARM && !carBtConnected) {
+            // Fast pre-cloud short-circuits for SOLAR_ALARM (prevents 2x daily Sunrise cloud wakeups
+            // when managedInCarByShortcut=true with 0 night trips, driving, or duplicate +2m backup!).
+            if (trigger == TriggerSource.SOLAR_ALARM && preCoords != null) {
                 val postWaitNow = ZonedDateTime.now()
                 val postWaitSolar = SolarCalculator.evaluate(
                     now = postWaitNow,
-                    latDeg = preCoords?.first ?: Double.NaN,
-                    lonDeg = preCoords?.second ?: Double.NaN,
+                    latDeg = preCoords.first,
+                    lonDeg = preCoords.second,
                     sunriseOffsetMin = liveCfg.sunriseOffsetMin,
                     sunsetOffsetMin = liveCfg.sunsetOffsetMin,
                 )
-                if (postWaitSolar.desiredAction == SolarCalculator.SunshadeAction.OPEN) {
-                    val skipTime = postWaitNow.format(TIME_FMT)
-                    if (postWaitSolar.currentPeriodKey != liveCfg.lastCompletedPeriodKey) {
-                        val msg = applicationContext.getString(
-                            R.string.auto_sunshade_status_skipped_sunset_parked,
-                            skipTime,
-                        )
-                        store.recordOutcome(summary = msg, completedPeriodKey = postWaitSolar.currentPeriodKey)
-                    }
+                val skipTime = postWaitNow.format(TIME_FMT)
+                if (postWaitSolar.currentPeriodKey == liveCfg.lastCompletedPeriodKey) {
+                    Logx.d("sunshade", "SOLAR_ALARM skipped before cloud: period=${postWaitSolar.currentPeriodKey} already completed")
+                    return Result.success()
+                }
+                if (postWaitSolar.desiredAction == SolarCalculator.SunshadeAction.OPEN && !carBtConnected) {
+                    val msg = applicationContext.getString(R.string.auto_sunshade_status_skipped_sunset_parked, skipTime)
+                    store.recordOutcome(summary = msg, completedPeriodKey = postWaitSolar.currentPeriodKey)
                     Logx.d("sunshade", "sunset SOLAR_ALARM skipped (car parked / BT disconnected) -> 0 cloud calls")
                     return Result.success()
+                }
+                if (liveCfg.managedInCarByShortcut) {
+                    if (postWaitSolar.desiredAction == SolarCalculator.SunshadeAction.OPEN) {
+                        if (carBtConnected) store.markNightTripOpened(postWaitSolar.currentPeriodKey)
+                        val msg = applicationContext.getString(R.string.auto_sunshade_status_handled_in_car, skipTime)
+                        store.recordOutcome(summary = msg, completedPeriodKey = postWaitSolar.currentPeriodKey)
+                        Logx.d("sunshade", "sunset SOLAR_ALARM delegated to Zeekr Shortcut offline in-car -> 0 cloud calls")
+                        return Result.success()
+                    }
+                    val preEndingNightKey = AutoSunshadeStore.endingNightOpenPeriodKey(postWaitSolar.currentPeriodKey)
+                    val preOpenedByNightTrip = preEndingNightKey != null && liveCfg.nightTripOpenedKey == preEndingNightKey
+                    if (!preOpenedByNightTrip) {
+                        val msg = applicationContext.getString(R.string.auto_sunshade_status_skipped_sunrise_no_night_trip, skipTime)
+                        store.recordOutcome(summary = msg, completedPeriodKey = postWaitSolar.currentPeriodKey)
+                        Logx.d("sunshade", "sunrise SOLAR_ALARM skipped before cloud (no night trip opened shade) -> 0 cloud calls")
+                        return Result.success()
+                    }
+                    if (carBtConnected) {
+                        val msg = applicationContext.getString(R.string.auto_sunshade_status_handled_in_car, skipTime)
+                        store.recordOutcome(summary = msg, completedPeriodKey = postWaitSolar.currentPeriodKey)
+                        Logx.d("sunshade", "driving sunrise SOLAR_ALARM delegated to Zeekr Shortcut offline in-car -> 0 cloud calls")
+                        return Result.success()
+                    }
                 }
             }
 
@@ -159,7 +181,7 @@ class AutoSunshadeWorker(
             }
 
             // Refresh coordinates: live car GPS -> cached car/store GPS -> native Android LocationManager.
-            val coords = resolveAndCacheCoords(store, status)
+            val coords = resolveAndCacheCoords(store, status, preferFreshPhone = trigger == TriggerSource.BT_CONNECT)
             val now = ZonedDateTime.now()
             val solar = SolarCalculator.evaluate(
                 now = now,
@@ -173,6 +195,8 @@ class AutoSunshadeWorker(
             var effectiveAction = solar.desiredAction
             var reasonOverride: String? = null
             var nextOpenedCloudsKey: String? = null
+            val endingNightKey = AutoSunshadeStore.endingNightOpenPeriodKey(solar.currentPeriodKey)
+            val openedByNightTrip = endingNightKey != null && liveCfg.nightTripOpenedKey == endingNightKey
 
             if (trigger == TriggerSource.BT_CONNECT && solar.desiredAction == SolarCalculator.SunshadeAction.CLOSE) {
                 // Weather-FIRST: check Open-Meteo / MET Norway before ever touching Zeekr Cloud!
@@ -243,6 +267,11 @@ class AutoSunshadeWorker(
                         nextOpenedCloudsKey = ""
                     }
                     DaytimeBtDecision.CloseMissedSunrise -> {
+                        if (liveCfg.managedInCarByShortcut && !openedByNightTrip) {
+                            Logx.d("sunshade", "daytime BT_CONNECT CloseMissedSunrise skipped (managed in-car, no night trip)")
+                            store.update { it.copy(lastCompletedPeriodKey = solar.currentPeriodKey) }
+                            return Result.success()
+                        }
                         effectiveAction = SolarCalculator.SunshadeAction.CLOSE
                         nextOpenedCloudsKey = ""
                     }
@@ -280,9 +309,6 @@ class AutoSunshadeWorker(
             if (solar.desiredAction == SolarCalculator.SunshadeAction.OPEN && carBtConnected) {
                 store.markNightTripOpened(solar.currentPeriodKey)
             }
-
-            val endingNightKey = AutoSunshadeStore.endingNightOpenPeriodKey(solar.currentPeriodKey)
-            val openedByNightTrip = endingNightKey != null && liveCfg.nightTripOpenedKey == endingNightKey
 
             // When Zeekr Shortcut manages BT sunset/sunrise offline on the head unit:
             //  - Night opens (BT_CONNECT or driving across sunset) are handled 100% offline in-car.
@@ -568,9 +594,10 @@ class AutoSunshadeWorker(
             }
             return Result.success()
         } finally {
-            // Always re-arm the next Sunrise/Sunset transition after a solar alarm (or whenever
-            // fresh coordinates were cached) so tomorrow's alarm is guaranteed to fire.
-            if (store.current().enabled) {
+            // Re-arm the next Sunrise/Sunset transition ONLY on SOLAR_ALARM (with +2s so we advance
+            // past the just-fired transition) — never pass +2s from BT_CONNECT or CLOUDY_PARKED_WATCH,
+            // which could accidentally skip an imminent Sunrise/Sunset alarm!
+            if (store.current().enabled && trigger == TriggerSource.SOLAR_ALARM) {
                 AutoSunshadeScheduler.syncSchedule(applicationContext, ZonedDateTime.now().plusSeconds(2))
             }
         }
@@ -652,10 +679,23 @@ class AutoSunshadeWorker(
     private suspend fun resolveAndCacheCoords(
         store: AutoSunshadeStore,
         status: VehicleStatusBean?,
+        preferFreshPhone: Boolean = false,
     ): Pair<Double, Double>? {
-        BtAutoSentryLocation.extractTrustedCarCoords(status?.basicVehicleStatus?.position)?.let { (lat, lon) ->
-            store.cacheLocation(lat, lon)
-            return lat to lon
+        val statusAgeMs = status?.updateTime?.let { (System.currentTimeMillis() - it).coerceAtLeast(0L) } ?: Long.MAX_VALUE
+        if (!preferFreshPhone || statusAgeMs <= 10 * 60_000L) {
+            BtAutoSentryLocation.extractTrustedCarCoords(status?.basicVehicleStatus?.position)?.let { (lat, lon) ->
+                store.cacheLocation(lat, lon)
+                return lat to lon
+            }
+        }
+        if (preferFreshPhone) {
+            BtAutoSentryLocation.phoneLocation(applicationContext)?.let { loc ->
+                val ageMs = (System.currentTimeMillis() - loc.time).coerceAtLeast(0L)
+                if (ageMs <= 3 * 60_000L && SolarCalculator.isValidCoordinate(loc.latitude, loc.longitude)) {
+                    store.cacheLocation(loc.latitude, loc.longitude)
+                    return loc.latitude to loc.longitude
+                }
+            }
         }
         val cur = store.current()
         if (cur.cachedLat != null && cur.cachedLon != null) {
@@ -680,12 +720,17 @@ class AutoSunshadeWorker(
         store: AutoSunshadeStore,
     ): Result {
         val cfg = store.current()
+        val retryAttempt = inputData.getInt(KEY_RETRY_ATTEMPT, 0).coerceAtLeast(0)
         if (!cfg.enabled || !cfg.cloudyDayOpenEnabled || cfg.openedForCloudsPeriodKey.isEmpty()) {
             Logx.d("sunshade", "cloudy parked watch stopped: no longer applicable")
             return Result.success()
         }
         if (store.isCarBtCurrentlyConnected(applicationContext)) {
             Logx.d("sunshade", "cloudy parked watch stopped: phone reconnected to car BT")
+            return Result.success()
+        }
+        if (com.openzeekr.app.parkgate.ValetModeStore.get(applicationContext).current().isValetActive) {
+            Logx.d("sunshade", "cloudy parked watch paused: Valet Mode active")
             return Result.success()
         }
 
@@ -710,6 +755,13 @@ class AutoSunshadeWorker(
             return Result.success()
         }
 
+        // Guard against stale openedForCloudsPeriodKey from a prior day!
+        if (cfg.openedForCloudsPeriodKey != solar.currentPeriodKey) {
+            Logx.d("sunshade", "cloudy parked watch stopped: stale key ${cfg.openedForCloudsPeriodKey} != ${solar.currentPeriodKey}")
+            store.update { it.copy(openedForCloudsPeriodKey = "") }
+            return Result.success()
+        }
+
         // Skip if parked inside a Covered Trusted Area (e.g. indoor Home garage).
         val secrets = deps.config.current()
         if (cfg.skipTrustedAreas && secrets.sentryExclusionZones.isNotEmpty()) {
@@ -723,20 +775,33 @@ class AutoSunshadeWorker(
         }
 
         if (coords == null) {
-            enqueueCloudyParkedWatch(applicationContext, delayMin = CLOUDY_WATCH_INTERVAL_MIN)
+            enqueueCloudyParkedWatch(applicationContext, delayMin = CLOUDY_WATCH_INTERVAL_MIN, append = true)
             return Result.success()
         }
 
         val sky = CloudySkyClient.fetchCurrentSky(coords.first, coords.second)
         if (sky == null) {
             Logx.w("sunshade", "cloudy parked watch: weather check failed -> re-checking in ${CLOUDY_WATCH_INTERVAL_MIN}m")
-            enqueueCloudyParkedWatch(applicationContext, delayMin = CLOUDY_WATCH_INTERVAL_MIN)
+            enqueueCloudyParkedWatch(applicationContext, delayMin = CLOUDY_WATCH_INTERVAL_MIN, append = true)
             return Result.success()
         }
 
         if (CloudySkyClient.isSkyCloudyForOpen(sky, cfg.cloudyMinCoverPct)) {
             Logx.d("sunshade", "cloudy parked watch: still cloudy (${CloudySkyClient.describeSky(sky)}) -> keeping open (0 car calls)")
-            enqueueCloudyParkedWatch(applicationContext, delayMin = CLOUDY_WATCH_INTERVAL_MIN)
+            enqueueCloudyParkedWatch(applicationContext, delayMin = CLOUDY_WATCH_INTERVAL_MIN, append = true)
+            return Result.success()
+        }
+
+        // Low-SoC safety floor before waking the car to close the sunshade.
+        val cachedSoc = cachedStatus?.additionalVehicleStatus?.electricVehicleStatus?.let { ev ->
+            ev.stateOfCharge?.trim()?.toIntOrNull() ?: ev.chargeLevel?.trim()?.toIntOrNull()
+        }
+        if (cachedSoc != null && cachedSoc < AutoSunshadeStore.MIN_SOC_PERCENT) {
+            Logx.d("sunshade", "cloudy parked watch skipped close: low battery $cachedSoc%")
+            store.recordOutcome(
+                summary = applicationContext.getString(R.string.auto_sunshade_status_skipped_soc, cachedSoc),
+                openedForCloudsPeriodKey = "",
+            )
             return Result.success()
         }
 
@@ -757,13 +822,26 @@ class AutoSunshadeWorker(
                     timeStr = timeStr,
                     periodKey = solar.currentPeriodKey,
                     nextOpenedCloudsKey = "",
-                    retryAttempt = 0,
+                    retryAttempt = retryAttempt,
                 )
                 Result.success()
             }
             is com.openzeekr.app.remote.CommandExecutionTracker.ExecutionOutcome.Failed -> {
-                Logx.w("sunshade", "cloudy parked watch close failed (${outcome.reason}) -> retrying in 10m")
-                enqueueCloudyParkedWatch(applicationContext, delayMin = 10L)
+                val canRetry = outcome.isTransient &&
+                    CloudRetryPolicy.isTransient(outcome.reason) &&
+                    retryAttempt < MAX_CLOUDY_WATCH_CLOSE_RETRIES
+                if (canRetry) {
+                    val nextAttempt = retryAttempt + 1
+                    Logx.w("sunshade", "cloudy parked watch close failed (${outcome.reason}) -> retry $nextAttempt/$MAX_CLOUDY_WATCH_CLOSE_RETRIES in 10m")
+                    enqueueCloudyParkedWatch(
+                        applicationContext,
+                        delayMin = 10L,
+                        retryAttempt = nextAttempt,
+                        append = true,
+                    )
+                } else {
+                    Logx.w("sunshade", "cloudy parked watch close stopped after ${retryAttempt + 1} attempt(s): ${outcome.reason}")
+                }
                 Result.success()
             }
         }
@@ -783,6 +861,7 @@ class AutoSunshadeWorker(
         const val KEY_DEVICE_NAME = "device_name"
         const val KEY_RETRY_ATTEMPT = "retry_attempt"
         const val CLOUDY_WATCH_INTERVAL_MIN = 25L
+        private const val MAX_CLOUDY_WATCH_CLOSE_RETRIES = 3
 
         private const val WORK_SOLAR_NOW = "auto_sunshade_solar_now"
         private const val WORK_BT_EVENT = "auto_sunshade_bt_event"
@@ -835,20 +914,25 @@ class AutoSunshadeWorker(
             )
         }
 
-        fun enqueueCloudyParkedWatch(context: Context, delayMin: Long = CLOUDY_WATCH_INTERVAL_MIN) {
+        fun enqueueCloudyParkedWatch(
+            context: Context,
+            delayMin: Long = CLOUDY_WATCH_INTERVAL_MIN,
+            retryAttempt: Int = 0,
+            append: Boolean = false,
+        ) {
             val req = OneTimeWorkRequestBuilder<AutoSunshadeWorker>()
                 .setInitialDelay(delayMin.coerceAtLeast(1L), TimeUnit.MINUTES)
                 .setConstraints(NET_CONSTRAINTS)
                 .setInputData(
                     workDataOf(
                         KEY_TRIGGER to TriggerSource.CLOUDY_PARKED_WATCH.name,
-                        KEY_RETRY_ATTEMPT to 0,
+                        KEY_RETRY_ATTEMPT to retryAttempt,
                     ),
                 )
                 .build()
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
                 WORK_CLOUDY_WATCH,
-                ExistingWorkPolicy.REPLACE,
+                if (append) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
                 req,
             )
         }

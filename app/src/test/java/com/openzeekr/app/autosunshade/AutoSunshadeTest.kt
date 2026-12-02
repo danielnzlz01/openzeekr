@@ -383,6 +383,28 @@ class AutoSunshadeTest {
         assertEquals(-120, inRange.sunsetOffsetMin)
     }
 
+    @Test fun rainShowersAreLabeledRainNotSnowAndDstTransitionDayMatchesLocalNoon() {
+        val showerSnap = CloudySkyClient.SkySnapshot(cloudCoverPct = 82, weatherCode = 80, directRadiationWm2 = 25.0)
+        assertEquals("rain · 82%", CloudySkyClient.describeSky(showerSnap))
+        val snowSnap = CloudySkyClient.SkySnapshot(cloudCoverPct = 90, weatherCode = 73, directRadiationWm2 = 10.0)
+        assertEquals("snow · 90%", CloudySkyClient.describeSky(snowSnap))
+        val snowShowerSnap = CloudySkyClient.SkySnapshot(cloudCoverPct = 88, weatherCode = 85, directRadiationWm2 = 10.0)
+        assertEquals("snow · 88%", CloudySkyClient.describeSky(snowShowerSnap))
+
+        // US spring-forward DST day (2026-03-08 in America/New_York):
+        // Sunrise in NYC (~40.71, -74.01) on DST start is ~07:19 EDT (NOT ~06:19 EST).
+        val nyc = ZoneId.of("America/New_York")
+        val dstDay = SolarCalculator.computeDay(
+            date = LocalDate.of(2026, 3, 8),
+            zone = nyc,
+            latDeg = 40.7128,
+            lonDeg = -74.0060,
+        )
+        assertFalse(dstDay.fallbackUsed)
+        assertTimeNear(dstDay.sunrise.toLocalTime(), LocalTime.of(7, 19), toleranceMin = 4)
+        assertTimeNear(dstDay.sunset.toLocalTime(), LocalTime.of(18, 55), toleranceMin = 4)
+    }
+
     private fun assertTimeNear(actual: LocalTime, expected: LocalTime, toleranceMin: Int) {
         val diff = kotlin.math.abs(actual.toSecondOfDay() - expected.toSecondOfDay())
         assertTrue(

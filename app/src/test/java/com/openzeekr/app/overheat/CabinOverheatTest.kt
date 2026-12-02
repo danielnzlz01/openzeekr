@@ -289,4 +289,29 @@ class CabinOverheatTest {
         assertTrue(CabinOverheatWorker.isVehicleActive(speed = 0, engineStatus = "engine-on", usageMode = "1"))
         assertTrue(CabinOverheatWorker.isVehicleActive(speed = 0, engineStatus = "engine-off", usageMode = "DRIVING"))
     }
+
+    @Test fun metNorwayFallbackParserClassifiesDryWetAndUnknownCleanly() {
+        val dryJson = """
+            {"properties":{"timeseries":[{"data":{"next_1_hours":{
+                "summary":{"symbol_code":"partlycloudy_day"},
+                "details":{"precipitation_amount":0.0}
+            }}}]}}
+        """.trimIndent()
+        val rainJson = """
+            {"properties":{"timeseries":[{"data":{"next_1_hours":{
+                "summary":{"symbol_code":"lightrainshowers_day"},
+                "details":{"precipitation_amount":0.6}
+            }}}]}}
+        """.trimIndent()
+        val zeroPrecipRainSymbol = """
+            {"properties":{"timeseries":[{"data":{"next_1_hours":{
+                "summary":{"symbol_code":"rain"},
+                "details":{"precipitation_amount":0.0}
+            }}}]}}
+        """.trimIndent()
+        assertEquals(RainCheckClient.WeatherVerdict.DRY, RainCheckClient.parseMetNorwayVerdict(dryJson))
+        assertEquals(RainCheckClient.WeatherVerdict.WET, RainCheckClient.parseMetNorwayVerdict(rainJson))
+        assertEquals(RainCheckClient.WeatherVerdict.WET, RainCheckClient.parseMetNorwayVerdict(zeroPrecipRainSymbol))
+        assertEquals(RainCheckClient.WeatherVerdict.UNKNOWN, RainCheckClient.parseMetNorwayVerdict(""))
+    }
 }

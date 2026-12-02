@@ -9,10 +9,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.widget.RemoteViews
-import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.R
-import com.openzeekr.app.btautosentry.BtAutoSentryStore
-import com.openzeekr.app.util.Logx
 
 /**
  * 1-tap Home & Samsung Lock-Screen / AOD widget to toggle Manual Valet Mode when handing over the key.
@@ -45,7 +42,7 @@ object ValetLockWidget {
         active: Boolean,
         monotone: Boolean,
     ): RemoteViews {
-        val layoutRes = if (monotone) R.layout.widget_sentry_mono else R.layout.widget_sentry_tiny
+        val layoutRes = if (monotone) R.layout.widget_valet_mono else R.layout.widget_valet_tiny
         val views = RemoteViews(context.packageName, layoutRes)
 
         val pending = com.openzeekr.app.widget.WidgetConfirmGuard.pendingFor(

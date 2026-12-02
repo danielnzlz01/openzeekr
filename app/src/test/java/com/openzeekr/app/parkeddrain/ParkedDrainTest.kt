@@ -38,6 +38,7 @@ class ParkedDrainTest {
         assertEquals(1.0, rec.drainPctPerHour, 0.001)
         assertEquals(24.0, rec.drainPctPerDay, 0.001)
         assertEquals(18.0, rec.drainRangeKm!!, 0.001)
+        assertEquals(22.0, rec.avgExteriorTempC!!, 0.001)
         assertEquals(3.0, rec.estimatedKwh(75), 0.001)
         assertTrue(rec.sentryArmed)
         assertFalse(rec.overheatTriggered)

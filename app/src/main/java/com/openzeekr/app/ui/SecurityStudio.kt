@@ -2,6 +2,7 @@ package com.openzeekr.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -248,9 +249,12 @@ private fun ZoneRow(
             }
             StudioIconButton(Icons.Filled.Delete, stringResource(R.string.sec_remove_zone), tint = Brand.crit, onClick = onRemove)
         }
-        if (isCovered != null && onToggleCovered != null) {
+        if (isCovered != null && onToggleCovered != null && zone.name.isNotBlank()) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleCovered() }
+                    .padding(start = 24.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {

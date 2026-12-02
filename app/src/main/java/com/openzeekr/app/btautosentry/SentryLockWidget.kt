@@ -113,8 +113,34 @@ object SentryLockWidget {
             mgr.updateAppWidget(id, buildViews(appCtx, state, isMonotoneHost(opts)))
         }
         com.openzeekr.app.widget.GroupedLockWidgets.refreshAll(appCtx)
+        com.openzeekr.app.widget.QuickActionWidget.refreshAllAsync(appCtx)
         com.openzeekr.app.widget.SentryCheckTileService.requestRefresh(appCtx)
     }
+
+    /**
+     * Triggers an immediate Sentry status refresh from a widget or Quick Settings tile tap.
+     * Checks connectivity synchronously so tapping while offline immediately shows `"Offline"`
+     * (preserving last confirmed state as `"Armed?"`/`"Off?"`) and queues an automatic sync once
+     * connectivity returns — never freezing indefinitely on `"Sync…"`.
+     */
+    fun requestLiveSync(context: Context) {
+        val appCtx = context.applicationContext
+        if (!hasInternetConnection(appCtx)) {
+            onSyncFailed(appCtx)
+            SentryStatusRefreshWorker.enqueueAutoRetry(appCtx, delaySec = 0L)
+            return
+        }
+        setState(appCtx, DisplayState.SYNCING)
+        SentryStatusRefreshWorker.enqueue(appCtx)
+    }
+
+    private fun hasInternetConnection(context: Context): Boolean = runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            ?: return true
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(true)
 
     internal fun isMonotoneHost(options: Bundle?): Boolean =
         options?.getInt(SEM_WIDGET_STYLE, 0) == SEM_STYLE_MONOTONE
@@ -181,9 +207,7 @@ class SentryLockWidgetReceiver : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == SentryLockWidget.ACTION_REFRESH) {
-            val appCtx = context.applicationContext
-            SentryLockWidget.setState(appCtx, SentryLockWidget.DisplayState.SYNCING)
-            SentryStatusRefreshWorker.enqueue(appCtx)
+            SentryLockWidget.requestLiveSync(context.applicationContext)
             return
         }
         super.onReceive(context, intent)
@@ -270,7 +294,6 @@ class SentryStatusRefreshWorker(
         fun enqueue(context: Context) {
             val req = OneTimeWorkRequestBuilder<SentryStatusRefreshWorker>()
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                .setConstraints(NET_CONSTRAINTS)
                 .setInputData(workDataOf(KEY_AUTO_RETRY to false))
                 .build()
             WorkManager.getInstance(context.applicationContext)
@@ -278,13 +301,14 @@ class SentryStatusRefreshWorker(
         }
 
         internal fun enqueueAutoRetry(context: Context, delaySec: Long) {
-            val req = OneTimeWorkRequestBuilder<SentryStatusRefreshWorker>()
-                .setInitialDelay(delaySec, TimeUnit.SECONDS)
+            val builder = OneTimeWorkRequestBuilder<SentryStatusRefreshWorker>()
                 .setConstraints(NET_CONSTRAINTS)
                 .setInputData(workDataOf(KEY_AUTO_RETRY to true))
-                .build()
+            if (delaySec > 0L) {
+                builder.setInitialDelay(delaySec, TimeUnit.SECONDS)
+            }
             WorkManager.getInstance(context.applicationContext)
-                .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, req)
+                .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, builder.build())
         }
     }
 }

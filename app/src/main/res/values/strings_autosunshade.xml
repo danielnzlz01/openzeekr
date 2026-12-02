@@ -57,6 +57,7 @@
     <string name="auto_sunshade_status_skipped_sunrise_no_night_trip">Sunrise skipped at %1$s (no night trip opened the shade)</string>
     <string name="auto_sunshade_manual_trying_car">%1$s · trying car directly…</string>
     <string name="auto_sunshade_manual_car_ok">%1$s ✓ (in-car)</string>
+    <string name="auto_sunshade_manual_car_queued">%1$s · queued via car</string>
     <string name="auto_sunshade_cloudy_fetch_err_detail">Sky check failed (%1$s)</string>
     <string name="auto_sunshade_covered_checkbox">Covered parking (skip parked sunshade close)</string>
     <string name="auto_sunshade_covered_summary_fmt">Covered: %1$s</string>

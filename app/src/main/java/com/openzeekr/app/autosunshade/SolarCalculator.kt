@@ -163,11 +163,12 @@ object SolarCalculator {
         val sunriseMin = solarNoonMin - 4.0 * haDeg + sunriseOffsetMin
         val sunsetMin = solarNoonMin + 4.0 * haDeg + sunsetOffsetMin
 
-        val dayStart = date.atStartOfDay(zone)
-        var sunrise = dayStart.plusSeconds((sunriseMin * 60.0).roundToLong())
-        var sunset = dayStart.plusSeconds((sunsetMin * 60.0).roundToLong())
+        // Anchor to localNoon (same offset used in tzHours) so DST spring-forward/fall-back days stay exact.
+        var sunrise = localNoon.plusSeconds(((sunriseMin - 720.0) * 60.0).roundToLong())
+        var sunset = localNoon.plusSeconds(((sunsetMin - 720.0) * 60.0).roundToLong())
         // Guard against extreme negative/positive offsets inverting sunrise and sunset.
         if (!sunset.isAfter(sunrise)) {
+            val dayStart = date.atStartOfDay(zone)
             sunrise = dayStart.plusHours(7)
             sunset = dayStart.plusHours(19)
             return SolarWindow(date = date, sunrise = sunrise, sunset = sunset, fallbackUsed = true)
