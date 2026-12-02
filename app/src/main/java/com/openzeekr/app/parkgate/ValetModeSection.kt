@@ -213,7 +213,7 @@ fun ValetModeSection(
         fun updateCarValet(transform: (com.openzeekr.app.carbridge.CarBridgeConfig) -> com.openzeekr.app.carbridge.CarBridgeConfig) {
             bridgeStore.updateCarSetting(transform = transform)
             if (ntfyCfg.isConfigured) {
-                com.openzeekr.app.carbridge.CarBridgeSyncWorker.syncNow(context, force = true)
+                bridgeStore.recomputeDirtyState(context)
             }
         }
 

@@ -188,4 +188,96 @@ class CarBridgeTest {
         assertTrue(msgs[1].isValetAlert)
         assertFalse(msgs[1].isSilentControlReply)
     }
+
+    @Test
+    fun configFingerprint_revertsToInSyncWhenSliderMovedBack() {
+        val baseBridge = CarBridgeConfig(
+            localCfgVersion = 10L,
+            syncedCfgVersion = 10L,
+            lastSyncedAtMs = 1_000L,
+            defaultComfortOnConnect = true,
+            valetMaxSpeedKmh = 30,
+        )
+        val syncedFp = CarBridgeStore.computeConfigFingerprint(
+            sunshadeEnabled = true,
+            sunriseOffsetMin = -30,
+            sunsetOffsetMin = 15,
+            bridge = baseBridge,
+        )
+        val confirmed = baseBridge.copy(
+            syncedOverallHash = syncedFp.overall,
+            syncedSunshadeHash = syncedFp.sunshade,
+            syncedRtdHash = syncedFp.readyToDrive,
+            syncedDeterHash = syncedFp.deterrence,
+            syncedValetHash = syncedFp.valet,
+            currentOverallHash = syncedFp.overall,
+            outdatedSinceMs = 0L,
+        )
+        assertFalse(confirmed.isOutdated)
+        assertTrue(confirmed.isSynced)
+
+        // Move sunrise offset slider from -30 to -60 -> becomes Outdated at t=5000
+        val movedFp = CarBridgeStore.computeConfigFingerprint(
+            sunshadeEnabled = true,
+            sunriseOffsetMin = -60,
+            sunsetOffsetMin = 15,
+            bridge = confirmed,
+        )
+        val outdated = CarBridgeStore.applyFingerprintDiff(confirmed, movedFp, nowMs = 5_000L)
+        assertTrue(outdated.isOutdated)
+        assertEquals(5_000L, outdated.outdatedSinceMs)
+
+        // Move another slider later at t=9000 -> stays Outdated and preserves original outdatedSinceMs (5000)
+        val movedAgainFp = CarBridgeStore.computeConfigFingerprint(
+            sunshadeEnabled = true,
+            sunriseOffsetMin = -90,
+            sunsetOffsetMin = 15,
+            bridge = outdated,
+        )
+        val stillOutdated = CarBridgeStore.applyFingerprintDiff(outdated, movedAgainFp, nowMs = 9_000L)
+        assertTrue(stillOutdated.isOutdated)
+        assertEquals(5_000L, stillOutdated.outdatedSinceMs)
+
+        // Move slider RIGHT BACK to -30 -> automatically reverts to In Sync (green), zero ntfy calls needed!
+        val revertedFp = CarBridgeStore.computeConfigFingerprint(
+            sunshadeEnabled = true,
+            sunriseOffsetMin = -30,
+            sunsetOffsetMin = 15,
+            bridge = stillOutdated,
+        )
+        val backInSync = CarBridgeStore.applyFingerprintDiff(stillOutdated, revertedFp, nowMs = 12_000L)
+        assertFalse(backInSync.isOutdated)
+        assertTrue(backInSync.isSynced)
+        assertEquals(0L, backInSync.outdatedSinceMs)
+    }
+
+    @Test
+    fun parseLiveStatusJson_parsesExpandedTelemetryFields() {
+        val raw = """
+            {"ts":1700000100,"cfgVersion":12,"valet":false,"cabinC":22.4,"outC":17.5,"battC":28.1,
+             "soc":79,"rangeKm":390,"odoKm":14000,"speedKmh":0,"gear":"P","ign":"ON","pwrFlow":0,
+             "doorsMask":0,"seatsMask":5,"drvBelt":true,"lightsMask":13,"winFL":0,"winFR":20,
+             "winRL":0,"winRR":100,"hvacOn":true,"hvacDrvC":21.5,"hvacPasC":22.0,"screenOn":true,
+             "recording":true,"usbFreeGb":42.3,"usbTotalGb":119.8,"lat":19.4326,"lon":-99.1332,
+             "appVer":"4.25.5.3-alpha"}
+        """.trimIndent()
+        val parsed = CarBridgeStore.parseLiveStatusJson(raw, receivedAtMs = 90_000L)
+        assertNotNull(parsed)
+        assertEquals("ON", parsed!!.ign)
+        assertTrue(parsed.seatDriverOccupied)
+        assertFalse(parsed.seatPassengerOccupied)
+        assertTrue(parsed.seatRearLeftOccupied)
+        assertEquals(true, parsed.drvBelt)
+        assertTrue(parsed.lowBeamOn)
+        assertFalse(parsed.highBeamOn)
+        assertTrue(parsed.drlOn)
+        assertTrue(parsed.rearFogOn)
+        assertEquals(20, parsed.winFR)
+        assertEquals(100, parsed.winRR)
+        assertEquals(true, parsed.hvacOn)
+        assertEquals(21.5, parsed.hvacDrvC!!, 0.01)
+        assertEquals(true, parsed.recording)
+        assertEquals(42.3, parsed.usbFreeGb!!, 0.01)
+        assertEquals("4.25.5.3-alpha", parsed.appVer)
+    }
 }

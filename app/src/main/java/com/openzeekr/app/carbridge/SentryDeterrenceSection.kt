@@ -69,7 +69,7 @@ fun SentryDeterrenceSection(
 
     fun updateAndSync(transform: (CarBridgeConfig) -> CarBridgeConfig) {
         bridgeStore.updateCarSetting(transform = transform)
-        CarBridgeSyncWorker.syncNow(ctx, force = true)
+        bridgeStore.recomputeDirtyState(ctx)
     }
 
     val (pillText, pillColor) = syncPillInfo(bridge)

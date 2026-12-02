@@ -92,11 +92,21 @@ internal fun CarBridgeSyncCard(
     val bridge by bridgeStore.state.collectAsState()
     val ntfyCfg by remember(ctx) { SentryNtfyStore.get(ctx).state }.collectAsState()
 
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        bridgeStore.recomputeDirtyState(ctx)
+    }
+
     val (pillText, pillColor) = syncPillInfo(bridge)
     val detailLine = syncDetailLine(bridge)
+    val detailColor = when {
+        bridge.syncingNow -> Brand.accent
+        bridge.isOutdated -> Brand.crit
+        bridge.isSynced && bridge.lastSyncedAtMs > 0L -> Brand.good
+        else -> Brand.muted
+    }
 
     fun triggerSync() {
-        bridgeStore.markDirty()
+        bridgeStore.markDirty(requestSync = true)
         CarBridgeSyncWorker.syncNow(ctx, force = true)
         snackbar(ctx.getString(R.string.car_bridge_sync_triggered))
     }
@@ -114,11 +124,11 @@ internal fun CarBridgeSyncCard(
             if (!ntfyCfg.isConfigured) {
                 StudioNote(stringResource(R.string.car_bridge_sync_not_configured), icon = Icons.Outlined.Info)
             } else {
-                Text(detailLine, fontSize = 12.5.sp, color = if (bridge.pendingSync) Brand.energy else Brand.muted)
+                Text(detailLine, fontSize = 12.5.sp, color = detailColor, fontWeight = if (bridge.isOutdated) FontWeight.SemiBold else FontWeight.Normal)
                 StudioButton(
                     text = stringResource(R.string.car_bridge_sync_now_btn),
                     modifier = Modifier.fillMaxWidth(),
-                    style = StudioButtonStyle.Tonal,
+                    style = if (bridge.isOutdated) StudioButtonStyle.Primary else StudioButtonStyle.Tonal,
                     busy = bridge.syncingNow,
                     onClick = ::triggerSync,
                 )
@@ -139,7 +149,8 @@ internal fun CarBridgeSyncCard(
                         Text(
                             detailLine,
                             fontSize = 12.sp,
-                            color = if (bridge.pendingSync) Brand.energy else Brand.muted,
+                            color = detailColor,
+                            fontWeight = if (bridge.isOutdated) FontWeight.SemiBold else FontWeight.Normal,
                             modifier = Modifier.weight(1f).padding(end = 8.dp),
                         )
                         Text(pillText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = pillColor)
@@ -159,20 +170,16 @@ internal fun CarBridgeSyncCard(
 
 @Composable
 internal fun SmartReadyToDriveSection(
-    snackbar: (String) -> Unit,
+    @Suppress("UNUSED_PARAMETER") snackbar: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
     val bridgeStore = remember(ctx) { CarBridgeStore.get(ctx) }
     val bridge by bridgeStore.state.collectAsState()
-    val ntfyCfg by remember(ctx) { SentryNtfyStore.get(ctx).state }.collectAsState()
 
-    fun updateAndSync(transform: (CarBridgeConfig) -> CarBridgeConfig) {
+    fun updateLocal(transform: (CarBridgeConfig) -> CarBridgeConfig) {
         bridgeStore.updateCarSetting(transform = transform)
-        if (ntfyCfg.isConfigured) {
-            CarBridgeSyncWorker.syncNow(ctx, force = true)
-            snackbar(ctx.getString(R.string.car_bridge_sync_triggered))
-        }
+        bridgeStore.recomputeDirtyState(ctx)
     }
 
     if (Brand.isStudio) {
@@ -185,14 +192,14 @@ internal fun SmartReadyToDriveSection(
                 title = stringResource(R.string.rtd_comfort_title),
                 checked = bridge.defaultComfortOnConnect,
                 subtitle = stringResource(R.string.rtd_comfort_sub),
-                onCheckedChange = { on -> updateAndSync { it.copy(defaultComfortOnConnect = on) } },
+                onCheckedChange = { on -> updateLocal { it.copy(defaultComfortOnConnect = on) } },
             )
             StudioDivider()
             StudioSwitchRow(
                 title = stringResource(R.string.rtd_climate_handoff_title),
                 checked = bridge.preserveSmartClimateHandoff,
                 subtitle = stringResource(R.string.rtd_climate_handoff_sub),
-                onCheckedChange = { on -> updateAndSync { it.copy(preserveSmartClimateHandoff = on) } },
+                onCheckedChange = { on -> updateLocal { it.copy(preserveSmartClimateHandoff = on) } },
             )
         }
     } else {
@@ -206,7 +213,7 @@ internal fun SmartReadyToDriveSection(
                     }
                     Switch(
                         checked = bridge.defaultComfortOnConnect,
-                        onCheckedChange = { on -> updateAndSync { it.copy(defaultComfortOnConnect = on) } },
+                        onCheckedChange = { on -> updateLocal { it.copy(defaultComfortOnConnect = on) } },
                         colors = brandSwitchColors(Brand.good),
                     )
                 }
@@ -217,7 +224,7 @@ internal fun SmartReadyToDriveSection(
                     }
                     Switch(
                         checked = bridge.preserveSmartClimateHandoff,
-                        onCheckedChange = { on -> updateAndSync { it.copy(preserveSmartClimateHandoff = on) } },
+                        onCheckedChange = { on -> updateLocal { it.copy(preserveSmartClimateHandoff = on) } },
                         colors = brandSwitchColors(Brand.good),
                     )
                 }
@@ -229,19 +236,39 @@ internal fun SmartReadyToDriveSection(
 @Composable
 internal fun syncPillInfo(bridge: CarBridgeConfig): Pair<String, androidx.compose.ui.graphics.Color> = when {
     bridge.syncingNow -> stringResource(R.string.car_bridge_sync_pill_syncing) to Brand.accent
-    bridge.pendingSync -> stringResource(R.string.car_bridge_sync_pill_pending) to Brand.energy
-    bridge.isSynced -> stringResource(R.string.car_bridge_sync_pill_synced) to Brand.good
+    bridge.isOutdated -> stringResource(R.string.car_bridge_sync_pill_outdated) to Brand.crit
+    bridge.isSynced && bridge.lastSyncedAtMs > 0L -> stringResource(R.string.car_bridge_sync_pill_synced) to Brand.good
     else -> stringResource(R.string.car_bridge_sync_pill_idle) to Brand.muted
 }
 
 @Composable
 internal fun syncDetailLine(bridge: CarBridgeConfig): String {
     val ctx = LocalContext.current
+    val bridgeStore = remember(ctx) { CarBridgeStore.get(ctx) }
     return when {
         bridge.syncingNow -> stringResource(R.string.car_bridge_sync_triggered)
-        bridge.pendingSync -> {
-            val reason = bridge.lastSyncError.ifBlank { ctx.getString(R.string.car_bridge_sync_waiting_car) }
-            stringResource(R.string.car_bridge_sync_status_pending, reason)
+        bridge.isOutdated -> {
+            val sinceMs = if (bridge.outdatedSinceMs > 0L) bridge.outdatedSinceMs else bridge.lastSyncAttemptAtMs
+            val timeStr = if (sinceMs > 0L) SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(sinceMs)) else "—"
+            val changedNames = bridgeStore.changedSectionIds(ctx).map { id ->
+                when (id) {
+                    CarBridgeStore.SEC_SUNSHADE -> ctx.getString(R.string.car_bridge_sec_sunshade)
+                    CarBridgeStore.SEC_RTD -> ctx.getString(R.string.car_bridge_sec_rtd)
+                    CarBridgeStore.SEC_DETER -> ctx.getString(R.string.car_bridge_sec_deter)
+                    CarBridgeStore.SEC_VALET -> ctx.getString(R.string.car_bridge_sec_valet)
+                    else -> id
+                }
+            }
+            val base = if (changedNames.isNotEmpty()) {
+                stringResource(R.string.car_bridge_sync_status_outdated_sections, timeStr, changedNames.joinToString(", "))
+            } else {
+                stringResource(R.string.car_bridge_sync_status_outdated, timeStr)
+            }
+            if (bridge.syncRequested && bridge.lastSyncError.isNotBlank()) {
+                "$base · ${bridge.lastSyncError}"
+            } else {
+                base
+            }
         }
         bridge.lastSyncedAtMs > 0L -> {
             val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(bridge.lastSyncedAtMs))

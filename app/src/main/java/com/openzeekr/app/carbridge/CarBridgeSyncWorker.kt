@@ -42,12 +42,13 @@ class CarBridgeSyncWorker(
         val isBtCatchUp = inputData.getBoolean(KEY_BT_CATCHUP, false)
         val attempt = inputData.getInt(KEY_ATTEMPT, 0)
 
-        if (!force && !cur.pendingSync && cur.localCfgVersion > 0L) {
+        if (!force && !cur.syncRequested) {
             return Result.success()
         }
 
         val nowSec = System.currentTimeMillis() / 1000L
         val targetVersion = if (cur.localCfgVersion > 0L) cur.localCfgVersion else nowSec.coerceAtLeast(1L)
+        val targetFp = bridgeStore.computeCurrentFingerprint(applicationContext, cur)
         val reqId = SentryNtfyClient.newRequestId(nowSec)
         val payload = bridgeStore.buildCarConfigPayloadJson(applicationContext, reqId = reqId, nowSec = nowSec)
 
@@ -69,7 +70,7 @@ class CarBridgeSyncWorker(
         )
         if (ack != null && ack.ok) {
             val confirmedVer = maxOf(targetVersion, ack.carVersion ?: 0L)
-            bridgeStore.recordSyncConfirmed(confirmedVer)
+            bridgeStore.recordSyncConfirmed(confirmedVer, syncedFingerprint = targetFp)
             Logx.d("carbridge", "car_cfg confirmed by car (v=$confirmedVer)")
             return Result.success()
         }
@@ -79,14 +80,14 @@ class CarBridgeSyncWorker(
         } else {
             applicationContext.getString(R.string.car_bridge_sync_waiting_car)
         }
-        Logx.d("carbridge", "car_cfg not confirmed yet ($errMsg); keeping pendingSync=true")
+        Logx.d("carbridge", "car_cfg not confirmed yet ($errMsg); keeping syncRequested=true")
         bridgeStore.recordSyncPending(errMsg)
         scheduleBtFollowUpIfNeeded(isBtCatchUp, attempt)
         return Result.success()
     }
 
     private fun scheduleBtFollowUpIfNeeded(isBtCatchUp: Boolean, attempt: Int) {
-        if (isBtCatchUp && attempt == 0 && CarBridgeStore.get(applicationContext).current().pendingSync) {
+        if (isBtCatchUp && attempt == 0 && CarBridgeStore.get(applicationContext).current().syncRequested) {
             enqueue(
                 context = applicationContext,
                 delaySec = BT_FOLLOWUP_DELAY_SEC,
@@ -112,23 +113,23 @@ class CarBridgeSyncWorker(
         }
 
         /**
-         * Called on car Bluetooth connect: waits briefly for head-unit LTE to wake, then flushes
-         * any pending config changes (with one 45 s follow-up retry if exiting an underground garage).
+         * Called on car Bluetooth connect: only flushes if the user explicitly tapped `Sync now`
+         * (or triggered a live Valet session) while the car was asleep/offline.
          */
         fun enqueueBtCatchUpIfPending(context: Context) {
             val appCtx = context.applicationContext
             if (!SentryNtfyStore.get(appCtx).current().isConfigured) return
-            if (!CarBridgeStore.get(appCtx).current().pendingSync) return
-            Logx.d("carbridge", "BT connected with pending car_cfg -> scheduling catch-up sync in ${BT_INITIAL_DELAY_SEC}s")
+            if (!CarBridgeStore.get(appCtx).current().syncRequested) return
+            Logx.d("carbridge", "BT connected with queued car_cfg sync -> scheduling catch-up in ${BT_INITIAL_DELAY_SEC}s")
             enqueue(appCtx, delaySec = BT_INITIAL_DELAY_SEC, force = false, isBtCatchUp = true, attempt = 0)
         }
 
-        /** Called whenever any live message arrives from the car over `ntfy` while `pendingSync == true`. */
+        /** Called whenever any live message arrives from the car over `ntfy` while a manual sync is waiting. */
         fun flushIfPendingOnCarAwake(context: Context) {
             val appCtx = context.applicationContext
             if (!SentryNtfyStore.get(appCtx).current().isConfigured) return
-            if (!CarBridgeStore.get(appCtx).current().pendingSync) return
-            Logx.d("carbridge", "Car awake on ntfy with pending car_cfg -> flushing sync now")
+            if (!CarBridgeStore.get(appCtx).current().syncRequested) return
+            Logx.d("carbridge", "Car awake on ntfy with queued car_cfg sync -> flushing now")
             enqueue(appCtx, delaySec = 0L, force = false, isBtCatchUp = false, attempt = 0)
         }
 
