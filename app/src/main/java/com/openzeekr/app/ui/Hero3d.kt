@@ -187,9 +187,12 @@ object Hero3dAssets {
     /** Asset-pack folder name for a catalogue model key, e.g. "7GT" -> "7gt". */
     fun packKey(modelKey: String): String = modelKey.lowercase()
 
-    fun available(ctx: Context, modelKey: String): Boolean = runCatching {
-        ctx.assets.open("$HERO3D_ROOT/${packKey(modelKey)}/manifest.json").close(); true
-    }.getOrDefault(false)
+    fun clearCache() {
+        synchronized(this) { cacheKey = null; cached = null }
+    }
+
+    fun available(ctx: Context, modelKey: String): Boolean =
+        com.openzeekr.app.updater.CarAssetPack.exists(ctx, "$HERO3D_ROOT/${packKey(modelKey)}/manifest.json")
 
     private val toLin = FloatArray(256) { i ->
         val c = i / 255f
@@ -202,7 +205,7 @@ object Hero3dAssets {
     }
 
     private fun decode(ctx: Context, dir: String, file: String): Bitmap? = runCatching {
-        ctx.assets.open("$dir/$file").use { BitmapFactory.decodeStream(it) }
+        com.openzeekr.app.updater.CarAssetPack.open(ctx, "$dir/$file").use { BitmapFactory.decodeStream(it) }
     }.getOrNull()
 
     private fun plain(ctx: Context, dir: String, o: JSONObject?): H3Layer? {
@@ -249,7 +252,7 @@ object Hero3dAssets {
         synchronized(this@Hero3dAssets) { if (cacheKey == id) return@withContext cached }
         val dir = "$HERO3D_ROOT/$key"
         val pack = runCatching {
-            val m = JSONObject(ctx.assets.open("$dir/manifest.json").bufferedReader().use { it.readText() })
+            val m = JSONObject(com.openzeekr.app.updater.CarAssetPack.open(ctx, "$dir/manifest.json").bufferedReader().use { it.readText() })
             val albedo = m.optDouble("w_albedo", 0.8).toFloat()
             fun lin(c: Float) = toLin[(c * 255f + 0.5f).toInt().coerceIn(0, 255)]
             val tint = floatArrayOf(lin(paint.red) / albedo, lin(paint.green) / albedo, lin(paint.blue) / albedo)
