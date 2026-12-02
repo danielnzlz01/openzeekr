@@ -29,25 +29,47 @@ jobs:
           ref: master
           fetch-depth: 0
 
-      - name: Check borconi/openzeekr for newer stable release
+      - name: Check borconi/openzeekr for unmerged stable release
         id: check
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           git remote add upstream https://github.com/borconi/openzeekr.git || true
-          git fetch upstream master --tags --force
+          # Fetch upstream tags into a private ref namespace so they never collide with fork tags.
+          git fetch upstream master "+refs/tags/v*:refs/tags/upstream/v*" --prune
 
           python3 - <<'PY'
-          import json, os, re, urllib.request
+          import json, os, re, subprocess, urllib.request
 
-          def parse_ver(tag):
-              m = re.match(r'^v?(\d+)\.(\d+)\.(\d+)$', tag.strip())
+          def parse_base_ver(tag):
+              m = re.match(r'^v?(\d+)\.(\d+)\.(\d+)(?:\.\d+)?$', tag.strip())
               return tuple(int(g) for g in m.groups()) if m else None
+
+          def is_ancestor(ref):
+              return subprocess.run(
+                  ["git", "merge-base", "--is-ancestor", ref, "HEAD"],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+              ).returncode == 0
+
+          def next_fork_tag(base_tuple):
+              base_str = f"{base_tuple[0]}.{base_tuple[1]}.{base_tuple[2]}"
+              raw = subprocess.check_output(
+                  ["git", "tag", "-l", f"v{base_str}.*"],
+                  text=True,
+              ).splitlines()
+              max_rev = 0
+              pat = re.compile(rf"^v?{re.escape(base_str)}\.(\d+)$")
+              for t in raw:
+                  m = pat.match(t.strip())
+                  if m:
+                      max_rev = max(max_rev, int(m.group(1)))
+              return f"v{base_str}.{max_rev + 1}"
 
           gradle = open("app/build.gradle.kts", encoding="utf-8").read()
           cur_name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle).group(1)
-          cur_tuple = parse_ver(cur_name) or (0, 0, 0)
+          cur_base = parse_base_ver(cur_name) or (0, 0, 0)
 
           headers = {"Accept": "application/vnd.github+json", "User-Agent": "OpenZeekr-Fork-Sync"}
           token = os.environ.get("GH_TOKEN", "").strip()
@@ -66,23 +88,32 @@ jobs:
               if rel.get("draft") or rel.get("prerelease"):
                   continue
               tag = rel.get("tag_name", "").strip()
-              t = parse_ver(tag)
+              m = re.match(r'^v?(\d+)\.(\d+)\.(\d+)$', tag)
+              t = tuple(int(g) for g in m.groups()) if m else None
               if t and (best_tuple is None or t > best_tuple):
                   best = rel
                   best_tuple = t
 
           gh_out = os.environ["GITHUB_OUTPUT"]
           with open(gh_out, "a", encoding="utf-8") as f:
-              if best and best_tuple > cur_tuple:
+              if best:
                   upstream_tag = best["tag_name"].strip()
-                  fork_tag = f"v{best_tuple[0]}.{best_tuple[1]}.{best_tuple[2]}.1"
-                  print(f"Found newer upstream release {upstream_tag} (current base={cur_name}) -> will release {fork_tag}")
-                  f.write("has_update=true\n")
-                  f.write(f"upstream_tag={upstream_tag}\n")
-                  f.write(f"fork_tag={fork_tag}\n")
-                  f.write(f"upstream_url={best.get('html_url', '')}\n")
+                  upstream_ref = f"refs/tags/upstream/{upstream_tag}"
+                  # Guardrail: check git ancestry rather than comparing version strings, so fork
+                  # releases never mask upstream drops and already-merged tags are skipped cleanly.
+                  if not is_ancestor(upstream_ref):
+                      target_base = max(best_tuple, cur_base)
+                      fork_tag = next_fork_tag(target_base)
+                      print(f"Found unmerged upstream release {upstream_tag} (current base={cur_name}) -> will release {fork_tag}")
+                      f.write("has_update=true\n")
+                      f.write(f"upstream_tag={upstream_tag}\n")
+                      f.write(f"fork_tag={fork_tag}\n")
+                      f.write(f"upstream_url={best.get('html_url', '')}\n")
+                  else:
+                      print(f"Up to date: upstream {upstream_tag} is already an ancestor of master (fork base={cur_name})")
+                      f.write("has_update=false\n")
               else:
-                  print(f"Up to date: upstream best={best_tuple}, fork base={cur_tuple}")
+                  print(f"Up to date: no stable upstream releases found (fork base={cur_name})")
                   f.write("has_update=false\n")
           PY
 
@@ -99,7 +130,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          if git merge --no-edit "refs/tags/${UPSTREAM_TAG}"; then
+          if git merge --no-edit "refs/tags/upstream/${UPSTREAM_TAG}"; then
             echo "clean_merge=true" >> "${GITHUB_OUTPUT}"
             echo "Cleanly merged ${UPSTREAM_TAG} locally; running verification before push."
           else

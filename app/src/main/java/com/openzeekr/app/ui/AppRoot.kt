@@ -201,16 +201,14 @@ fun AppRoot(deps: Deps) {
                 installed = deps.appVersion,
                 rel = rel,
                 onDownload = {
-                    runCatching {
-                        pushCtx.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse(rel.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    }
+                    com.openzeekr.app.updater.InAppUpdater.startDownload(pushCtx, rel)
                     dismissUpdate(rel.version)
                 },
                 onDismiss = { dismissUpdate(rel.version) },
             )
         }
     }
+    com.openzeekr.app.updater.InAppUpdateHost()
 
     val bleState by deps.ble.state.collectAsState()
     val bleReady = bleState == DkBleManager.State.SESSION_READY || bleState == DkBleManager.State.CONNECTED
