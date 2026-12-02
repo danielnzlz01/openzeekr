@@ -241,8 +241,8 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
         store.update { it.copy(devMode = false) }; verTaps = 0; say(SettingsStatusArea.Developer, ctx.getString(R.string.settings_dev_mode_off))
     }
 
-    fun openUpdate(url: String) {
-        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    fun openUpdate(rel: com.openzeekr.app.net.ReleaseInfo) {
+        com.openzeekr.app.updater.InAppUpdater.startDownload(ctx, rel)
     }
     fun checkUpdates() {
         say(SettingsStatusArea.About, ctx.getString(R.string.settings_checking_updates))
@@ -310,7 +310,7 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
                 onCheckSharedCars = ::checkSharedCars, onSignOut = { confirmSignOut = true },
                 onHttpLogging = ::setHttpLogging, onBleLogging = ::setBleLogging, onPing = ::pingVehicle, onCcc = ::fetchCcc,
                 onHeroLab = { showHeroLab = true }, onDevModeOff = ::devModeOff, onVersionTap = ::versionTap,
-                onOpenUpdate = { update?.let { openUpdate(it.url) } }, onCheckUpdates = ::checkUpdates, onDonate = ::openDonate,
+                onOpenUpdate = { update?.let { openUpdate(it) } }, onCheckUpdates = ::checkUpdates, onDonate = ::openDonate,
             ),
             appearance = {
                 ThemePicker(liveCfg.theme, ::pickTheme)
@@ -448,7 +448,7 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
             if (liveCfg.devMode) Box(Modifier.fillMaxWidth().clickable(onClick = ::devModeOff)) { InfoRow(stringResource(R.string.settings_developer_mode), stringResource(R.string.settings_dev_mode_on_tap)) }
             InfoRow(stringResource(R.string.settings_build), buildLabel)
             update?.let { u ->
-                Box(Modifier.fillMaxWidth().clickable { openUpdate(u.url) }) { InfoRow(stringResource(R.string.settings_update_available), stringResource(R.string.settings_update_download, u.version)) }
+                Box(Modifier.fillMaxWidth().clickable { openUpdate(u) }) { InfoRow(stringResource(R.string.settings_update_available), stringResource(R.string.settings_update_download, u.version)) }
             }
             OutlinedButton(onClick = ::checkUpdates, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.settings_check_updates_btn)) }
             Spacer(Modifier.size(4.dp))

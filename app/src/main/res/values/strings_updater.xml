@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="updater_title">Updating to %1$s</string>
+    <string name="updater_resolving">Finding APK on GitHub…</string>
+    <string name="updater_downloading_progress">Downloading APK… %1$s / %2$s MB (%3$d%%)</string>
+    <string name="updater_downloading_unknown">Downloading APK… %1$s MB</string>
+    <string name="updater_verifying">Verifying APK checksum…</string>
+    <string name="updater_permission_title">Allow app installs</string>
+    <string name="updater_permission_body">Enable “Allow from this source” for OpenZeekr so the downloaded update can install directly. Installation resumes automatically when you return.</string>
+    <string name="updater_open_settings">Open settings</string>
+    <string name="updater_ready_title">Ready to install %1$s</string>
+    <string name="updater_ready_body">The APK passed SHA-256 verification. Tap Install now if Android’s installer prompt didn’t open automatically.</string>
+    <string name="updater_install_now">Install now</string>
+    <string name="updater_error_title">Update download failed</string>
+    <string name="updater_error_hint">You can retry or open the release page on GitHub to download manually.</string>
+    <string name="updater_retry">Retry</string>
+    <string name="updater_open_github">Open GitHub</string>
+    <string name="updater_cancel">Cancel</string>
+    <string name="updater_close">Close</string>
+</resources>
