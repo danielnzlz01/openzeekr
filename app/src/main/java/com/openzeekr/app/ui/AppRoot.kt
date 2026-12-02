@@ -59,6 +59,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VpnKey
@@ -105,6 +106,7 @@ import kotlinx.coroutines.launch
 
 private enum class Tab(@StringRes val labelRes: Int, val icon: ImageVector) {
     VEHICLE(R.string.nav_tab_vehicle, Icons.Filled.DirectionsCar),
+    TELEMETRY(R.string.nav_tab_telemetry, Icons.Filled.Speed),
     PARKING(R.string.nav_tab_location, Icons.Filled.LocationOn),
     SECURITY(R.string.nav_tab_security, Icons.Filled.Shield),
     AUTOMATIONS(R.string.nav_tab_automations, Icons.Filled.AutoAwesome),
@@ -454,7 +456,8 @@ fun AppRoot(deps: Deps) {
     ) { pad ->
         val m = Modifier.padding(pad)
         when (selectedTab) {
-            Tab.VEHICLE -> VehicleScreen(deps, snackbar, m)
+            Tab.VEHICLE -> VehicleScreen(deps, snackbar, m, onOpenTelemetry = { selectedTab = Tab.TELEMETRY })
+            Tab.TELEMETRY -> com.openzeekr.app.carbridge.TelemetryScreen(snackbar = snackbar, modifier = m)
             Tab.PARKING -> ParkingScreen(deps, m)
             Tab.SECURITY -> SecurityScreen(deps, snackbar, m)
             Tab.AUTOMATIONS -> AutomationsScreen(deps, snackbar, m)

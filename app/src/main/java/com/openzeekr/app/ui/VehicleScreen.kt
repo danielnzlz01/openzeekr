@@ -113,7 +113,12 @@ import kotlin.math.roundToInt
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = Modifier) {
+fun VehicleScreen(
+    deps: Deps,
+    snackbar: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    onOpenTelemetry: () -> Unit = {},
+) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val dash = stringResource(R.string.vehicle_dash)
@@ -129,31 +134,8 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     val bridgeStore = remember(ctx) { com.openzeekr.app.carbridge.CarBridgeStore.get(ctx) }
     val liveStatus by bridgeStore.liveStatus.collectAsState()
     val ntfyCfg by remember(ctx) { com.openzeekr.app.sentryntfy.SentryNtfyStore.get(ctx).state }.collectAsState()
-    var pingingLive by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf<VehicleInfo?>(null) }
     var traffic by remember { mutableStateOf<com.openzeekr.app.net.model.TrafficReport?>(null) }
-
-    fun pingCarLiveStatus(showOfflineToast: Boolean) {
-        if (!ntfyCfg.isConfigured || pingingLive) return
-        pingingLive = true
-        scope.launch {
-            val live = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                com.openzeekr.app.sentryntfy.SentryNtfyClient.requestLiveStatus(
-                    serverUrl = ntfyCfg.serverUrl,
-                    topic = ntfyCfg.topic,
-                )
-            }
-            pingingLive = false
-            if (live != null) {
-                bridgeStore.updateLiveStatus(live)
-                if (bridgeStore.current().pendingSync) {
-                    com.openzeekr.app.carbridge.CarBridgeSyncWorker.flushIfPendingOnCarAwake(ctx)
-                }
-            } else if (showOfflineToast) {
-                snackbar(ctx.getString(R.string.live_dash_offline_toast))
-            }
-        }
-    }
 
     // Keyed on the ACTIVE vin so switching cars re-fetches identity (hero card model/colour),
     // status, capabilities and traffic for the newly-selected car — not just once at first load.
@@ -408,13 +390,9 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
         com.openzeekr.app.carbridge.LiveTelemetryBar(
             ntfyConfigured = ntfyCfg.isConfigured,
             liveStatus = liveStatus,
-            pinging = pingingLive,
             securingAll = securingAll,
             findingLights = findingLights,
-            onPingNow = {
-                scope.launch { deps.vehicleState.refresh() }
-                pingCarLiveStatus(showOfflineToast = true)
-            },
+            onOpenTelemetry = onOpenTelemetry,
             onSecureAll = ::runSecureAll,
             onFindLights = ::runFindLights,
         )

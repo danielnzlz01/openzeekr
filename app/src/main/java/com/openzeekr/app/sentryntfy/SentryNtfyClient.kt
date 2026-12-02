@@ -292,28 +292,58 @@ object SentryNtfyClient {
         }
     }
 
-    /** Polls `<topic>` for `zeekr-shortcut-car`'s `car,cfg,ack,req_<id>,ok|error` confirmation. */
+    /**
+     * Opens a SINGLE streaming NDJSON GET (`/<topic>/json?since=...`) with a bounded [maxWaitMs]
+     * call timeout and returns the first message matching [predicate], closing immediately once
+     * received. Cuts ntfy HTTP calls per sync/ping from 6–9 down to 1 GET!
+     */
+    internal fun awaitReplyStreaming(
+        serverUrl: String,
+        topic: String,
+        maxWaitMs: Long,
+        since: String = "30s",
+        predicate: (RawNtfyMessage) -> Boolean,
+    ): RawNtfyMessage? = runCatching {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val t = topic.trim()
+        if (base.isEmpty() || !SentryNtfyStore.isValidTopic(t)) return null
+        val url = "$base/$t/json?since=$since".toHttpUrlOrNull() ?: return null
+        val streamClient = http.newBuilder()
+            .callTimeout(maxWaitMs, TimeUnit.MILLISECONDS)
+            .readTimeout(maxWaitMs, TimeUnit.MILLISECONDS)
+            .build()
+        val req = Request.Builder().url(url).get().build()
+        streamClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val reader = resp.body?.charStream()?.buffered() ?: return null
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (line.isBlank()) continue
+                val msg = parseNdjson(line).firstOrNull() ?: continue
+                if (predicate(msg)) return msg
+            }
+        }
+        null
+    }.getOrNull()
+
+    /** Streams `<topic>` for `zeekr-shortcut-car`'s `car,cfg,ack,req_<id>,ok|error` confirmation (1 HTTP GET). */
     suspend fun awaitCfgAck(
         serverUrl: String,
         topic: String,
         reqId: String,
         maxWaitMs: Long = 8_000L,
-        since: String = "5m",
-    ): CfgAckResult? {
-        val deadline = System.currentTimeMillis() + maxWaitMs
-        while (System.currentTimeMillis() < deadline) {
-            kotlinx.coroutines.delay(1_200L)
-            val msgs = pollMessages(serverUrl, topic, since).getOrNull().orEmpty()
-            val match = msgs.lastOrNull { it.isCfgAck && it.requestIdTag == reqId }
-            if (match != null) {
-                return CfgAckResult(
-                    ok = match.isAckOk,
-                    carVersion = match.cfgVersionTag,
-                    message = match.message,
-                )
-            }
+        since: String = "30s",
+    ): CfgAckResult? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val match = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = since) {
+            it.isCfgAck && it.requestIdTag == reqId
         }
-        return null
+        match?.let {
+            CfgAckResult(
+                ok = it.isAckOk,
+                carVersion = it.cfgVersionTag,
+                message = it.message,
+            )
+        }
     }
 
     /** Publishes a lightweight `cmd: "status"` live telemetry ping to `<topic>-cmd`. */
@@ -341,31 +371,38 @@ object SentryNtfyClient {
         }
     }
 
+    data class LiveStatusReply(
+        val status: com.openzeekr.app.carbridge.CarLiveStatus,
+        val rawJson: String,
+    )
+
     /**
      * Pings `zeekr-shortcut-car` for an immediate local ECARX telemetry snapshot and awaits its
-     * `car,status,req_<id>` JSON reply for up to [maxWaitMs]. Returns `null` if the car is asleep.
+     * `car,status,req_<id>` JSON reply over a single streaming GET. Returns `null` if the car is asleep.
      */
+    suspend fun requestLiveStatusWithRaw(
+        serverUrl: String,
+        topic: String,
+        maxWaitMs: Long = 6_000L,
+    ): LiveStatusReply? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val reqId = newRequestId()
+        if (publishStatusPing(serverUrl, topic, reqId).isFailure) return@withContext null
+        val match = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "30s") {
+            it.isStatusReply && it.requestIdTag == reqId
+        } ?: return@withContext null
+        val parsed = com.openzeekr.app.carbridge.CarBridgeStore.parseLiveStatusJson(
+            rawJson = match.message,
+            receivedAtMs = System.currentTimeMillis(),
+        ) ?: return@withContext null
+        LiveStatusReply(parsed, match.message)
+    }
+
     suspend fun requestLiveStatus(
         serverUrl: String,
         topic: String,
-        maxWaitMs: Long = 5_000L,
-    ): com.openzeekr.app.carbridge.CarLiveStatus? {
-        val reqId = newRequestId()
-        if (publishStatusPing(serverUrl, topic, reqId).isFailure) return null
-        val deadline = System.currentTimeMillis() + maxWaitMs
-        while (System.currentTimeMillis() < deadline) {
-            kotlinx.coroutines.delay(950L)
-            val msgs = pollMessages(serverUrl, topic, "5m").getOrNull().orEmpty()
-            val match = msgs.lastOrNull { it.isStatusReply && it.requestIdTag == reqId }
-            if (match != null) {
-                return com.openzeekr.app.carbridge.CarBridgeStore.parseLiveStatusJson(
-                    rawJson = match.message,
-                    receivedAtMs = System.currentTimeMillis(),
-                )
-            }
-        }
-        return null
-    }
+        maxWaitMs: Long = 6_000L,
+    ): com.openzeekr.app.carbridge.CarLiveStatus? =
+        requestLiveStatusWithRaw(serverUrl, topic, maxWaitMs)?.status
 
     data class ActionAckResult(
         val ok: Boolean,
@@ -429,17 +466,11 @@ object SentryNtfyClient {
         topic: String,
         reqId: String,
         maxWaitMs: Long = 18_000L,
-    ): ActionAckResult? {
-        val deadline = System.currentTimeMillis() + maxWaitMs
-        while (System.currentTimeMillis() < deadline) {
-            kotlinx.coroutines.delay(1_500L)
-            val msgs = pollMessages(serverUrl, topic, "5m").getOrNull().orEmpty()
-            val match = msgs.lastOrNull { it.isSecureAck && it.requestIdTag == reqId }
-            if (match != null) {
-                return ActionAckResult(ok = match.isAckOk, message = match.message)
-            }
+    ): ActionAckResult? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val match = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "1m") {
+            it.isSecureAck && it.requestIdTag == reqId
         }
-        return null
+        match?.let { ActionAckResult(ok = it.isAckOk, message = it.message) }
     }
 
     /** Sends `cmd: "find_lights"` (quiet flash hazard + welcome lights, no horn) to `<topic>-cmd`. */
@@ -469,17 +500,11 @@ object SentryNtfyClient {
         topic: String,
         reqId: String,
         maxWaitMs: Long = 6_000L,
-    ): ActionAckResult? {
-        val deadline = System.currentTimeMillis() + maxWaitMs
-        while (System.currentTimeMillis() < deadline) {
-            kotlinx.coroutines.delay(1_100L)
-            val msgs = pollMessages(serverUrl, topic, "5m").getOrNull().orEmpty()
-            val match = msgs.lastOrNull { it.isFindAck && it.requestIdTag == reqId }
-            if (match != null) {
-                return ActionAckResult(ok = match.isAckOk, message = match.message)
-            }
+    ): ActionAckResult? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val match = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "30s") {
+            it.isFindAck && it.requestIdTag == reqId
         }
-        return null
+        match?.let { ActionAckResult(ok = it.isAckOk, message = it.message) }
     }
 
     /** Sends a bundled spoken/chime preset (`cmd: "warn"`) to `<topic>-cmd`. */
@@ -562,17 +587,11 @@ object SentryNtfyClient {
         topic: String,
         reqId: String,
         maxWaitMs: Long = 10_000L,
-    ): ActionAckResult? {
-        val deadline = System.currentTimeMillis() + maxWaitMs
-        while (System.currentTimeMillis() < deadline) {
-            kotlinx.coroutines.delay(1_200L)
-            val msgs = pollMessages(serverUrl, topic, "5m").getOrNull().orEmpty()
-            val match = msgs.lastOrNull { it.isWarnAck && it.requestIdTag == reqId }
-            if (match != null) {
-                return ActionAckResult(ok = match.isAckOk, message = match.message)
-            }
+    ): ActionAckResult? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val match = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "30s") {
+            it.isWarnAck && it.requestIdTag == reqId
         }
-        return null
+        match?.let { ActionAckResult(ok = it.isAckOk, message = it.message) }
     }
 
     /** Fetch cached messages since [sinceCursorOrDuration] (`poll=1` closes immediately, 0 idle stream). */

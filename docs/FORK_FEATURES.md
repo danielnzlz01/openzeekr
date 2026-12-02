@@ -10,11 +10,12 @@ All fork features are isolated in dedicated packages (`carbridge`, `autosunshade
 
 | Tab | What lives here |
 |---|---|
-| **Vehicle** | On-demand **Live (Car)** ntfy telemetry bar, **Close & secure all**, **Find (flash)**, 3D hero, Lock/Climate/Charging/Windows/Trunk/Frunk, Smart Heat/Cool Hold |
-| **Automations** | **Car Bridge Confirmed Sync** banner, **Smart Ready-to-Drive** (Comfort default + Smart Climate drive handoff), **Auto Sunshade** (sunrise/sunset ± offsets + Cloudy Watch + Covered Zones), **Cabin Overheat Protection** (+ MET Norway Rain Guard), **Valet Mode & Offline Valet Guard** |
+| **Vehicle** | Compact **`Telemetry →`** shortcut pill, **Close & secure all**, **Find (flash)**, 3D animated hero, Lock/Climate/Charging/Windows/Trunk/Frunk, Smart Heat/Cool Hold |
+| **Telemetry** | Dedicated on-demand direct ECARX car dashboard over `ntfy` (Central Lock, Sentry tier, Valet, Charge Port, all 6 doors/trunk/frunk, 4 side windows + Sunroof Shade %, Cabin/Outside/HV Battery temps + HVAC setpoints, SoC/Range/Odometer/Gear/Drive Mode/Ignition, 5-seat occupancy + driver belt, exterior lights, screen/dashcam/USB free space/GPS/app version) with persisted last snapshot & 5 s refresh cooldown |
+| **Automations** | **Car Bridge Manual Sync** banner (exact SHA-256 diff: red `Outdated since ...` vs green `Last synced at ...`, zero `ntfy` calls while moving sliders), **Smart Ready-to-Drive**, **Auto Sunshade**, **Cabin Overheat Protection**, **Valet Mode & Offline Valet Guard** |
 | **Security** | **Sentry Camera Alerts (ntfy)** + on-demand 4-cam/single-cam snapshots + 15-min enhance + USB event recovery + DCIM gallery, **Exterior Speaker Deterrence & Remote Warn** (presets + custom phone TTS voice), **BT Auto-Sentry**, Private Locker |
 | **Trackers** | **Passive Parked Drain Tracker** (session history, %/hr & kWh drain per parked session) |
-| **Schedule / Location / Key / Updates / Settings** | Upstream features + **App Language Override** (System / EN / ES) + **Modular In-App APK Auto-Updater** (SHA-256 verified) |
+| **Schedule / Location / Key / Updates / Settings** | Upstream features + **App Language Override** (System / EN / ES) + **On-Device 3D Car Asset Pack** + **Modular In-App APK Auto-Updater** (SHA-256 verified) |
 
 ---
 
@@ -22,17 +23,13 @@ All fork features are isolated in dedicated packages (`carbridge`, `autosunshade
 
 OpenZeekr on the phone is the **single source of truth** for all synced car-side settings.
 
-- **Confirmed Settings Sync (`CarBridgeSyncWorker` + `CarBridgeStore`):**
-  - Sends a unified, monotonically versioned `cmd: "car_cfg"` JSON payload over `<topic>-cmd` covering:
-    1. **Auto Sunshade:** enabled toggle, sunrise/sunset offsets (`-120` to `+120 min`), optional fallback coords
-    2. **Smart Ready-to-Drive:** default Comfort on connect, preserve Smart Climate handoff
-    3. **Sentry Auto-Deterrence:** Alarm/Alert triggers, voice, exterior chime, lights, language (`es` / `en`)
-    4. **Offline Valet Guard:** active state & expiry, max speed (`km/h`), underground auto-lock idle minutes, enforce Comfort, cabin voice warnings
-  - Waits up to ~8 s for `car,cfg,ack,req_<id>,ok` from `zeekr-shortcut-car` and updates the live status banner (`✓ Synced` vs `Pending sync`).
-  - **Automatic Catch-Up:** If the car is asleep or parked underground, `pendingSync` stays armed and automatically flushes on the next **car Bluetooth connection** (+ 45 s follow-up retry) OR the moment any incoming `ntfy` message proves the car is awake.
-- **On-Demand Live Telemetry Bar (`LiveTelemetryBar`):**
-  - Located at the top of the **Vehicle** tab.
-  - **Strictly on-demand** (zero ntfy calls on tab switches): tap the **`● Cloud` / `● Live (Car)`** pill to ping `zeekr-shortcut-car` for a direct ECARX snapshot (cabin °C, outside °C, sunshade %, battery °C, open doors/trunk/frunk, Sentry tier, Valet badge) that remains fresh for 90 s.
+- **Exact-Diff Manual Settings Sync (`CarBridgeSyncWorker` + `CarBridgeStore`):**
+  - Moving sliders or toggles makes **zero** `ntfy` calls. OpenZeekr computes a deterministic SHA-256 fingerprint across all 4 synced groups (**Auto Sunshade**, **Smart Ready-to-Drive**, **Sentry Auto-Deterrence**, **Offline Valet Guard**):
+    - If any setting differs from the car's last confirmed snapshot → **red `Outdated since HH:mm`** banner naming the changed group(s) until you tap **`Sync now`**.
+    - If you move a slider back to its synced value → immediately reverts to **green `✓ Confirmed on car at HH:mm`** with zero network traffic.
+  - Deliberate live session actions (**Start/Stop Valet Mode**, **Smart Cool/Heat Handoff**) continue to push immediately.
+  - Uses a **single streaming NDJSON GET** (`awaitReplyStreaming`) instead of multi-request polling loops (cutting `ntfy` HTTP calls by ~80% — just 1 POST + 1 GET per sync or Telemetry refresh).
+  - If you tap **`Sync now`** while the car is asleep/underground, BT/wake catch-up flushes automatically once the car wakes.
 - **One-Tap Remote Car Actions (`CarRemoteActions`):**
   - **Close & secure all:** Closes windows, doors, and trunk + central lock (via local car `secure_all` with cloud fallback + verification notification).
   - **Find (flash):** Flashes lights/rear fog via local car `find_lights` with cloud fallback.

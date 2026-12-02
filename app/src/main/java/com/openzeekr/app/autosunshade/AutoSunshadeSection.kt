@@ -95,9 +95,8 @@ fun AutoSunshadeSection(
 
     fun syncOffsetsToCar(@Suppress("UNUSED_PARAMETER") riseMin: Int, @Suppress("UNUSED_PARAMETER") setMin: Int) {
         if (!ntfyCfg.isConfigured) return
-        bridgeStore.markDirty()
-        com.openzeekr.app.carbridge.CarBridgeSyncWorker.syncNow(ctx, force = true)
-        snackbar(ctx.getString(R.string.car_bridge_sync_triggered))
+        bridgeStore.markDirty(requestSync = false)
+        bridgeStore.recomputeDirtyState(ctx)
     }
 
     // opportunistically cache the car's live GPS (or native phone GPS) so sunrise/sunset preview is exact.
@@ -120,8 +119,8 @@ fun AutoSunshadeSection(
         store.update { it.copy(enabled = true) }
         AutoSunshadeScheduler.syncSchedule(ctx)
         if (ntfyCfg.isConfigured) {
-            bridgeStore.markDirty()
-            com.openzeekr.app.carbridge.CarBridgeSyncWorker.syncNow(ctx, force = true)
+            bridgeStore.markDirty(requestSync = false)
+            bridgeStore.recomputeDirtyState(ctx)
         }
     }
 
@@ -147,9 +146,8 @@ fun AutoSunshadeSection(
         store.update { it.copy(enabled = on) }
         AutoSunshadeScheduler.syncSchedule(ctx)
         if (ntfyCfg.isConfigured) {
-            bridgeStore.markDirty()
-            com.openzeekr.app.carbridge.CarBridgeSyncWorker.syncNow(ctx, force = true)
-            snackbar(ctx.getString(R.string.car_bridge_sync_triggered))
+            bridgeStore.markDirty(requestSync = false)
+            bridgeStore.recomputeDirtyState(ctx)
         }
     }
 
