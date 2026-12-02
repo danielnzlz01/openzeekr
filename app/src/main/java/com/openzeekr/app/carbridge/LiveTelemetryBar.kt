@@ -38,14 +38,19 @@ import java.util.Locale
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LiveTelemetryBar(
+    ntfyConfigured: Boolean,
     liveStatus: CarLiveStatus?,
     pinging: Boolean,
+    securingAll: Boolean,
+    findingLights: Boolean,
     onPingNow: () -> Unit,
+    onSecureAll: () -> Unit,
+    onFindLights: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
     val nowMs = System.currentTimeMillis()
-    val fresh = liveStatus != null && liveStatus.isFresh(nowMs)
+    val fresh = ntfyConfigured && liveStatus != null && liveStatus.isFresh(nowMs)
     val ageSec = if (fresh) ((nowMs - liveStatus!!.receivedAtMs) / 1000L).coerceAtLeast(0L) else -1L
 
     val pillColor = when {
@@ -69,21 +74,47 @@ fun LiveTelemetryBar(
             .padding(horizontal = 14.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            if (ntfyConfigured) {
+                Text(
+                    text = pillLabel,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = pillColor,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(pillColor.copy(alpha = 0.14f))
+                        .border(1.dp, pillColor.copy(alpha = 0.45f), CircleShape)
+                        .clickable(enabled = !pinging, onClick = onPingNow)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
             Text(
-                text = pillLabel,
+                text = if (securingAll) "…" else stringResource(R.string.car_action_secure_all_btn),
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = pillColor,
+                color = Brand.accent,
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(pillColor.copy(alpha = 0.14f))
-                    .border(1.dp, pillColor.copy(alpha = 0.45f), CircleShape)
-                    .clickable(enabled = !pinging, onClick = onPingNow)
+                    .background(Brand.accent.copy(alpha = 0.12f))
+                    .border(1.dp, Brand.accent.copy(alpha = 0.4f), CircleShape)
+                    .clickable(enabled = !securingAll, onClick = onSecureAll)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+            Text(
+                text = if (findingLights) "…" else stringResource(R.string.car_action_find_lights_btn),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Brand.energy,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Brand.energy.copy(alpha = 0.12f))
+                    .border(1.dp, Brand.energy.copy(alpha = 0.4f), CircleShape)
+                    .clickable(enabled = !findingLights, onClick = onFindLights)
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             )
             if (fresh && liveStatus!!.valetActive) {
@@ -112,7 +143,7 @@ fun LiveTelemetryBar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                liveStatus.cabinC?.let {
+                liveStatus!!.cabinC?.let {
                     MiniTelemetryChip(
                         stringResource(R.string.live_dash_cabin_fmt, String.format(Locale.US, "%.1f", it)),
                         Brand.accent,

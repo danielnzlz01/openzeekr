@@ -363,6 +363,121 @@ object SentryNtfyClient {
         return null
     }
 
+    data class ActionAckResult(
+        val ok: Boolean,
+        val message: String,
+    )
+
+    /** Arms or clears persistent Smart Heat/Cool in-car HVAC handoff on `zeekr-shortcut-car`. */
+    fun publishClimateHandoff(
+        serverUrl: String,
+        topic: String,
+        tempC: Double,
+        mode: String,
+        validUntilSec: Long,
+        reqId: String = newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Result<Unit> = runCatching {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        require(base.isNotEmpty() && cmdTopic.isNotEmpty()) { "Invalid ntfy server or topic" }
+        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: error("Malformed command URL")
+        val payload = buildJsonObject {
+            put("cmd", "climate_handoff")
+            put("reqId", reqId)
+            put("tempC", tempC)
+            put("mode", mode)
+            put("validUntilSec", validUntilSec.coerceAtLeast(0L))
+            put("ts", nowSec)
+        }.toString()
+        val req = Request.Builder().url(url).post(payload.toRequestBody(jsonMediaType)).build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("climate_handoff HTTP ${resp.code}")
+        }
+    }
+
+    /** Sends `cmd: "secure_all"` (close all windows, doors & trunk + central lock) to `<topic>-cmd`. */
+    fun publishSecureAll(
+        serverUrl: String,
+        topic: String,
+        armSentry: Boolean = false,
+        reqId: String = newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Result<Unit> = runCatching {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        require(base.isNotEmpty() && cmdTopic.isNotEmpty()) { "Invalid ntfy server or topic" }
+        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: error("Malformed command URL")
+        val payload = buildJsonObject {
+            put("cmd", "secure_all")
+            put("reqId", reqId)
+            put("armSentry", armSentry)
+            put("ts", nowSec)
+        }.toString()
+        val req = Request.Builder().url(url).post(payload.toRequestBody(jsonMediaType)).build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("secure_all HTTP ${resp.code}")
+        }
+    }
+
+    suspend fun awaitSecureAck(
+        serverUrl: String,
+        topic: String,
+        reqId: String,
+        maxWaitMs: Long = 18_000L,
+    ): ActionAckResult? {
+        val deadline = System.currentTimeMillis() + maxWaitMs
+        while (System.currentTimeMillis() < deadline) {
+            kotlinx.coroutines.delay(1_500L)
+            val msgs = pollMessages(serverUrl, topic, "5m").getOrNull().orEmpty()
+            val match = msgs.lastOrNull { it.isSecureAck && it.requestIdTag == reqId }
+            if (match != null) {
+                return ActionAckResult(ok = match.isAckOk, message = match.message)
+            }
+        }
+        return null
+    }
+
+    /** Sends `cmd: "find_lights"` (quiet flash hazard + welcome lights, no horn) to `<topic>-cmd`. */
+    fun publishFindLights(
+        serverUrl: String,
+        topic: String,
+        reqId: String = newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Result<Unit> = runCatching {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        require(base.isNotEmpty() && cmdTopic.isNotEmpty()) { "Invalid ntfy server or topic" }
+        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: error("Malformed command URL")
+        val payload = buildJsonObject {
+            put("cmd", "find_lights")
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        val req = Request.Builder().url(url).post(payload.toRequestBody(jsonMediaType)).build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("find_lights HTTP ${resp.code}")
+        }
+    }
+
+    suspend fun awaitFindAck(
+        serverUrl: String,
+        topic: String,
+        reqId: String,
+        maxWaitMs: Long = 6_000L,
+    ): ActionAckResult? {
+        val deadline = System.currentTimeMillis() + maxWaitMs
+        while (System.currentTimeMillis() < deadline) {
+            kotlinx.coroutines.delay(1_100L)
+            val msgs = pollMessages(serverUrl, topic, "5m").getOrNull().orEmpty()
+            val match = msgs.lastOrNull { it.isFindAck && it.requestIdTag == reqId }
+            if (match != null) {
+                return ActionAckResult(ok = match.isAckOk, message = match.message)
+            }
+        }
+        return null
+    }
+
     /** Fetch cached messages since [sinceCursorOrDuration] (`poll=1` closes immediately, 0 idle stream). */
     fun pollMessages(
         serverUrl: String,

@@ -270,6 +270,12 @@ class SmartClimateWorker(
                         postHoldNotification(updated, summary)
                         refreshSurfaces(applicationContext)
                         scheduleNextRenewal(applicationContext, append = !isInitial)
+                        pushClimateHandoffAsync(
+                            context = applicationContext,
+                            tempC = updated.targetTempC,
+                            mode = updated.activeMode.name.lowercase(Locale.US),
+                            validMinutes = 45L,
+                        )
                         Logx.d("smartclimate", "sent ZAF AC.temp=$tempParam (cabin=$cabinLabel) -> scheduled 10m renewal")
                     }
 
@@ -705,7 +711,16 @@ class SmartClimateWorker(
         fun onCarBluetoothConnected(context: Context, reasonSummary: String) {
             val appCtx = context.applicationContext
             WorkManager.getInstance(appCtx).cancelUniqueWork(WORK_STOP)
-            if (SmartClimateStore.get(appCtx).current().activeMode != SmartClimateStore.Mode.OFF) {
+            val cur = SmartClimateStore.get(appCtx).current()
+            if (cur.activeMode != SmartClimateStore.Mode.OFF) {
+                // Re-send handoff as you enter so even a car that was asleep when Smart Climate started
+                // latches your target temperature onto native ECARX HVAC for the entire drive!
+                pushClimateHandoffAsync(
+                    context = appCtx,
+                    tempC = cur.targetTempC,
+                    mode = cur.activeMode.name.lowercase(Locale.US),
+                    validMinutes = 10L,
+                )
                 stopHold(context = appCtx, sendAcOff = false, reasonSummary = reasonSummary)
             } else {
                 dismissHoldNotification(appCtx)
@@ -746,6 +761,7 @@ class SmartClimateWorker(
             refreshSurfaces(appCtx)
 
             if (sendAcOff) {
+                pushClimateHandoffAsync(context = appCtx, tempC = 0.0, mode = "off", validMinutes = 0L)
                 val req = OneTimeWorkRequestBuilder<SmartClimateWorker>()
                     .setInputData(
                         workDataOf(
@@ -758,6 +774,32 @@ class SmartClimateWorker(
                     .setConstraints(NET_CONSTRAINTS)
                     .build()
                 wm.enqueueUniqueWork(WORK_STOP, ExistingWorkPolicy.REPLACE, req)
+            }
+        }
+
+        private fun pushClimateHandoffAsync(
+            context: Context,
+            tempC: Double,
+            mode: String,
+            validMinutes: Long,
+        ) {
+            val appCtx = context.applicationContext
+            if (!com.openzeekr.app.carbridge.CarBridgeStore.get(appCtx).current().preserveSmartClimateHandoff) {
+                return
+            }
+            val ntfy = com.openzeekr.app.sentryntfy.SentryNtfyStore.get(appCtx).current()
+            if (!ntfy.isConfigured) return
+            val nowSec = System.currentTimeMillis() / 1000L
+            val validUntil = if (validMinutes > 0L) nowSec + validMinutes * 60L else 0L
+            uiRefreshScope.launch {
+                com.openzeekr.app.sentryntfy.SentryNtfyClient.publishClimateHandoff(
+                    serverUrl = ntfy.serverUrl,
+                    topic = ntfy.topic,
+                    tempC = tempC,
+                    mode = mode,
+                    validUntilSec = validUntil,
+                    nowSec = nowSec,
+                )
             }
         }
 

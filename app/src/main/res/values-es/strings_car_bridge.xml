@@ -58,4 +58,17 @@
     <string name="live_dash_part_frunk">Cajuela delantera</string>
     <string name="live_dash_part_trunk">Cajuela</string>
     <string name="live_dash_offline_toast">El coche no respondió (dormido o sin señal) — mostrando estado en la Nube</string>
+
+    <!-- ===== Cerrar todo y asegurar + Buscar coche (Destello) ===== -->
+    <string name="car_action_secure_all_btn">Cerrar todo y asegurar</string>
+    <string name="car_action_find_lights_btn">Buscar (Luces)</string>
+    <string name="car_action_secure_all_progress">Cerrando ventanas, puertas, cajuela y bloqueando…</string>
+    <string name="car_action_secure_all_ok_title">✓ Coche cerrado y bloqueado</string>
+    <string name="car_action_secure_all_ok_body">Verificado cerrado y bloqueado (%1$s).</string>
+    <string name="car_action_secure_all_warn_title">Cierre incompleto</string>
+    <string name="car_action_secure_all_warn_body">No se pudo verificar el cierre completo: %1$s</string>
+    <string name="car_action_secure_all_cloud_fallback">Pantalla dormida — asegurando vía nube Zeekr…</string>
+    <string name="car_action_find_lights_progress">Destellando luces para ubicar el coche…</string>
+    <string name="car_action_find_lights_ok">Luces destelladas</string>
+    <string name="car_action_find_lights_err">No se pudieron destellar las luces: %1$s</string>
 </resources>

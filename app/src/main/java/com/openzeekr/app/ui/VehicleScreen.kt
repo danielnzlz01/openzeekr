@@ -372,19 +372,52 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
         else -> R.string.vehicle_trunk_hint_unlock
     })
 
+    var securingAll by remember { mutableStateOf(false) }
+    var findingLights by remember { mutableStateOf(false) }
+
+    fun runSecureAll() {
+        if (securingAll) return
+        securingAll = true
+        scope.launch {
+            val outcome = com.openzeekr.app.carbridge.CarRemoteActions.closeAndSecureAll(
+                context = ctx,
+                deps = deps,
+                armSentry = false,
+                onStatus = snackbar,
+            )
+            securingAll = false
+            snackbar(outcome.summary)
+        }
+    }
+
+    fun runFindLights() {
+        if (findingLights) return
+        findingLights = true
+        heroFx.onCommand(scope, Command.FLASH)
+        snackbar(ctx.getString(R.string.car_action_find_lights_progress))
+        scope.launch {
+            val outcome = com.openzeekr.app.carbridge.CarRemoteActions.findCarFlashLights(ctx, deps)
+            findingLights = false
+            snackbar(outcome.summary)
+        }
+    }
+
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
         // Persistent-401 / wrong-region banner (only shows after several consecutive auth rejections).
         AuthAlertBanner(deps)
-        if (ntfyCfg.isConfigured) {
-            com.openzeekr.app.carbridge.LiveTelemetryBar(
-                liveStatus = liveStatus,
-                pinging = pingingLive,
-                onPingNow = {
-                    scope.launch { deps.vehicleState.refresh() }
-                    pingCarLiveStatus(showOfflineToast = true)
-                },
-            )
-        }
+        com.openzeekr.app.carbridge.LiveTelemetryBar(
+            ntfyConfigured = ntfyCfg.isConfigured,
+            liveStatus = liveStatus,
+            pinging = pingingLive,
+            securingAll = securingAll,
+            findingLights = findingLights,
+            onPingNow = {
+                scope.launch { deps.vehicleState.refresh() }
+                pingCarLiveStatus(showOfflineToast = true)
+            },
+            onSecureAll = ::runSecureAll,
+            onFindLights = ::runFindLights,
+        )
         if (Brand.isStudio) {
             // The Studio look: same data, same commands, same sheets; only the layout is different.
             fun deg(v: String?) = v?.toDoubleOrNull()?.let { ctx.getString(R.string.vehicle_deg, Math.round(it).toString()) }
@@ -422,7 +455,7 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
                     onCharge = { showCharge = true },
                     onWindows = { showWindows = true },
                     onTrunk = { heroFx.onCommand(scope, trunkCmd); fire(trunkLabel) { deps.vehicleControl.send(trunkCmd) } },
-                    onFlash = { heroFx.onCommand(scope, Command.FLASH); fire(ctx.getString(R.string.vehicle_flash)) { deps.vehicleControl.send(Command.FLASH) } },
+                    onFlash = ::runFindLights,
                     onFlashHonk = { heroFx.onCommand(scope, Command.FLASH_HORN); fire(ctx.getString(R.string.vehicle_action_locate)) { deps.vehicleControl.send(Command.FLASH_HORN) } },
                     onFrunk = { heroFx.onCommand(scope, Command.FRONT_TRUNK); fire(ctx.getString(R.string.vehicle_frunk)) { deps.vehicleControl.send(Command.FRONT_TRUNK) } },
                     onFridge = { showFridge = true },
@@ -477,7 +510,7 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
                 // Flash-only has NO BLE opcode, so it always goes via the cloud. (There is no honk-only
                 // action — the car only supports flash-only and flash+honk together.)
                 add { Ctl(Icons.Filled.Campaign, stringResource(R.string.vehicle_tile_flash_honk), modifier = Modifier.weight(1f)) { heroFx.onCommand(scope, Command.FLASH_HORN); fire(ctx.getString(R.string.vehicle_action_locate)) { deps.vehicleControl.send(Command.FLASH_HORN) } } }
-                add { Ctl(Icons.Filled.FlashOn, stringResource(R.string.vehicle_flash), modifier = Modifier.weight(1f)) { heroFx.onCommand(scope, Command.FLASH); fire(ctx.getString(R.string.vehicle_flash)) { deps.vehicleControl.send(Command.FLASH) } } }
+                add { Ctl(Icons.Filled.FlashOn, stringResource(R.string.vehicle_flash), modifier = Modifier.weight(1f)) { runFindLights() } }
                 // Trunk: one tap, no sheet; what it does is worked out above (trunkCmd / trunkLabel).
                 add {
                     Ctl(Icons.Filled.Luggage, trunkLabel, tint = Brand.energy, active = trunkOpen, modifier = Modifier.weight(1f)) {
