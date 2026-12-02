@@ -315,6 +315,7 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
             appearance = {
                 ThemePicker(liveCfg.theme, ::pickTheme)
                 com.openzeekr.app.applang.AppLanguageSection()
+                com.openzeekr.app.updater.CarAssetPackSection()
             },
             region = { RegionSection(liveCfg, store) { deps.onEndpointChanged() } },
             secrets = if (baked) null else {
@@ -382,6 +383,7 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
             Text(stringResource(R.string.settings_appearance_hint), color = Brand.muted, fontSize = 12.5.sp)
             ThemePicker(liveCfg.theme, ::pickTheme)
             com.openzeekr.app.applang.AppLanguageSection()
+            com.openzeekr.app.updater.CarAssetPackSection()
         }
 
         // -------- units --------

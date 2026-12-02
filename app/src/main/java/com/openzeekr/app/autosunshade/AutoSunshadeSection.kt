@@ -119,6 +119,10 @@ fun AutoSunshadeSection(
     ) {
         store.update { it.copy(enabled = true) }
         AutoSunshadeScheduler.syncSchedule(ctx)
+        if (ntfyCfg.isConfigured) {
+            bridgeStore.markDirty()
+            com.openzeekr.app.carbridge.CarBridgeSyncWorker.syncNow(ctx, force = true)
+        }
     }
 
     fun setEnabled(on: Boolean) {
@@ -142,6 +146,11 @@ fun AutoSunshadeSection(
         }
         store.update { it.copy(enabled = on) }
         AutoSunshadeScheduler.syncSchedule(ctx)
+        if (ntfyCfg.isConfigured) {
+            bridgeStore.markDirty()
+            com.openzeekr.app.carbridge.CarBridgeSyncWorker.syncNow(ctx, force = true)
+            snackbar(ctx.getString(R.string.car_bridge_sync_triggered))
+        }
     }
 
     fun sendManual(cmd: Command) {

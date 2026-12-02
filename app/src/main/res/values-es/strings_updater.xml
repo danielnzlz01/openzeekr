@@ -17,4 +17,16 @@
     <string name="updater_open_github">Abrir GitHub</string>
     <string name="updater_cancel">Cancelar</string>
     <string name="updater_close">Cerrar</string>
+
+    <string name="car_assets_title">Renders 3D del auto</string>
+    <string name="car_assets_not_installed">No instalado — descárgalo una vez para activar el auto 3D animado (puertas, ventanas, cajuela, brillo de carga y giro). Se conserva al actualizar.</string>
+    <string name="car_assets_installed_fmt">Instalado · %1$s (%2$s MB · %3$s)</string>
+    <string name="car_assets_download_btn">Descargar pack 3D</string>
+    <string name="car_assets_redownload_btn">Volver a descargar</string>
+    <string name="car_assets_import_btn">Importar APK/ZIP</string>
+    <string name="car_assets_clear_btn">Borrar renders 3D</string>
+    <string name="car_assets_resolving">Buscando versión oficial de OpenZeekr…</string>
+    <string name="car_assets_downloading_fmt">Descargando %1$s… %2$s / %3$s MB (%4$d%%)</string>
+    <string name="car_assets_downloading_unknown">Descargando %1$s… %2$s MB</string>
+    <string name="car_assets_extracting_fmt">Extrayendo capas 3D… (%1$d archivos)</string>
 </resources>

@@ -234,6 +234,9 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             bridge = bridge,
             valetActive = valetSession != null,
             valetExpiresAtSec = valetExpiresAtSec,
+            sunshadeEnabled = sun.enabled,
+            sunshadeLat = sun.cachedLat,
+            sunshadeLon = sun.cachedLon,
         )
     }
 
@@ -337,14 +340,25 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             bridge: CarBridgeConfig,
             valetActive: Boolean,
             valetExpiresAtSec: Long,
+            sunshadeEnabled: Boolean? = null,
+            sunshadeLat: Double? = null,
+            sunshadeLon: Double? = null,
         ): String = buildJsonObject {
             put("cmd", "car_cfg")
             put("reqId", reqId)
             put("cfgVersion", cfgVersion.coerceAtLeast(1L))
             put("ts", nowSec)
             putJsonObject("sunshade") {
+                if (sunshadeEnabled != null) put("enabled", sunshadeEnabled)
                 put("riseOffsetMin", sunriseOffsetMin.coerceIn(-120, 120))
                 put("setOffsetMin", sunsetOffsetMin.coerceIn(-120, 120))
+                if (sunshadeLat != null && sunshadeLon != null &&
+                    sunshadeLat.isFinite() && sunshadeLon.isFinite() &&
+                    sunshadeLat in -90.0..90.0 && sunshadeLon in -180.0..180.0
+                ) {
+                    put("lat", sunshadeLat)
+                    put("lon", sunshadeLon)
+                }
             }
             putJsonObject("readyToDrive") {
                 put("defaultComfortOnConnect", bridge.defaultComfortOnConnect)

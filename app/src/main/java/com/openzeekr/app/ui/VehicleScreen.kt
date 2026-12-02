@@ -161,9 +161,8 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
         info = null   // clear the previous car's identity so the hero card doesn't show it stale
         deps.capabilities.reload()
         deps.vehicleState.refresh()
-        if (ntfyCfg.isConfigured) {
-            pingCarLiveStatus(showOfflineToast = false)
-        }
+        // Live car status over ntfy is strictly on-demand (tap the Cloud/Live pill in LiveTelemetryBar)
+        // so switching tabs never burns ntfy quota.
         when (val r = deps.control.vehicleInfo()) {
             is CallResult.Ok -> r.value?.let { vi ->
                 info = vi
@@ -246,7 +245,8 @@ fun VehicleScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = M
     // Animated hero (Hero3d.kt): used whenever the model's asset pack is bundled (7GT, 7X); other models and
     // builds without the packs keep the classic hero card.
     val heroFx = remember { Hero3dFx() }
-    val hero3d = remember(model.key) { Hero3dAssets.available(ctx, model.key) }
+    val carAssetsRev by com.openzeekr.app.updater.CarAssetPack.revision.collectAsState()
+    val hero3d = remember(model.key, carAssetsRev) { Hero3dAssets.available(ctx, model.key) }
 
     fun fire(label: String, block: suspend () -> CallResult<*>) {
         snackbar(ctx.getString(R.string.vehicle_cmd_progress, label))
@@ -1522,8 +1522,9 @@ private fun Divider() = Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp).
 @Composable
 internal fun rememberAssetBitmap(path: String): ImageBitmap? {
     val ctx = LocalContext.current
-    return remember(path) {
-        runCatching { ctx.assets.open(path).use { BitmapFactory.decodeStream(it) }.asImageBitmap() }.getOrNull()
+    val rev by com.openzeekr.app.updater.CarAssetPack.revision.collectAsState()
+    return remember(path, rev) {
+        runCatching { com.openzeekr.app.updater.CarAssetPack.open(ctx, path).use { BitmapFactory.decodeStream(it) }.asImageBitmap() }.getOrNull()
     }
 }
 
