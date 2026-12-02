@@ -90,23 +90,24 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- Two-Stage Cabin Overheat Protection (parked watch on car Bluetooth disconnect). -->
+        <!-- Two-Stage Cabin Overheat Protection (reconnect cleanup on car Bluetooth connect). -->
         <receiver
             android:name=".overheat.CabinOverheatReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
-                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
             </intent-filter>
         </receiver>
+        <receiver
+            android:name=".overheat.CabinOverheatActionReceiver"
+            android:exported="false" />
 
-        <!-- Passive Parked Drain Tracker (zero-extra-wake-up SOC delta on car Bluetooth disconnect/reconnect). -->
+        <!-- Passive Parked Drain Tracker (end snapshot on car Bluetooth reconnect; start baseline is owned by ParkGateWorker). -->
         <receiver
             android:name=".parkeddrain.ParkedDrainReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
-                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
             </intent-filter>
         </receiver>
 
@@ -137,15 +138,17 @@
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="car_alerts" />
 
-        <!-- Sentry Camera Alerts (zeekr-shortcut-car -> ntfy bridge): parked watch + banner actions. -->
+        <!-- Sentry Camera Alerts (zeekr-shortcut-car -> ntfy bridge): reconnect cleanup + non-exported banner actions. -->
         <receiver
             android:name=".sentryntfy.SentryNtfyReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
-                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
             </intent-filter>
         </receiver>
+        <receiver
+            android:name=".sentryntfy.SentryNtfyActionReceiver"
+            android:exported="false" />
 
         <!-- Home-screen quick-action widget (Jetpack Glance). Not exported: only the system AppWidget
              host and our own ActionCallbacks talk to it. One resizable widget; its layout adapts to
@@ -247,12 +250,18 @@
             </intent-filter>
         </receiver>
         <receiver
-            android:name=".smartclimate.SmartClimateActionReceiver"
+            android:name=".parkgate.ParkGateActionReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".smartclimate.SmartClimateBtReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
             </intent-filter>
         </receiver>
+        <receiver
+            android:name=".smartclimate.SmartClimateActionReceiver"
+            android:exported="false" />
         <receiver
             android:name=".widget.WidgetConfirmReceiver"
             android:exported="false" />
@@ -297,7 +306,7 @@
             </intent-filter>
         </service>
 
-        <!-- Standalone Bluetooth-Disconnect Auto-Sentry (works without Digital Key / BLE service). -->
+        <!-- Standalone Bluetooth-Disconnect Auto-Sentry / ParkGate trigger (works without Digital Key / BLE service). -->
         <receiver
             android:name=".btautosentry.BtAutoSentryReceiver"
             android:exported="true">
@@ -307,7 +316,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Standalone Sunrise/Sunset Auto Sunshade (solar schedule + night Bluetooth catch-up). -->
+        <!-- Standalone Sunrise/Sunset Auto Sunshade (system broadcasts exported; internal alarms/actions non-exported). -->
         <receiver
             android:name=".autosunshade.AutoSunshadeReceiver"
             android:exported="true">
@@ -320,5 +329,8 @@
                 <action android:name="android.intent.action.TIME_SET" />
             </intent-filter>
         </receiver>
+        <receiver
+            android:name=".autosunshade.AutoSunshadeInternalReceiver"
+            android:exported="false" />
     </application>
 </manifest>

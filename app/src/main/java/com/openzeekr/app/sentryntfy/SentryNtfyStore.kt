@@ -63,7 +63,6 @@ data class SentryNtfyEvent(
     val attachmentUrl: String? = null,
     val attachmentBytes: Long? = null,
     val localFileName: String? = null,
-    val suppressedInBurst: Boolean = false,
     val isAlarm: Boolean = false,
     val isManualSnapshot: Boolean = false,
     val viewWire: String = "all",
@@ -120,7 +119,6 @@ data class SentryNtfyConfig(
     /** Timestamp (epoch sec) of most recent car-side capture available for 15-min Enhance. */
     val lastCarCaptureAtSec: Long = 0L,
     val lastCursorId: String = "",
-    val lastAutoPhotoAtSec: Long = 0L,
     val events: List<SentryNtfyEvent> = emptyList(),
     val lastSyncSummary: String = "",
     /** Auto-export downloaded Sentry alerts & snapshots into public DCIM/Sentry gallery folder. */
@@ -209,7 +207,7 @@ class SentryNtfyStore private constructor(
     @Synchronized
     fun clearEvents() {
         photoDir.listFiles()?.forEach { runCatching { it.delete() } }
-        update { it.copy(events = emptyList(), lastAutoPhotoAtSec = 0L, lastSyncSummary = "") }
+        update { it.copy(events = emptyList(), lastSyncSummary = "") }
     }
 
     private fun pruneOrphanPhotos(keepEvents: List<SentryNtfyEvent>) {
@@ -241,7 +239,6 @@ class SentryNtfyStore private constructor(
                 selectedQuality = SnapshotQuality.fromWire(prefs.getString(K_SEL_QUALITY, "standard")),
                 lastCarCaptureAtSec = prefs.getLong(K_LAST_CAPTURE_SEC, 0L),
                 lastCursorId = prefs.getString(K_LAST_CURSOR, "").orEmpty(),
-                lastAutoPhotoAtSec = prefs.getLong(K_LAST_AUTO_PHOTO_SEC, 0L),
                 events = parsedEvents,
                 lastSyncSummary = prefs.getString(K_LAST_SUMMARY, "").orEmpty(),
                 saveToGallery = prefs.getBoolean(K_SAVE_TO_GALLERY, true),
@@ -265,7 +262,6 @@ class SentryNtfyStore private constructor(
             .putString(K_SEL_QUALITY, c.selectedQuality.wire)
             .putLong(K_LAST_CAPTURE_SEC, c.lastCarCaptureAtSec)
             .putString(K_LAST_CURSOR, c.lastCursorId)
-            .putLong(K_LAST_AUTO_PHOTO_SEC, c.lastAutoPhotoAtSec)
             .putString(K_EVENTS_JSON, runCatching { json.encodeToString(c.events) }.getOrDefault("[]"))
             .putString(K_LAST_SUMMARY, c.lastSyncSummary)
             .putBoolean(K_SAVE_TO_GALLERY, c.saveToGallery)
@@ -302,7 +298,6 @@ class SentryNtfyStore private constructor(
         private const val K_SEL_QUALITY = "selected_quality"
         private const val K_LAST_CAPTURE_SEC = "last_car_capture_sec"
         private const val K_LAST_CURSOR = "last_cursor_id"
-        private const val K_LAST_AUTO_PHOTO_SEC = "last_auto_photo_sec"
         private const val K_EVENTS_JSON = "events_json"
         private const val K_LAST_SUMMARY = "last_sync_summary"
         private const val K_SAVE_TO_GALLERY = "save_to_gallery"
@@ -455,17 +450,6 @@ class SentryNtfyStore private constructor(
         fun formatUsageMb(bytes: Long): String {
             val mb = bytes.coerceAtLeast(0L) / (1024.0 * 1024.0)
             return String.format(Locale.US, "%.1f MB", mb)
-        }
-
-        fun isInsideBurstWindow(
-            eventTimeSec: Long,
-            lastAutoPhotoAtSec: Long,
-            burstCooldownMin: Int,
-        ): Boolean {
-            if (lastAutoPhotoAtSec <= 0L) return false
-            val cooldownSec = burstCooldownMin.coerceIn(MIN_BURST_COOLDOWN_MIN, MAX_BURST_COOLDOWN_MIN) * 60L
-            val delta = eventTimeSec - lastAutoPhotoAtSec
-            return delta in 0 until cooldownSec
         }
 
         fun isUnmeteredWifi(context: Context): Boolean {

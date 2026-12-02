@@ -328,8 +328,6 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
                 SolarCalculator.SunshadeAction.OPEN -> true
                 SolarCalculator.SunshadeAction.CLOSE -> currentPeriodKey != lastCompletedPeriodKey
             }
-            // Key fob lock keeps or closes the shade natively -> never dispatch on BT disconnect.
-            TriggerSource.BT_DISCONNECT -> false
             TriggerSource.CLOUDY_PARKED_WATCH -> true
             TriggerSource.MANUAL -> true
         }
@@ -400,7 +398,6 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
 enum class TriggerSource {
     SOLAR_ALARM,
     BT_CONNECT,
-    BT_DISCONNECT,
     CLOUDY_PARKED_WATCH,
     MANUAL,
 }

@@ -8,7 +8,7 @@
     <string name="auto_sunshade_next_open">Next: open at %1$s (if driving) or on BT connect</string>
     <string name="auto_sunshade_next_close">Next: close at %1$s (sunrise)</string>
     <string name="auto_sunshade_bt_title">Bluetooth catch-up (re-open at night)</string>
-    <string name="auto_sunshade_bt_sub">Because locking the car auto-closes the sunshade, re-opens it each time your phone connects after sunset (and catches any missed sunrise close).</string>
+    <string name="auto_sunshade_bt_sub">Opens the sunshade when your phone connects after sunset if needed (and catches any missed sunrise close).</string>
     <string name="auto_sunshade_cloudy_title">Open on Bluetooth connect when cloudy / rainy</string>
     <string name="auto_sunshade_cloudy_sub">During daylight drives, opens the sunshade when Open-Meteo reports overcast, foggy, or rainy skies so soft light (and rain on the glass) comes in without solar heat.</string>
     <string name="auto_sunshade_cloudy_thresh_label">Minimum cloud cover: %1$d%%</string>
@@ -20,7 +20,6 @@
     <string name="auto_sunshade_cloudy_verdict_closed_sun">Direct sun too strong (%1$d W/m² &gt; 200 W/m²) -> would KEEP CLOSED</string>
     <string name="auto_sunshade_cloudy_verdict_closed_pct">Below your %1$d%% threshold -> would KEEP CLOSED</string>
     <string name="auto_sunshade_cloudy_no_gps">No GPS coordinates yet (refresh vehicle status or allow location).</string>
-    <string name="auto_sunshade_cloudy_fetch_err">Couldn\'t reach Open-Meteo right now.</string>
     <string name="auto_sunshade_cloudy_hot_title">Keep closed if cabin is hot (&gt;= %1$d °C)</string>
     <string name="auto_sunshade_cloudy_hot_sub">Skips cloudy-day opening on warm/muggy days so A/C cools the cabin faster.</string>
     <string name="auto_sunshade_trusted_title">Skip parked close in Covered Trusted Areas</string>
@@ -35,7 +34,6 @@
     <string name="auto_sunshade_reason_bt_connect">%1$s connected</string>
     <string name="auto_sunshade_reason_bt_cloudy">%1$s · %2$s</string>
     <string name="auto_sunshade_reason_bt_sunny_clear">%1$s · clouds cleared</string>
-    <string name="auto_sunshade_reason_bt_disconnect">%1$s parked</string>
     <string name="auto_sunshade_reason_manual">manual</string>
     <string name="auto_sunshade_status_opened">Opened (%1$s · %2$s)</string>
     <string name="auto_sunshade_status_closed">Closed (%1$s · %2$s)</string>

@@ -102,23 +102,13 @@ class AutoSunshadeTest {
             ),
         )
 
-        // Even AFTER sunset timer ran, locking the 7X auto-closed the shade -> BT_CONNECT MUST re-open!
+        // Even AFTER sunset timer ran, BT_CONNECT still re-opens if needed.
         assertTrue(
             AutoSunshadeStore.shouldDispatch(
                 TriggerSource.BT_CONNECT,
                 SolarCalculator.SunshadeAction.OPEN,
                 tonightKey,
                 lastCompletedPeriodKey = tonightKey,
-            ),
-        )
-
-        // Leaving/locking the car at night must NOT send OPEN (would fight car's auto-close on lock).
-        assertFalse(
-            AutoSunshadeStore.shouldDispatch(
-                TriggerSource.BT_DISCONNECT,
-                SolarCalculator.SunshadeAction.OPEN,
-                tonightKey,
-                lastCompletedPeriodKey = "2026-11-28:SUNRISE",
             ),
         )
     }
@@ -135,27 +125,11 @@ class AutoSunshadeTest {
                 lastCompletedPeriodKey = todayKey,
             ),
         )
-        assertFalse(
-            AutoSunshadeStore.shouldDispatch(
-                TriggerSource.BT_DISCONNECT,
-                SolarCalculator.SunshadeAction.CLOSE,
-                todayKey,
-                lastCompletedPeriodKey = todayKey,
-            ),
-        )
 
-        // Sunrise was missed (car was offline/driving) -> BT connect catches it up, while BT disconnect NEVER sends close (fob auto-closes)!
+        // Sunrise was missed (car was offline/driving) -> BT connect catches it up.
         assertTrue(
             AutoSunshadeStore.shouldDispatch(
                 TriggerSource.BT_CONNECT,
-                SolarCalculator.SunshadeAction.CLOSE,
-                todayKey,
-                lastCompletedPeriodKey = "2026-11-27:SUNSET",
-            ),
-        )
-        assertFalse(
-            AutoSunshadeStore.shouldDispatch(
-                TriggerSource.BT_DISCONNECT,
                 SolarCalculator.SunshadeAction.CLOSE,
                 todayKey,
                 lastCompletedPeriodKey = "2026-11-27:SUNSET",

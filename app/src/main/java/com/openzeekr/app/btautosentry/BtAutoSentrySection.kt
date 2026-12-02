@@ -132,7 +132,9 @@ fun BtAutoSentrySection(deps: Deps, modifier: Modifier = Modifier) {
             requestPermissions(openPickerOnGrant = false)
         } else {
             store.update { it.copy(enabled = wantOn) }
-            if (wantOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (wantOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !com.openzeekr.app.resilience.AutomationStatusNotifier.canPost(context)
+            ) {
                 // Best-effort notification grant on Android 13+ so armed/skipped alerts are visible.
                 permLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
             }

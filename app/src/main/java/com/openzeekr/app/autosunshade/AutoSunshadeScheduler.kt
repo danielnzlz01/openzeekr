@@ -106,7 +106,7 @@ object AutoSunshadeScheduler {
         periodKey: String,
         action: SolarCalculator.SunshadeAction,
     ): PendingIntent {
-        val intent = Intent(context, AutoSunshadeReceiver::class.java).apply {
+        val intent = Intent(context, AutoSunshadeInternalReceiver::class.java).apply {
             this.action = ACTION_SOLAR_ALARM
             putExtra(EXTRA_PERIOD_KEY, periodKey)
             putExtra(EXTRA_ACTION, action.name)

@@ -58,7 +58,6 @@
     <string name="sentry_ntfy_flash_sent_toast">Flash + Horn sent</string>
     <string name="sentry_ntfy_recent_header">Gallery (%1$d)</string>
     <string name="sentry_ntfy_default_msg">Sentry mode triggered while parked</string>
-    <string name="sentry_ntfy_burst_note">+%1$d follow-up trigger(s) muted</string>
     <string name="sentry_ntfy_action_load_photo">Tap to load (~%1$d KB)</string>
     <string name="sentry_ntfy_action_flash_horn">Flash + Horn</string>
     <string name="sentry_ntfy_notif_syncing">Syncing Sentry camera…</string>

@@ -183,7 +183,6 @@ class SentryNtfyWorker(
                 attachmentUrl = raw.attachmentUrl,
                 attachmentBytes = raw.attachmentBytes,
                 localFileName = savedFileName,
-                suppressedInBurst = burstEval?.isBurstFollowUp == true,
                 isAlarm = isAlarm,
                 isManualSnapshot = isManual,
                 viewWire = raw.viewTag?.wire ?: "all",
@@ -501,7 +500,7 @@ class SentryNtfyWorker(
         val armRetryPi = PendingIntent.getBroadcast(
             applicationContext,
             REQ_ARM_AND_SNAP,
-            Intent(applicationContext, SentryNtfyReceiver::class.java).apply {
+            Intent(applicationContext, SentryNtfyActionReceiver::class.java).apply {
                 action = SentryNtfyReceiver.ACTION_ARM_SENTRY_AND_SNAP
                 putExtra(SentryNtfyReceiver.EXTRA_VIEW, view.wire)
                 putExtra(SentryNtfyReceiver.EXTRA_QUALITY, quality.wire)
@@ -737,7 +736,7 @@ class SentryNtfyWorker(
                     PendingIntent.getBroadcast(
                         appCtx,
                         REQ_MUTE_1H,
-                        Intent(appCtx, SentryNtfyReceiver::class.java).setAction(SentryNtfyReceiver.ACTION_MUTE_1H),
+                        Intent(appCtx, SentryNtfyActionReceiver::class.java).setAction(SentryNtfyReceiver.ACTION_MUTE_1H),
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                     ),
                 )
@@ -747,7 +746,7 @@ class SentryNtfyWorker(
                     PendingIntent.getBroadcast(
                         appCtx,
                         REQ_MUTE_BACK,
-                        Intent(appCtx, SentryNtfyReceiver::class.java).setAction(SentryNtfyReceiver.ACTION_MUTE_UNTIL_BACK),
+                        Intent(appCtx, SentryNtfyActionReceiver::class.java).setAction(SentryNtfyReceiver.ACTION_MUTE_UNTIL_BACK),
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                     ),
                 )
@@ -757,7 +756,7 @@ class SentryNtfyWorker(
                     PendingIntent.getBroadcast(
                         appCtx,
                         REQ_MARK_REAL,
-                        Intent(appCtx, SentryNtfyReceiver::class.java).apply {
+                        Intent(appCtx, SentryNtfyActionReceiver::class.java).apply {
                             action = SentryNtfyReceiver.ACTION_MARK_REAL
                             putExtra(SentryNtfyReceiver.EXTRA_EVENT_ID, event.id)
                         },
@@ -771,7 +770,7 @@ class SentryNtfyWorker(
                     val loadPi = PendingIntent.getBroadcast(
                         appCtx,
                         event.id.hashCode(),
-                        Intent(appCtx, SentryNtfyReceiver::class.java).apply {
+                        Intent(appCtx, SentryNtfyActionReceiver::class.java).apply {
                             action = SentryNtfyReceiver.ACTION_LOAD_SNAPSHOT
                             putExtra(SentryNtfyReceiver.EXTRA_EVENT_ID, event.id)
                         },
@@ -800,7 +799,7 @@ class SentryNtfyWorker(
             PendingIntent.getBroadcast(
                 context,
                 REQ_FLASH_HORN,
-                Intent(context, SentryNtfyReceiver::class.java).apply {
+                Intent(context, SentryNtfyActionReceiver::class.java).apply {
                     action = SentryNtfyReceiver.ACTION_FLASH_HORN
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -810,7 +809,7 @@ class SentryNtfyWorker(
             PendingIntent.getBroadcast(
                 context,
                 REQ_CANCEL_FLASH_HORN,
-                Intent(context, SentryNtfyReceiver::class.java).apply {
+                Intent(context, SentryNtfyActionReceiver::class.java).apply {
                     action = SentryNtfyReceiver.ACTION_CANCEL_FLASH_RETRY
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,

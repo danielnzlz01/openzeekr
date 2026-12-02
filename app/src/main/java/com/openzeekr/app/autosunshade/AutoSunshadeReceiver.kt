@@ -10,13 +10,13 @@ import com.openzeekr.app.btautosentry.BtAutoSentryStore
 import com.openzeekr.app.util.Logx
 
 /**
- * Manifest-registered receiver for Auto Sunshade:
- *  - [AutoSunshadeScheduler.ACTION_SOLAR_ALARM]: fires at computed Sunrise / Sunset.
- *  - [BluetoothDevice.ACTION_ACL_CONNECTED]: on night drives, re-opens the sunshade (since locking
- *    the Zeekr 7X automatically closes it); during daytime, catches any missed sunrise close.
- *  - [BluetoothDevice.ACTION_ACL_DISCONNECTED]: clears the per-trip BT-connect debounce so the next
- *    night trip re-opens promptly, and catches daytime sunrise closes if the user drove across sunrise.
- *  - `BOOT_COMPLETED` / `TIMEZONE_CHANGED` / `TIME_SET`: re-arms the next solar transition alarm.
+ * Exported manifest receiver for Auto Sunshade system broadcasts ONLY:
+ *  - [BluetoothDevice.ACTION_ACL_CONNECTED] / [BluetoothDevice.ACTION_ACL_DISCONNECTED]
+ *  - [android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED]
+ *  - `BOOT_COMPLETED` / `TIMEZONE_CHANGED` / `TIME_SET`
+ *
+ * Internal solar alarms and notification retry/cancel actions live in
+ * [AutoSunshadeInternalReceiver] (`android:exported="false"`).
  */
 class AutoSunshadeReceiver : BroadcastReceiver() {
 
@@ -28,26 +28,6 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
         val cfg = store.current()
 
         when (action) {
-            ACTION_RETRY_NOW -> {
-                if (!cfg.enabled) return
-                val triggerName = intent.getStringExtra(EXTRA_TRIGGER).orEmpty()
-                val deviceLabel = intent.getStringExtra(EXTRA_DEVICE_NAME).orEmpty()
-                val expectedPeriod = intent.getStringExtra(AutoSunshadeScheduler.EXTRA_PERIOD_KEY).orEmpty()
-                val trigger = runCatching { TriggerSource.valueOf(triggerName) }
-                    .getOrDefault(TriggerSource.MANUAL)
-                Logx.d("sunshade", "manual retry requested from notification ($trigger)")
-                if (trigger == TriggerSource.SOLAR_ALARM) {
-                    AutoSunshadeWorker.enqueueSolarAlarm(appCtx, expectedPeriod)
-                } else {
-                    AutoSunshadeWorker.enqueueBtEvent(appCtx, trigger, deviceLabel)
-                }
-            }
-
-            ACTION_CANCEL_RETRY -> {
-                Logx.d("sunshade", "user cancelled sunshade retry loop")
-                AutoSunshadeWorker.cancelAllRetries(appCtx)
-            }
-
             Intent.ACTION_BOOT_COMPLETED -> {
                 store.setCarBtConnected(false)
                 BtAutoSentryStore.get(appCtx).clearAllAclConnected()
@@ -77,13 +57,6 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
                     Logx.d("sunshade", "$action -> re-arming sunrise/sunset schedule")
                     AutoSunshadeScheduler.syncSchedule(appCtx)
                 }
-            }
-
-            AutoSunshadeScheduler.ACTION_SOLAR_ALARM -> {
-                if (!cfg.enabled) return
-                val expectedPeriod = intent.getStringExtra(AutoSunshadeScheduler.EXTRA_PERIOD_KEY).orEmpty()
-                Logx.d("sunshade", "solar alarm fired (period=$expectedPeriod) -> enqueuing worker")
-                AutoSunshadeWorker.enqueueSolarAlarm(appCtx, expectedPeriod)
             }
 
             BluetoothDevice.ACTION_ACL_CONNECTED,
@@ -163,5 +136,44 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
         const val ACTION_CANCEL_RETRY = "com.openzeekr.app.autosunshade.CANCEL_RETRY"
         const val EXTRA_TRIGGER = "extra_trigger"
         const val EXTRA_DEVICE_NAME = "extra_device_name"
+    }
+}
+
+/** Non-exported receiver for internal Auto Sunshade solar alarms and notification retry/cancel buttons. */
+class AutoSunshadeInternalReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context?, intent: Intent?) {
+        val appCtx = context?.applicationContext ?: return
+        val action = intent?.action ?: return
+        val cfg = AutoSunshadeStore.get(appCtx).current()
+
+        when (action) {
+            AutoSunshadeScheduler.ACTION_SOLAR_ALARM -> {
+                if (!cfg.enabled) return
+                val expectedPeriod = intent.getStringExtra(AutoSunshadeScheduler.EXTRA_PERIOD_KEY).orEmpty()
+                Logx.d("sunshade", "solar alarm fired (period=$expectedPeriod) -> enqueuing worker")
+                AutoSunshadeWorker.enqueueSolarAlarm(appCtx, expectedPeriod)
+            }
+
+            AutoSunshadeReceiver.ACTION_RETRY_NOW -> {
+                if (!cfg.enabled) return
+                val triggerName = intent.getStringExtra(AutoSunshadeReceiver.EXTRA_TRIGGER).orEmpty()
+                val deviceLabel = intent.getStringExtra(AutoSunshadeReceiver.EXTRA_DEVICE_NAME).orEmpty()
+                val expectedPeriod = intent.getStringExtra(AutoSunshadeScheduler.EXTRA_PERIOD_KEY).orEmpty()
+                val trigger = runCatching { TriggerSource.valueOf(triggerName) }
+                    .getOrDefault(TriggerSource.MANUAL)
+                Logx.d("sunshade", "manual retry requested from notification ($trigger)")
+                if (trigger == TriggerSource.SOLAR_ALARM) {
+                    AutoSunshadeWorker.enqueueSolarAlarm(appCtx, expectedPeriod)
+                } else {
+                    AutoSunshadeWorker.enqueueBtEvent(appCtx, trigger, deviceLabel)
+                }
+            }
+
+            AutoSunshadeReceiver.ACTION_CANCEL_RETRY -> {
+                Logx.d("sunshade", "user cancelled sunshade retry loop")
+                AutoSunshadeWorker.cancelAllRetries(appCtx)
+            }
+        }
     }
 }

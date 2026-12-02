@@ -12,60 +12,31 @@ import com.openzeekr.app.resilience.AutomationStatusNotifier
 import com.openzeekr.app.util.Logx
 
 /**
- * Manifest-registered receiver for ParkGate & Manual Valet Mode:
- *  - Handles notification actions (`Lock + Sentry`, `Enable Valet Mode`, `Leave unlocked`, `End Valet`).
- *  - Ends active Valet Mode and posts the return summary when your phone reconnects to car Bluetooth.
+ * Exported manifest receiver for ParkGate & Manual Valet Mode — handles ONLY system Bluetooth
+ * `ACTION_ACL_CONNECTED` broadcasts. Internal notification actions live in [ParkGateActionReceiver]
+ * (`android:exported="false"`).
  */
 class ParkGateReceiver : BroadcastReceiver() {
 
     @SuppressLint("MissingPermission")
     override fun onReceive(context: Context?, intent: Intent?) {
         val appCtx = context?.applicationContext ?: return
-        val action = intent?.action ?: return
-        val valetStore = ValetModeStore.get(appCtx)
+        if (intent?.action != BluetoothDevice.ACTION_ACL_CONNECTED) return
+        if (!BtAutoSentryStore.hasBluetoothConnectPermission(appCtx)) return
+        val dev = runCatching {
+            IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+        }.getOrNull() ?: return
+        val mac = runCatching { dev.address?.trim() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return
+        val bonded = runCatching { dev.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
+        val name = runCatching { dev.name?.trim().orEmpty() }.getOrDefault("")
+        val targetMac = BtAutoSentryStore.get(appCtx).current().deviceMac
+        if (!BtAutoSentryStore.matchesTargetDevice(targetMac, mac, name, isBonded = bonded)) return
 
-        when (action) {
-            ACTION_LOCK_AND_SENTRY -> {
-                val label = intent.getStringExtra(EXTRA_DEVICE_NAME).orEmpty().ifBlank { "Zeekr" }
-                Logx.d("parkgate", "user tapped Lock + Sentry from notification")
-                ParkGateWorker.enqueueExplicitLockAndSentry(appCtx, label)
-            }
-
-            ACTION_ENABLE_VALET -> {
-                val label = intent.getStringExtra(EXTRA_DEVICE_NAME).orEmpty().ifBlank { "Zeekr" }
-                ParkGateWorker.startValetFromUser(appCtx, deviceName = label, delaySec = 5)
-                Logx.d("parkgate", "Valet Mode enabled from 'Car moving without phone' notification")
-            }
-
-            ACTION_KEEP_UNLOCKED -> {
-                valetStore.skipAutoLockForCurrentStop()
-                AutomationStatusNotifier.dismiss(appCtx, ParkGateWorker.NOTIF_ID_VALET)
-                Logx.d("parkgate", "user tapped Leave unlocked for current valet stop")
-            }
-
-            ACTION_STOP_VALET -> {
-                ParkGateWorker.stopValetFromUser(appCtx)
-                Logx.d("parkgate", "Valet Mode stopped from notification/widget")
-            }
-
-            BluetoothDevice.ACTION_ACL_CONNECTED -> {
-                if (!BtAutoSentryStore.hasBluetoothConnectPermission(appCtx)) return
-                val dev = runCatching {
-                    IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-                }.getOrNull() ?: return
-                val mac = runCatching { dev.address?.trim() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return
-                val bonded = runCatching { dev.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
-                val name = runCatching { dev.name?.trim().orEmpty() }.getOrDefault("")
-                val targetMac = BtAutoSentryStore.get(appCtx).current().deviceMac
-                if (!BtAutoSentryStore.matchesTargetDevice(targetMac, mac, name, isBonded = bonded)) return
-
-                ParkGateWorker.cancelAutomaticGate(appCtx)
-                val activeValet = valetStore.current().activeSession
-                if (activeValet != null && activeValet.sawBtDisconnect) {
-                    Logx.d("parkgate", "car BT reconnected while Valet Mode active -> finalizing return summary")
-                    ParkGateWorker.enqueueValetReconnectFinish(appCtx)
-                }
-            }
+        ParkGateWorker.cancelAutomaticGate(appCtx)
+        val activeValet = ValetModeStore.get(appCtx).current().activeSession
+        if (activeValet != null && activeValet.sawBtDisconnect) {
+            Logx.d("parkgate", "car BT reconnected while Valet Mode active -> finalizing return summary")
+            ParkGateWorker.enqueueValetReconnectFinish(appCtx)
         }
     }
 
@@ -75,5 +46,40 @@ class ParkGateReceiver : BroadcastReceiver() {
         const val ACTION_KEEP_UNLOCKED = "com.openzeekr.app.parkgate.ACTION_KEEP_UNLOCKED"
         const val ACTION_STOP_VALET = "com.openzeekr.app.parkgate.ACTION_STOP_VALET"
         const val EXTRA_DEVICE_NAME = "extra_device_name"
+    }
+}
+
+/** Non-exported receiver for internal ParkGate / Valet notification buttons (`exported="false"`). */
+class ParkGateActionReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context?, intent: Intent?) {
+        val appCtx = context?.applicationContext ?: return
+        val action = intent?.action ?: return
+        val valetStore = ValetModeStore.get(appCtx)
+
+        when (action) {
+            ParkGateReceiver.ACTION_LOCK_AND_SENTRY -> {
+                val label = intent.getStringExtra(ParkGateReceiver.EXTRA_DEVICE_NAME).orEmpty().ifBlank { "Zeekr" }
+                Logx.d("parkgate", "user tapped Lock + Sentry from notification")
+                ParkGateWorker.enqueueExplicitLockAndSentry(appCtx, label)
+            }
+
+            ParkGateReceiver.ACTION_ENABLE_VALET -> {
+                val label = intent.getStringExtra(ParkGateReceiver.EXTRA_DEVICE_NAME).orEmpty().ifBlank { "Zeekr" }
+                ParkGateWorker.startValetFromUser(appCtx, deviceName = label, delaySec = 5)
+                Logx.d("parkgate", "Valet Mode enabled from 'Car moving without phone' notification")
+            }
+
+            ParkGateReceiver.ACTION_KEEP_UNLOCKED -> {
+                valetStore.skipAutoLockForCurrentStop()
+                AutomationStatusNotifier.dismiss(appCtx, ParkGateWorker.NOTIF_ID_VALET)
+                Logx.d("parkgate", "user tapped Leave unlocked for current valet stop")
+            }
+
+            ParkGateReceiver.ACTION_STOP_VALET -> {
+                ParkGateWorker.stopValetFromUser(appCtx)
+                Logx.d("parkgate", "Valet Mode stopped from notification/widget")
+            }
+        }
     }
 }

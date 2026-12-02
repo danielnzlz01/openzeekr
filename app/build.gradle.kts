@@ -1,4 +1,3 @@
-import java.io.FileInputStream
 import java.util.Properties
 
 plugins {
@@ -11,7 +10,11 @@ plugins {
 // keystore.properties.example). If it's absent, `release` builds unsigned — Studio's
 // "Generate Signed Bundle" still works independently.
 val keystorePropsFile = rootProject.file("keystore.properties")
-val keystoreProps = Properties().apply { if (keystorePropsFile.exists()) load(FileInputStream(keystorePropsFile)) }
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) {
+        keystorePropsFile.bufferedReader(Charsets.UTF_8).use { load(it) }
+    }
+}
 
 android {
     namespace = "com.openzeekr.app"

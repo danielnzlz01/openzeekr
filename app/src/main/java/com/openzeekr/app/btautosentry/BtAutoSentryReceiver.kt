@@ -11,15 +11,14 @@ import com.openzeekr.app.util.Logx
 
 /**
  * Standalone manifest-registered receiver for classic Bluetooth connect/disconnect events
- * plus 1-tap notification retry/cancel actions.
+ * (`ACTION_ACL_CONNECTED` / `ACTION_ACL_DISCONNECTED`).
  *
  * Works completely independently of Digital Key / BLE [com.openzeekr.app.ble.ProximityService]:
- *  - On [BluetoothDevice.ACTION_ACL_CONNECTED]: records the live ACL state and cancels any
- *    in-flight Auto-Sentry worker for that MAC (e.g. if the driver re-entered the car during the
- *    20-second debounce window or while polling).
- *  - On [BluetoothDevice.ACTION_ACL_DISCONNECTED]: verifies the feature toggle, `BLUETOOTH_CONNECT`
- *    permission on Android 12+, bonded target-device match, and 60-second per-MAC multi-profile
- *    cooldown before enqueuing [BtAutoSentryWorker].
+ *  - On [BluetoothDevice.ACTION_ACL_CONNECTED]: records the live ACL state, cancels any in-flight
+ *    automatic ParkGate poll, resets the Sentry lock widget, and dismisses stale ParkGate alerts.
+ *  - On [BluetoothDevice.ACTION_ACL_DISCONNECTED]: verifies `BLUETOOTH_CONNECT` permission on
+ *    Android 12+, bonded target-device match, at least one active ParkGate feature, and 60-second
+ *    per-MAC multi-profile cooldown before enqueuing [com.openzeekr.app.parkgate.ParkGateWorker].
  */
 class BtAutoSentryReceiver : BroadcastReceiver() {
 
@@ -27,34 +26,11 @@ class BtAutoSentryReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
         val appCtx = context?.applicationContext ?: return
         val action = intent?.action ?: return
-        val store = BtAutoSentryStore.get(appCtx)
-
-        when (action) {
-            ACTION_RETRY_ARM -> {
-                val cfg = store.current()
-                if (!cfg.enabled) return
-                val mac = intent.getStringExtra(EXTRA_MAC).orEmpty().trim().ifBlank { cfg.deviceMac }
-                val label = intent.getStringExtra(EXTRA_DEVICE_NAME).orEmpty().trim()
-                    .ifBlank { cfg.deviceName.ifBlank { mac.ifBlank { "Zeekr" } } }
-                Logx.d("btsentry", "manual Retry Arm requested from notification for \"$label\" ($mac)")
-                com.openzeekr.app.parkgate.ParkGateWorker.enqueueDisconnectGate(appCtx, mac = mac, deviceName = label, immediate = true)
-                return
-            }
-
-            ACTION_CANCEL_WAIT -> {
-                val mac = intent.getStringExtra(EXTRA_MAC).orEmpty().trim()
-                BtAutoSentryWorker.cancelForMac(appCtx, mac)
-                com.openzeekr.app.parkgate.ParkGateWorker.cancelAutomaticGate(appCtx)
-                AutomationStatusNotifier.dismiss(appCtx, BtAutoSentryWorker.NOTIF_ID_RESULT)
-                Logx.d("btsentry", "cancelled Auto-Sentry / ParkGate wait from notification (mac=$mac)")
-                return
-            }
-        }
-
         if (action != BluetoothDevice.ACTION_ACL_DISCONNECTED && action != BluetoothDevice.ACTION_ACL_CONNECTED) {
             return
         }
 
+        val store = BtAutoSentryStore.get(appCtx)
         val device = runCatching {
             IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
         }.getOrNull() ?: return
@@ -67,12 +43,12 @@ class BtAutoSentryReceiver : BroadcastReceiver() {
 
         if (action == BluetoothDevice.ACTION_ACL_CONNECTED) {
             store.onAclConnected(mac)
-            BtAutoSentryWorker.cancelForMac(appCtx, mac)
             if (BtAutoSentryStore.matchesTargetDevice(cfg.deviceMac, mac, name, isBonded = bonded)) {
+                com.openzeekr.app.parkgate.ParkGateWorker.cancelAutomaticGate(appCtx)
                 SentryLockWidget.updateState(appCtx, armed = false)
-                AutomationStatusNotifier.dismiss(appCtx, BtAutoSentryWorker.NOTIF_ID_RESULT)
+                AutomationStatusNotifier.dismiss(appCtx, com.openzeekr.app.parkgate.ParkGateWorker.NOTIF_ID_ALERT)
             }
-            Logx.d("btsentry", "ACL_CONNECTED ($mac) -> cleared cooldown & cancelled any pending worker")
+            Logx.d("btsentry", "ACL_CONNECTED ($mac) -> cleared cooldown & cancelled any pending gate")
             return
         }
 
@@ -109,12 +85,5 @@ class BtAutoSentryReceiver : BroadcastReceiver() {
         val label = name.ifBlank { cfg.deviceName.ifBlank { mac } }
         Logx.d("btsentry", "ACL_DISCONNECTED matched \"$label\" ($mac) -> launching unified ParkGateWorker")
         com.openzeekr.app.parkgate.ParkGateWorker.enqueueDisconnectGate(appCtx, mac = mac, deviceName = label)
-    }
-
-    companion object {
-        const val ACTION_RETRY_ARM = "com.openzeekr.app.btautosentry.ACTION_RETRY_ARM"
-        const val ACTION_CANCEL_WAIT = "com.openzeekr.app.btautosentry.ACTION_CANCEL_WAIT"
-        const val EXTRA_MAC = "extra_mac"
-        const val EXTRA_DEVICE_NAME = "extra_device_name"
     }
 }

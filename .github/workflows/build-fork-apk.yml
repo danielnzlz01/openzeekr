@@ -43,7 +43,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.release_tag || github.ref }}
+          ref: ${{ github.event_name == 'workflow_call' && inputs.release_tag || github.ref }}
+          fetch-depth: 0
 
       - name: Set up JDK 17 (Temurin with jlink)
         uses: actions/setup-java@v5
@@ -141,10 +142,9 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           EVENT_NAME: ${{ github.event_name }}
-          RUN_NUMBER: ${{ github.run_number }}
         run: |
           python3 - <<'PY'
-          import os, pathlib, re
+          import os, pathlib, re, subprocess
 
           gradle_text = pathlib.Path("app/build.gradle.kts").read_text(encoding="utf-8")
           base_code = int(re.search(r'versionCode\s*=\s*(\d+)', gradle_text).group(1))
@@ -155,7 +155,19 @@ jobs:
           ref_name = os.environ["REF_NAME"]
           input_tag = os.environ.get("INPUT_TAG", "").strip()
           input_publish = os.environ.get("INPUT_PUBLISH", "true").lower() == "true"
-          run_num = int(os.environ.get("RUN_NUMBER", "1"))
+
+          def next_auto_tag() -> str:
+              raw = subprocess.check_output(
+                  ["git", "tag", "-l", f"v{base_name}.*"],
+                  text=True,
+              ).splitlines()
+              max_patch = 0
+              pat = re.compile(rf"^v?{re.escape(base_name)}\.(\d+)$")
+              for t in raw:
+                  m = pat.match(t.strip())
+                  if m:
+                      max_patch = max(max_patch, int(m.group(1)))
+              return f"v{base_name}.{max_patch + 1}"
 
           should_release = False
           tag = ""
@@ -164,19 +176,19 @@ jobs:
               tag = ref_name
           elif input_publish and (input_tag or event_name in ("workflow_dispatch", "workflow_call")):
               should_release = True
-              tag = input_tag if input_tag else f"v{base_name}.{run_num}"
+              tag = input_tag if input_tag else next_auto_tag()
 
           if tag:
               clean_ver = tag.lstrip("vV")
-              # Derive a monotonic versionCode (baseCode * 100 + optional 4th numeric segment)
-              # so fork hotfixes (v0.3.0.1 -> 2201) install cleanly over v0.3.0 (2200) while
-              # still staying below the next upstream bump (versionCode 23 -> 2300).
+              # Derive a strictly monotonic versionCode (baseCode * 1000 + optional 4th numeric segment)
+              # so fork hotfixes (v0.3.0.17 -> 22017) always install cleanly over older tags (2216)
+              # while staying below the next upstream bump (versionCode 23 -> 23000).
               nums = [int(p) for p in re.split(r"[-+]", clean_ver)[0].split(".") if p.isdigit()]
-              sub_patch = min(nums[3], 99) if len(nums) >= 4 else 0
-              eff_code = base_code * 100 + sub_patch
+              sub_patch = min(nums[3], 999) if len(nums) >= 4 else 0
+              eff_code = base_code * 1000 + sub_patch
               eff_name = clean_ver
           else:
-              eff_code = base_code * 100
+              eff_code = base_code * 1000
               eff_name = base_name
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
@@ -243,7 +255,7 @@ jobs:
           VER_NAME: ${{ steps.meta.outputs.version_name }}
           SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
-          NOTES="Automated fork build for **OpenZeekr ${TAG}** (Auto-Sentry, Auto Sunshade + Cloudy Open, Cabin Overheat Protection, Smart Climate Hold + Lock Widgets, Sentry ntfy Bridge & offline resilience)."
+          NOTES="Automated fork build for **OpenZeekr ${TAG}** (ParkGate & Valet Mode, BT Auto-Sentry, Auto Sunshade + Cloudy Watch & Covered Zones, Cabin Overheat Protection + MET Norway Rain Guard, Parked Drain Tracker, Smart Climate Hold, Grouped Lock Widgets + QS Tiles + Pocket Guard, Sentry ntfy Bridge + DCIM/Sentry Export, Command Confirmation Tracker & App Language Override)."
           if [ "${SIGNED}" != "true" ]; then
             NOTES="${NOTES}"$'\n\n'"> ⚠️ **Note:** Built with debug signing key because release keystore secrets were not configured."
           fi

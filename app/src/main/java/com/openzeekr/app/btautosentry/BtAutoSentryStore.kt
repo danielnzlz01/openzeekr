@@ -191,14 +191,14 @@ class BtAutoSentryStore internal constructor(private val prefs: SharedPreference
             mac?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.ROOT)
 
         /**
-         * Dynamic stepped polling cadence based on elapsed time since polling began:
-         * - 0–2 min (`< 120s`): every 15 s (catches normal walk-away / fob lock fast)
+         * Dynamic stepped polling cadence matching `ParkGateWorker`:
+         * - 0–2 min (`< 120s`): every 20 s (catches normal walk-away / fob lock fast)
          * - 2–5 min (`< 300s`): every 30 s (grabbing bags / passengers exiting)
          * - 5–10 min (`< 600s`): every 60 s (unloading groceries / luggage)
          * - 10–20 min (`>= 600s`): every 120 s (extended unloading with minimal cloud calls)
          */
         fun stepIntervalSec(elapsedSec: Int): Int = when {
-            elapsedSec < 120 -> 15
+            elapsedSec < 120 -> 20
             elapsedSec < 300 -> 30
             elapsedSec < 600 -> 60
             else -> 120
