@@ -120,7 +120,12 @@ fun AppRoot(deps: Deps) {
     val snackbarHost = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
-    val snackbar: (String) -> Unit = { msg -> scope.launch { snackbarHost.showSnackbar(msg) } }
+    val snackbar: (String) -> Unit = { msg ->
+        scope.launch {
+            snackbarHost.currentSnackbarData?.dismiss()
+            snackbarHost.showSnackbar(msg)
+        }
+    }
 
     // Flow (mirrors the stock app): logged out -> Settings/login; logged in but no
     // key yet -> Key provisioning; once provisioned -> Controls, and the foreground

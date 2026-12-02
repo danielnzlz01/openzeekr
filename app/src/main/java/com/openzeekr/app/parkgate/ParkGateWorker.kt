@@ -98,16 +98,23 @@ class ParkGateWorker(
         AutomationStatusNotifier.dismiss(applicationContext, NOTIF_ID_ALERT)
         val valetStore = ValetModeStore.get(applicationContext)
         val wasValet = valetStore.current().isValetActive
+        if (wasValet) {
+            // Dismiss ASK prompt and pause scheduled VALET_LOOP so the 2-min timer can't double-lock.
+            AutomationStatusNotifier.dismiss(applicationContext, NOTIF_ID_VALET)
+            WorkManager.getInstance(applicationContext).cancelUniqueWork(WORK_VALET_LOOP)
+        }
 
         val lockedBean = sendLockAndVerify(deps)
         if (lockedBean == null) {
-            postSimpleSecurityAlert(
-                id = NOTIF_ID_ALERT,
-                title = applicationContext.getString(R.string.valet_notif_lock_failed_title),
-                body = applicationContext.getString(R.string.valet_notif_lock_failed_body, deviceLabel, "unconfirmed"),
+            postLockFailedWithRetry(
+                id = if (wasValet) NOTIF_ID_VALET else NOTIF_ID_ALERT,
+                deviceLabel = deviceLabel,
+                reason = "unconfirmed",
                 loud = true,
             )
-            if (wasValet) enqueueValetPoll(applicationContext, deviceLabel, delaySec = 60)
+            if (wasValet && valetStore.current().isValetActive) {
+                enqueueValetPoll(applicationContext, deviceLabel, delaySec = 60, append = false)
+            }
             return Result.success()
         }
 
@@ -115,7 +122,7 @@ class ParkGateWorker(
             deps = deps,
             status = lockedBean,
             deviceLabel = deviceLabel,
-            disconnectTimeMs = System.currentTimeMillis(),
+            startTimeMs = System.currentTimeMillis(),
             forceArmSentry = true,
             postArmedBanner = !wasValet,
         )
@@ -132,7 +139,9 @@ class ParkGateWorker(
                 ),
                 loud = false,
             )
-            enqueueValetPoll(applicationContext, deviceLabel, delaySec = 180)
+            if (valetStore.current().isValetActive) {
+                enqueueValetPoll(applicationContext, deviceLabel, delaySec = 180, append = false)
+            }
         } else {
             Logx.d("parkgate", "explicit Lock + Sentry completed (sentryArmed=$sentryArmed)")
         }
@@ -148,26 +157,46 @@ class ParkGateWorker(
         val cfg = valetStore.current()
         val session = cfg.activeSession ?: return Result.success()
 
-        // If owner's phone already reconnected to car BT, finish Valet Mode and post summary!
-        if (BtAutoSentryStore.get(applicationContext).isTargetDeviceConnected(applicationContext)) {
-            return runValetReconnectSummary(deps)
+        val btConnected = BtAutoSentryStore.get(applicationContext).isTargetDeviceConnected(applicationContext)
+        if (!btConnected && !session.sawBtDisconnect) {
+            valetStore.markBtDisconnected()
+        }
+        if (btConnected) {
+            if (session.sawBtDisconnect) {
+                // Owner returned and reconnected to car BT -> finalize Valet Mode and post summary!
+                return runValetReconnectSummary(deps)
+            }
+            // Still standing next to the car during key handover -> keep Valet active and wait for disconnect.
+            Logx.d("parkgate", "valet waiting for initial BT disconnect during handover -> re-checking in 30s")
+            enqueueValetPoll(applicationContext, deviceLabel, delaySec = 30, append = true)
+            return Result.success()
         }
 
         val status = when (val st = deps.control.status()) {
             is CallResult.Ok -> st.value
             is CallResult.Err -> {
                 Logx.w("parkgate", "valet poll status failed: ${st.message} -> retrying in 60s")
-                enqueueValetPoll(applicationContext, deviceLabel, delaySec = 60)
+                if (valetStore.current().isValetActive) {
+                    enqueueValetPoll(applicationContext, deviceLabel, delaySec = 60, append = true)
+                }
                 return Result.success()
             }
         }
 
         val snap = ValetModeStore.extractSnapshot(status)
         val nowMs = System.currentTimeMillis()
-        val step = ValetModeStore.stepValetStateMachine(session, snap, cfg, nowMs)
+        // Atomically advance against live session so user Stop / Leave-unlocked during status() is never clobbered!
+        val stepped = valetStore.stepAndPersist(
+            expectedStartedAtMs = session.startedAtMs,
+            snap = snap,
+            nowMs = nowMs,
+        ) ?: return Result.success()
+        val prevSession = stepped.first
+        val step = stepped.second
 
         if (step.directive == ValetDirective.ExpiredMaxDuration || step.nextSession == null) {
             val summary = valetStore.finishValetSession(snap.odometerKm)
+            AutomationStatusNotifier.dismiss(applicationContext, NOTIF_ID_VALET_ACTIVE)
             ValetLockWidget.refreshAll(applicationContext)
             if (summary != null) {
                 postSimpleSecurityAlert(
@@ -180,7 +209,14 @@ class ParkGateWorker(
             return Result.success()
         }
 
-        valetStore.update { it.copy(activeSession = step.nextSession) }
+        // If the valet started moving the car again after a SECURED stop, tear down parked watches immediately!
+        if (prevSession.watchesArmedThisStop && !step.nextSession.watchesArmedThisStop) {
+            Logx.d("parkgate", "valet car moved after SECURED stop -> stopping parked watches & clearing Sentry widget")
+            CabinOverheatWorker.stopParkedWatch(applicationContext)
+            SentryNtfyWorker.stopParkedWatch(applicationContext)
+            SentryLockWidget.updateState(applicationContext, armed = false)
+        }
+
         ValetLockWidget.refreshAll(applicationContext)
         // Passively keep ParkedDrain updated if a session is running
         ParkedDrainWorker.onLiveStatus(applicationContext, status)
@@ -194,7 +230,7 @@ class ParkGateWorker(
                     deps = deps,
                     status = status,
                     deviceLabel = deviceLabel,
-                    disconnectTimeMs = nowMs,
+                    startTimeMs = nowMs,
                     forceArmSentry = true,
                     postArmedBanner = false,
                 )
@@ -214,7 +250,7 @@ class ParkGateWorker(
                         deps = deps,
                         status = lockedBean,
                         deviceLabel = deviceLabel,
-                        disconnectTimeMs = nowMs,
+                        startTimeMs = nowMs,
                         forceArmSentry = true,
                         postArmedBanner = false,
                     )
@@ -231,15 +267,16 @@ class ParkGateWorker(
                         loud = true,
                     )
                 } else {
-                    postSimpleSecurityAlert(
+                    val attempts = valetStore.recordAutoLockAttempt()
+                    postLockFailedWithRetry(
                         id = NOTIF_ID_VALET,
-                        title = applicationContext.getString(R.string.valet_notif_lock_failed_title),
-                        body = applicationContext.getString(
-                            R.string.valet_notif_lock_failed_body,
-                            deviceLabel,
-                            "lock readback still unlocked",
-                        ),
-                        loud = true,
+                        deviceLabel = deviceLabel,
+                        reason = if (attempts >= ValetModeStore.MAX_AUTO_LOCK_ATTEMPTS) {
+                            "gave up auto-retrying after $attempts attempts"
+                        } else {
+                            "lock readback still unlocked ($attempts/${ValetModeStore.MAX_AUTO_LOCK_ATTEMPTS})"
+                        },
+                        loud = attempts == 1,
                     )
                 }
             }
@@ -258,7 +295,12 @@ class ParkGateWorker(
         }
 
         if (valetStore.current().isValetActive) {
-            enqueueValetPoll(applicationContext, deviceLabel, delaySec = step.nextPollDelaySec.coerceAtLeast(30))
+            enqueueValetPoll(
+                applicationContext,
+                deviceLabel,
+                delaySec = step.nextPollDelaySec.coerceAtLeast(30),
+                append = true,
+            )
         }
         return Result.success()
     }
@@ -267,11 +309,16 @@ class ParkGateWorker(
         val valetStore = ValetModeStore.get(applicationContext)
         if (!valetStore.current().isValetActive) return Result.success()
 
-        val finalOdo = when (val st = deps.control.status()) {
-            is CallResult.Ok -> st.value.additionalVehicleStatus?.maintenanceStatus?.odometer
-            is CallResult.Err -> deps.vehicleState.state.value?.additionalVehicleStatus?.maintenanceStatus?.odometer
+        val statusBean = when (val st = deps.control.status()) {
+            is CallResult.Ok -> {
+                ParkedDrainWorker.onLiveStatus(applicationContext, st.value)
+                st.value
+            }
+            is CallResult.Err -> deps.vehicleState.state.value
         }
+        val finalOdo = statusBean?.additionalVehicleStatus?.maintenanceStatus?.odometer
         val summary = valetStore.finishValetSession(finalOdo) ?: return Result.success()
+        AutomationStatusNotifier.dismiss(applicationContext, NOTIF_ID_VALET_ACTIVE)
         ValetLockWidget.refreshAll(applicationContext)
         Logx.d("parkgate", "valet finished on BT reconnect -> $summary")
         postSimpleSecurityAlert(
@@ -309,8 +356,11 @@ class ParkGateWorker(
         val stepIdx = inputData.getInt(KEY_STEP_IDX, 0).coerceAtLeast(0)
         val disconnectMs = inputData.getLong(KEY_DISCONNECT_MS, System.currentTimeMillis())
         var baselineOdo = inputData.getDouble(KEY_BASE_ODO, Double.NaN).takeIf { !it.isNaN() }
+        var baselineLat = inputData.getDouble(KEY_BASE_LAT, Double.NaN).takeIf { !it.isNaN() }
+        var baselineLon = inputData.getDouble(KEY_BASE_LON, Double.NaN).takeIf { !it.isNaN() }
         var extendedActive = inputData.getBoolean(KEY_EXTENDED, false)
         var alertedMoving = inputData.getBoolean(KEY_ALERTED_MOVING, false)
+        var watchesStartedUnlocked = inputData.getBoolean(KEY_WATCHES_STARTED, false)
         var lastOpenPart = inputData.getString(KEY_LAST_OPEN)?.takeIf { it.isNotBlank() }
         val immediate = inputData.getBoolean(KEY_IMMEDIATE, false)
 
@@ -346,8 +396,11 @@ class ParkGateWorker(
                         nextStepIdx = stepIdx + 1,
                         delaySec = nextAutoPollDelaySec(elapsedSec, extendedActive),
                         baseOdo = baselineOdo,
+                        baseLat = baselineLat,
+                        baseLon = baselineLon,
                         extended = extendedActive,
                         alertedMoving = alertedMoving,
+                        watchesStarted = watchesStartedUnlocked,
                         lastOpen = lastOpenPart,
                     )
                 }
@@ -359,8 +412,16 @@ class ParkGateWorker(
         if (baselineOdo == null && snap.odometerKm != null) {
             baselineOdo = snap.odometerKm
         }
+        if (baselineLat == null && snap.carLat != null && snap.carLon != null) {
+            baselineLat = snap.carLat
+            baselineLon = snap.carLon
+        }
         val odoMoved = baselineOdo != null && snap.odometerKm != null &&
             (snap.odometerKm - baselineOdo) >= ValetModeStore.ODOMETER_MOVE_THRESHOLD_KM
+        val gpsMoved = baselineLat != null && baselineLon != null &&
+            snap.carLat != null && snap.carLon != null &&
+            ValetModeStore.haversineMeters(baselineLat, baselineLon, snap.carLat, snap.carLon) >= ValetModeStore.GPS_MOVE_THRESHOLD_METERS
+        val carMoved = odoMoved || gpsMoved
 
         // Check if parked + locked + all doors/trunk closed!
         if (snap.locked && snap.isParkedAndClosed) {
@@ -369,17 +430,39 @@ class ParkGateWorker(
                 deps = deps,
                 status = status,
                 deviceLabel = deviceLabel,
-                disconnectTimeMs = disconnectMs,
+                startTimeMs = System.currentTimeMillis(),
                 forceArmSentry = false,
                 postArmedBanner = true,
             )
             return Result.success()
         }
 
+        val elapsedSec = ((System.currentTimeMillis() - disconnectMs) / 1000L).toInt().coerceAtLeast(0)
+
+        // Private unlocked home-garage support: if parked + closed for >= 60s inside a Trusted Area (or when
+        // Auto-Sentry is OFF), start Parked Drain & Cabin Overheat without requiring central lock!
+        if (!snap.locked && snap.isParkedAndClosed && !watchesStartedUnlocked && elapsedSec >= 60) {
+            val zones = deps.config.current().sentryExclusionZones
+            val insideTrustedZone = zones.isNotEmpty() &&
+                BtAutoSentryLocation.evaluateZones(applicationContext, status, zones) is BtAutoSentryLocation.ZoneVerdict.InsideZone
+            if (!btCfg.enabled || insideTrustedZone) {
+                Logx.d("parkgate", "unlocked park in Trusted Area / Sentry OFF -> starting Parked Drain & Overheat watches")
+                startNonSentryParkedWatches(
+                    deps = deps,
+                    status = status,
+                    startTimeMs = System.currentTimeMillis(),
+                    sentryConfirmed = false,
+                )
+                watchesStartedUnlocked = true
+                if (!btCfg.enabled) return Result.success()
+            }
+        }
+
         lastOpenPart = snap.openPart
 
-        // If moving / engine on / odometer increased after phone disconnected -> extend wait to 30m/1h/2h/3h!
-        if (snap.isMovingOrActive || odoMoved) {
+        // If moving / engine on / odometer or GPS moved after phone disconnected -> extend wait!
+        // Require stepIdx >= 1 or positive displacement so stale t+20s end-of-drive telemetry never false-alerts.
+        if ((snap.isMovingOrActive && stepIdx >= 1) || carMoved) {
             extendedActive = true
             if (!alertedMoving) {
                 val phoneLoc = BtAutoSentryLocation.phoneLocation(applicationContext)
@@ -389,17 +472,19 @@ class ParkGateWorker(
                     carLat = snap.carLat,
                     carLon = snap.carLon,
                 )
-                alertedMoving = true
-                if (!phoneWithCar) {
-                    Logx.w("parkgate", "car moving without phone (>150m or unknown) -> posting Valet? alert")
+                val provenAway = phoneLoc != null && !phoneWithCar
+                val provenMovedWithoutPhone = phoneLoc == null && carMoved && elapsedSec >= 120
+                if (provenAway || provenMovedWithoutPhone) {
+                    alertedMoving = true
+                    Logx.w("parkgate", "car moving without phone (provenAway=$provenAway, carMoved=$carMoved) -> posting Valet? alert")
                     postMovingWithoutPhoneAlert(deviceLabel, valetCfg.autoExtendedWaitMin)
-                } else {
+                } else if (phoneWithCar) {
+                    alertedMoving = true
                     Logx.d("parkgate", "car moving but phone is within 150m (BT off drive) -> suppressing Valet? alert")
                 }
             }
         }
 
-        val elapsedSec = ((System.currentTimeMillis() - disconnectMs) / 1000L).toInt().coerceAtLeast(0)
         val activeLimitSec = if (extendedActive) extWindowSec else baseWindowSec
 
         if (elapsedSec < activeLimitSec) {
@@ -411,8 +496,11 @@ class ParkGateWorker(
                 nextStepIdx = stepIdx + 1,
                 delaySec = delaySec,
                 baseOdo = baselineOdo,
+                baseLat = baselineLat,
+                baseLon = baselineLon,
                 extended = extendedActive,
                 alertedMoving = alertedMoving,
+                watchesStarted = watchesStartedUnlocked,
                 lastOpen = lastOpenPart,
             )
         } else {
@@ -459,14 +547,19 @@ class ParkGateWorker(
         deps: Deps,
         status: VehicleStatusBean,
         deviceLabel: String,
-        disconnectTimeMs: Long,
+        startTimeMs: Long,
         forceArmSentry: Boolean,
         postArmedBanner: Boolean,
     ): Boolean {
         val btCfg = BtAutoSentryStore.get(applicationContext).current()
-        val zones = deps.config.current().sentryExclusionZones
-        val zoneVerdict = BtAutoSentryLocation.evaluateZones(applicationContext, status, zones)
-        val outsideZones = zoneVerdict is BtAutoSentryLocation.ZoneVerdict.OutsideZones
+        val outsideZones = if (forceArmSentry) {
+            true
+        } else if (btCfg.enabled) {
+            val zones = deps.config.current().sentryExclusionZones
+            BtAutoSentryLocation.evaluateZones(applicationContext, status, zones) is BtAutoSentryLocation.ZoneVerdict.OutsideZones
+        } else {
+            false
+        }
 
         var sentryArmed = false
         when (val ctrl = deps.control.controlState()) {
@@ -498,6 +591,16 @@ class ParkGateWorker(
                                 silent = false,
                             )
                         }
+                    } else if (postArmedBanner) {
+                        Logx.w("parkgate", "SENTINEL_ON readback still OFF after confirmation delays")
+                        AutomationStatusNotifier.postFailure(
+                            context = applicationContext,
+                            notificationId = NOTIF_ID_ALERT,
+                            category = CarNotificationCategory.SECURITY,
+                            title = applicationContext.getString(R.string.bt_sentry_notif_failed_title),
+                            body = applicationContext.getString(R.string.valet_notif_lock_failed_body, deviceLabel, "Sentry still off"),
+                            alertUser = false,
+                        )
                     }
                 }
                 is CallResult.Err -> {
@@ -516,13 +619,32 @@ class ParkGateWorker(
             }
         }
 
-        // Coordinate all parked watches once!
+        startNonSentryParkedWatches(
+            deps = deps,
+            status = status,
+            startTimeMs = startTimeMs,
+            sentryConfirmed = sentryArmed,
+        )
+
+        val ntfyCfg = SentryNtfyStore.get(applicationContext).current()
+        if (ntfyCfg.enabled && ntfyCfg.isConfigured) {
+            SentryNtfyWorker.startParkedWatch(applicationContext)
+        }
+        return sentryArmed
+    }
+
+    private suspend fun startNonSentryParkedWatches(
+        deps: Deps,
+        status: VehicleStatusBean,
+        startTimeMs: Long,
+        sentryConfirmed: Boolean,
+    ) {
         ParkedDrainWorker.recordBaselineFromParkGate(
             context = applicationContext,
             deps = deps,
             status = status,
-            startTimeMs = disconnectTimeMs,
-            sentryConfirmed = sentryArmed,
+            startTimeMs = startTimeMs,
+            sentryConfirmed = sentryConfirmed,
         )
 
         val overheatStore = CabinOverheatStore.get(applicationContext)
@@ -530,12 +652,6 @@ class ParkGateWorker(
             overheatStore.resetParkedSession()
             CabinOverheatWorker.startParkedWatch(applicationContext)
         }
-
-        val ntfyCfg = SentryNtfyStore.get(applicationContext).current()
-        if (ntfyCfg.enabled && ntfyCfg.isConfigured) {
-            SentryNtfyWorker.startParkedWatch(applicationContext)
-        }
-        return sentryArmed
     }
 
     private enum class SentryConfirm { CONFIRMED, STILL_OFF, READBACK_UNAVAILABLE }
@@ -560,6 +676,7 @@ class ParkGateWorker(
     // =========================================================================
 
     private fun postMovingWithoutPhoneAlert(deviceLabel: String, extWaitMin: Int) {
+        if (!AutomationStatusNotifier.canPost(applicationContext)) return
         CarNotifier.ensureChannels(applicationContext)
         val mgr = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val contentPi = PendingIntent.getActivity(
@@ -596,6 +713,7 @@ class ParkGateWorker(
     }
 
     private fun postStillUnlockedNotification(deviceLabel: String, body: String) {
+        if (!AutomationStatusNotifier.canPost(applicationContext)) return
         CarNotifier.ensureChannels(applicationContext)
         val mgr = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val contentPi = PendingIntent.getActivity(
@@ -626,7 +744,42 @@ class ParkGateWorker(
         runCatching { mgr.notify(NOTIF_ID_ALERT, notif) }
     }
 
+    private fun postLockFailedWithRetry(id: Int, deviceLabel: String, reason: String, loud: Boolean) {
+        if (!AutomationStatusNotifier.canPost(applicationContext)) return
+        CarNotifier.ensureChannels(applicationContext)
+        val mgr = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val contentPi = PendingIntent.getActivity(
+            applicationContext,
+            REQ_OPEN_APP,
+            Intent(applicationContext, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val lockPi = PendingIntent.getBroadcast(
+            applicationContext,
+            REQ_LOCK_AND_SENTRY,
+            Intent(applicationContext, ParkGateReceiver::class.java).apply {
+                action = ParkGateReceiver.ACTION_LOCK_AND_SENTRY
+                putExtra(ParkGateReceiver.EXTRA_DEVICE_NAME, deviceLabel)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val body = applicationContext.getString(R.string.valet_notif_lock_failed_body, deviceLabel, reason)
+        val notif = NotificationCompat.Builder(applicationContext, CarNotificationCategory.SECURITY.channelId)
+            .setSmallIcon(com.openzeekr.core.R.drawable.ic_logo)
+            .setContentTitle(applicationContext.getString(R.string.valet_notif_lock_failed_title))
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(contentPi)
+            .setAutoCancel(true)
+            .setSilent(!loud)
+            .setPriority(if (loud) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .addAction(0, applicationContext.getString(R.string.parkgate_action_lock_and_sentry), lockPi)
+            .build()
+        runCatching { mgr.notify(id, notif) }
+    }
+
     private fun postValetAskNotification(deviceLabel: String, settledMin: Int) {
+        if (!AutomationStatusNotifier.canPost(applicationContext)) return
         CarNotifier.ensureChannels(applicationContext)
         val mgr = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val contentPi = PendingIntent.getActivity(
@@ -659,6 +812,7 @@ class ParkGateWorker(
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(contentPi)
+            .setDeleteIntent(skipPi)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .addAction(0, applicationContext.getString(R.string.parkgate_action_lock_and_sentry), lockPi)
@@ -668,6 +822,7 @@ class ParkGateWorker(
     }
 
     private fun postSimpleSecurityAlert(id: Int, title: String, body: String, loud: Boolean) {
+        if (!AutomationStatusNotifier.canPost(applicationContext)) return
         CarNotifier.ensureChannels(applicationContext)
         val mgr = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val contentPi = PendingIntent.getActivity(
@@ -707,8 +862,11 @@ class ParkGateWorker(
         nextStepIdx: Int,
         delaySec: Int,
         baseOdo: Double?,
+        baseLat: Double?,
+        baseLon: Double?,
         extended: Boolean,
         alertedMoving: Boolean,
+        watchesStarted: Boolean,
         lastOpen: String?,
     ) {
         val req = OneTimeWorkRequestBuilder<ParkGateWorker>()
@@ -722,15 +880,18 @@ class ParkGateWorker(
                     KEY_DISCONNECT_MS to disconnectMs,
                     KEY_STEP_IDX to nextStepIdx,
                     KEY_BASE_ODO to (baseOdo ?: Double.NaN),
+                    KEY_BASE_LAT to (baseLat ?: Double.NaN),
+                    KEY_BASE_LON to (baseLon ?: Double.NaN),
                     KEY_EXTENDED to extended,
                     KEY_ALERTED_MOVING to alertedMoving,
+                    KEY_WATCHES_STARTED to watchesStarted,
                     KEY_LAST_OPEN to (lastOpen ?: ""),
                 ),
             )
             .build()
         WorkManager.getInstance(applicationContext).enqueueUniqueWork(
             WORK_PARK_GATE,
-            ExistingWorkPolicy.REPLACE,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
             req,
         )
     }
@@ -742,8 +903,11 @@ class ParkGateWorker(
         private const val KEY_DISCONNECT_MS = "disconnect_ms"
         private const val KEY_STEP_IDX = "step_idx"
         private const val KEY_BASE_ODO = "base_odo"
+        private const val KEY_BASE_LAT = "base_lat"
+        private const val KEY_BASE_LON = "base_lon"
         private const val KEY_EXTENDED = "extended"
         private const val KEY_ALERTED_MOVING = "alerted_moving"
+        private const val KEY_WATCHES_STARTED = "watches_started"
         private const val KEY_LAST_OPEN = "last_open"
         private const val KEY_IMMEDIATE = "immediate"
 
@@ -759,11 +923,13 @@ class ParkGateWorker(
         private const val NOTIF_ID_PROGRESS = 0x5E60
         internal const val NOTIF_ID_ALERT = 0x5E61
         internal const val NOTIF_ID_VALET = 0x5E62
+        internal const val NOTIF_ID_VALET_ACTIVE = 0x5E67
 
         private const val REQ_OPEN_APP = 0x5E63
         private const val REQ_LOCK_AND_SENTRY = 0x5E64
         private const val REQ_ENABLE_VALET = 0x5E65
         private const val REQ_KEEP_UNLOCKED = 0x5E66
+        private const val REQ_END_VALET = 0x5E68
 
         private val LOCK_CONFIRM_DELAYS_MS = longArrayOf(3_000L, 4_000L, 5_000L)
         private val SENTRY_CONFIRM_DELAYS_MS = longArrayOf(3_000L, 4_000L, 5_000L)
@@ -772,6 +938,96 @@ class ParkGateWorker(
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
 
+        /**
+         * Posts (or refreshes) the silent ongoing **"Valet Mode active"** status notification
+         * with a 1-tap **"End Valet"** action button.
+         */
+        fun postValetActiveNotification(context: Context, deviceLabel: String) {
+            val appCtx = context.applicationContext
+            if (!AutomationStatusNotifier.canPost(appCtx)) return
+            CarNotifier.ensureChannels(appCtx)
+            val mgr = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val cfg = ValetModeStore.get(appCtx).current()
+            val contentPi = PendingIntent.getActivity(
+                appCtx,
+                REQ_OPEN_APP,
+                Intent(appCtx, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val endPi = PendingIntent.getBroadcast(
+                appCtx,
+                REQ_END_VALET,
+                Intent(appCtx, ParkGateReceiver::class.java).apply {
+                    action = ParkGateReceiver.ACTION_STOP_VALET
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val body = appCtx.getString(R.string.valet_notif_active_body, deviceLabel, cfg.settledDelayMin)
+            val notif = NotificationCompat.Builder(appCtx, CarNotificationCategory.SECURITY.channelId)
+                .setSmallIcon(com.openzeekr.core.R.drawable.ic_logo)
+                .setContentTitle(appCtx.getString(R.string.valet_notif_active_title))
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setContentIntent(contentPi)
+                .setOngoing(true)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .addAction(0, appCtx.getString(R.string.valet_action_end_valet), endPi)
+                .build()
+            runCatching { mgr.notify(NOTIF_ID_VALET_ACTIVE, notif) }
+        }
+
+        /**
+         * Unified user entry point for enabling Valet Mode from the Security tab, Lock/Home widgets,
+         * Quick Panel tile, or "Car moving without phone" notification.
+         */
+        fun startValetFromUser(
+            context: Context,
+            deviceName: String? = null,
+            initialOdometerKm: Number? = null,
+            delaySec: Int = 10,
+        ) {
+            val appCtx = context.applicationContext
+            val valetStore = ValetModeStore.get(appCtx)
+            if (valetStore.current().isValetActive) return
+            val odo = initialOdometerKm ?: (appCtx as? DepsHolder)?.deps?.vehicleState?.state?.value
+                ?.additionalVehicleStatus?.maintenanceStatus?.odometer
+            val label = deviceName?.takeIf { it.isNotBlank() }
+                ?: BtAutoSentryStore.get(appCtx).current().deviceName.ifBlank { "Zeekr" }
+            val btConnected = BtAutoSentryStore.get(appCtx).isTargetDeviceConnected(appCtx)
+            valetStore.startValetSession(
+                initialOdometerKm = odo,
+                sawBtDisconnect = !btConnected,
+            )
+            com.openzeekr.app.widget.WidgetConfirmGuard.clearPending(
+                appCtx,
+                com.openzeekr.app.widget.WidgetConfirmGuard.GuardedAction.VALET,
+            )
+            cancelAutomaticGate(appCtx)
+            postValetActiveNotification(appCtx, label)
+            enqueueValetPoll(appCtx, label, delaySec = delaySec, append = false)
+            ValetLockWidget.refreshAll(appCtx)
+        }
+
+        /**
+         * Unified user entry point for manually stopping Valet Mode from the Security tab,
+         * ongoing notification ("End Valet"), widgets, or Quick Panel tile.
+         */
+        fun stopValetFromUser(context: Context, finalOdometerKm: Number? = null): String? {
+            val appCtx = context.applicationContext
+            val odo = finalOdometerKm ?: (appCtx as? DepsHolder)?.deps?.vehicleState?.state?.value
+                ?.additionalVehicleStatus?.maintenanceStatus?.odometer
+            val summary = ValetModeStore.get(appCtx).finishValetSession(odo)
+            com.openzeekr.app.widget.WidgetConfirmGuard.clearPending(
+                appCtx,
+                com.openzeekr.app.widget.WidgetConfirmGuard.GuardedAction.VALET,
+            )
+            cancelValetLoop(appCtx)
+            ValetLockWidget.refreshAll(appCtx)
+            return summary
+        }
+
         fun enqueueDisconnectGate(
             context: Context,
             mac: String,
@@ -779,8 +1035,10 @@ class ParkGateWorker(
             immediate: Boolean = false,
         ) {
             val appCtx = context.applicationContext
-            if (ValetModeStore.get(appCtx).current().isValetActive) {
-                enqueueValetPoll(appCtx, deviceName, delaySec = 10)
+            val valetStore = ValetModeStore.get(appCtx)
+            if (valetStore.current().isValetActive) {
+                valetStore.markBtDisconnected()
+                enqueueValetPoll(appCtx, deviceName, delaySec = 10, append = false)
                 return
             }
             val req = OneTimeWorkRequestBuilder<ParkGateWorker>()
@@ -804,7 +1062,12 @@ class ParkGateWorker(
             )
         }
 
-        fun enqueueValetPoll(context: Context, deviceName: String = "Zeekr", delaySec: Int = 0) {
+        fun enqueueValetPoll(
+            context: Context,
+            deviceName: String = "Zeekr",
+            delaySec: Int = 0,
+            append: Boolean = false,
+        ) {
             val builder = OneTimeWorkRequestBuilder<ParkGateWorker>()
                 .setConstraints(NET_CONSTRAINTS)
                 .setInputData(
@@ -820,7 +1083,7 @@ class ParkGateWorker(
             }
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
                 WORK_VALET_LOOP,
-                ExistingWorkPolicy.REPLACE,
+                if (append) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
                 builder.build(),
             )
         }
@@ -864,6 +1127,7 @@ class ParkGateWorker(
         fun cancelValetLoop(context: Context) {
             WorkManager.getInstance(context.applicationContext).cancelUniqueWork(WORK_VALET_LOOP)
             AutomationStatusNotifier.dismiss(context, NOTIF_ID_VALET)
+            AutomationStatusNotifier.dismiss(context, NOTIF_ID_VALET_ACTIVE)
         }
     }
 }

@@ -115,13 +115,17 @@ class SentryNtfyWorker(
         }
 
         val wifiUnmetered = SentryNtfyStore.isUnmeteredWifi(applicationContext)
-        var runningTodayBytes = cfg.todayDownloadedBytes
+        val todayKey = java.time.LocalDate.now().toString()
+        var runningTodayBytes = cfg.effectiveTodayBytes(todayKey)
+        var addedBytes = 0L
         var runningLastCaptureSec = cfg.lastCarCaptureAtSec
         val runningAlertTimes = cfg.events.filter { !it.isManualSnapshot }.map { it.timeSec }.toMutableList()
 
         val newEvents = ArrayList<SentryNtfyEvent>(fresh.size)
         var latestAlertEvent: SentryNtfyEvent? = null
         var latestBurstEval: BurstEvaluation? = null
+        var latestAlarmEvent: SentryNtfyEvent? = null
+        var latestAlarmEval: BurstEvaluation? = null
         var anyLoudInBatch = false
         var failedAutoDownloadId: String? = null
 
@@ -163,6 +167,7 @@ class SentryNtfyWorker(
                 dl.onSuccess { bytes ->
                     savedFileName = fileName
                     runningTodayBytes += bytes
+                    addedBytes += bytes
                     runningLastCaptureSec = maxOf(runningLastCaptureSec, raw.timeSec)
                 }.onFailure { err ->
                     if (!isManual) failedAutoDownloadId = raw.id
@@ -191,6 +196,8 @@ class SentryNtfyWorker(
             if (!isManual) {
                 if (isAlarm) {
                     com.openzeekr.app.parkgate.ValetModeStore.get(applicationContext).recordSentryAlarmDuringValet()
+                    latestAlarmEvent = ev
+                    latestAlarmEval = burstEval
                 }
                 runningAlertTimes += raw.timeSec
                 latestAlertEvent = ev
@@ -202,17 +209,20 @@ class SentryNtfyWorker(
         }
 
         store.update { cur ->
+            val baseBytes = cur.effectiveTodayBytes(todayKey)
             cur.copy(
                 lastCursorId = lastId,
-                todayDownloadedBytes = runningTodayBytes,
-                lastCarCaptureAtSec = runningLastCaptureSec,
+                usageDayKey = todayKey,
+                todayDownloadedBytes = baseBytes + addedBytes,
+                lastCarCaptureAtSec = maxOf(cur.lastCarCaptureAtSec, runningLastCaptureSec),
                 events = (newEvents + cur.events),
                 lastSyncSummary = applicationContext.getString(R.string.sentry_ntfy_sync_new, newEvents.size, timeStr),
             )
         }
 
-        val lead = latestAlertEvent
-        val eval = latestBurstEval
+        // A break-in ALARM in the batch ALWAYS takes precedence over any subsequent routine motion alert!
+        val lead = latestAlarmEvent ?: latestAlertEvent
+        val eval = if (latestAlarmEvent != null) latestAlarmEval else latestBurstEval
         if (notifyNew && lead != null && eval != null) {
             if (!eval.isMuted || lead.isAlarm) {
                 postEventNotification(
@@ -220,7 +230,7 @@ class SentryNtfyWorker(
                     store = store,
                     event = lead,
                     burstEval = eval,
-                    silent = !anyLoudInBatch,
+                    silent = if (lead.isAlarm) false else !anyLoudInBatch,
                 )
             }
             if (failedAutoDownloadId != null && failedAutoDownloadId == lead.id) {
@@ -312,6 +322,7 @@ class SentryNtfyWorker(
             statusNote = applicationContext.getString(R.string.sentry_ntfy_usb_fetching_note),
             showLoadingProgress = true,
         )
+        val cmdSentAtSec = System.currentTimeMillis() / 1000L
         val pub = SentryNtfyClient.publishSnapshotCommand(
             serverUrl = cfg.serverUrl,
             topic = cfg.topic,
@@ -337,7 +348,10 @@ class SentryNtfyWorker(
         for (waitSec in SNAPSHOT_POLL_INTERVALS_SEC) {
             delay(waitSec * 1_000L)
             val polled = SentryNtfyClient.pollMessages(cfg.serverUrl, cfg.topic, "5m").getOrNull().orEmpty()
-            val match = polled.lastOrNull { it.requestIdTag == reqId || it.targetEventIdTag == ev.id }
+            val match = polled.lastOrNull {
+                it.requestIdTag == reqId ||
+                    (it.targetEventIdTag == ev.id && !it.isErrorReply && it.timeSec >= cmdSentAtSec - 2L)
+            }
             if (match != null) {
                 if (match.isErrorReply || match.attachmentUrl.isNullOrBlank()) {
                     postEventNotification(
@@ -461,15 +475,16 @@ class SentryNtfyWorker(
                         attachmentBytes = bytes,
                         localFileName = fileName,
                         isManualSnapshot = true,
-                        viewWire = view.wire,
-                        qualityWire = quality.wire,
+                        viewWire = match.viewTag?.wire ?: view.wire,
+                        qualityWire = match.qualityTag?.wire ?: quality.wire,
                     )
                     SentryGalleryExporter.exportIfEnabled(applicationContext, store.photoFile(fileName), snapEvent)
                     store.recordDownloadedBytes(bytes)
+                    // Never overwrite lastCursorId here: runPoll deduplicates by event ID and must not skip
+                    // unread Sentry alerts/alarms that arrived between the previous poll and match.id.
                     store.update { cur ->
                         cur.copy(
-                            lastCursorId = match.id,
-                            lastCarCaptureAtSec = nowSec,
+                            lastCarCaptureAtSec = maxOf(cur.lastCarCaptureAtSec, nowSec),
                             events = listOf(snapEvent) + cur.events.filterNot { it.id == snapEvent.id },
                         )
                     }
@@ -672,9 +687,14 @@ class SentryNtfyWorker(
 
             val bodyText = buildString {
                 if (burstEval?.isBurstFollowUp == true && !event.isAlarm) {
-                    append(appCtx.getString(R.string.sentry_ntfy_burst_wind_sub))
-                    if (event.message.isNotBlank()) {
-                        append(" · ").append(event.message)
+                    val savedToGallery = event.localFileName != null && store.current().saveToGallery
+                    if (savedToGallery) {
+                        append(appCtx.getString(R.string.sentry_ntfy_burst_wind_sub))
+                        if (event.message.isNotBlank()) {
+                            append(" · ").append(event.message)
+                        }
+                    } else {
+                        append(event.message.ifBlank { appCtx.getString(R.string.sentry_ntfy_default_msg) })
                     }
                 } else {
                     append(event.message.ifBlank { appCtx.getString(R.string.sentry_ntfy_default_msg) })

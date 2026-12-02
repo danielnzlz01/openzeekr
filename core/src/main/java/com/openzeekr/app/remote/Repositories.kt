@@ -14,6 +14,7 @@ import com.openzeekr.app.net.model.VehicleGarage
 import com.openzeekr.app.net.model.VehicleInfo
 import com.openzeekr.app.net.model.VehicleStatus
 import com.openzeekr.app.net.model.VehicleStatusBean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.security.KeyFactory
@@ -28,7 +29,10 @@ sealed interface CallResult<out T> {
 
 private inline fun <T> guarded(block: () -> T): CallResult<T> =
     runCatching { CallResult.Ok(block()) }
-        .getOrElse { CallResult.Err(it.message ?: it.javaClass.simpleName) }
+        .getOrElse {
+            if (it is CancellationException) throw it
+            CallResult.Err(it.message ?: it.javaClass.simpleName)
+        }
 
 /**
  * User message for a sentry/sentinel failure. The `sentinel-monitoring-service` is
@@ -46,7 +50,10 @@ fun sentryMessage(t: Throwable): String =
 
 private inline fun <T> sentryGuarded(block: () -> T): CallResult<T> =
     runCatching { CallResult.Ok(block()) }
-        .getOrElse { CallResult.Err(sentryMessage(it)) }
+        .getOrElse {
+            if (it is CancellationException) throw it
+            CallResult.Err(sentryMessage(it))
+        }
 
 class AuthRepository(private val store: ConfigStore, private val client: ApiClient) {
 

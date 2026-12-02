@@ -11,11 +11,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * End-to-end execution tracker for cloud vehicle commands (Plan v3 Part A).
@@ -44,6 +50,8 @@ class CommandExecutionTracker(
         SUNROOF,
         WINDOWS,
         CLIMATE,
+        DEFROST,
+        CABIN_VENT,
         SENTRY,
     }
 
@@ -66,6 +74,9 @@ class CommandExecutionTracker(
     ) {
         val statusAgeSec: Long?
             get() = statusUpdateTimeMs?.takeIf { it > 0L }?.let { ((capturedAtMs - it) / 1000L).coerceAtLeast(0L) }
+
+        val isFreshForTransition: Boolean
+            get() = statusUpdateTimeMs != null && (statusAgeSec ?: Long.MAX_VALUE) < FRESH_BEFORE_MAX_SEC
 
         val isMoving: Boolean
             get() = (speedKmh ?: 0) > 0
@@ -147,15 +158,25 @@ class CommandExecutionTracker(
         val command: Command,
         val polarity: ActionPolarity,
         val trigger: String,
-        val operationId: String?,
+        @Volatile var operationId: String?,
         val sentAtMs: Long,
         val gapFromPrevMs: Long?,
         val before: TelemetrySnapshot,
         val confirmedSignal: CompletableDeferred<String> = CompletableDeferred(),
     )
 
+    private data class ConfirmedRecord(
+        val group: TargetGroup,
+        val polarity: ActionPolarity,
+        val operationId: String?,
+        val sentAtMs: Long,
+        val confirmedAtMs: Long,
+    )
+
     private val inFlight = ConcurrentHashMap<TargetGroup, PendingEntry>()
     private val lastCommandSentAtMs = ConcurrentHashMap<TargetGroup, Long>()
+    private val recentlyConfirmed = CopyOnWriteArrayList<ConfirmedRecord>()
+    private val reserveLock = Any()
 
     private val _states = MutableStateFlow<Map<TargetGroup, TrackState>>(emptyMap())
     val states: StateFlow<Map<TargetGroup, TrackState>> = _states.asStateFlow()
@@ -163,6 +184,47 @@ class CommandExecutionTracker(
     fun stateFor(group: TargetGroup): TrackState? = _states.value[group]
 
     fun isGroupBusy(group: TargetGroup): Boolean = inFlight.containsKey(group)
+
+    /**
+     * Atomically reserves [group] before `control.send()` so rapid double-taps can't slip past
+     * and ultra-fast FCM confirmations arriving before HTTP unwind still match.
+     * Allows newer `CLIMATE_ZAF` temperature adjustments to supersede an in-flight climate setpoint.
+     */
+    private fun tryReserveSlot(
+        group: TargetGroup,
+        cmd: Command,
+        polarity: ActionPolarity,
+        trigger: String,
+        nowMs: Long,
+        beforeSnap: TelemetrySnapshot,
+    ): Pair<PendingEntry?, PendingEntry?> = synchronized(reserveLock) {
+        val existing = inFlight[group]
+        val isActive = existing != null && (nowMs - existing.sentAtMs) < CONFIRM_TIMEOUT_MS
+        val canSupersede = isActive &&
+            group == TargetGroup.CLIMATE &&
+            cmd == Command.CLIMATE_ZAF &&
+            (existing?.command == Command.CLIMATE_ZAF || existing?.command == Command.AC_ON)
+        if (isActive && !canSupersede) {
+            return@synchronized null to existing
+        }
+        val prevAt = lastCommandSentAtMs.put(group, nowMs)
+        val gapMs = prevAt?.let { (nowMs - it).coerceAtLeast(0L) }
+        val entry = PendingEntry(
+            group = group,
+            command = cmd,
+            polarity = polarity,
+            trigger = trigger,
+            operationId = null,
+            sentAtMs = nowMs,
+            gapFromPrevMs = gapMs,
+            before = beforeSnap,
+        )
+        inFlight[group] = entry
+        if (canSupersede) {
+            existing?.confirmedSignal?.complete("superseded")
+        }
+        entry to null
+    }
 
     /**
      * Dispatches [cmd] from an interactive UI screen:
@@ -182,51 +244,44 @@ class CommandExecutionTracker(
             ?: return control.send(cmd, extraParams)
 
         val nowMs = System.currentTimeMillis()
-        val existing = inFlight[group]
-        if (existing != null && (nowMs - existing.sentAtMs) < CONFIRM_TIMEOUT_MS) {
-            val waitSec = ((nowMs - existing.sentAtMs) / 1000L).coerceAtLeast(1L)
-            val msg = "Another command still in progress (${existing.command.title}, ${waitSec}s ago)"
-            Logx.w("cmdtrace", "cmd=${cmd.name} trigger=$trigger BLOCKED_BUSY active=${existing.command.name} elapsed=${nowMs - existing.sentAtMs}ms")
-            publishState(group, TrackState.Failed(cmd, trigger, msg, timedOutWaitingForCar = false))
+        val beforeSnap = captureCurrentSnapshot(nowMs)
+        val polarity = polarityOf(cmd, extraParams)
+        val (entry, blocking) = tryReserveSlot(group, cmd, polarity, trigger, nowMs, beforeSnap)
+        if (entry == null) {
+            val active = blocking!!
+            val waitSec = ((nowMs - active.sentAtMs) / 1000L).coerceAtLeast(1L)
+            val msg = "Another command still in progress (${active.command.title}, ${waitSec}s ago)"
+            Logx.w("cmdtrace", "cmd=${cmd.name} trigger=$trigger BLOCKED_BUSY active=${active.command.name} elapsed=${nowMs - active.sentAtMs}ms")
+            // Do NOT overwrite active WaitingForCar state!
             return CallResult.Err(msg)
         }
 
-        val prevAt = lastCommandSentAtMs.put(group, nowMs)
-        val gapMs = prevAt?.let { (nowMs - it).coerceAtLeast(0L) }
-        val beforeSnap = captureCurrentSnapshot(nowMs)
-
-        val sendRes = control.send(cmd, extraParams)
+        val sendRes = try {
+            control.send(cmd, extraParams)
+        } catch (t: Throwable) {
+            inFlight.remove(group, entry)
+            throw t
+        }
         if (sendRes is CallResult.Err) {
+            inFlight.remove(group, entry)
             Logx.w(
                 "cmdtrace",
                 "cmd=${cmd.name} trigger=$trigger outcome=SEND_ERR err=\"${sendRes.message}\" " +
-                    "gapPrevMs=${gapMs ?: -1} before=[${beforeSnap.toLogString()}]",
+                    "gapPrevMs=${entry.gapFromPrevMs ?: -1} before=[${beforeSnap.toLogString()}]",
             )
             publishState(group, TrackState.Failed(cmd, trigger, sendRes.message, timedOutWaitingForCar = false))
             return sendRes
         }
 
         val resp = (sendRes as CallResult.Ok).value
-        val sentAt = System.currentTimeMillis()
-        val polarity = polarityOf(cmd, extraParams)
-        val entry = PendingEntry(
-            group = group,
-            command = cmd,
-            polarity = polarity,
-            trigger = trigger,
-            operationId = resp.operationId,
-            sentAtMs = sentAt,
-            gapFromPrevMs = gapMs,
-            before = beforeSnap,
-        )
-        inFlight[group] = entry
-        publishState(group, TrackState.WaitingForCar(cmd, trigger, resp.operationId, sentAt))
+        entry.operationId = resp.operationId
+        publishState(group, TrackState.WaitingForCar(cmd, trigger, resp.operationId, entry.sentAtMs))
         onWaitingForCar?.invoke()
 
         Logx.d(
             "cmdtrace",
             "cmd=${cmd.name} trigger=$trigger opId=${resp.operationId ?: "none"} SENT_WAITING " +
-                "gapPrevMs=${gapMs ?: -1} before=[${beforeSnap.toLogString()}]",
+                "gapPrevMs=${entry.gapFromPrevMs ?: -1} before=[${beforeSnap.toLogString()}]",
         )
 
         scope.launch {
@@ -259,46 +314,40 @@ class CommandExecutionTracker(
         }
 
         val nowMs = System.currentTimeMillis()
-        val existing = inFlight[group]
-        if (existing != null && (nowMs - existing.sentAtMs) < CONFIRM_TIMEOUT_MS) {
-            val msg = "Another command still in progress (${existing.command.title})"
-            Logx.w("cmdtrace", "cmd=${cmd.name} trigger=$trigger BLOCKED_BUSY active=${existing.command.name}")
+        val beforeSnap = captureCurrentSnapshot(nowMs)
+        val polarity = polarityOf(cmd, extraParams)
+        val (entry, blocking) = tryReserveSlot(group, cmd, polarity, trigger, nowMs, beforeSnap)
+        if (entry == null) {
+            val active = blocking!!
+            val msg = "Another command still in progress (${active.command.title})"
+            Logx.w("cmdtrace", "cmd=${cmd.name} trigger=$trigger BLOCKED_BUSY active=${active.command.name}")
             return ExecutionOutcome.Failed(msg, timedOutWaitingForCar = false, isTransient = true)
         }
 
-        val prevAt = lastCommandSentAtMs.put(group, nowMs)
-        val gapMs = prevAt?.let { (nowMs - it).coerceAtLeast(0L) }
-        val beforeSnap = captureCurrentSnapshot(nowMs)
-
-        val sendRes = control.send(cmd, extraParams)
+        val sendRes = try {
+            control.send(cmd, extraParams)
+        } catch (t: Throwable) {
+            inFlight.remove(group, entry)
+            throw t
+        }
         if (sendRes is CallResult.Err) {
+            inFlight.remove(group, entry)
             Logx.w(
                 "cmdtrace",
                 "cmd=${cmd.name} trigger=$trigger outcome=SEND_ERR err=\"${sendRes.message}\" " +
-                    "gapPrevMs=${gapMs ?: -1} before=[${beforeSnap.toLogString()}]",
+                    "gapPrevMs=${entry.gapFromPrevMs ?: -1} before=[${beforeSnap.toLogString()}]",
             )
             publishState(group, TrackState.Failed(cmd, trigger, sendRes.message, timedOutWaitingForCar = false))
             return ExecutionOutcome.Failed(sendRes.message, timedOutWaitingForCar = false, isTransient = true)
         }
 
         val resp = (sendRes as CallResult.Ok).value
-        val sentAt = System.currentTimeMillis()
-        val entry = PendingEntry(
-            group = group,
-            command = cmd,
-            polarity = polarityOf(cmd, extraParams),
-            trigger = trigger,
-            operationId = resp.operationId,
-            sentAtMs = sentAt,
-            gapFromPrevMs = gapMs,
-            before = beforeSnap,
-        )
-        inFlight[group] = entry
-        publishState(group, TrackState.WaitingForCar(cmd, trigger, resp.operationId, sentAt))
+        entry.operationId = resp.operationId
+        publishState(group, TrackState.WaitingForCar(cmd, trigger, resp.operationId, entry.sentAtMs))
         Logx.d(
             "cmdtrace",
             "cmd=${cmd.name} trigger=$trigger opId=${resp.operationId ?: "none"} SENT_WAITING " +
-                "gapPrevMs=${gapMs ?: -1} before=[${beforeSnap.toLogString()}]",
+                "gapPrevMs=${entry.gapFromPrevMs ?: -1} before=[${beforeSnap.toLogString()}]",
         )
         return awaitPendingEntry(entry, resp)
     }
@@ -307,7 +356,7 @@ class CommandExecutionTracker(
      * Called by `ZeekrFcmService` on EVERY incoming push (including silent `deliverRemoteControlPush`
      * data messages) and by `ProximityService` on polled inbox messages.
      *
-     * @return `true` if this message matched and confirmed an in-flight command initiated by
+     * @return `true` if this message matched an in-flight or recently confirmed command initiated by
      *         OpenZeekr — callers should suppress posting a duplicate raw notification!
      */
     fun onIncomingMessage(
@@ -315,7 +364,6 @@ class CommandExecutionTracker(
         rawData: Map<String, String> = emptyMap(),
         deepLinkQuery: Map<String, String> = emptyMap(),
     ): Boolean {
-        if (inFlight.isEmpty()) return false
         for ((group, entry) in inFlight) {
             if (matchesOperationRecord(
                     group = group,
@@ -328,6 +376,23 @@ class CommandExecutionTracker(
                 )
             ) {
                 entry.confirmedSignal.complete("fcm_or_inbox")
+                return true
+            }
+        }
+        // Suppress duplicate raw banners arriving later via ProximityService 5-min inbox poll or late FCM
+        val nowMs = System.currentTimeMillis()
+        recentlyConfirmed.removeAll { (nowMs - it.confirmedAtMs) > RECENTLY_CONFIRMED_TTL_MS }
+        for (rec in recentlyConfirmed) {
+            if (matchesOperationRecord(
+                    group = rec.group,
+                    polarity = rec.polarity,
+                    expectedOpId = rec.operationId,
+                    sentAtMs = rec.sentAtMs,
+                    msg = msg,
+                    rawData = rawData,
+                    deepLinkQuery = deepLinkQuery,
+                )
+            ) {
                 return true
             }
         }
@@ -392,13 +457,24 @@ class CommandExecutionTracker(
         val endMs = System.currentTimeMillis()
         if (confirmedSource != null) {
             val latencyMs = (endMs - entry.sentAtMs).coerceAtLeast(0L)
-            Logx.d(
-                "cmdtrace",
-                "cmd=${entry.command.name} trigger=${entry.trigger} opId=${entry.operationId ?: "none"} " +
-                    "outcome=CONFIRMED(${latencyMs}ms via $confirmedSource) before=[${entry.before.toLogString()}]",
+            recentlyConfirmed.add(
+                ConfirmedRecord(
+                    group = entry.group,
+                    polarity = entry.polarity,
+                    operationId = entry.operationId,
+                    sentAtMs = entry.sentAtMs,
+                    confirmedAtMs = endMs,
+                ),
             )
-            publishState(entry.group, TrackState.Confirmed(entry.command, entry.trigger, latencyMs, confirmedSource))
-            vehicleState.refreshAfterCommand()
+            if (confirmedSource != "superseded") {
+                Logx.d(
+                    "cmdtrace",
+                    "cmd=${entry.command.name} trigger=${entry.trigger} opId=${entry.operationId ?: "none"} " +
+                        "outcome=CONFIRMED(${latencyMs}ms via $confirmedSource) before=[${entry.before.toLogString()}]",
+                )
+                publishState(entry.group, TrackState.Confirmed(entry.command, entry.trigger, latencyMs, confirmedSource))
+                vehicleState.refreshAfterCommand()
+            }
             return ExecutionOutcome.Confirmed(resp, latencyMs, confirmedSource)
         }
 
@@ -435,7 +511,7 @@ class CommandExecutionTracker(
     }
 
     private fun publishState(group: TargetGroup, state: TrackState) {
-        _states.value = _states.value.toMutableMap().apply { put(group, state) }
+        _states.update { it + (group to state) }
     }
 
     data class TimeoutDiagnosis(
@@ -448,6 +524,9 @@ class CommandExecutionTracker(
         val INBOX_POLL_OFFSETS_SEC = intArrayOf(15, 30, 60, 90)
         private const val CLOCK_SKEW_GRACE_MS = 15_000L
         private const val STALE_STATUS_SEC = 10 * 60L // 10 minutes
+        private const val FRESH_BEFORE_MAX_SEC = 120L // 2 minutes
+        private const val RECENTLY_CONFIRMED_TTL_MS = 10 * 60_000L // 10 minutes (covers 5-min inbox poll)
+        private val json = Json { ignoreUnknownKeys = true }
 
         fun snapshotFromBean(
             bean: VehicleStatusBean,
@@ -473,8 +552,9 @@ class CommandExecutionTracker(
             Command.SUNSHADE_OPEN, Command.SUNSHADE_CLOSE -> TargetGroup.SUNSHADE
             Command.SUNROOF_OPEN, Command.SUNROOF_CLOSE -> TargetGroup.SUNROOF
             Command.WINDOW_OPEN, Command.WINDOW_CLOSE, Command.WINDOW_VENT -> TargetGroup.WINDOWS
-            Command.AC_ON, Command.AC_OFF, Command.CABIN_ON, Command.CABIN_OFF,
-            Command.DEFROST_ON, Command.DEFROST_OFF -> TargetGroup.CLIMATE
+            Command.AC_ON, Command.AC_OFF -> TargetGroup.CLIMATE
+            Command.DEFROST_ON, Command.DEFROST_OFF -> TargetGroup.DEFROST
+            Command.CABIN_ON, Command.CABIN_OFF -> TargetGroup.CABIN_VENT
             Command.CLIMATE_ZAF -> {
                 val hasAc = extraParams.any { it.key.equals("AC", ignoreCase = true) }
                 if (hasAc) TargetGroup.CLIMATE else null
@@ -503,8 +583,8 @@ class CommandExecutionTracker(
             before: TelemetrySnapshot,
             after: TelemetrySnapshot?,
         ): TimeoutDiagnosis {
-            // 1. Mid-flight transition checks (between send and timeout):
-            if (after != null) {
+            // 1. Mid-flight transition checks (only when `before` came from fresh telemetry, not a stale/empty cache):
+            if (after != null && before.isFreshForTransition) {
                 if (!before.isMoving && after.isMoving) {
                     return TimeoutDiagnosis(
                         reason = "Car started moving mid-command (0 → ${after.speedKmh} km/h)",
@@ -525,10 +605,16 @@ class CommandExecutionTracker(
                 }
             }
 
-            // 2. Car was already moving when the command was sent:
+            // 2. Car was moving (before or observed at timeout when `before` was unavailable/stale):
             if (before.isMoving) {
                 return TimeoutDiagnosis(
                     reason = "Car was moving (${before.speedKmh} km/h)",
+                    isTransient = false,
+                )
+            }
+            if (after != null && after.isMoving) {
+                return TimeoutDiagnosis(
+                    reason = "Car was moving (${after.speedKmh} km/h)",
                     isTransient = false,
                 )
             }
@@ -558,6 +644,22 @@ class CommandExecutionTracker(
             )
         }
 
+        private fun extractNestedJsonField(rawData: Map<String, String>, deepLinkQuery: Map<String, String>, vararg keys: String): String? {
+            for (k in keys) {
+                rawData[k]?.takeIf { it.isNotBlank() }?.let { return it }
+                deepLinkQuery[k]?.takeIf { it.isNotBlank() }?.let { return it }
+            }
+            val blobs = listOfNotNull(deepLinkQuery["data"], rawData["data"])
+            for (blob in blobs) {
+                val obj = runCatching { json.parseToJsonElement(blob) as? JsonObject }.getOrNull() ?: continue
+                for (k in keys) {
+                    val v = (obj[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                    if (v != null) return v
+                }
+            }
+            return null
+        }
+
         /**
          * Matches Zeekr's operation record ("Registro de operaciones: se abrió el parasol" /
          * "Operation record: sunshade opened" / structured `operationId` push) against an
@@ -577,11 +679,11 @@ class CommandExecutionTracker(
                 return false
             }
 
-            // 1. Exact structured operationId match (if server pushes progress/completion JSON)
-            val pushedOpId = rawData["operationId"] ?: rawData["sessionId"]
-                ?: deepLinkQuery["operationId"] ?: deepLinkQuery["sessionId"]
+            // 1. Exact structured operationId / sessionId match (including nested `data` JSON blob)
+            val pushedOpId = extractNestedJsonField(rawData, deepLinkQuery, "operationId", "sessionId")
             if (!expectedOpId.isNullOrBlank() && !pushedOpId.isNullOrBlank() && expectedOpId == pushedOpId) {
-                val statusField = (rawData["status"] ?: deepLinkQuery["status"]).orEmpty().lowercase(Locale.ROOT)
+                val statusField = extractNestedJsonField(rawData, deepLinkQuery, "status", "result")
+                    .orEmpty().lowercase(Locale.ROOT)
                 if ("fail" !in statusField && "err" !in statusField && "timeout" !in statusField) {
                     return true
                 }
@@ -599,18 +701,22 @@ class CommandExecutionTracker(
             val norm = stripAccents(rawCombined).lowercase(Locale.ROOT)
             if (norm.isBlank()) return false
 
-            // Reject explicit failure records ("falló", "error", "failed", "失败") so a failed op record never counts as ✓!
+            // Reject explicit failure records so a failed op record never counts as ✓!
             if (FAILURE_KEYWORDS.any { it in norm }) return false
 
             val partMatched = PART_KEYWORDS[group]?.any { it in norm } == true
             if (!partMatched) return false
 
-            val actionMatched = when (polarity) {
-                ActionPolarity.VENT -> VENT_KEYWORDS.any { it in norm } || OPEN_ON_KEYWORDS.any { it in norm }
-                ActionPolarity.OPEN_OR_ON -> OPEN_ON_KEYWORDS.any { it in norm }
-                ActionPolarity.CLOSE_OR_OFF -> CLOSE_OFF_KEYWORDS.any { it in norm }
+            val hasOpen = OPEN_ON_KEYWORDS.any { it in norm }
+            val hasClose = CLOSE_OFF_KEYWORDS.any { it in norm }
+            val hasVent = VENT_KEYWORDS.any { it in norm }
+
+            // Guard polarity conflict (e.g. "Se inició el cierre del parasol" contains "inicio" + "cierre")
+            return when (polarity) {
+                ActionPolarity.VENT -> hasVent || (hasOpen && !hasClose)
+                ActionPolarity.OPEN_OR_ON -> hasOpen && !hasClose
+                ActionPolarity.CLOSE_OR_OFF -> hasClose
             }
-            return actionMatched
         }
 
         internal fun stripAccents(input: String): String =
@@ -619,8 +725,9 @@ class CommandExecutionTracker(
 
         private val PART_KEYWORDS: Map<TargetGroup, List<String>> = mapOf(
             TargetGroup.SUNSHADE to listOf(
-                "parasol", "cortina", "estores", "sunshade", "sun-shield", "sun shield",
-                "sun curtain", "roller blind", "shade", "遮阳帘", "天幕帘",
+                "parasol", "cortin", "persiana", "estores", "techo panoramico",
+                "sunshade", "sun-shield", "sun shield", "sun curtain", "roller blind", "shade",
+                "遮阳帘", "天幕帘",
             ),
             TargetGroup.SUNROOF to listOf(
                 "techo solar", "quemacocos", "sunroof", "moonroof", "天窗",
@@ -629,8 +736,14 @@ class CommandExecutionTracker(
                 "ventana", "ventanilla", "cristal", "window", "车窗",
             ),
             TargetGroup.CLIMATE to listOf(
-                "aire acondicionado", "climatiza", "clima", "calefaccion", "ventilacion",
-                "air condition", "climate", "a/c", "defrost", "空调", "极速升温", "极速降温", "除霜",
+                "aire acondicionado", "climatiza", "clima", "calefaccion",
+                "air condition", "climate", "a/c", "空调", "极速升温", "极速降温",
+            ),
+            TargetGroup.DEFROST to listOf(
+                "desempan", "descongel", "deshielo", "parabrisas", "defrost", "除霜",
+            ),
+            TargetGroup.CABIN_VENT to listOf(
+                "ventilacion", "ventil", "aireacion", "cabin vent", "ventilation", "通风", "透气",
             ),
             TargetGroup.SENTRY to listOf(
                 "centinela", "modo guardia", "vigilancia", "sentry", "sentinel", "guard mode", "哨兵",
@@ -638,15 +751,15 @@ class CommandExecutionTracker(
         )
 
         private val OPEN_ON_KEYWORDS = listOf(
-            "abrio", "abierto", "abrieron", "apertura", "abrir",
-            "encendio", "encendido", "activo", "activado", "inicio", "iniciado",
+            "abrio", "abiert", "abrieron", "apertura", "abrir",
+            "encendio", "encendid", "activo", "activad", "inicio", "iniciad",
             "opened", "open", "started", "turned on", "enabled", "activated",
             "打开", "已开", "开启", "启动",
         )
 
         private val CLOSE_OFF_KEYWORDS = listOf(
-            "cerro", "cerrado", "cerraron", "cierre", "cerrar",
-            "apago", "apagado", "desactivo", "desactivado", "detuvo", "detenido",
+            "cerro", "cerrad", "cerraron", "cierre", "cerrar",
+            "apago", "apagad", "desactivo", "desactivad", "detuvo", "detenid",
             "closed", "close", "stopped", "turned off", "disabled", "deactivated",
             "关闭", "已关", "停止",
         )
@@ -656,7 +769,9 @@ class CommandExecutionTracker(
         )
 
         private val FAILURE_KEYWORDS = listOf(
-            "fallo", "fallida", "no se pudo", "error", "failed", "unable to", "失败", "未成功",
+            "fallo", "fallid", "no se pudo", "no ha podido", "rechazad", "cancelad",
+            "error", "failed", "unable to", "could not", "couldn't", "timed out", "timeout",
+            "rejected", "cancelled", "canceled", "unsuccessful", "失败", "未成功",
         )
     }
 }

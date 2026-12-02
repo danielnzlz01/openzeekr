@@ -88,6 +88,19 @@ class BtAutoSentryReceiver : BroadcastReceiver() {
             return
         }
 
+        val valetStore = com.openzeekr.app.parkgate.ValetModeStore.get(appCtx)
+        val valetActive = valetStore.current().isValetActive
+        if (valetActive) {
+            valetStore.markBtDisconnected()
+        }
+        val drainEnabled = com.openzeekr.app.parkeddrain.ParkedDrainStore.get(appCtx).current().enabled
+        val overheatEnabled = com.openzeekr.app.overheat.CabinOverheatStore.get(appCtx).current().enabled
+        val ntfyEnabled = com.openzeekr.app.sentryntfy.SentryNtfyStore.get(appCtx).current().let { it.enabled && it.isConfigured }
+        if (!valetActive && !cfg.enabled && !drainEnabled && !overheatEnabled && !ntfyEnabled) {
+            Logx.d("btsentry", "ACL_DISCONNECTED ignored: all ParkGate features are disabled")
+            return
+        }
+
         if (!store.tryAcquireDisconnectCooldown(mac)) {
             Logx.d("btsentry", "ACL_DISCONNECTED deduplicated (60s cooldown active) for $mac")
             return

@@ -26,6 +26,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -48,6 +50,7 @@ import com.openzeekr.app.R
 import com.openzeekr.app.btautosentry.BtAutoSentryStore
 import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.remote.Command
+import com.openzeekr.app.resilience.AutomationStatusNotifier
 import com.openzeekr.app.ui.CockpitCard
 import com.openzeekr.app.ui.GhostButton
 import com.openzeekr.app.ui.SectionHeader
@@ -62,7 +65,9 @@ import com.openzeekr.app.ui.StudioSwitchRow
 import com.openzeekr.app.ui.StudioTextField
 import com.openzeekr.app.ui.brandSwitchColors
 import com.openzeekr.app.ui.theme.Brand
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -129,7 +134,9 @@ fun SentryNtfySection(
                 ) {
                     add(Manifest.permission.BLUETOOTH_CONNECT)
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !AutomationStatusNotifier.canPost(ctx)
+                ) {
                     add(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
@@ -155,8 +162,9 @@ fun SentryNtfySection(
     val nowSec = System.currentTimeMillis() / 1000L
     val canEnhance = cfg.canEnhanceNow(nowSec)
     val isMuted = cfg.isMutedAt(nowSec)
-    val usageStr = remember(cfg.todayDownloadedBytes, cfg.dailyCapMb) {
-        val used = SentryNtfyStore.formatUsageMb(cfg.todayDownloadedBytes)
+    val todayBytes = cfg.effectiveTodayBytes()
+    val usageStr = remember(todayBytes, cfg.dailyCapMb) {
+        val used = SentryNtfyStore.formatUsageMb(todayBytes)
         if (cfg.dailyCapMb <= 0) "$used / ∞" else "$used / ${cfg.dailyCapMb} MB"
     }
 
@@ -348,6 +356,38 @@ fun SentryNtfySection(
                     Switch(checked = cfg.enabled, onCheckedChange = ::setEnabled, colors = brandSwitchColors(Brand.good))
                 }
                 if (cfg.enabled) {
+                    if (isMuted) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Brand.tint(Brand.energy))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.sentry_ntfy_muted_banner),
+                                fontSize = 11.5.sp,
+                                color = Brand.energy,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = stringResource(R.string.sentry_ntfy_unmute_btn),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Brand.accent,
+                                modifier = Modifier.clickable {
+                                    store.clearMuteOnBtReconnect()
+                                },
+                            )
+                        }
+                    }
+                    StudioTextField(
+                        value = serverDraft,
+                        onValueChange = { v -> applyEndpoint(v, topicDraft) },
+                        label = stringResource(R.string.sentry_ntfy_server_label),
+                    )
                     StudioTextField(
                         value = topicDraft,
                         onValueChange = { v -> applyEndpoint(serverDraft, v) },
@@ -436,11 +476,14 @@ fun SentryNtfySection(
     }
 
     expandedPhotoEvent?.let { ev ->
-        val bmp = remember(ev.localFileName) {
-            ev.localFileName
-                ?.let { store.photoFile(it) }
-                ?.takeIf { it.exists() }
-                ?.let { f -> runCatching { BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() }.getOrNull() }
+        var bmp by remember(ev.localFileName) { mutableStateOf<ImageBitmap?>(null) }
+        LaunchedEffect(ev.localFileName) {
+            bmp = withContext(Dispatchers.IO) {
+                ev.localFileName
+                    ?.let { store.photoFile(it) }
+                    ?.takeIf { it.exists() }
+                    ?.let { f -> decodeSampledBitmap(f.absolutePath, maxDimPx = 1920) }
+            }
         }
         val eventEnhanceable = (nowSec - ev.timeSec) in 0..SentryNtfyStore.ENHANCE_WINDOW_SEC
         AlertDialog(
@@ -450,7 +493,7 @@ fun SentryNtfySection(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (bmp != null) {
                         Image(
-                            bitmap = bmp,
+                            bitmap = bmp!!,
                             contentDescription = ev.title,
                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)),
                             contentScale = ContentScale.FillWidth,
@@ -465,11 +508,10 @@ fun SentryNtfySection(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.clickable {
                                 expandedPhotoEvent = null
-                                store.update { it.copy(selectedQuality = SnapshotQuality.HIGH) }
                                 SentryNtfyWorker.enqueueManualCommand(
                                     context = ctx,
                                     cmd = SentryNtfyWorker.CMD_ENHANCE,
-                                    view = cfg.selectedView,
+                                    view = SnapshotView.fromWire(ev.viewWire),
                                     quality = SnapshotQuality.HIGH,
                                 )
                             },
@@ -713,11 +755,14 @@ private fun SentryEventTile(
     val timeStr = remember(event.timeSec) {
         SimpleDateFormat("MMM d, HH:mm:ss", Locale.getDefault()).format(Date(event.timeSec * 1000L))
     }
-    val bmp = remember(event.localFileName) {
-        event.localFileName
-            ?.let { store.photoFile(it) }
-            ?.takeIf { it.exists() }
-            ?.let { f -> runCatching { BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() }.getOrNull() }
+    var bmp by remember(event.localFileName) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(event.localFileName) {
+        bmp = withContext(Dispatchers.IO) {
+            event.localFileName
+                ?.let { store.photoFile(it) }
+                ?.takeIf { it.exists() }
+                ?.let { f -> decodeSampledBitmap(f.absolutePath, maxDimPx = 960) }
+        }
     }
     Column(
         Modifier
@@ -752,7 +797,7 @@ private fun SentryEventTile(
         when {
             bmp != null -> {
                 Image(
-                    bitmap = bmp,
+                    bitmap = bmp!!,
                     contentDescription = event.title,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -779,3 +824,16 @@ private fun SentryEventTile(
         }
     }
 }
+
+private fun decodeSampledBitmap(path: String, maxDimPx: Int): ImageBitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    var sample = 1
+    val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+    while (maxSide > 0 && (maxSide / sample) > maxDimPx) {
+        sample *= 2
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    BitmapFactory.decodeFile(path, opts)?.asImageBitmap()
+}.getOrNull()
+

@@ -258,8 +258,6 @@ class SmartClimateActionReceiver : BroadcastReceiver() {
                 )
             }
             BluetoothDevice.ACTION_ACL_CONNECTED -> {
-                val store = SmartClimateStore.get(appCtx)
-                if (store.current().activeMode == SmartClimateStore.Mode.OFF) return
                 if (!BtAutoSentryStore.hasBluetoothConnectPermission(appCtx)) return
                 val dev = runCatching {
                     IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
@@ -271,10 +269,9 @@ class SmartClimateActionReceiver : BroadcastReceiver() {
                 if (!BtAutoSentryStore.matchesTargetDevice(targetMac, mac, name, isBonded = bonded)) return
 
                 val timeStr = LocalTime.now().format(TIME_FMT)
-                Logx.d("smartclimate", "car Bluetooth connected -> completing Hold Until In Car")
-                SmartClimateWorker.stopHold(
+                Logx.d("smartclimate", "car Bluetooth connected -> completing Hold Until In Car & cancelling any pending offline stop")
+                SmartClimateWorker.onCarBluetoothConnected(
                     context = appCtx,
-                    sendAcOff = false,
                     reasonSummary = appCtx.getString(R.string.smart_climate_status_stopped_bt, timeStr),
                 )
             }

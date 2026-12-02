@@ -1,5 +1,9 @@
 package com.openzeekr.app.parkgate
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -27,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.openzeekr.app.Deps
 import com.openzeekr.app.R
 import com.openzeekr.app.btautosentry.BtAutoSentryStore
+import com.openzeekr.app.resilience.AutomationStatusNotifier
 import com.openzeekr.app.ui.StudioCard
 import com.openzeekr.app.ui.StudioDivider
 import com.openzeekr.app.ui.StudioNote
@@ -51,19 +56,48 @@ fun ValetModeSection(
     val cfg by store.state.collectAsState()
     val liveStatus by deps.vehicleState.state.collectAsState()
 
+    fun enableValetNow() {
+        val cachedOdo = liveStatus?.additionalVehicleStatus?.maintenanceStatus?.odometer
+        val label = BtAutoSentryStore.get(context).current().deviceName.ifBlank { "Zeekr" }
+        ParkGateWorker.startValetFromUser(
+            context = context,
+            deviceName = label,
+            initialOdometerKm = cachedOdo,
+            delaySec = 10,
+        )
+        snackbar(context.getString(R.string.valet_snackbar_enabled))
+    }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        enableValetNow()
+    }
+
     val onToggleValet: (Boolean) -> Unit = { wantOn ->
         if (wantOn) {
-            val cachedOdo = liveStatus?.additionalVehicleStatus?.maintenanceStatus?.odometer
-            val label = BtAutoSentryStore.get(context).current().deviceName.ifBlank { "Zeekr" }
-            store.startValetSession(initialOdometerKm = cachedOdo)
-            ParkGateWorker.cancelAutomaticGate(context)
-            ParkGateWorker.enqueueValetPoll(context, label, delaySec = 10)
-            ValetLockWidget.refreshAll(context)
-            snackbar(context.getString(R.string.valet_snackbar_enabled))
+            val missing = buildList {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    !BtAutoSentryStore.hasBluetoothConnectPermission(context)
+                ) {
+                    add(Manifest.permission.BLUETOOTH_CONNECT)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !AutomationStatusNotifier.canPost(context)
+                ) {
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            if (missing.isNotEmpty()) {
+                permLauncher.launch(missing.toTypedArray())
+            } else {
+                enableValetNow()
+            }
         } else {
-            store.finishValetSession(liveStatus?.additionalVehicleStatus?.maintenanceStatus?.odometer)
-            ParkGateWorker.cancelValetLoop(context)
-            ValetLockWidget.refreshAll(context)
+            ParkGateWorker.stopValetFromUser(
+                context = context,
+                finalOdometerKm = liveStatus?.additionalVehicleStatus?.maintenanceStatus?.odometer,
+            )
             snackbar(context.getString(R.string.valet_snackbar_disabled))
         }
     }
