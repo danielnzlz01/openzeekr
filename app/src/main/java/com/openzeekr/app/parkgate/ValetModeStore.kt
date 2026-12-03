@@ -77,6 +77,12 @@ data class ActiveValetSession(
     val lastParkedLon: Double? = null,
     /** Consecutive SECURED polls for adaptive backoff (3m -> 5m -> 10m -> 15m). */
     val securedPollsCount: Int = 0,
+    /** Handover GPS anchor for offline + remote Valet Geofence (300 m default). */
+    val anchorLat: Double? = null,
+    val anchorLon: Double? = null,
+    val lastGeofenceAlertAtMs: Long = 0L,
+    val lastGeofenceAlertDistM: Int = 0,
+    val geofenceBreachCount: Int = 0,
 )
 
 data class ValetModeConfig(
@@ -134,18 +140,54 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
     fun startValetSession(
         initialOdometerKm: Number? = null,
         sawBtDisconnect: Boolean = true,
+        anchorLat: Double? = null,
+        anchorLon: Double? = null,
         nowMs: Long = System.currentTimeMillis(),
     ): ActiveValetSession = synchronized(lock) {
         val odo = initialOdometerKm?.toDouble()
+        val validAnchor = anchorLat != null && anchorLon != null &&
+            BtAutoSentryLocation.isValidLatLng(anchorLat, anchorLon)
         val session = ActiveValetSession(
             startedAtMs = nowMs,
             phase = ValetPhase.HANDED,
             initialOdometerKm = odo,
             lastOdometerKm = odo,
             sawBtDisconnect = sawBtDisconnect,
+            anchorLat = if (validAnchor) anchorLat else null,
+            anchorLon = if (validAnchor) anchorLon else null,
         )
         update { it.copy(activeSession = session) }
         session
+    }
+
+    /** Latches a valid GPS anchor if the active Valet session didn't have one at handover. */
+    fun latchAnchorIfMissing(lat: Double?, lon: Double?): Boolean = synchronized(lock) {
+        if (lat == null || lon == null || !BtAutoSentryLocation.isValidLatLng(lat, lon)) return false
+        val cur = _state.value
+        val s = cur.activeSession ?: return false
+        if (s.anchorLat != null && s.anchorLon != null) return false
+        val next = sanitize(cur.copy(activeSession = s.copy(anchorLat = lat, anchorLon = lon)))
+        write(next)
+        _state.value = next
+        true
+    }
+
+    /** Records a remote geofence breach alert (or resets last alert distance once back inside radius). */
+    fun evaluateAndRecordRemoteGeofence(
+        carLat: Double?,
+        carLon: Double?,
+        radiusM: Int,
+        nowMs: Long = System.currentTimeMillis(),
+    ): RemoteGeofenceVerdict = synchronized(lock) {
+        val cur = _state.value
+        val s = cur.activeSession ?: return RemoteGeofenceVerdict.None
+        val verdict = evaluateRemoteGeofence(s, carLat, carLon, radiusM, nowMs)
+        if (verdict.updatedSession != null && verdict.updatedSession != s) {
+            val next = sanitize(cur.copy(activeSession = verdict.updatedSession))
+            write(next)
+            _state.value = next
+        }
+        verdict
     }
 
     fun markBtDisconnected() {
@@ -265,6 +307,8 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
             val lastOdo = if (prefs.contains(K_LAST_ODO)) Double.fromBits(prefs.getLong(K_LAST_ODO, 0L)) else null
             val parkedLat = if (prefs.contains(K_PARKED_LAT)) Double.fromBits(prefs.getLong(K_PARKED_LAT, 0L)) else null
             val parkedLon = if (prefs.contains(K_PARKED_LON)) Double.fromBits(prefs.getLong(K_PARKED_LON, 0L)) else null
+            val anchorLat = if (prefs.contains(K_ANCHOR_LAT)) Double.fromBits(prefs.getLong(K_ANCHOR_LAT, 0L)) else null
+            val anchorLon = if (prefs.contains(K_ANCHOR_LON)) Double.fromBits(prefs.getLong(K_ANCHOR_LON, 0L)) else null
             ActiveValetSession(
                 startedAtMs = prefs.getLong(K_STARTED_MS, System.currentTimeMillis()),
                 phase = runCatching {
@@ -285,6 +329,11 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
                 lastParkedLat = parkedLat,
                 lastParkedLon = parkedLon,
                 securedPollsCount = prefs.getInt(K_SECURED_POLLS, 0),
+                anchorLat = anchorLat,
+                anchorLon = anchorLon,
+                lastGeofenceAlertAtMs = prefs.getLong(K_GEO_ALERT_MS, 0L),
+                lastGeofenceAlertDistM = prefs.getInt(K_GEO_ALERT_DIST, 0),
+                geofenceBreachCount = prefs.getInt(K_GEO_BREACH_COUNT, 0),
             )
         } else {
             null
@@ -328,6 +377,11 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
                 remove(K_PARKED_LAT)
                 remove(K_PARKED_LON)
                 remove(K_SECURED_POLLS)
+                remove(K_ANCHOR_LAT)
+                remove(K_ANCHOR_LON)
+                remove(K_GEO_ALERT_MS)
+                remove(K_GEO_ALERT_DIST)
+                remove(K_GEO_BREACH_COUNT)
             } else {
                 putBoolean(K_ACTIVE, true)
                 putLong(K_STARTED_MS, s.startedAtMs)
@@ -347,8 +401,24 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
                 if (s.lastParkedLat != null) putLong(K_PARKED_LAT, s.lastParkedLat.toBits()) else remove(K_PARKED_LAT)
                 if (s.lastParkedLon != null) putLong(K_PARKED_LON, s.lastParkedLon.toBits()) else remove(K_PARKED_LON)
                 putInt(K_SECURED_POLLS, s.securedPollsCount)
+                if (s.anchorLat != null) putLong(K_ANCHOR_LAT, s.anchorLat.toBits()) else remove(K_ANCHOR_LAT)
+                if (s.anchorLon != null) putLong(K_ANCHOR_LON, s.anchorLon.toBits()) else remove(K_ANCHOR_LON)
+                putLong(K_GEO_ALERT_MS, s.lastGeofenceAlertAtMs)
+                putInt(K_GEO_ALERT_DIST, s.lastGeofenceAlertDistM)
+                putInt(K_GEO_BREACH_COUNT, s.geofenceBreachCount)
             }
         }.apply()
+    }
+
+    data class RemoteGeofenceVerdict(
+        val outside: Boolean,
+        val shouldAlert: Boolean,
+        val distanceM: Int,
+        val updatedSession: ActiveValetSession? = null,
+    ) {
+        companion object {
+            val None = RemoteGeofenceVerdict(outside = false, shouldAlert = false, distanceM = 0)
+        }
     }
 
     companion object {
@@ -363,6 +433,8 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
         const val PHONE_WITH_CAR_RADIUS_METERS = 150.0
         const val ODOMETER_MOVE_THRESHOLD_KM = 0.08 // ~80 m
         const val GPS_MOVE_THRESHOLD_METERS = 50.0 // detects sub-km reparks when integer odometer hasn't ticked
+        const val REMOTE_GEO_ALERT_COOLDOWN_MS = 60_000L
+        const val REMOTE_GEO_DISTANCE_STEP_M = 150
         private const val ALARM_DEDUPE_WINDOW_MS = 20_000L
 
         private const val PREFS_NAME = "openzeekr_valet_parkgate.prefs"
@@ -388,6 +460,65 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
         private const val K_PARKED_LAT = "valet_parked_lat"
         private const val K_PARKED_LON = "valet_parked_lon"
         private const val K_SECURED_POLLS = "valet_secured_polls"
+        private const val K_ANCHOR_LAT = "valet_anchor_lat"
+        private const val K_ANCHOR_LON = "valet_anchor_lon"
+        private const val K_GEO_ALERT_MS = "valet_geo_alert_ms"
+        private const val K_GEO_ALERT_DIST = "valet_geo_alert_dist"
+        private const val K_GEO_BREACH_COUNT = "valet_geo_breach_count"
+
+        /** Pure remote Valet geofence evaluator (unit-tested in `CarBridgeTest`). */
+        fun evaluateRemoteGeofence(
+            session: ActiveValetSession,
+            carLat: Double?,
+            carLon: Double?,
+            radiusM: Int,
+            nowMs: Long,
+        ): RemoteGeofenceVerdict {
+            if (radiusM < 100 || carLat == null || carLon == null || !BtAutoSentryLocation.isValidLatLng(carLat, carLon)) {
+                return RemoteGeofenceVerdict.None
+            }
+            val aLat = session.anchorLat
+            val aLon = session.anchorLon
+            if (aLat == null || aLon == null || !BtAutoSentryLocation.isValidLatLng(aLat, aLon)) {
+                return RemoteGeofenceVerdict(
+                    outside = false,
+                    shouldAlert = false,
+                    distanceM = 0,
+                    updatedSession = session.copy(anchorLat = carLat, anchorLon = carLon),
+                )
+            }
+            val distM = BtAutoSentryLocation.distanceMeters(aLat, aLon, carLat, carLon).toInt()
+            if (distM <= radiusM) {
+                return if (session.lastGeofenceAlertDistM > 0) {
+                    RemoteGeofenceVerdict(
+                        outside = false,
+                        shouldAlert = false,
+                        distanceM = distM,
+                        updatedSession = session.copy(lastGeofenceAlertDistM = 0),
+                    )
+                } else {
+                    RemoteGeofenceVerdict(outside = false, shouldAlert = false, distanceM = distM)
+                }
+            }
+            val cooldownElapsed = session.lastGeofenceAlertAtMs == 0L ||
+                (nowMs - session.lastGeofenceAlertAtMs) >= REMOTE_GEO_ALERT_COOLDOWN_MS
+            val escalated = session.lastGeofenceAlertDistM > 0 &&
+                distM >= session.lastGeofenceAlertDistM + REMOTE_GEO_DISTANCE_STEP_M
+            return if (cooldownElapsed || escalated) {
+                RemoteGeofenceVerdict(
+                    outside = true,
+                    shouldAlert = true,
+                    distanceM = distM,
+                    updatedSession = session.copy(
+                        lastGeofenceAlertAtMs = nowMs,
+                        lastGeofenceAlertDistM = distM,
+                        geofenceBreachCount = session.geofenceBreachCount + 1,
+                    ),
+                )
+            } else {
+                RemoteGeofenceVerdict(outside = true, shouldAlert = false, distanceM = distM)
+            }
+        }
 
         @Volatile private var INSTANCE: ValetModeStore? = null
 

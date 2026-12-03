@@ -221,6 +221,29 @@ class ParkGateWorker(
         // Passively keep ParkedDrain updated if a session is running
         ParkedDrainWorker.onLiveStatus(applicationContext, status)
 
+        // Remote Valet Geofence check (complements offline car-side ValetGuard when car is online via Zeekr Cloud)
+        val geoRadiusM = com.openzeekr.app.carbridge.CarBridgeStore.get(applicationContext).current().valetGeofenceRadiusM
+        val geoVerdict = valetStore.evaluateAndRecordRemoteGeofence(
+            carLat = snap.carLat,
+            carLon = snap.carLon,
+            radiusM = geoRadiusM,
+            nowMs = nowMs,
+        )
+        if (geoVerdict.shouldAlert) {
+            Logx.w("parkgate", "valet remote geofence BREACH: ${geoVerdict.distanceM}m > ${geoRadiusM}m")
+            postSimpleSecurityAlert(
+                id = NOTIF_ID_VALET_GEOFENCE,
+                title = applicationContext.getString(R.string.valet_geofence_alert_title),
+                body = applicationContext.getString(
+                    R.string.valet_geofence_alert_body,
+                    deviceLabel,
+                    geoVerdict.distanceM,
+                    geoRadiusM,
+                ),
+                loud = true,
+            )
+        }
+
         when (val dir = step.directive) {
             ValetDirective.KeepPolling -> Unit
 
@@ -295,10 +318,15 @@ class ParkGateWorker(
         }
 
         if (valetStore.current().isValetActive) {
+            val nextDelay = if (geoVerdict.outside) {
+                minOf(step.nextPollDelaySec.coerceAtLeast(30), 30)
+            } else {
+                step.nextPollDelaySec.coerceAtLeast(30)
+            }
             enqueueValetPoll(
                 applicationContext,
                 deviceLabel,
-                delaySec = step.nextPollDelaySec.coerceAtLeast(30),
+                delaySec = nextDelay,
                 append = true,
             )
         }
@@ -924,6 +952,7 @@ class ParkGateWorker(
         internal const val NOTIF_ID_ALERT = 0x5E61
         internal const val NOTIF_ID_VALET = 0x5E62
         internal const val NOTIF_ID_VALET_ACTIVE = 0x5E67
+        internal const val NOTIF_ID_VALET_GEOFENCE = 0x5E69
 
         private const val REQ_OPEN_APP = 0x5E63
         private const val REQ_LOCK_AND_SENTRY = 0x5E64
@@ -991,14 +1020,23 @@ class ParkGateWorker(
             val appCtx = context.applicationContext
             val valetStore = ValetModeStore.get(appCtx)
             if (valetStore.current().isValetActive) return
-            val odo = initialOdometerKm ?: (appCtx as? DepsHolder)?.deps?.vehicleState?.state?.value
-                ?.additionalVehicleStatus?.maintenanceStatus?.odometer
+            val cachedStatus = (appCtx as? DepsHolder)?.deps?.vehicleState?.state?.value
+            val odo = initialOdometerKm ?: cachedStatus?.additionalVehicleStatus?.maintenanceStatus?.odometer
+            val cloudAnchor = BtAutoSentryLocation.extractTrustedCarCoords(cachedStatus?.basicVehicleStatus?.position)
+            val liveAnchor = com.openzeekr.app.carbridge.CarBridgeStore.get(appCtx).currentLiveStatus()?.let { st ->
+                if (st.lat != null && st.lon != null && BtAutoSentryLocation.isValidLatLng(st.lat, st.lon)) {
+                    st.lat to st.lon
+                } else null
+            }
+            val anchor = cloudAnchor ?: liveAnchor
             val label = deviceName?.takeIf { it.isNotBlank() }
                 ?: BtAutoSentryStore.get(appCtx).current().deviceName.ifBlank { "Zeekr" }
             val btConnected = BtAutoSentryStore.get(appCtx).isTargetDeviceConnected(appCtx)
             valetStore.startValetSession(
                 initialOdometerKm = odo,
                 sawBtDisconnect = !btConnected,
+                anchorLat = anchor?.first,
+                anchorLon = anchor?.second,
             )
             com.openzeekr.app.widget.WidgetConfirmGuard.clearPending(
                 appCtx,

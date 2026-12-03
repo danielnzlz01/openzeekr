@@ -364,7 +364,7 @@ fun VehicleScreen(
             val outcome = com.openzeekr.app.carbridge.CarRemoteActions.closeAndSecureAll(
                 context = ctx,
                 deps = deps,
-                armSentry = false,
+                armSentry = null,
                 onStatus = snackbar,
             )
             securingAll = false

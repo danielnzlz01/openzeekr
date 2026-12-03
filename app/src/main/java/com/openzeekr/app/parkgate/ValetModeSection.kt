@@ -248,6 +248,32 @@ fun ValetModeSection(
             }
 
             Text(
+                stringResource(R.string.valet_geofence_label),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Brand.text,
+            )
+            Text(
+                stringResource(R.string.valet_geofence_sub),
+                fontSize = 11.sp,
+                color = Brand.muted,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.openzeekr.app.carbridge.CarBridgeStore.VALET_GEOFENCE_PRESETS_M.forEach { meters ->
+                    val label = when {
+                        meters <= 0 -> stringResource(R.string.telemetry_off)
+                        meters >= 1000 && meters % 1000 == 0 -> stringResource(R.string.valet_geofence_km_chip, meters / 1000)
+                        else -> stringResource(R.string.valet_geofence_m_chip, meters)
+                    }
+                    FilterChip(
+                        selected = bridge.valetGeofenceRadiusM == meters,
+                        onClick = { updateCarValet { it.copy(valetGeofenceRadiusM = meters) } },
+                        label = { Text(label, fontSize = 12.sp) },
+                    )
+                }
+            }
+
+            Text(
                 stringResource(R.string.valet_idle_lock_label),
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
