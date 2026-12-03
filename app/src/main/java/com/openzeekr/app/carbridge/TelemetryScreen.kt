@@ -288,6 +288,13 @@ private fun TelemetrySecurityCard(s: CarLiveStatus) {
             MetricChip(stringResource(R.string.telemetry_lbl_sentry), sentryLabel, sentryColor)
             MetricChip(stringResource(R.string.telemetry_lbl_valet), valetLabel, valetColor)
             MetricChip(stringResource(R.string.telemetry_lbl_charge_port), portLabel, if (s.chargePortOpen == null) Brand.muted else portColor)
+            s.mirrorFold?.let { raw ->
+                MetricChip(
+                    label = stringResource(R.string.telemetry_lbl_mirrors),
+                    value = stringResource(R.string.telemetry_mirror_raw, raw),
+                    color = Brand.accent,
+                )
+            }
         }
     }
 }

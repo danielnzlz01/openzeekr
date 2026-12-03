@@ -3,11 +3,14 @@ package com.openzeekr.app.carbridge
 import android.content.Context
 import com.openzeekr.app.Deps
 import com.openzeekr.app.R
+import com.openzeekr.app.btautosentry.BtAutoSentryLocation
+import com.openzeekr.app.btautosentry.SentryLockWidget
 import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.remote.Command
 import com.openzeekr.app.resilience.AutomationStatusNotifier
 import com.openzeekr.app.sentryntfy.SentryNtfyClient
 import com.openzeekr.app.sentryntfy.SentryNtfyStore
+import com.openzeekr.app.sentryntfy.SentryNtfyWorker
 import com.openzeekr.app.util.CarNotificationCategory
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.Dispatchers
@@ -17,8 +20,9 @@ import kotlinx.coroutines.withContext
 /**
  * High-level remote car actions backed by `zeekr-shortcut-car` over `ntfy` with seamless Zeekr
  * Cloud fallback and verified confirmation notifications:
- *  - **Close & Secure All**: closes all 4 windows, all doors & tailgate, locks central lock, and
- *    verifies readback.
+ *  - **Close & Secure All**: closes all 4 windows, all doors & tailgate via ECARX, executes a
+ *    full exterior lock via Zeekr Cloud/BLE (so side mirrors fold, handles retract, and perimeter
+ *    alarm arms), and automatically arms Sentry Mode whenever outside configured Trusted Areas.
  *  - **Find My Car (Flash Lights Only)**: flashes hazard + welcome lights without honking.
  */
 object CarRemoteActions {
@@ -30,15 +34,57 @@ object CarRemoteActions {
         val summary: String,
     )
 
+    private data class SentryDecision(
+        val shouldArm: Boolean,
+        val detailNote: String,
+    )
+
+    private suspend fun resolveSentryDecision(
+        appCtx: Context,
+        deps: Deps,
+        explicitArmSentry: Boolean?,
+    ): SentryDecision {
+        if (explicitArmSentry == true) {
+            return SentryDecision(true, appCtx.getString(R.string.car_action_sentry_armed_short))
+        }
+        if (explicitArmSentry == false) {
+            return SentryDecision(false, "")
+        }
+        val zones = deps.config.current().sentryExclusionZones
+        if (zones.isEmpty()) {
+            return SentryDecision(true, appCtx.getString(R.string.car_action_sentry_armed_short))
+        }
+        // Prefer fresh local head-unit GPS if present, otherwise vehicle cloud GPS -> phone GPS
+        val live = CarBridgeStore.get(appCtx).currentLiveStatus()
+        val verdict = if (live != null && live.isFresh() && live.lat != null && live.lon != null &&
+            BtAutoSentryLocation.isValidLatLng(live.lat, live.lon)
+        ) {
+            BtAutoSentryLocation.classifyPoint(live.lat, live.lon, zones, source = "car-live-telemetry")
+        } else {
+            BtAutoSentryLocation.evaluateZones(appCtx, deps.vehicleState.state.value, zones)
+        }
+        return when (verdict) {
+            is BtAutoSentryLocation.ZoneVerdict.OutsideZones ->
+                SentryDecision(true, appCtx.getString(R.string.car_action_sentry_armed_short))
+            is BtAutoSentryLocation.ZoneVerdict.InsideZone ->
+                SentryDecision(false, appCtx.getString(R.string.car_action_sentry_skipped_zone, verdict.zoneName))
+            BtAutoSentryLocation.ZoneVerdict.LocationUnavailable ->
+                SentryDecision(false, appCtx.getString(R.string.car_action_sentry_skipped_no_loc))
+        }
+    }
+
     suspend fun closeAndSecureAll(
         context: Context,
         deps: Deps,
-        armSentry: Boolean = false,
+        armSentry: Boolean? = null,
         onStatus: (String) -> Unit = {},
     ): ActionOutcome {
         val appCtx = context.applicationContext
         val ntfy = SentryNtfyStore.get(appCtx).current()
         onStatus(appCtx.getString(R.string.car_action_secure_all_progress))
+
+        val sentryDecision = resolveSentryDecision(appCtx, deps, armSentry)
+        val wantSentry = sentryDecision.shouldArm
 
         if (ntfy.isConfigured) {
             val reqId = SentryNtfyClient.newRequestId()
@@ -46,7 +92,7 @@ object CarRemoteActions {
                 SentryNtfyClient.publishSecureAll(
                     serverUrl = ntfy.serverUrl,
                     topic = ntfy.topic,
-                    armSentry = armSentry,
+                    armSentry = wantSentry,
                     reqId = reqId,
                 )
             }
@@ -56,10 +102,20 @@ object CarRemoteActions {
                 }
                 if (ack != null) {
                     if (ack.ok) {
-                        val body = appCtx.getString(
-                            R.string.car_action_secure_all_ok_body,
-                            ack.message.ifBlank { "ECARX" },
-                        )
+                        // Hybrid exterior lock: ECARX SETTING_FUNC_CENTRAL_LOCK is the interior lock
+                        // button (does not fold mirrors or trigger full exterior lock/Sentry transition).
+                        // Follow with a Cloud/BLE Command.LOCK so mirrors fold and Sentry arms cleanly!
+                        val exteriorLockOk = deps.vehicleControl.send(Command.LOCK) is CallResult.Ok
+                        if (wantSentry) {
+                            SentryLockWidget.updateState(appCtx, armed = true)
+                            SentryNtfyWorker.startParkedWatch(appCtx)
+                        }
+                        val details = buildList {
+                            add(ack.message.ifBlank { "ECARX" })
+                            if (exteriorLockOk) add(appCtx.getString(R.string.car_action_mirrors_locked_short))
+                            if (sentryDecision.detailNote.isNotBlank()) add(sentryDecision.detailNote)
+                        }.joinToString(" · ")
+                        val body = appCtx.getString(R.string.car_action_secure_all_ok_body, details)
                         AutomationStatusNotifier.postCompleted(
                             context = appCtx,
                             notificationId = NOTIF_ID_SECURE_ALL,
@@ -90,7 +146,8 @@ object CarRemoteActions {
             onStatus(appCtx.getString(R.string.car_action_secure_all_cloud_fallback))
         }
 
-        // Cloud fallback: close windows, close tailgate if open, then central lock, and verify via status()
+        // Cloud fallback: close windows, close tailgate if open, exterior lock (folds mirrors),
+        // verify via status(), and arm Sentry when outside trusted zones.
         val steps = mutableListOf<String>()
         if (deps.control.send(Command.WINDOW_CLOSE) is CallResult.Ok) {
             steps += "windows"
@@ -129,11 +186,20 @@ object CarRemoteActions {
             "rear-R".takeIf { verifiedSafety?.doorOpenStatusPassengerRear?.let { it.isNotBlank() && it != "0" } == true },
             "trunk".takeIf { verifiedSafety?.trunkOpenStatus?.let { it.isNotBlank() && it != "0" } == true },
         )
-        deps.vehicleState.refreshAfterCommand()
-        return if (openDoors.isEmpty() && (verifiedSafety == null || lockedNow)) {
+        if (openDoors.isEmpty() && (verifiedSafety == null || lockedNow)) {
+            if (wantSentry) {
+                if (deps.control.send(Command.SENTINEL_ON) is CallResult.Ok) {
+                    steps += appCtx.getString(R.string.car_action_sentry_armed_short)
+                    SentryLockWidget.updateState(appCtx, armed = true)
+                    SentryNtfyWorker.startParkedWatch(appCtx)
+                }
+            } else if (sentryDecision.detailNote.isNotBlank()) {
+                steps += sentryDecision.detailNote
+            }
+            deps.vehicleState.refreshAfterCommand()
             val body = appCtx.getString(
                 R.string.car_action_secure_all_ok_body,
-                "Cloud: ${steps.joinToString(", ")}",
+                "Cloud: ${steps.joinToString(" · ")}",
             )
             AutomationStatusNotifier.postCompleted(
                 context = appCtx,
@@ -143,8 +209,9 @@ object CarRemoteActions {
                 body = body,
                 silent = false,
             )
-            ActionOutcome(true, body)
+            return ActionOutcome(true, body)
         } else {
+            deps.vehicleState.refreshAfterCommand()
             val reason = if (openDoors.isNotEmpty()) "open: ${openDoors.joinToString(", ")}" else "unlocked"
             val body = appCtx.getString(R.string.car_action_secure_all_warn_body, reason)
             AutomationStatusNotifier.postFailure(
@@ -155,7 +222,7 @@ object CarRemoteActions {
                 body = body,
                 alertUser = true,
             )
-            ActionOutcome(false, body)
+            return ActionOutcome(false, body)
         }
     }
 

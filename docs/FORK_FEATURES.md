@@ -63,7 +63,9 @@ OpenZeekr on the phone is the **single source of truth** for all synced car-side
   - One-tap **Smart Cool** / **Smart Heat** pre-conditioning with target temperature hold.
   - Arms `climate_handoff` on `zeekr-shortcut-car` so getting into the car preserves your target cabin temperature throughout your drive instead of cutting off when the pre-conditioning timer ends.
 - **Valet Mode + Offline Valet Guard (`parkgate`):**
-  - Phone-side Valet session + synced offline car-side **Valet Guard** (30 km/h speed alert, trunk/frunk/extra-seat cabin voice warnings, Comfort mode lock, 5-min underground auto-close/lock/Sentry, and queued `car,valet` ntfy alerts when LTE returns).
+  - Phone-side Valet session + synced offline car-side **Valet Guard** (30 km/h speed alert, configurable **Valet Geofence** — default 300 m, Off/150m/300m/500m/1km — enforced both offline via head-unit GPS with underground accuracy/age filtering and remotely via Zeekr Cloud GPS, trunk/frunk/extra-seat cabin voice warnings, Comfort mode lock, 5-min underground auto-close/lock/Sentry, and queued `car,valet` ntfy alerts when LTE returns).
+- **Hybrid Close & Secure All (`carbridge/CarRemoteActions`):**
+  - Closes all 4 windows, powered doors & tailgate via ECARX, follows up with a Zeekr Cloud/BLE exterior lock so side mirrors fold & flush handles retract, and automatically arms Sentry Mode whenever outside configured Trusted Areas (fail-closed when location is unavailable).
 
 ---
 

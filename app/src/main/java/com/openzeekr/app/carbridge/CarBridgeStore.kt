@@ -66,6 +66,7 @@ data class CarLiveStatus(
     val lat: Double? = null,
     val lon: Double? = null,
     val appVer: String? = null,
+    val mirrorFold: Int? = null,
 ) {
     fun isFresh(nowMs: Long = System.currentTimeMillis(), maxAgeMs: Long = FRESH_WINDOW_MS): Boolean =
         receivedAtMs > 0L && (nowMs - receivedAtMs) in 0L..maxAgeMs
@@ -143,20 +144,26 @@ data class CarBridgeConfig(
     val valetAutoLockIdleMin: Int = CarBridgeStore.DEFAULT_VALET_IDLE_LOCK_MIN,
     val valetEnforceComfort: Boolean = true,
     val valetCabinWarnings: Boolean = true,
+    /** Valet geofence radius in meters (`0` = off, default `300` m). */
+    val valetGeofenceRadiusM: Int = CarBridgeStore.DEFAULT_VALET_GEOFENCE_M,
 ) {
     /** True when local settings changed since the car last confirmed `car,cfg,ack`. */
     val pendingSync: Boolean
-        get() = if (syncedOverallHash.isNotEmpty() && currentOverallHash.isNotEmpty()) {
-            currentOverallHash != syncedOverallHash
-        } else {
-            localCfgVersion > 0L && localCfgVersion > syncedCfgVersion
+        get() = when {
+            syncedOverallHash.isNotEmpty() && currentOverallHash.isNotEmpty() ->
+                currentOverallHash != syncedOverallHash
+            lastSyncedAtMs > 0L ->
+                localCfgVersion > 0L && localCfgVersion > syncedCfgVersion
+            else ->
+                syncRequested || (localCfgVersion > 0L && localCfgVersion > syncedCfgVersion && syncedCfgVersion > 0L)
         }
 
     val isSynced: Boolean
-        get() = if (syncedOverallHash.isNotEmpty()) {
-            currentOverallHash.isEmpty() || currentOverallHash == syncedOverallHash
-        } else {
-            localCfgVersion > 0L && syncedCfgVersion >= localCfgVersion
+        get() = when {
+            syncedOverallHash.isNotEmpty() ->
+                currentOverallHash.isEmpty() || currentOverallHash == syncedOverallHash
+            else ->
+                localCfgVersion > 0L && syncedCfgVersion >= localCfgVersion
         }
 
     /** Alias for UI clarity: settings currently differ from the car's last confirmed snapshot. */
@@ -186,13 +193,40 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         next
     }
 
-    /** Updates settings locally AND bumps [CarBridgeConfig.localCfgVersion] without firing `ntfy`. */
+    /**
+     * Seeds the exact-diff hash baseline once after upgrading from pre-`v0.3.1.5` (where the car
+     * was already confirmed in sync via `syncedCfgVersion >= localCfgVersion` but `syncedOverallHash`
+     * did not exist yet). Must run before any user edits so reverting a setting always matches!
+     */
+    fun ensureUpgradeBaseline(context: Context) = synchronized(lock) {
+        val prev = _state.value
+        if (prev.syncedOverallHash.isEmpty() && prev.lastSyncedAtMs > 0L && prev.syncedCfgVersion >= prev.localCfgVersion) {
+            val fp = computeCurrentFingerprint(context, prev)
+            val seeded = prev.copy(
+                syncedOverallHash = fp.overall,
+                syncedSunshadeHash = fp.sunshade,
+                syncedRtdHash = fp.readyToDrive,
+                syncedDeterHash = fp.deterrence,
+                syncedValetHash = fp.valet,
+                currentOverallHash = fp.overall,
+                outdatedSinceMs = 0L,
+            )
+            write(seeded)
+            _state.value = seeded
+        }
+    }
+
+    /** Updates settings locally without firing `ntfy` (exact-diff state is owned by [recomputeDirtyState]). */
     fun updateCarSetting(
         nowSec: Long = System.currentTimeMillis() / 1000L,
         transform: (CarBridgeConfig) -> CarBridgeConfig,
     ): CarBridgeConfig = synchronized(lock) {
         val prev = _state.value
-        val nextVer = maxOf(prev.localCfgVersion + 1L, nowSec.coerceAtLeast(1L))
+        val nextVer = if (prev.syncedOverallHash.isNotEmpty()) {
+            maxOf(prev.localCfgVersion + 1L, nowSec.coerceAtLeast(1L))
+        } else {
+            prev.localCfgVersion
+        }
         val next = sanitize(transform(prev).copy(localCfgVersion = nextVer, lastSyncError = ""))
         write(next)
         _state.value = next
@@ -369,6 +403,8 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             sunshadeEnabled = sun.enabled,
             sunshadeLat = sun.cachedLat,
             sunshadeLon = sun.cachedLon,
+            valetAnchorLat = valetSession?.anchorLat,
+            valetAnchorLon = valetSession?.anchorLon,
         )
     }
 
@@ -406,6 +442,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             valetAutoLockIdleMin = prefs.getInt(K_VALET_IDLE_MIN, DEFAULT_VALET_IDLE_LOCK_MIN),
             valetEnforceComfort = prefs.getBoolean(K_VALET_COMFORT, true),
             valetCabinWarnings = prefs.getBoolean(K_VALET_CABIN_WARN, true),
+            valetGeofenceRadiusM = prefs.getInt(K_VALET_GEOFENCE_M, DEFAULT_VALET_GEOFENCE_M),
         ),
     )
 
@@ -436,15 +473,19 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             putInt(K_VALET_IDLE_MIN, c.valetAutoLockIdleMin)
             putBoolean(K_VALET_COMFORT, c.valetEnforceComfort)
             putBoolean(K_VALET_CABIN_WARN, c.valetCabinWarnings)
+            putInt(K_VALET_GEOFENCE_M, c.valetGeofenceRadiusM)
         }.apply()
     }
 
     companion object {
         const val DEFAULT_VALET_MAX_SPEED_KMH = 30
         const val DEFAULT_VALET_IDLE_LOCK_MIN = 5
+        const val DEFAULT_VALET_GEOFENCE_M = 300
         const val DEFAULT_VOICE_LANG = "es"
         val VALET_SPEED_PRESETS_KMH = listOf(20, 30, 40, 50)
         val VALET_IDLE_PRESETS_MIN = listOf(3, 5, 10, 15)
+        /** `0` = Off; otherwise meters from Valet handover anchor. */
+        val VALET_GEOFENCE_PRESETS_M = listOf(0, 150, 300, 500, 1000)
 
         const val SEC_SUNSHADE = "sunshade"
         const val SEC_RTD = "rtd"
@@ -479,18 +520,27 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         private const val K_VALET_IDLE_MIN = "valet_idle_lock_min"
         private const val K_VALET_COMFORT = "valet_enforce_comfort"
         private const val K_VALET_CABIN_WARN = "valet_cabin_warnings"
+        private const val K_VALET_GEOFENCE_M = "valet_geofence_m"
 
         private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
         @Volatile
         private var instance: CarBridgeStore? = null
 
-        fun get(context: Context): CarBridgeStore =
-            instance ?: synchronized(this) {
+        fun get(context: Context): CarBridgeStore {
+            val appCtx = context.applicationContext
+            val existing = instance
+            if (existing != null) return existing
+            val created = synchronized(this) {
                 instance ?: CarBridgeStore(
-                    context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+                    appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
                 ).also { instance = it }
             }
+            created.ensureUpgradeBaseline(appCtx)
+            return created
+        }
+
+        fun sanitizeGeofenceM(raw: Int): Int = if (raw <= 0) 0 else raw.coerceIn(100, 5000)
 
         fun sanitize(c: CarBridgeConfig): CarBridgeConfig = c.copy(
             localCfgVersion = c.localCfgVersion.coerceAtLeast(0L),
@@ -498,6 +548,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             voiceLang = if (c.voiceLang.equals("en", ignoreCase = true)) "en" else "es",
             valetMaxSpeedKmh = c.valetMaxSpeedKmh.coerceIn(15, 120),
             valetAutoLockIdleMin = c.valetAutoLockIdleMin.coerceIn(2, 30),
+            valetGeofenceRadiusM = sanitizeGeofenceM(c.valetGeofenceRadiusM),
         )
 
         /** Pure deterministic SHA-256 fingerprint of all non-transient synced settings. */
@@ -511,7 +562,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             val sunRaw = "sun:$sunshadeEnabled:${sunriseOffsetMin.coerceIn(-120, 120)}:${sunsetOffsetMin.coerceIn(-120, 120)}"
             val rtdRaw = "rtd:${s.defaultComfortOnConnect}:${s.preserveSmartClimateHandoff}"
             val detRaw = "det:${s.autoDeterOnAlarm}:${s.autoDeterOnAlert}:${s.deterVoiceEnabled}:${s.deterChimeEnabled}:${s.deterLightsEnabled}:${s.voiceLang}"
-            val valRaw = "val:${s.valetMaxSpeedKmh}:${s.valetAutoLockIdleMin}:${s.valetEnforceComfort}:${s.valetCabinWarnings}"
+            val valRaw = "val:${s.valetMaxSpeedKmh}:${s.valetAutoLockIdleMin}:${s.valetEnforceComfort}:${s.valetCabinWarnings}:${s.valetGeofenceRadiusM}"
             val sunH = sha256Short(sunRaw)
             val rtdH = sha256Short(rtdRaw)
             val detH = sha256Short(detRaw)
@@ -533,6 +584,17 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             nowMs: Long,
         ): CarBridgeConfig {
             if (prev.syncedOverallHash.isEmpty()) {
+                if (prev.lastSyncedAtMs > 0L && prev.syncedCfgVersion >= prev.localCfgVersion) {
+                    return prev.copy(
+                        syncedOverallHash = currentFp.overall,
+                        syncedSunshadeHash = currentFp.sunshade,
+                        syncedRtdHash = currentFp.readyToDrive,
+                        syncedDeterHash = currentFp.deterrence,
+                        syncedValetHash = currentFp.valet,
+                        currentOverallHash = currentFp.overall,
+                        outdatedSinceMs = 0L,
+                    )
+                }
                 return prev.copy(
                     currentOverallHash = currentFp.overall,
                     outdatedSinceMs = if (prev.pendingSync && prev.outdatedSinceMs == 0L) nowMs else prev.outdatedSinceMs,
@@ -574,6 +636,8 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             sunshadeEnabled: Boolean? = null,
             sunshadeLat: Double? = null,
             sunshadeLon: Double? = null,
+            valetAnchorLat: Double? = null,
+            valetAnchorLon: Double? = null,
         ): String = buildJsonObject {
             put("cmd", "car_cfg")
             put("reqId", reqId)
@@ -610,6 +674,15 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 put("autoLockIdleMin", bridge.valetAutoLockIdleMin.coerceIn(2, 30))
                 put("enforceComfort", bridge.valetEnforceComfort)
                 put("cabinWarnings", bridge.valetCabinWarnings)
+                put("geofenceRadiusM", sanitizeGeofenceM(bridge.valetGeofenceRadiusM))
+                if (valetActive && valetAnchorLat != null && valetAnchorLon != null &&
+                    valetAnchorLat.isFinite() && valetAnchorLon.isFinite() &&
+                    valetAnchorLat in -90.0..90.0 && valetAnchorLon in -180.0..180.0 &&
+                    (valetAnchorLat != 0.0 || valetAnchorLon != 0.0)
+                ) {
+                    put("anchorLat", valetAnchorLat)
+                    put("anchorLon", valetAnchorLon)
+                }
             }
         }.toString()
 
@@ -658,6 +731,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 lat = obj.doubleOf("lat"),
                 lon = obj.doubleOf("lon"),
                 appVer = obj.strOf("appVer"),
+                mirrorFold = obj.intOf("mirrorFold"),
             )
         }
 

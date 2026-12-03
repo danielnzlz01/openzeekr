@@ -205,4 +205,20 @@
     <string name="telemetry_dark">Apagada</string>
     <string name="telemetry_recording">Grabando</string>
     <string name="telemetry_idle">Inactiva</string>
+    <string name="telemetry_lbl_mirrors">Espejos (raw)</string>
+    <string name="telemetry_mirror_raw">raw %1$d</string>
+
+    <!-- Geocerca de Modo Valet (offline en coche + remoto nube) -->
+    <string name="valet_geofence_label">Radio de geocerca Valet</string>
+    <string name="valet_geofence_sub">Alerta tanto offline en el coche como a distancia si se aleja más de este radio desde la entrega.</string>
+    <string name="valet_geofence_m_chip">%1$d m</string>
+    <string name="valet_geofence_km_chip">%1$d km</string>
+    <string name="valet_geofence_alert_title">Alerta de geocerca Valet</string>
+    <string name="valet_geofence_alert_body">%1$s está a %2$d m del punto de entrega (límite %3$d m).</string>
+
+    <!-- Cerrar y Asegurar Todo: cierre exterior híbrido + Centinela fuera de zonas de confianza -->
+    <string name="car_action_mirrors_locked_short">espejos plegados y bloqueo exterior</string>
+    <string name="car_action_sentry_armed_short">Centinela activado</string>
+    <string name="car_action_sentry_skipped_zone">Centinela omitido (%1$s)</string>
+    <string name="car_action_sentry_skipped_no_loc">Centinela omitido (ubicación desconocida)</string>
 </resources>

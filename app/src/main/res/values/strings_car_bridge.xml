@@ -205,4 +205,20 @@
     <string name="telemetry_dark">Dark</string>
     <string name="telemetry_recording">Recording</string>
     <string name="telemetry_idle">Idle</string>
+    <string name="telemetry_lbl_mirrors">Mirrors (raw)</string>
+    <string name="telemetry_mirror_raw">raw %1$d</string>
+
+    <!-- Valet Mode Geofence (Offline Car-Side + Remote Cloud) -->
+    <string name="valet_geofence_label">Valet geofence radius</string>
+    <string name="valet_geofence_sub">Alerts both offline on the car and remotely if driven farther than this distance from handover.</string>
+    <string name="valet_geofence_m_chip">%1$d m</string>
+    <string name="valet_geofence_km_chip">%1$d km</string>
+    <string name="valet_geofence_alert_title">Valet geofence alert</string>
+    <string name="valet_geofence_alert_body">%1$s is %2$d m from handover (limit %3$d m).</string>
+
+    <!-- Close & Secure All hybrid exterior lock + Trusted-Zone Sentry notes -->
+    <string name="car_action_mirrors_locked_short">mirrors folded &amp; locked</string>
+    <string name="car_action_sentry_armed_short">Sentry armed</string>
+    <string name="car_action_sentry_skipped_zone">Sentry skipped (%1$s)</string>
+    <string name="car_action_sentry_skipped_no_loc">Sentry skipped (location unknown)</string>
 </resources>

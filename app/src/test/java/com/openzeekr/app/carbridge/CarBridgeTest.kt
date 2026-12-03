@@ -280,4 +280,96 @@ class CarBridgeTest {
         assertEquals(42.3, parsed.usbFreeGb!!, 0.01)
         assertEquals("4.25.5.3-alpha", parsed.appVer)
     }
+
+    @Test
+    fun upgradeBaselineSeeding_allowsImmediateRevertToInSyncWithoutDummySync() {
+        // Simulates user upgrading from v0.3.1.4 -> v0.3.1.6 where car was synced (v10 == v10)
+        // but syncedOverallHash did not exist yet ("").
+        val upgraded = CarBridgeConfig(
+            localCfgVersion = 10L,
+            syncedCfgVersion = 10L,
+            lastSyncedAtMs = 50_000L,
+            syncedOverallHash = "",
+            valetGeofenceRadiusM = 300,
+        )
+        val baseFp = CarBridgeStore.computeConfigFingerprint(true, -30, 15, upgraded)
+        val seeded = CarBridgeStore.applyFingerprintDiff(upgraded, baseFp, nowMs = 60_000L)
+        assertEquals(baseFp.overall, seeded.syncedOverallHash)
+        assertFalse(seeded.isOutdated)
+
+        // Change geofence 300 -> 500 -> becomes Outdated
+        val changed = seeded.copy(valetGeofenceRadiusM = 500)
+        val changedFp = CarBridgeStore.computeConfigFingerprint(true, -30, 15, changed)
+        val outdated = CarBridgeStore.applyFingerprintDiff(changed, changedFp, nowMs = 65_000L)
+        assertTrue(outdated.isOutdated)
+
+        // Revert geofence 500 -> 300 -> immediately back to In Sync!
+        val reverted = outdated.copy(valetGeofenceRadiusM = 300)
+        val revertedFp = CarBridgeStore.computeConfigFingerprint(true, -30, 15, reverted)
+        val back = CarBridgeStore.applyFingerprintDiff(reverted, revertedFp, nowMs = 70_000L)
+        assertFalse(back.isOutdated)
+        assertTrue(back.isSynced)
+        assertEquals(0L, back.outdatedSinceMs)
+    }
+
+    @Test
+    fun valetGeofence_serializesAnchorAndEvaluatesRemoteBreachWithCooldown() {
+        val cfg = CarBridgeConfig(valetGeofenceRadiusM = 300)
+        val payload = CarBridgeStore.buildCarConfigPayloadJson(
+            reqId = "r_geo",
+            cfgVersion = 15L,
+            nowSec = 1_700_000_000L,
+            sunriseOffsetMin = 0,
+            sunsetOffsetMin = 0,
+            bridge = cfg,
+            valetActive = true,
+            valetExpiresAtSec = 1_700_043_200L,
+            valetAnchorLat = 37.7749,
+            valetAnchorLon = -122.4194,
+        )
+        assertTrue(payload.contains("\"geofenceRadiusM\":300"))
+        assertTrue(payload.contains("\"anchorLat\":37.7749"))
+        assertTrue(payload.contains("\"anchorLon\":-122.4194"))
+
+        val session = com.openzeekr.app.parkgate.ActiveValetSession(
+            startedAtMs = 1_000L,
+            anchorLat = 37.7749,
+            anchorLon = -122.4194,
+        )
+        // Inside 300 m (~111 m north)
+        val inside = com.openzeekr.app.parkgate.ValetModeStore.evaluateRemoteGeofence(
+            session, 37.7759, -122.4194, radiusM = 300, nowMs = 10_000L,
+        )
+        assertFalse(inside.outside)
+        assertFalse(inside.shouldAlert)
+
+        // Outside 300 m (~400 m north) -> alerts immediately
+        val breach = com.openzeekr.app.parkgate.ValetModeStore.evaluateRemoteGeofence(
+            session, 37.7785, -122.4194, radiusM = 300, nowMs = 20_000L,
+        )
+        assertTrue(breach.outside)
+        assertTrue(breach.shouldAlert)
+        assertTrue(breach.distanceM > 350)
+
+        // 15 s later at same spot -> suppressed by 60 s cooldown
+        val cooled = com.openzeekr.app.parkgate.ValetModeStore.evaluateRemoteGeofence(
+            breach.updatedSession!!, 37.7785, -122.4194, radiusM = 300, nowMs = 35_000L,
+        )
+        assertTrue(cooled.outside)
+        assertFalse(cooled.shouldAlert)
+
+        // Moves another +200 m farther (~600 m total) -> escalates immediately
+        val escalated = com.openzeekr.app.parkgate.ValetModeStore.evaluateRemoteGeofence(
+            breach.updatedSession!!, 37.7804, -122.4194, radiusM = 300, nowMs = 40_000L,
+        )
+        assertTrue(escalated.outside)
+        assertTrue(escalated.shouldAlert)
+    }
+
+    @Test
+    fun parseLiveStatusJson_parsesMirrorFoldProbe() {
+        val parsed = CarBridgeStore.parseLiveStatusJson("""{"ts":1700000100,"mirrorFold":1}""", 90_000L)
+        assertNotNull(parsed)
+        assertEquals(1, parsed!!.mirrorFold)
+    }
 }

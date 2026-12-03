@@ -95,7 +95,6 @@ fun AutoSunshadeSection(
 
     fun syncOffsetsToCar(@Suppress("UNUSED_PARAMETER") riseMin: Int, @Suppress("UNUSED_PARAMETER") setMin: Int) {
         if (!ntfyCfg.isConfigured) return
-        bridgeStore.markDirty(requestSync = false)
         bridgeStore.recomputeDirtyState(ctx)
     }
 
@@ -119,7 +118,6 @@ fun AutoSunshadeSection(
         store.update { it.copy(enabled = true) }
         AutoSunshadeScheduler.syncSchedule(ctx)
         if (ntfyCfg.isConfigured) {
-            bridgeStore.markDirty(requestSync = false)
             bridgeStore.recomputeDirtyState(ctx)
         }
     }
@@ -146,7 +144,6 @@ fun AutoSunshadeSection(
         store.update { it.copy(enabled = on) }
         AutoSunshadeScheduler.syncSchedule(ctx)
         if (ntfyCfg.isConfigured) {
-            bridgeStore.markDirty(requestSync = false)
             bridgeStore.recomputeDirtyState(ctx)
         }
     }
@@ -312,8 +309,7 @@ fun AutoSunshadeSection(
                     checked = cfg.managedInCarByShortcut,
                     subtitle = stringResource(R.string.auto_sunshade_in_car_sub),
                     onCheckedChange = { on ->
-                        val next = store.update { it.copy(managedInCarByShortcut = on) }
-                        if (on) syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
+                        store.update { it.copy(managedInCarByShortcut = on) }
                     },
                 )
                 if (!cfg.managedInCarByShortcut) {
@@ -402,7 +398,8 @@ fun AutoSunshadeSection(
                         value = cfg.sunriseOffsetMin.toFloat(),
                         onValueChange = { v ->
                             val snapped = (v / 5f).roundToInt() * 5
-                            store.update { it.copy(sunriseOffsetMin = snapped) }
+                            val next = store.update { it.copy(sunriseOffsetMin = snapped) }
+                            syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
                         },
                         onValueChangeFinished = {
                             AutoSunshadeScheduler.syncSchedule(ctx)
@@ -434,7 +431,8 @@ fun AutoSunshadeSection(
                         value = cfg.sunsetOffsetMin.toFloat(),
                         onValueChange = { v ->
                             val snapped = (v / 5f).roundToInt() * 5
-                            store.update { it.copy(sunsetOffsetMin = snapped) }
+                            val next = store.update { it.copy(sunsetOffsetMin = snapped) }
+                            syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
                         },
                         onValueChangeFinished = {
                             AutoSunshadeScheduler.syncSchedule(ctx)
@@ -646,7 +644,8 @@ fun AutoSunshadeSection(
                         value = cfg.sunriseOffsetMin.toFloat(),
                         onValueChange = { v ->
                             val snapped = (v / 5f).roundToInt() * 5
-                            store.update { it.copy(sunriseOffsetMin = snapped) }
+                            val next = store.update { it.copy(sunriseOffsetMin = snapped) }
+                            syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
                         },
                         onValueChangeFinished = {
                             AutoSunshadeScheduler.syncSchedule(ctx)
@@ -673,7 +672,8 @@ fun AutoSunshadeSection(
                         value = cfg.sunsetOffsetMin.toFloat(),
                         onValueChange = { v ->
                             val snapped = (v / 5f).roundToInt() * 5
-                            store.update { it.copy(sunsetOffsetMin = snapped) }
+                            val next = store.update { it.copy(sunsetOffsetMin = snapped) }
+                            syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
                         },
                         onValueChangeFinished = {
                             AutoSunshadeScheduler.syncSchedule(ctx)
