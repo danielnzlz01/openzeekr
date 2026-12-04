@@ -127,6 +127,7 @@
     <string name="car_bridge_sec_rtd">Listo p/ conducir</string>
     <string name="car_bridge_sec_deter">Disuasión</string>
     <string name="car_bridge_sec_valet">Valet</string>
+    <string name="car_bridge_sec_autosentry">Auto-Centinela</string>
 
     <string name="telemetry_source_title">Telemetría directa del coche</string>
     <string name="telemetry_source_sub">Lectura ECARX bajo demanda (cero llamadas automáticas a ntfy)</string>

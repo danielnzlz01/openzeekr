@@ -16,7 +16,7 @@
     <string name="bt_sentry_delay_sub">Wait after Bluetooth disconnects before polling (cancels if reconnected)</string>
     <string name="bt_sentry_timeout_label">Lock-wait window: %1$d min (up to %2$d checks)</string>
     <string name="bt_sentry_timeout_sub">Dynamic cadence: 15s (0–2m) · 30s (2–5m) · 1m (5–10m) · 2m (10–20m)</string>
-    <string name="bt_sentry_zones_note">Uses your Sentry exclusion zones above (checks vehicle cloud GPS first, falling back to phone GPS; aborts fail-closed if location is unknown).</string>
+    <string name="bt_sentry_zones_note">Uses your Trusted Areas above (checks car GPS first, then phone GPS). Syncing to the car via Automations → Sync now also enables 100% offline underground Auto-Sentry inside Zeekr Shortcut.</string>
     <string name="bt_sentry_no_zones_hint">Tip: add Home under Exclusion zones above so Sentry isn\'t armed in your driveway or garage.</string>
     <string name="bt_sentry_notif_checking_title">Checking vehicle lock for Auto-Sentry…</string>
     <string name="bt_sentry_notif_checking_body">Waiting for vehicle to lock after Bluetooth disconnect.</string>

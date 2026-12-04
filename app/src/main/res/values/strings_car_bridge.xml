@@ -127,6 +127,7 @@
     <string name="car_bridge_sec_rtd">Ready-to-Drive</string>
     <string name="car_bridge_sec_deter">Deterrence</string>
     <string name="car_bridge_sec_valet">Valet</string>
+    <string name="car_bridge_sec_autosentry">Auto-Sentry</string>
 
     <string name="telemetry_source_title">Direct Car Telemetry</string>
     <string name="telemetry_source_sub">On-demand ECARX snapshot (zero background ntfy calls)</string>

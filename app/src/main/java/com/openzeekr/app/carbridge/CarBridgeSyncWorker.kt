@@ -50,11 +50,17 @@ class CarBridgeSyncWorker(
         val targetVersion = if (cur.localCfgVersion > 0L) cur.localCfgVersion else nowSec.coerceAtLeast(1L)
         val sunSnap = com.openzeekr.app.autosunshade.AutoSunshadeStore.get(applicationContext).current()
         val valetSnap = com.openzeekr.app.parkgate.ValetModeStore.get(applicationContext).current().activeSession
+        val secrets = (applicationContext as? com.openzeekr.app.DepsHolder)?.deps?.config?.current()
+        val btSentryEnabled = com.openzeekr.app.btautosentry.BtAutoSentryStore.get(applicationContext).current().enabled
+        val autoSentryEnabled = (secrets?.autoSentryOnLock == true) || btSentryEnabled
+        val trustedZones = secrets?.sentryExclusionZones.orEmpty()
         val targetFp = CarBridgeStore.computeConfigFingerprint(
             sunshadeEnabled = sunSnap.enabled,
             sunriseOffsetMin = sunSnap.sunriseOffsetMin,
             sunsetOffsetMin = sunSnap.sunsetOffsetMin,
             bridge = cur,
+            autoSentryEnabled = autoSentryEnabled,
+            trustedZones = trustedZones,
         )
         val reqId = SentryNtfyClient.newRequestId(nowSec)
         val payload = CarBridgeStore.buildCarConfigPayloadJson(
@@ -71,6 +77,8 @@ class CarBridgeSyncWorker(
             sunshadeLon = sunSnap.cachedLon,
             valetAnchorLat = valetSnap?.anchorLat,
             valetAnchorLon = valetSnap?.anchorLon,
+            autoSentryEnabled = autoSentryEnabled,
+            trustedZones = trustedZones,
         )
 
         bridgeStore.setSyncing(true)

@@ -102,6 +102,7 @@ data class ConfigFingerprint(
     val readyToDrive: String,
     val deterrence: String,
     val valet: String,
+    val autoSentry: String = "",
 )
 
 /**
@@ -121,6 +122,7 @@ data class CarBridgeConfig(
     val syncedRtdHash: String = "",
     val syncedDeterHash: String = "",
     val syncedValetHash: String = "",
+    val syncedAutoSentryHash: String = "",
     val currentOverallHash: String = "",
     val outdatedSinceMs: Long = 0L,
     /** True only when user explicitly tapped Sync Now or triggered a live session push awaiting car wake. */
@@ -217,6 +219,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 syncedRtdHash = fp.readyToDrive,
                 syncedDeterHash = fp.deterrence,
                 syncedValetHash = fp.valet,
+                syncedAutoSentryHash = fp.autoSentry,
                 currentOverallHash = fp.overall,
                 outdatedSinceMs = 0L,
             )
@@ -243,7 +246,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
     }
 
     /**
-     * Recomputes the exact canonical fingerprint across `AutoSunshadeStore` + `CarBridgeStore`.
+     * Recomputes the exact canonical fingerprint across `AutoSunshadeStore` + `CarBridgeStore` + Auto-Sentry.
      * - If values differ from the car's confirmed snapshot -> sets `outdatedSinceMs` (preserving first drift time).
      * - If a slider/toggle was moved back to its synced value -> clears `outdatedSinceMs` and returns to green!
      * Makes ZERO `ntfy` calls.
@@ -262,7 +265,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         next
     }
 
-    /** Returns localized-key IDs (`"sunshade"`, `"rtd"`, `"deter"`, `"valet"`) that differ from the last confirmed sync. */
+    /** Returns localized-key IDs (`"sunshade"`, `"rtd"`, `"deter"`, `"valet"`, `"autosentry"`) that differ from last confirmed sync. */
     fun changedSectionIds(context: Context): List<String> {
         val cur = _state.value
         if (cur.syncedOverallHash.isEmpty()) return emptyList()
@@ -272,6 +275,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             if (cur.syncedRtdHash.isNotEmpty() && fp.readyToDrive != cur.syncedRtdHash) add(SEC_RTD)
             if (cur.syncedDeterHash.isNotEmpty() && fp.deterrence != cur.syncedDeterHash) add(SEC_DETER)
             if (cur.valetSyncPending || (cur.syncedValetHash.isNotEmpty() && fp.valet != cur.syncedValetHash)) add(SEC_VALET)
+            if (fp.autoSentry != cur.syncedAutoSentryHash) add(SEC_AUTOSENTRY)
         }
     }
 
@@ -279,12 +283,19 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         context: Context,
         bridge: CarBridgeConfig = _state.value,
     ): ConfigFingerprint {
-        val sun = AutoSunshadeStore.get(context).current()
+        val appCtx = context.applicationContext
+        val sun = AutoSunshadeStore.get(appCtx).current()
+        val secrets = (appCtx as? com.openzeekr.app.DepsHolder)?.deps?.config?.current()
+        val btSentry = com.openzeekr.app.btautosentry.BtAutoSentryStore.get(appCtx).current().enabled
+        val autoSentryEnabled = (secrets?.autoSentryOnLock == true) || btSentry
+        val trustedZones = secrets?.sentryExclusionZones.orEmpty()
         return computeConfigFingerprint(
             sunshadeEnabled = sun.enabled,
             sunriseOffsetMin = sun.sunriseOffsetMin,
             sunsetOffsetMin = sun.sunsetOffsetMin,
             bridge = bridge,
+            autoSentryEnabled = autoSentryEnabled,
+            trustedZones = trustedZones,
         )
     }
 
@@ -339,6 +350,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             syncedRtdHash = syncedFingerprint?.readyToDrive ?: cur.syncedRtdHash,
             syncedDeterHash = syncedFingerprint?.deterrence ?: cur.syncedDeterHash,
             syncedValetHash = syncedFingerprint?.valet ?: cur.syncedValetHash,
+            syncedAutoSentryHash = syncedFingerprint?.autoSentry ?: cur.syncedAutoSentryHash,
             currentOverallHash = liveHash,
             outdatedSinceMs = if (editedDuringFlight) (if (cur.outdatedSinceMs > 0L) cur.outdatedSinceMs else nowMs) else 0L,
             syncRequested = false,
@@ -394,16 +406,21 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
 
     /**
      * Builds the unified `cmd: "car_cfg"` JSON payload combining `CarBridgeStore`,
-     * `AutoSunshadeStore`, and `ValetModeStore`.
+     * `AutoSunshadeStore`, `ValetModeStore`, and Auto-Sentry Trusted Areas.
      */
     fun buildCarConfigPayloadJson(
         context: Context,
         reqId: String,
         nowSec: Long = System.currentTimeMillis() / 1000L,
     ): String {
+        val appCtx = context.applicationContext
         val bridge = current()
-        val sun = AutoSunshadeStore.get(context).current()
-        val valet = ValetModeStore.get(context).current()
+        val sun = AutoSunshadeStore.get(appCtx).current()
+        val valet = ValetModeStore.get(appCtx).current()
+        val secrets = (appCtx as? com.openzeekr.app.DepsHolder)?.deps?.config?.current()
+        val btSentry = com.openzeekr.app.btautosentry.BtAutoSentryStore.get(appCtx).current().enabled
+        val autoSentryEnabled = (secrets?.autoSentryOnLock == true) || btSentry
+        val trustedZones = secrets?.sentryExclusionZones.orEmpty()
         val valetSession = valet.activeSession
         val valetExpiresAtSec = if (valetSession != null) {
             (valetSession.startedAtMs / 1000L) + 12L * 3600L
@@ -425,6 +442,8 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             sunshadeLon = sun.cachedLon,
             valetAnchorLat = valetSession?.anchorLat,
             valetAnchorLon = valetSession?.anchorLon,
+            autoSentryEnabled = autoSentryEnabled,
+            trustedZones = trustedZones,
         )
     }
 
@@ -447,6 +466,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             syncedRtdHash = prefs.getString(K_SYNCED_RTD_HASH, "").orEmpty(),
             syncedDeterHash = prefs.getString(K_SYNCED_DETER_HASH, "").orEmpty(),
             syncedValetHash = prefs.getString(K_SYNCED_VALET_HASH, "").orEmpty(),
+            syncedAutoSentryHash = prefs.getString(K_SYNCED_AUTOSENTRY_HASH, "").orEmpty(),
             currentOverallHash = prefs.getString(K_CUR_HASH, "").orEmpty(),
             outdatedSinceMs = prefs.getLong(K_OUTDATED_SINCE_MS, 0L),
             syncRequested = prefs.getBoolean(K_SYNC_REQUESTED, false),
@@ -479,6 +499,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             putString(K_SYNCED_RTD_HASH, c.syncedRtdHash)
             putString(K_SYNCED_DETER_HASH, c.syncedDeterHash)
             putString(K_SYNCED_VALET_HASH, c.syncedValetHash)
+            putString(K_SYNCED_AUTOSENTRY_HASH, c.syncedAutoSentryHash)
             putString(K_CUR_HASH, c.currentOverallHash)
             putLong(K_OUTDATED_SINCE_MS, c.outdatedSinceMs)
             putBoolean(K_SYNC_REQUESTED, c.syncRequested)
@@ -513,6 +534,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         const val SEC_RTD = "rtd"
         const val SEC_DETER = "deter"
         const val SEC_VALET = "valet"
+        const val SEC_AUTOSENTRY = "autosentry"
 
         private const val PREFS_NAME = "oz_car_bridge"
         private const val K_LOCAL_VER = "local_cfg_ver"
@@ -525,6 +547,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         private const val K_SYNCED_RTD_HASH = "synced_rtd_hash"
         private const val K_SYNCED_DETER_HASH = "synced_deter_hash"
         private const val K_SYNCED_VALET_HASH = "synced_valet_hash"
+        private const val K_SYNCED_AUTOSENTRY_HASH = "synced_autosentry_hash"
         private const val K_CUR_HASH = "current_overall_hash"
         private const val K_OUTDATED_SINCE_MS = "outdated_since_ms"
         private const val K_SYNC_REQUESTED = "sync_requested"
@@ -580,23 +603,42 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             sunriseOffsetMin: Int,
             sunsetOffsetMin: Int,
             bridge: CarBridgeConfig,
+            autoSentryEnabled: Boolean = false,
+            trustedZones: List<com.openzeekr.app.config.GeoZone> = emptyList(),
         ): ConfigFingerprint {
             val s = sanitize(bridge)
             val sunRaw = "sun:$sunshadeEnabled:${sunriseOffsetMin.coerceIn(-120, 120)}:${sunsetOffsetMin.coerceIn(-120, 120)}"
             val rtdRaw = "rtd:${s.defaultComfortOnConnect}:${s.preserveSmartClimateHandoff}"
             val detRaw = "det:${s.autoDeterOnAlarm}:${s.autoDeterOnAlert}:${s.deterVoiceEnabled}:${s.deterChimeEnabled}:${s.deterLightsEnabled}:${s.voiceLang}"
             val valRaw = "val:${s.valetMaxSpeedKmh}:${s.valetAutoLockIdleMin}:${s.valetEnforceComfort}:${s.valetCabinWarnings}:${s.valetGeofenceRadiusM}"
+            val zonesCanonical = trustedZones
+                .take(20)
+                .map { z ->
+                    String.format(
+                        java.util.Locale.US,
+                        "%s@%.5f,%.5f:%d",
+                        z.name.trim(),
+                        z.lat,
+                        z.lng,
+                        z.radiusMeters.toInt().coerceIn(50, 5000),
+                    )
+                }
+                .sorted()
+                .joinToString(";")
+            val asRaw = "as:$autoSentryEnabled:$zonesCanonical"
             val sunH = sha256Short(sunRaw)
             val rtdH = sha256Short(rtdRaw)
             val detH = sha256Short(detRaw)
             val valH = sha256Short(valRaw)
-            val allH = sha256Short("$sunH|$rtdH|$detH|$valH")
+            val asH = sha256Short(asRaw)
+            val allH = sha256Short("$sunH|$rtdH|$detH|$valH|$asH")
             return ConfigFingerprint(
                 overall = allH,
                 sunshade = sunH,
                 readyToDrive = rtdH,
                 deterrence = detH,
                 valet = valH,
+                autoSentry = asH,
             )
         }
 
@@ -614,6 +656,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                         syncedRtdHash = currentFp.readyToDrive,
                         syncedDeterHash = currentFp.deterrence,
                         syncedValetHash = currentFp.valet,
+                        syncedAutoSentryHash = currentFp.autoSentry,
                         currentOverallHash = currentFp.overall,
                         outdatedSinceMs = 0L,
                     )
@@ -661,6 +704,8 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             sunshadeLon: Double? = null,
             valetAnchorLat: Double? = null,
             valetAnchorLon: Double? = null,
+            autoSentryEnabled: Boolean? = null,
+            trustedZones: List<com.openzeekr.app.config.GeoZone> = emptyList(),
         ): String = buildJsonObject {
             put("cmd", "car_cfg")
             put("reqId", reqId)
@@ -705,6 +750,31 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 ) {
                     put("anchorLat", valetAnchorLat)
                     put("anchorLon", valetAnchorLon)
+                }
+            }
+            if (autoSentryEnabled != null) {
+                putJsonObject("autoSentry") {
+                    put("enabled", autoSentryEnabled)
+                    put(
+                        "trustedZones",
+                        kotlinx.serialization.json.buildJsonArray {
+                            trustedZones.take(20).forEach { z ->
+                                if (z.lat.isFinite() && z.lng.isFinite() &&
+                                    z.lat in -90.0..90.0 && z.lng in -180.0..180.0 &&
+                                    (z.lat != 0.0 || z.lng != 0.0)
+                                ) {
+                                    add(
+                                        buildJsonObject {
+                                            put("name", z.name.trim())
+                                            put("lat", z.lat)
+                                            put("lon", z.lng)
+                                            put("radiusM", z.radiusMeters.toInt().coerceIn(50, 5000))
+                                        },
+                                    )
+                                }
+                            }
+                        },
+                    )
                 }
             }
         }.toString()
