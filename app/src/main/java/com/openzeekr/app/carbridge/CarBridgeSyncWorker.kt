@@ -48,42 +48,77 @@ class CarBridgeSyncWorker(
 
         val nowSec = System.currentTimeMillis() / 1000L
         val targetVersion = if (cur.localCfgVersion > 0L) cur.localCfgVersion else nowSec.coerceAtLeast(1L)
-        val targetFp = bridgeStore.computeCurrentFingerprint(applicationContext, cur)
+        val sunSnap = com.openzeekr.app.autosunshade.AutoSunshadeStore.get(applicationContext).current()
+        val valetSnap = com.openzeekr.app.parkgate.ValetModeStore.get(applicationContext).current().activeSession
+        val targetFp = CarBridgeStore.computeConfigFingerprint(
+            sunshadeEnabled = sunSnap.enabled,
+            sunriseOffsetMin = sunSnap.sunriseOffsetMin,
+            sunsetOffsetMin = sunSnap.sunsetOffsetMin,
+            bridge = cur,
+        )
         val reqId = SentryNtfyClient.newRequestId(nowSec)
-        val payload = bridgeStore.buildCarConfigPayloadJson(applicationContext, reqId = reqId, nowSec = nowSec)
+        val payload = CarBridgeStore.buildCarConfigPayloadJson(
+            reqId = reqId,
+            cfgVersion = targetVersion,
+            nowSec = nowSec,
+            sunriseOffsetMin = sunSnap.sunriseOffsetMin,
+            sunsetOffsetMin = sunSnap.sunsetOffsetMin,
+            bridge = cur,
+            valetActive = valetSnap != null,
+            valetExpiresAtSec = if (valetSnap != null) (valetSnap.startedAtMs / 1000L) + 12L * 3600L else 0L,
+            sunshadeEnabled = sunSnap.enabled,
+            sunshadeLat = sunSnap.cachedLat,
+            sunshadeLon = sunSnap.cachedLon,
+            valetAnchorLat = valetSnap?.anchorLat,
+            valetAnchorLon = valetSnap?.anchorLon,
+        )
 
         bridgeStore.setSyncing(true)
-        val pub = SentryNtfyClient.publishCarConfig(ntfyCfg.serverUrl, ntfyCfg.topic, payload)
-        if (pub.isFailure) {
-            val reason = CloudRetryPolicy.friendlyReason(applicationContext, pub.exceptionOrNull()?.message)
-            Logx.w("carbridge", "car_cfg publish failed: $reason")
-            bridgeStore.recordSyncPending(reason)
-            scheduleBtFollowUpIfNeeded(isBtCatchUp, attempt)
-            return Result.success()
-        }
+        try {
+            val pub = SentryNtfyClient.publishCarConfig(ntfyCfg.serverUrl, ntfyCfg.topic, payload)
+            if (pub.isFailure) {
+                val rawErr = pub.exceptionOrNull()?.message.orEmpty()
+                val isRateLimited = rawErr.contains("429")
+                val reason = CloudRetryPolicy.friendlyReason(applicationContext, rawErr)
+                Logx.w("carbridge", "car_cfg publish failed: $reason")
+                bridgeStore.recordSyncPending(reason, keepSyncRequested = !isRateLimited)
+                if (!isRateLimited) scheduleBtFollowUpIfNeeded(isBtCatchUp, attempt)
+                return Result.success()
+            }
 
-        val ack = SentryNtfyClient.awaitCfgAck(
-            serverUrl = ntfyCfg.serverUrl,
-            topic = ntfyCfg.topic,
-            reqId = reqId,
-            maxWaitMs = ACK_WAIT_MS,
-        )
-        if (ack != null && ack.ok) {
-            val confirmedVer = maxOf(targetVersion, ack.carVersion ?: 0L)
-            bridgeStore.recordSyncConfirmed(confirmedVer, syncedFingerprint = targetFp)
-            Logx.d("carbridge", "car_cfg confirmed by car (v=$confirmedVer)")
-            return Result.success()
-        }
+            val ack = SentryNtfyClient.awaitCfgAck(
+                serverUrl = ntfyCfg.serverUrl,
+                topic = ntfyCfg.topic,
+                reqId = reqId,
+                maxWaitMs = ACK_WAIT_MS,
+            )
+            if (ack != null && ack.ok) {
+                val confirmedVer = maxOf(targetVersion, ack.carVersion ?: 0L)
+                val liveFp = bridgeStore.computeCurrentFingerprint(applicationContext)
+                bridgeStore.recordSyncConfirmed(
+                    confirmedVersion = confirmedVer,
+                    syncedFingerprint = targetFp,
+                    currentLiveFingerprint = liveFp,
+                )
+                Logx.d("carbridge", "car_cfg confirmed by car (v=$confirmedVer)")
+                return Result.success()
+            }
 
-        val errMsg = if (ack != null && !ack.ok) {
-            ack.message.ifBlank { applicationContext.getString(R.string.car_bridge_sync_car_rejected) }
-        } else {
-            applicationContext.getString(R.string.car_bridge_sync_waiting_car)
+            val explicitRejectionOr429 = ack != null && !ack.ok
+            val errMsg = if (explicitRejectionOr429) {
+                ack!!.message.ifBlank { applicationContext.getString(R.string.car_bridge_sync_car_rejected) }
+            } else {
+                applicationContext.getString(R.string.car_bridge_sync_waiting_car)
+            }
+            Logx.d("carbridge", "car_cfg not confirmed ($errMsg); keepSyncRequested=${!explicitRejectionOr429}")
+            bridgeStore.recordSyncPending(errMsg, keepSyncRequested = !explicitRejectionOr429)
+            if (!explicitRejectionOr429) {
+                scheduleBtFollowUpIfNeeded(isBtCatchUp, attempt)
+            }
+            return Result.success()
+        } finally {
+            bridgeStore.setSyncing(false)
         }
-        Logx.d("carbridge", "car_cfg not confirmed yet ($errMsg); keeping syncRequested=true")
-        bridgeStore.recordSyncPending(errMsg)
-        scheduleBtFollowUpIfNeeded(isBtCatchUp, attempt)
-        return Result.success()
     }
 
     private fun scheduleBtFollowUpIfNeeded(isBtCatchUp: Boolean, attempt: Int) {

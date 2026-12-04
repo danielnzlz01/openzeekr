@@ -372,4 +372,48 @@ class CarBridgeTest {
         assertNotNull(parsed)
         assertEquals(1, parsed!!.mirrorFold)
     }
+
+    @Test
+    fun valetSyncPending_staysPendingEvenWhenSettingsHashesMatch() {
+        val fp = CarBridgeStore.computeConfigFingerprint(true, 0, 0, CarBridgeConfig())
+        val cfg = CarBridgeConfig(
+            localCfgVersion = 5L,
+            syncedCfgVersion = 5L,
+            lastSyncedAtMs = 1_000L,
+            syncedOverallHash = fp.overall,
+            currentOverallHash = fp.overall,
+            outdatedSinceMs = 2_000L,
+            syncRequested = true,
+            valetSyncPending = true,
+        )
+        assertTrue(cfg.isOutdated)
+        assertTrue(cfg.pendingSync)
+        assertFalse(cfg.isSynced)
+        val afterDiff = CarBridgeStore.applyFingerprintDiff(cfg, fp, nowMs = 3_000L)
+        assertTrue(afterDiff.valetSyncPending)
+        assertTrue(afterDiff.pendingSync)
+        assertTrue(afterDiff.syncRequested)
+        assertEquals(2_000L, afterDiff.outdatedSinceMs)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun phoneTtsWavSynthesizer_rejectsSubFrameDataChunkCleanly() {
+        // Stereo 16-bit WAV has 4 bytes/frame; dataSize = 1 byte yields srcFrames = 0 -> IllegalArgumentException, not AIOOBE
+        val buf = java.nio.ByteBuffer.allocate(45).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        buf.put("RIFF".toByteArray(Charsets.US_ASCII))
+        buf.putInt(37)
+        buf.put("WAVE".toByteArray(Charsets.US_ASCII))
+        buf.put("fmt ".toByteArray(Charsets.US_ASCII))
+        buf.putInt(16)
+        buf.putShort(1)
+        buf.putShort(2) // stereo
+        buf.putInt(48_000)
+        buf.putInt(48_000 * 4)
+        buf.putShort(4)
+        buf.putShort(16)
+        buf.put("data".toByteArray(Charsets.US_ASCII))
+        buf.putInt(1)
+        buf.put(0)
+        PhoneTtsWavSynthesizer.normalizeTo16kMonoWav(buf.array())
+    }
 }

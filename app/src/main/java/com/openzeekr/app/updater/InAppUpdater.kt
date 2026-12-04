@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -76,7 +77,7 @@ object InAppUpdater {
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .followRedirects(true)
-            .followSslRedirects(true)
+            .followSslRedirects(false)
             .build()
     }
 
@@ -85,6 +86,8 @@ object InAppUpdater {
 
     @Volatile
     private var activeJob: Job? = null
+    @Volatile
+    private var activeCall: okhttp3.Call? = null
 
     /**
      * Start downloading [rel]'s APK in the background and launch the Android installer once verified.
@@ -96,10 +99,11 @@ object InAppUpdater {
             return
         }
         val appCtx = context.applicationContext
-        activeJob?.cancel()
+        cancel()
         _state.value = State.Resolving(rel)
 
         activeJob = scope.launch {
+            var partFile: File? = null
             try {
                 val asset = fetchApkAsset(rel)
                     ?: throw IllegalStateException("No installable APK found on release ${rel.tag}")
@@ -108,23 +112,29 @@ object InAppUpdater {
                 clearOldApks(dir)
 
                 val safeName = asset.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-                val partFile = File(dir, "$safeName.part")
+                val part = File(dir, "$safeName.part")
+                partFile = part
                 val finalFile = File(dir, safeName)
 
-                downloadFile(rel, asset, partFile)
+                downloadFile(rel, asset, part)
                 if (!isActive) {
-                    partFile.delete()
+                    part.delete()
                     return@launch
                 }
 
                 _state.value = State.Verifying(rel)
-                verifyDownloadedApk(partFile, asset)
+                verifyDownloadedApk(part, asset)
+                if (!isActive) {
+                    part.delete()
+                    return@launch
+                }
 
                 if (finalFile.exists()) finalFile.delete()
-                if (!partFile.renameTo(finalFile)) {
-                    partFile.copyTo(finalFile, overwrite = true)
-                    partFile.delete()
+                if (!part.renameTo(finalFile)) {
+                    part.copyTo(finalFile, overwrite = true)
+                    part.delete()
                 }
+                partFile = null
 
                 if (appCtx.packageManager.canRequestPackageInstalls()) {
                     _state.value = State.ReadyToInstall(rel, finalFile)
@@ -133,18 +143,28 @@ object InAppUpdater {
                     _state.value = State.PermissionRequired(rel, finalFile)
                 }
             } catch (ce: CancellationException) {
+                partFile?.delete()
                 Logx.d(TAG, "Update download cancelled for ${rel.tag}")
                 _state.value = State.Idle
                 throw ce
             } catch (t: Throwable) {
+                partFile?.delete()
+                if (!isActive) {
+                    _state.value = State.Idle
+                    return@launch
+                }
                 Logx.w(TAG, "In-app update failed for ${rel.tag}: ${t.message}")
                 _state.value = State.Error(rel, t.message ?: "Download failed")
+            } finally {
+                activeCall = null
             }
         }
     }
 
     /** Cancel any in-flight download and dismiss the dialog. */
     fun cancel() {
+        activeCall?.cancel()
+        activeCall = null
         activeJob?.cancel()
         activeJob = null
         _state.value = State.Idle
@@ -238,34 +258,35 @@ object InAppUpdater {
     }
 
     private fun fetchApkAsset(rel: ReleaseInfo): ApkAsset? {
-        val urls = listOf(
-            "https://api.github.com/repos/$REPO/releases/tags/${Uri.encode(rel.tag)}",
-            "https://api.github.com/repos/$REPO/releases/latest",
-        )
-        for (url in urls) {
-            val req = Request.Builder()
-                .url(url)
-                .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "openzeekr-app")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use
-                val body = resp.body?.string() ?: return@use
-                val obj = json.parseToJsonElement(body).jsonObject
-                val assets = obj["assets"]?.jsonArray ?: return@use
-                val picked = selectApkAsset(assets)
-                if (picked != null) return picked
-            }
+        val url = if (rel.tag.isNotBlank()) {
+            "https://api.github.com/repos/$REPO/releases/tags/${Uri.encode(rel.tag)}"
+        } else {
+            "https://api.github.com/repos/$REPO/releases/latest"
         }
-        return null
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "openzeekr-app")
+            .build()
+        val call = client.newCall(req)
+        activeCall = call
+        return call.execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val body = resp.body?.string() ?: return@use null
+            val obj = json.parseToJsonElement(body).jsonObject
+            val assets = obj["assets"]?.jsonArray ?: return@use null
+            selectApkAsset(assets)
+        }
     }
 
-    private fun downloadFile(rel: ReleaseInfo, asset: ApkAsset, dest: File) {
+    private suspend fun downloadFile(rel: ReleaseInfo, asset: ApkAsset, dest: File) {
         val req = Request.Builder()
             .url(asset.downloadUrl)
             .header("User-Agent", "openzeekr-app")
             .build()
-        client.newCall(req).execute().use { resp ->
+        val call = client.newCall(req)
+        activeCall = call
+        call.execute().use { resp ->
             if (!resp.isSuccessful) {
                 throw IllegalStateException("Download failed (HTTP ${resp.code})")
             }
@@ -273,12 +294,15 @@ object InAppUpdater {
             val total = body.contentLength().takeIf { it > 0 } ?: asset.sizeBytes
             var downloaded = 0L
             var lastEmit = 0L
-            _state.value = State.Downloading(rel, 0L, total)
+            if (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                _state.value = State.Downloading(rel, 0L, total)
+            }
 
             body.byteStream().use { input ->
                 FileOutputStream(dest).use { output ->
                     val buf = ByteArray(16 * 1024)
                     while (true) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         val read = input.read(buf)
                         if (read <= 0) break
                         output.write(buf, 0, read)
@@ -286,7 +310,9 @@ object InAppUpdater {
                         val now = System.currentTimeMillis()
                         if (now - lastEmit >= 120L || (total > 0 && downloaded >= total)) {
                             lastEmit = now
-                            _state.value = State.Downloading(rel, downloaded, total)
+                            if (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                                _state.value = State.Downloading(rel, downloaded, total)
+                            }
                         }
                     }
                     output.flush()
@@ -299,10 +325,11 @@ object InAppUpdater {
         if (!file.exists() || file.length() <= 0L) {
             throw IllegalStateException("Downloaded APK is empty")
         }
-        if (asset.sizeBytes > 0 && file.length() != asset.sizeBytes) {
+        val actualLen = file.length()
+        if (asset.sizeBytes > 0 && actualLen != asset.sizeBytes) {
             file.delete()
             throw IllegalStateException(
-                "Incomplete APK download (${file.length()} / ${asset.sizeBytes} bytes)",
+                "Incomplete APK download ($actualLen / ${asset.sizeBytes} bytes)",
             )
         }
         val header = ByteArray(4)
@@ -312,7 +339,11 @@ object InAppUpdater {
             throw IllegalStateException("Downloaded file is not a valid APK package")
         }
         val shaUrl = asset.sha256Url ?: return
-        val expected = fetchExpectedSha256(shaUrl) ?: return
+        val expected = fetchExpectedSha256(shaUrl)
+        if (expected == null) {
+            file.delete()
+            throw IllegalStateException("Could not verify APK checksum (sidecar unavailable)")
+        }
         val actual = computeSha256(file)
         if (!actual.equals(expected, ignoreCase = true)) {
             file.delete()
@@ -322,7 +353,9 @@ object InAppUpdater {
 
     private fun fetchExpectedSha256(url: String): String? = runCatching {
         val req = Request.Builder().url(url).header("User-Agent", "openzeekr-app").build()
-        client.newCall(req).execute().use { resp ->
+        val call = client.newCall(req)
+        activeCall = call
+        call.execute().use { resp ->
             if (!resp.isSuccessful) return null
             parseSha256(resp.body?.string().orEmpty())
         }
@@ -357,7 +390,6 @@ object InAppUpdater {
             ?: return null
 
         val sha = items.firstOrNull { it.name.equals("${chosen.name}.sha256", ignoreCase = true) }
-            ?: items.firstOrNull { it.name.lowercase(Locale.US).endsWith(".sha256") }
 
         return ApkAsset(
             name = chosen.name,

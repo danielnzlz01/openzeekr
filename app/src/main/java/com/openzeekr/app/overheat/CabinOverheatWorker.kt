@@ -482,15 +482,23 @@ class CabinOverheatWorker(
                 is OverheatDecision.VentSafeZone -> {
                     var ventSucceeded = false
                     if (decision.crackWindows) {
-                        val ventRes = deps.control.send(Command.WINDOW_VENT)
+                        val ventRes = com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
+                            deps.control,
+                            Command.WINDOW_VENT,
+                            minGapMs = 2_500L,
+                        )
                         ventSucceeded = ventRes is CallResult.Ok
-                        if (ventSucceeded) {
-                            delay(1_200L)
-                        } else {
+                        if (!ventSucceeded) {
                             Logx.w("overheat", "Stage 1 WINDOW_VENT failed: ${(ventRes as? CallResult.Err)?.message}")
                         }
                     }
-                    return when (val fanRes = deps.control.send(Command.CABIN_ON)) {
+                    return when (
+                        val fanRes = com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
+                            deps.control,
+                            Command.CABIN_ON,
+                            minGapMs = 3_500L,
+                        )
+                    ) {
                         is CallResult.Ok -> {
                             val summary = when {
                                 decision.crackWindows && ventSucceeded -> appContext.getString(
@@ -553,7 +561,11 @@ class CabinOverheatWorker(
 
                 is OverheatDecision.RunFullAc -> {
                     if (decision.closeWindowsFirst) {
-                        val closeRes = deps.control.send(Command.WINDOW_CLOSE)
+                        val closeRes = com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
+                            deps.control,
+                            Command.WINDOW_CLOSE,
+                            minGapMs = 2_500L,
+                        )
                         if (closeRes is CallResult.Err && rainConfirmed) {
                             handleUrgentWindowCloseFailure(
                                 appContext = appContext,
@@ -562,17 +574,18 @@ class CabinOverheatWorker(
                                 rawErr = closeRes.message,
                             )
                         }
-                        delay(1_500L)
                     }
                     val targetStr = String.format(Locale.US, "%.1f", cfg.targetCoolC.toDouble())
                     return when (
-                        val acRes = deps.control.send(
+                        val acRes = com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
+                            deps.control,
                             Command.CLIMATE_ZAF,
                             listOf(
                                 ServiceParameter("AC", "true"),
                                 ServiceParameter("AC.temp", targetStr),
                                 ServiceParameter("AC.duration", "15"),
                             ),
+                            minGapMs = if (decision.closeWindowsFirst) 4_000L else 2_500L,
                         )
                     ) {
                         is CallResult.Ok -> {

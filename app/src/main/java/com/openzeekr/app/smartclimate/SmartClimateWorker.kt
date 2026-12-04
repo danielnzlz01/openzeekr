@@ -200,7 +200,7 @@ class SmartClimateWorker(
                     ServiceParameter("AC.temp", tempParam),
                     ServiceParameter("AC.duration", "15"),
                 )
-                when (val res = deps.control.send(Command.CLIMATE_ZAF, acParams)) {
+                when (val res = com.openzeekr.app.resilience.CloudCommandChain.sendCommand(deps.control, Command.CLIMATE_ZAF, acParams)) {
                     is CallResult.Ok -> {
                         // Verify session was not stopped or switched while send() was in flight!
                         val postCfg = store.current()
@@ -210,19 +210,28 @@ class SmartClimateWorker(
 
                         var seatSent = postCfg.seatVentSentInSession
                         if (decision.enableDriverSeatVent) {
-                            delay(800L)
                             val seatParams = listOf(
                                 ServiceParameter("SV.11", "true"),
                                 ServiceParameter("SV.11.level", "3"),
                                 ServiceParameter("SV.11.duration", "15"),
                                 ServiceParameter("SH.11", "false"),
                             )
-                            if (deps.control.send(Command.CLIMATE_ZAF, seatParams) is CallResult.Ok) {
+                            if (com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
+                                    deps.control,
+                                    Command.CLIMATE_ZAF,
+                                    seatParams,
+                                    minGapMs = 2_500L,
+                                ) is CallResult.Ok
+                            ) {
                                 seatSent = true
                             }
                         } else if (seatSent && (!decision.isRapidPhase || postCfg.activeMode != SmartClimateStore.Mode.COOL)) {
-                            delay(800L)
-                            deps.control.send(Command.CLIMATE_ZAF, listOf(ServiceParameter("SV.11", "false")))
+                            com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
+                                deps.control,
+                                Command.CLIMATE_ZAF,
+                                listOf(ServiceParameter("SV.11", "false")),
+                                minGapMs = 2_500L,
+                            )
                             seatSent = false
                         }
 
@@ -492,7 +501,12 @@ class SmartClimateWorker(
         if (secrets.vin.isBlank() || !secrets.cloudReady) return CallResult.Ok(Unit)
 
         val acOff = runCatching {
-            deps.control.send(Command.CLIMATE_ZAF, listOf(ServiceParameter("AC", "false")))
+            com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
+                deps.control,
+                Command.CLIMATE_ZAF,
+                listOf(ServiceParameter("AC", "false")),
+                minGapMs = 2_000L,
+            )
         }.getOrElse {
             if (it is CancellationException) throw it
             CallResult.Err(it.message ?: "Network error")
@@ -500,18 +514,22 @@ class SmartClimateWorker(
         if (acOff is CallResult.Err) return acOff
 
         runCatching {
-            delay(600L)
-            deps.control.send(
+            com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
+                deps.control,
                 Command.CLIMATE_ZAF,
                 listOf(
                     ServiceParameter("SV.11", "false"),
                     ServiceParameter("SH.11", "false"),
                 ),
+                minGapMs = 2_000L,
             )
         }.onFailure { if (it is CancellationException) throw it }
         runCatching {
-            delay(600L)
-            deps.control.send(Command.CABIN_OFF)
+            com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
+                deps.control,
+                Command.CABIN_OFF,
+                minGapMs = 2_000L,
+            )
         }.onFailure { if (it is CancellationException) throw it }
         runCatching { deps.vehicleState.refreshAfterCommand() }
             .onFailure { if (it is CancellationException) throw it }

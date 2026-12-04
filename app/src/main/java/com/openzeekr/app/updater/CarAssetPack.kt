@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -80,7 +81,7 @@ object CarAssetPack {
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)
             .followRedirects(true)
-            .followSslRedirects(true)
+            .followSslRedirects(false)
             .build()
     }
 
@@ -93,6 +94,8 @@ object CarAssetPack {
 
     @Volatile
     private var activeJob: Job? = null
+    @Volatile
+    private var activeCall: okhttp3.Call? = null
 
     /** True if [assetPath] (e.g. `"cars/hero3d/7x/manifest.json"`) exists in APK assets or `filesDir`. */
     fun exists(context: Context, assetPath: String): Boolean {
@@ -200,14 +203,18 @@ object CarAssetPack {
     fun clearPack(context: Context) {
         if (isBusy()) return
         val appCtx = context.applicationContext
-        File(appCtx.filesDir, "cars").deleteRecursively()
-        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
-        Hero3dAssets.clearCache()
-        _revision.value++
         _state.value = State.Idle
+        scope.launch {
+            File(appCtx.filesDir, "cars").deleteRecursively()
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+            Hero3dAssets.clearCache()
+            _revision.value++
+        }
     }
 
     fun cancel() {
+        activeCall?.cancel()
+        activeCall = null
         activeJob?.cancel()
         activeJob = null
         _state.value = State.Idle
@@ -228,31 +235,38 @@ object CarAssetPack {
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "openzeekr-app")
             .build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return null
-            val body = resp.body?.string() ?: return null
+        val call = client.newCall(req)
+        activeCall = call
+        return call.execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val body = resp.body?.string() ?: return@use null
             val obj = json.parseToJsonElement(body).jsonObject
             val tag = obj["tag_name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-            val assets = obj["assets"]?.jsonArray ?: return null
-            val picked = InAppUpdater.selectApkAsset(assets) ?: return null
-            return Triple(tag.ifBlank { "latest" }, picked.downloadUrl, picked.sizeBytes)
+            val assets = obj["assets"]?.jsonArray ?: return@use null
+            val picked = InAppUpdater.selectApkAsset(assets) ?: return@use null
+            Triple(tag.ifBlank { "latest" }, picked.downloadUrl, picked.sizeBytes)
         }
     }
 
-    private fun downloadToFile(tag: String, url: String, expectedSize: Long, dest: File) {
+    private suspend fun downloadToFile(tag: String, url: String, expectedSize: Long, dest: File) {
         val req = Request.Builder().url(url).header("User-Agent", "openzeekr-app").build()
-        client.newCall(req).execute().use { resp ->
+        val call = client.newCall(req)
+        activeCall = call
+        call.execute().use { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("Upstream APK HTTP ${resp.code}")
             val body = resp.body ?: throw IllegalStateException("Empty download response")
             val total = body.contentLength().takeIf { it > 0L } ?: expectedSize
             var downloaded = 0L
             var lastEmit = 0L
-            _state.value = State.Downloading(tag, 0L, total)
+            if (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                _state.value = State.Downloading(tag, 0L, total)
+            }
 
             body.byteStream().use { input ->
                 FileOutputStream(dest).use { output ->
                     val buf = ByteArray(16 * 1024)
                     while (true) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         val n = input.read(buf)
                         if (n <= 0) break
                         output.write(buf, 0, n)
@@ -260,7 +274,9 @@ object CarAssetPack {
                         val now = System.currentTimeMillis()
                         if (now - lastEmit >= 120L || (total > 0L && downloaded >= total)) {
                             lastEmit = now
-                            _state.value = State.Downloading(tag, downloaded, total)
+                            if (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                                _state.value = State.Downloading(tag, downloaded, total)
+                            }
                         }
                     }
                     output.flush()
@@ -276,17 +292,30 @@ object CarAssetPack {
         onProgress: (Int) -> Unit,
     ): ExtractSummary {
         val staging = File(appCtx.filesDir, "cars_staging").apply { deleteRecursively(); mkdirs() }
+        val backup = File(appCtx.filesDir, "cars_old").apply { deleteRecursively() }
         val target = File(appCtx.filesDir, "cars")
         try {
             val summary = extractCarsFromZip(zipFile, staging, onProgress)
             if (summary.fileCount == 0) {
                 throw IllegalStateException("No 3D car assets found inside archive")
             }
-            target.deleteRecursively()
-            if (!staging.renameTo(target)) {
-                staging.copyRecursively(target, overwrite = true)
-                staging.deleteRecursively()
+            val hadExisting = target.exists()
+            val backedUp = if (hadExisting) target.renameTo(backup) else false
+            if (hadExisting && !backedUp) {
+                target.deleteRecursively()
             }
+            val swapped = staging.renameTo(target)
+            if (!swapped) {
+                try {
+                    staging.copyRecursively(target, overwrite = true)
+                    staging.deleteRecursively()
+                } catch (copyErr: Throwable) {
+                    target.deleteRecursively()
+                    if (backedUp) backup.renameTo(target)
+                    throw copyErr
+                }
+            }
+            backup.deleteRecursively()
             appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                 .putString(K_TAG, tag)
                 .putString(K_MODELS, summary.models.joinToString(","))
@@ -299,6 +328,8 @@ object CarAssetPack {
         } catch (t: Throwable) {
             staging.deleteRecursively()
             throw t
+        } finally {
+            activeCall = null
         }
     }
 
@@ -317,9 +348,12 @@ object CarAssetPack {
         return if (candidate.path.startsWith(basePrefix)) candidate else null
     }
 
+    private const val MAX_EXTRACT_FILES = 2_000
+    private const val MAX_EXTRACT_BYTES = 250L * 1024L * 1024L
+
     /**
      * Extracts ONLY `assets/cars/...` (or `cars/...`) entries from [zipFile] into [destCarsDir].
-     * Ignores all other APK/ZIP entries (DEX, native libs, manifest) and blocks zip-slip paths.
+     * Ignores all other APK/ZIP entries (DEX, native libs, manifest) and blocks zip-slip & zip-bombs.
      */
     internal fun extractCarsFromZip(
         zipFile: File,
@@ -342,6 +376,9 @@ object CarAssetPack {
                     name.startsWith("cars/") -> name.removePrefix("cars/")
                     else -> continue
                 }
+                if (count >= MAX_EXTRACT_FILES) {
+                    throw IllegalStateException("Archive exceeds max allowed asset count ($MAX_EXTRACT_FILES)")
+                }
                 val outFile = safeResolveInside(destCarsDir, rel) ?: continue
                 outFile.parentFile?.mkdirs()
                 zip.getInputStream(entry).use { input ->
@@ -349,8 +386,11 @@ object CarAssetPack {
                         while (true) {
                             val r = input.read(buf)
                             if (r <= 0) break
-                            output.write(buf, 0, r)
                             totalBytes += r
+                            if (totalBytes > MAX_EXTRACT_BYTES) {
+                                throw IllegalStateException("Archive exceeds max allowed size (250 MB)")
+                            }
+                            output.write(buf, 0, r)
                         }
                     }
                 }

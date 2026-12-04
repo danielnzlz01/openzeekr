@@ -197,7 +197,10 @@ class ParkGateWorker(
         if (step.directive == ValetDirective.ExpiredMaxDuration || step.nextSession == null) {
             val summary = valetStore.finishValetSession(snap.odometerKm)
             AutomationStatusNotifier.dismiss(applicationContext, NOTIF_ID_VALET_ACTIVE)
+            AutomationStatusNotifier.dismiss(applicationContext, NOTIF_ID_VALET_GEOFENCE)
             ValetLockWidget.refreshAll(applicationContext)
+            com.openzeekr.app.carbridge.CarBridgeStore.get(applicationContext).markDirty(valetSessionChange = true)
+            com.openzeekr.app.carbridge.CarBridgeSyncWorker.syncNow(applicationContext, force = true)
             if (summary != null) {
                 postSimpleSecurityAlert(
                     id = NOTIF_ID_VALET,
@@ -230,18 +233,22 @@ class ParkGateWorker(
             nowMs = nowMs,
         )
         if (geoVerdict.shouldAlert) {
-            Logx.w("parkgate", "valet remote geofence BREACH: ${geoVerdict.distanceM}m > ${geoRadiusM}m")
-            postSimpleSecurityAlert(
-                id = NOTIF_ID_VALET_GEOFENCE,
-                title = applicationContext.getString(R.string.valet_geofence_alert_title),
-                body = applicationContext.getString(
-                    R.string.valet_geofence_alert_body,
-                    deviceLabel,
-                    geoVerdict.distanceM,
-                    geoRadiusM,
-                ),
-                loud = true,
-            )
+            if (valetStore.wasCarGeofenceAlertRecent(nowMs)) {
+                Logx.d("parkgate", "valet remote geofence (${geoVerdict.distanceM}m) suppressed: car-side alert arrived <60s ago")
+            } else {
+                Logx.w("parkgate", "valet remote geofence BREACH: ${geoVerdict.distanceM}m > ${geoRadiusM}m")
+                postSimpleSecurityAlert(
+                    id = NOTIF_ID_VALET_GEOFENCE,
+                    title = applicationContext.getString(R.string.valet_geofence_alert_title),
+                    body = applicationContext.getString(
+                        R.string.valet_geofence_alert_body,
+                        deviceLabel,
+                        geoVerdict.distanceM,
+                        geoRadiusM,
+                    ),
+                    loud = true,
+                )
+            }
         }
 
         when (val dir = step.directive) {
@@ -347,7 +354,10 @@ class ParkGateWorker(
         val finalOdo = statusBean?.additionalVehicleStatus?.maintenanceStatus?.odometer
         val summary = valetStore.finishValetSession(finalOdo) ?: return Result.success()
         AutomationStatusNotifier.dismiss(applicationContext, NOTIF_ID_VALET_ACTIVE)
+        AutomationStatusNotifier.dismiss(applicationContext, NOTIF_ID_VALET_GEOFENCE)
         ValetLockWidget.refreshAll(applicationContext)
+        com.openzeekr.app.carbridge.CarBridgeStore.get(applicationContext).markDirty(valetSessionChange = true)
+        com.openzeekr.app.carbridge.CarBridgeSyncWorker.syncNow(applicationContext, force = true)
         Logx.d("parkgate", "valet finished on BT reconnect -> $summary")
         postSimpleSecurityAlert(
             id = NOTIF_ID_VALET,
@@ -552,7 +562,7 @@ class ParkGateWorker(
     // =========================================================================
 
     private suspend fun sendLockAndVerify(deps: Deps): VehicleStatusBean? {
-        val sendRes = deps.control.send(Command.LOCK)
+        val sendRes = com.openzeekr.app.resilience.CloudCommandChain.sendCommand(deps.control, Command.LOCK)
         if (sendRes is CallResult.Err) {
             Logx.w("parkgate", "Command.LOCK failed: ${sendRes.message}")
             return null
@@ -600,7 +610,7 @@ class ParkGateWorker(
 
         val shouldArmSentry = !sentryArmed && (forceArmSentry || (btCfg.enabled && outsideZones))
         if (shouldArmSentry) {
-            when (val res = deps.control.send(Command.SENTINEL_ON)) {
+            when (val res = com.openzeekr.app.resilience.CloudCommandChain.sendCommand(deps.control, Command.SENTINEL_ON)) {
                 is CallResult.Ok -> {
                     val confirmed = confirmSentryArmed(deps.control)
                     sentryArmed = confirmed != SentryConfirm.STILL_OFF
@@ -1046,7 +1056,7 @@ class ParkGateWorker(
             postValetActiveNotification(appCtx, label)
             enqueueValetPoll(appCtx, label, delaySec = delaySec, append = false)
             ValetLockWidget.refreshAll(appCtx)
-            com.openzeekr.app.carbridge.CarBridgeStore.get(appCtx).markDirty()
+            com.openzeekr.app.carbridge.CarBridgeStore.get(appCtx).markDirty(valetSessionChange = true)
             com.openzeekr.app.carbridge.CarBridgeSyncWorker.syncNow(appCtx, force = true)
         }
 
@@ -1065,7 +1075,7 @@ class ParkGateWorker(
             )
             cancelValetLoop(appCtx)
             ValetLockWidget.refreshAll(appCtx)
-            com.openzeekr.app.carbridge.CarBridgeStore.get(appCtx).markDirty()
+            com.openzeekr.app.carbridge.CarBridgeStore.get(appCtx).markDirty(valetSessionChange = true)
             com.openzeekr.app.carbridge.CarBridgeSyncWorker.syncNow(appCtx, force = true)
             return summary
         }
@@ -1170,6 +1180,7 @@ class ParkGateWorker(
             WorkManager.getInstance(context.applicationContext).cancelUniqueWork(WORK_VALET_LOOP)
             AutomationStatusNotifier.dismiss(context, NOTIF_ID_VALET)
             AutomationStatusNotifier.dismiss(context, NOTIF_ID_VALET_ACTIVE)
+            AutomationStatusNotifier.dismiss(context, NOTIF_ID_VALET_GEOFENCE)
         }
     }
 }

@@ -250,27 +250,20 @@ object SentryNtfyClient {
     }
 
     /**
-     * Polls `<topic>` briefly for `zeekr-shortcut-car`'s `car,sunshade,ack` reply matching [reqId].
-     * Returns `true` if local ECARX actuation succeeded, `false` if car reported an error, or `null`
-     * if the head unit has not replied yet (e.g. still waking LTE out of a garage).
+     * Streams `<topic>` briefly for `zeekr-shortcut-car`'s `car,sunshade,ack` reply matching [reqId]
+     * over a single streaming GET (1 HTTP call instead of polling every 1.1 s).
      */
     suspend fun awaitSunshadeAck(
         serverUrl: String,
         topic: String,
         reqId: String,
         maxWaitMs: Long = 4_500L,
-        since: String = "5m",
+        since: String = "1m",
     ): Boolean? {
-        val deadline = System.currentTimeMillis() + maxWaitMs
-        while (System.currentTimeMillis() < deadline) {
-            kotlinx.coroutines.delay(1_100L)
-            val msgs = pollMessages(serverUrl, topic, since).getOrNull().orEmpty()
-            val match = msgs.lastOrNull { it.isSunshadeAck && it.requestIdTag == reqId }
-            if (match != null) {
-                return match.isAckOk
-            }
+        val res = awaitReplyStreamingDetailed(serverUrl, topic, maxWaitMs = maxWaitMs, since = since) {
+            it.isSunshadeAck && it.requestIdTag == reqId
         }
-        return null
+        return res.message?.isAckOk
     }
 
     /** Publishes a unified `cmd: "car_cfg"` JSON payload to `<topic>-cmd`. */
@@ -292,39 +285,85 @@ object SentryNtfyClient {
         }
     }
 
+    internal data class StreamReplyResult(
+        val message: RawNtfyMessage? = null,
+        val rateLimited: Boolean = false,
+    )
+
     /**
      * Opens a SINGLE streaming NDJSON GET (`/<topic>/json?since=...`) with a bounded [maxWaitMs]
-     * call timeout and returns the first message matching [predicate], closing immediately once
-     * received. Cuts ntfy HTTP calls per sync/ping from 6–9 down to 1 GET!
+     * call timeout and returns the first message matching [predicate].
+     *
+     * Properly cancels the underlying OkHttp [okhttp3.Call] both on coroutine cancellation AND
+     * immediately upon match so no `Dispatchers.IO` thread or HTTP connection leaks.
      */
-    internal fun awaitReplyStreaming(
+    internal suspend fun awaitReplyStreamingDetailed(
         serverUrl: String,
         topic: String,
         maxWaitMs: Long,
         since: String = "30s",
         predicate: (RawNtfyMessage) -> Boolean,
-    ): RawNtfyMessage? = runCatching {
+    ): StreamReplyResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val base = SentryNtfyStore.normalizeServer(serverUrl)
         val t = topic.trim()
-        if (base.isEmpty() || !SentryNtfyStore.isValidTopic(t)) return null
-        val url = "$base/$t/json?since=$since".toHttpUrlOrNull() ?: return null
+        if (base.isEmpty() || !SentryNtfyStore.isValidTopic(t)) return@withContext StreamReplyResult()
+        val url = "$base/$t/json?since=$since".toHttpUrlOrNull() ?: return@withContext StreamReplyResult()
         val streamClient = http.newBuilder()
             .callTimeout(maxWaitMs, TimeUnit.MILLISECONDS)
             .readTimeout(maxWaitMs, TimeUnit.MILLISECONDS)
             .build()
         val req = Request.Builder().url(url).get().build()
-        streamClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return null
-            val reader = resp.body?.charStream()?.buffered() ?: return null
-            while (true) {
-                val line = reader.readLine() ?: break
-                if (line.isBlank()) continue
-                val msg = parseNdjson(line).firstOrNull() ?: continue
-                if (predicate(msg)) return msg
+        val call = streamClient.newCall(req)
+        val cancelHandle = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+            ?.invokeOnCompletion { call.cancel() }
+        try {
+            call.execute().use { resp ->
+                if (resp.code == 429) return@withContext StreamReplyResult(rateLimited = true)
+                if (!resp.isSuccessful) return@withContext StreamReplyResult()
+                val reader = resp.body?.charStream()?.buffered() ?: return@withContext StreamReplyResult()
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isBlank()) continue
+                    val msg = parseNdjson(line).firstOrNull() ?: continue
+                    if (predicate(msg)) {
+                        // Abort remaining chunked stream immediately so resp.close() does not stall 100 ms.
+                        call.cancel()
+                        return@withContext StreamReplyResult(message = msg)
+                    }
+                }
             }
+            StreamReplyResult()
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            call.cancel()
+            throw ce
+        } catch (_: Throwable) {
+            StreamReplyResult()
+        } finally {
+            cancelHandle?.dispose()
         }
-        null
-    }.getOrNull()
+    }
+
+    internal suspend fun awaitReplyStreaming(
+        serverUrl: String,
+        topic: String,
+        maxWaitMs: Long,
+        since: String = "30s",
+        predicate: (RawNtfyMessage) -> Boolean,
+    ): RawNtfyMessage? = awaitReplyStreamingDetailed(serverUrl, topic, maxWaitMs, since, predicate).message
+
+    /** Streams `<topic>` for a manual snapshot / USB recovery reply matching [reqId] (1 HTTP GET). */
+    suspend fun awaitSnapshotReply(
+        serverUrl: String,
+        topic: String,
+        reqId: String,
+        targetEventId: String? = null,
+        minTimeSec: Long = 0L,
+        maxWaitMs: Long = 55_000L,
+        since: String = "1m",
+    ): RawNtfyMessage? = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = since) {
+        it.requestIdTag == reqId ||
+            (!targetEventId.isNullOrBlank() && it.targetEventIdTag == targetEventId && !it.isErrorReply && it.timeSec >= minTimeSec)
+    }
 
     /** Streams `<topic>` for `zeekr-shortcut-car`'s `car,cfg,ack,req_<id>,ok|error` confirmation (1 HTTP GET). */
     suspend fun awaitCfgAck(
@@ -333,11 +372,14 @@ object SentryNtfyClient {
         reqId: String,
         maxWaitMs: Long = 8_000L,
         since: String = "30s",
-    ): CfgAckResult? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val match = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = since) {
+    ): CfgAckResult? {
+        val res = awaitReplyStreamingDetailed(serverUrl, topic, maxWaitMs = maxWaitMs, since = since) {
             it.isCfgAck && it.requestIdTag == reqId
         }
-        match?.let {
+        if (res.rateLimited) {
+            return CfgAckResult(ok = false, carVersion = null, message = "ntfy HTTP 429 rate limited")
+        }
+        return res.message?.let {
             CfgAckResult(
                 ok = it.isAckOk,
                 carVersion = it.cfgVersionTag,

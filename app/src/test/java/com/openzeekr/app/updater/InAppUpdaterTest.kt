@@ -79,4 +79,19 @@ class InAppUpdaterTest {
             tmp.delete()
         }
     }
+
+    @Test
+    fun selectApkAsset_ignoresUnrelatedWearSha256Sidecar() {
+        val raw = """
+            [
+              {"name": "OpenZeekr-v0.3.1.7-wear.apk", "browser_download_url": "https://example.com/wear.apk", "size": 1000},
+              {"name": "OpenZeekr-v0.3.1.7-wear.apk.sha256", "browser_download_url": "https://example.com/wear.apk.sha256", "size": 96},
+              {"name": "OpenZeekr-v0.3.1.7-release.apk", "browser_download_url": "https://example.com/release.apk", "size": 34567890}
+            ]
+        """.trimIndent()
+        val picked = InAppUpdater.selectApkAsset(Json.parseToJsonElement(raw).jsonArray)
+        assertNotNull(picked)
+        assertEquals("OpenZeekr-v0.3.1.7-release.apk", picked!!.name)
+        assertNull(picked.sha256Url)
+    }
 }
