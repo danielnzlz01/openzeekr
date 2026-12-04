@@ -173,6 +173,14 @@ data class CarBridgeConfig(
 
     /** Alias for UI clarity: settings currently differ from the car's last confirmed snapshot. */
     val isOutdated: Boolean get() = pendingSync
+
+    /**
+     * True when settings hashes already match the car's last confirmed snapshot, yet a manual
+     * `Sync now` attempt is waiting for the car or failed (so the UI shows a warning + error
+     * instead of falsely displaying green `Synced` with an outdated timestamp).
+     */
+    val hasSyncWarning: Boolean
+        get() = !syncingNow && !isOutdated && (syncRequested || lastSyncError.isNotBlank())
 }
 
 /**
@@ -667,15 +675,25 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 )
             }
             return if (currentFp.overall == prev.syncedOverallHash) {
-                // Exact match (including if user moved a slider and placed it right back!).
-                // Preserve syncRequested when a live Valet session push is queued awaiting car wake.
-                prev.copy(
-                    currentOverallHash = currentFp.overall,
-                    outdatedSinceMs = if (prev.valetSyncPending) prev.outdatedSinceMs else 0L,
-                    syncRequested = prev.valetSyncPending && prev.syncRequested,
-                    lastSyncError = if (prev.valetSyncPending) prev.lastSyncError else "",
-                    syncedCfgVersion = if (prev.valetSyncPending) prev.syncedCfgVersion else maxOf(prev.syncedCfgVersion, prev.localCfgVersion),
-                )
+                // If user moved a setting away from baseline and reverted it right back -> clear pending warning cleanly.
+                // If settings were ALREADY equal (e.g. user tapped Sync now while car was asleep and then reopened tab),
+                // preserve syncRequested + lastSyncError so the amber warning stays visible until the car confirms!
+                val wasDrifted = prev.currentOverallHash.isNotEmpty() && prev.currentOverallHash != prev.syncedOverallHash
+                if (wasDrifted && !prev.valetSyncPending) {
+                    prev.copy(
+                        currentOverallHash = currentFp.overall,
+                        outdatedSinceMs = 0L,
+                        syncRequested = false,
+                        lastSyncError = "",
+                        syncedCfgVersion = maxOf(prev.syncedCfgVersion, prev.localCfgVersion),
+                    )
+                } else {
+                    prev.copy(
+                        currentOverallHash = currentFp.overall,
+                        outdatedSinceMs = if (prev.valetSyncPending) prev.outdatedSinceMs else 0L,
+                        syncedCfgVersion = if (prev.valetSyncPending || prev.syncRequested) prev.syncedCfgVersion else maxOf(prev.syncedCfgVersion, prev.localCfgVersion),
+                    )
+                }
             } else {
                 prev.copy(
                     currentOverallHash = currentFp.overall,

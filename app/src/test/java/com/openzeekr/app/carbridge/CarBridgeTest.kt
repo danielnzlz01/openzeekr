@@ -455,4 +455,44 @@ class CarBridgeTest {
         assertFalse(reverted.isOutdated)
         assertTrue(reverted.isSynced)
     }
+
+    @Test
+    fun manualSyncWarning_preservedAcrossTabReopenAndClearedOnRevert() {
+        val fpBase = CarBridgeStore.computeConfigFingerprint(true, 0, 0, CarBridgeConfig())
+        val synced = CarBridgeConfig(
+            localCfgVersion = 10L,
+            syncedCfgVersion = 10L,
+            lastSyncedAtMs = 1_000L,
+            syncedOverallHash = fpBase.overall,
+            currentOverallHash = fpBase.overall,
+        )
+        assertFalse(synced.hasSyncWarning)
+
+        // User taps Sync now when hashes already match, car doesn't reply -> recordSyncPending state:
+        val afterTimeout = synced.copy(
+            localCfgVersion = 11L,
+            syncRequested = true,
+            lastSyncError = "car asleep or offline",
+            syncingNow = false,
+        )
+        assertFalse(afterTimeout.isOutdated)
+        assertTrue(afterTimeout.hasSyncWarning)
+
+        // Re-opening Automations tab calls applyFingerprintDiff with same fpBase -> MUST keep warning!
+        val afterTabReopen = CarBridgeStore.applyFingerprintDiff(afterTimeout, fpBase, nowMs = 2_000L)
+        assertTrue(afterTabReopen.hasSyncWarning)
+        assertTrue(afterTabReopen.syncRequested)
+        assertEquals("car asleep or offline", afterTabReopen.lastSyncError)
+
+        // Moving a setting away and back to baseline -> clears warning cleanly back to green Synced!
+        val fpEdited = CarBridgeStore.computeConfigFingerprint(true, 15, 0, afterTabReopen)
+        val drifted = CarBridgeStore.applyFingerprintDiff(afterTabReopen, fpEdited, nowMs = 3_000L)
+        assertTrue(drifted.isOutdated)
+        assertFalse(drifted.hasSyncWarning)
+
+        val revertedBack = CarBridgeStore.applyFingerprintDiff(drifted, fpBase, nowMs = 4_000L)
+        assertFalse(revertedBack.isOutdated)
+        assertFalse(revertedBack.hasSyncWarning)
+        assertTrue(revertedBack.isSynced)
+    }
 }

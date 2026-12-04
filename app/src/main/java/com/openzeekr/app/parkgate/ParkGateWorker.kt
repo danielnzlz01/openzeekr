@@ -441,6 +441,13 @@ class ParkGateWorker(
                         watchesStarted = watchesStartedUnlocked,
                         lastOpen = lastOpenPart,
                     )
+                } else if (btCfg.enabled) {
+                    Logx.w("parkgate", "automatic ParkGate cloud status timed out (${st.message}) -> notifying user")
+                    postAutoSentrySkippedWithAction(
+                        deviceLabel = deviceLabel,
+                        title = applicationContext.getString(R.string.bt_sentry_notif_skipped_offline),
+                        body = applicationContext.getString(R.string.bt_sentry_notif_skipped_offline_body, deviceLabel),
+                    )
                 }
                 return Result.success()
             }
@@ -590,14 +597,15 @@ class ParkGateWorker(
         postArmedBanner: Boolean,
     ): Boolean {
         val btCfg = BtAutoSentryStore.get(applicationContext).current()
-        val outsideZones = if (forceArmSentry) {
-            true
+        val zoneVerdict: BtAutoSentryLocation.ZoneVerdict? = if (forceArmSentry) {
+            BtAutoSentryLocation.ZoneVerdict.OutsideZones("forced")
         } else if (btCfg.enabled) {
             val zones = deps.config.current().sentryExclusionZones
-            BtAutoSentryLocation.evaluateZones(applicationContext, status, zones) is BtAutoSentryLocation.ZoneVerdict.OutsideZones
+            BtAutoSentryLocation.evaluateZones(applicationContext, status, zones)
         } else {
-            false
+            null
         }
+        val outsideZones = zoneVerdict is BtAutoSentryLocation.ZoneVerdict.OutsideZones
 
         var sentryArmed = false
         when (val ctrl = deps.control.controlState()) {
@@ -637,7 +645,7 @@ class ParkGateWorker(
                             category = CarNotificationCategory.SECURITY,
                             title = applicationContext.getString(R.string.bt_sentry_notif_failed_title),
                             body = applicationContext.getString(R.string.valet_notif_lock_failed_body, deviceLabel, "Sentry still off"),
-                            alertUser = false,
+                            alertUser = true,
                         )
                     }
                 }
@@ -650,11 +658,20 @@ class ParkGateWorker(
                             category = CarNotificationCategory.SECURITY,
                             title = applicationContext.getString(R.string.bt_sentry_notif_failed_title),
                             body = CloudRetryPolicy.friendlyReason(applicationContext, res.message),
-                            alertUser = false,
+                            alertUser = true,
                         )
                     }
                 }
             }
+        } else if (!sentryArmed && !forceArmSentry && btCfg.enabled && postArmedBanner &&
+            zoneVerdict is BtAutoSentryLocation.ZoneVerdict.LocationUnavailable
+        ) {
+            Logx.w("parkgate", "Auto-Sentry skipped: location unavailable with Trusted Areas configured -> notifying user")
+            postAutoSentrySkippedWithAction(
+                deviceLabel = deviceLabel,
+                title = applicationContext.getString(R.string.bt_sentry_notif_skipped_no_loc_title),
+                body = applicationContext.getString(R.string.bt_sentry_notif_skipped_no_loc_body, deviceLabel),
+            )
         }
 
         startNonSentryParkedWatches(
@@ -751,6 +768,14 @@ class ParkGateWorker(
     }
 
     private fun postStillUnlockedNotification(deviceLabel: String, body: String) {
+        postAutoSentrySkippedWithAction(
+            deviceLabel = deviceLabel,
+            title = applicationContext.getString(R.string.parkgate_still_unlocked_title),
+            body = body,
+        )
+    }
+
+    private fun postAutoSentrySkippedWithAction(deviceLabel: String, title: String, body: String) {
         if (!AutomationStatusNotifier.canPost(applicationContext)) return
         CarNotifier.ensureChannels(applicationContext)
         val mgr = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
@@ -771,7 +796,7 @@ class ParkGateWorker(
         )
         val notif = NotificationCompat.Builder(applicationContext, CarNotificationCategory.SECURITY.channelId)
             .setSmallIcon(com.openzeekr.core.R.drawable.ic_logo)
-            .setContentTitle(applicationContext.getString(R.string.parkgate_still_unlocked_title))
+            .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(contentPi)
