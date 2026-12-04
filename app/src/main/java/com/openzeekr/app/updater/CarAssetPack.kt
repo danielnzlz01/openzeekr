@@ -348,8 +348,10 @@ object CarAssetPack {
         return if (candidate.path.startsWith(basePrefix)) candidate else null
     }
 
-    private const val MAX_EXTRACT_FILES = 2_000
-    private const val MAX_EXTRACT_BYTES = 250L * 1024L * 1024L
+    // Upstream borconi/openzeekr v0.3.1 ships 3,235 files (~28.4 MB) under assets/cars/ across 5 models;
+    // keep generous headroom for future models while still blocking zip bombs.
+    private const val MAX_EXTRACT_FILES = 20_000
+    private const val MAX_EXTRACT_BYTES = 512L * 1024L * 1024L
 
     /**
      * Extracts ONLY `assets/cars/...` (or `cars/...`) entries from [zipFile] into [destCarsDir].
@@ -388,7 +390,7 @@ object CarAssetPack {
                             if (r <= 0) break
                             totalBytes += r
                             if (totalBytes > MAX_EXTRACT_BYTES) {
-                                throw IllegalStateException("Archive exceeds max allowed size (250 MB)")
+                                throw IllegalStateException("Archive exceeds max allowed size (${MAX_EXTRACT_BYTES / (1024L * 1024L)} MB)")
                             }
                             output.write(buf, 0, r)
                         }
