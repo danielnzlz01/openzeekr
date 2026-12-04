@@ -146,7 +146,7 @@ class CarBridgeSyncWorker(
         private const val KEY_FORCE = "force"
         private const val KEY_BT_CATCHUP = "bt_catchup"
         private const val KEY_ATTEMPT = "attempt"
-        private const val ACK_WAIT_MS = 8_000L
+        private const val ACK_WAIT_MS = 10_000L
         private const val BT_INITIAL_DELAY_SEC = 8L
         private const val BT_FOLLOWUP_DELAY_SEC = 45L
 

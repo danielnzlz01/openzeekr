@@ -15,6 +15,7 @@
     <string name="car_bridge_sync_pill_syncing">Sincronizando…</string>
     <string name="car_bridge_sync_pill_idle">Listo</string>
     <string name="car_bridge_sync_status_synced">✓ Confirmado en el coche a las %1$s</string>
+    <string name="car_bridge_sync_status_retry_failed">Última confirmación a las %1$s · esperando al coche (%2$s)</string>
     <string name="car_bridge_sync_status_pending">⏳ Pendiente — se sincronizará al conectar Bluetooth o despertar el coche (%1$s)</string>
     <string name="car_bridge_sync_status_pending_short">⏳ Pendiente — se reintentará por BT / señal</string>
     <string name="car_bridge_sync_status_never">Sin sincronizar aún — toca Sincronizar cuando el coche esté despierto</string>

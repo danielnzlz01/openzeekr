@@ -301,7 +301,7 @@ object SentryNtfyClient {
         serverUrl: String,
         topic: String,
         maxWaitMs: Long,
-        since: String = "30s",
+        since: String = "1m",
         predicate: (RawNtfyMessage) -> Boolean,
     ): StreamReplyResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val base = SentryNtfyStore.normalizeServer(serverUrl)
@@ -312,33 +312,54 @@ object SentryNtfyClient {
             .callTimeout(maxWaitMs, TimeUnit.MILLISECONDS)
             .readTimeout(maxWaitMs, TimeUnit.MILLISECONDS)
             .build()
-        val req = Request.Builder().url(url).get().build()
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/x-ndjson")
+            .header("Accept-Encoding", "identity")
+            .get()
+            .build()
         val call = streamClient.newCall(req)
         val cancelHandle = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
             ?.invokeOnCompletion { call.cancel() }
+        var matched: RawNtfyMessage? = null
+        var rateLimited = false
         try {
             call.execute().use { resp ->
-                if (resp.code == 429) return@withContext StreamReplyResult(rateLimited = true)
-                if (!resp.isSuccessful) return@withContext StreamReplyResult()
-                val reader = resp.body?.charStream()?.buffered() ?: return@withContext StreamReplyResult()
-                while (true) {
-                    val line = reader.readLine() ?: break
-                    if (line.isBlank()) continue
-                    val msg = parseNdjson(line).firstOrNull() ?: continue
-                    if (predicate(msg)) {
-                        // Abort remaining chunked stream immediately so resp.close() does not stall 100 ms.
-                        call.cancel()
-                        return@withContext StreamReplyResult(message = msg)
+                if (resp.code == 429) {
+                    rateLimited = true
+                } else if (resp.isSuccessful) {
+                    val reader = resp.body?.charStream()?.buffered()
+                    if (reader != null) {
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isBlank()) continue
+                            val msg = parseNdjson(line).firstOrNull() ?: continue
+                            if (predicate(msg)) {
+                                matched = msg
+                                // Abort remaining chunked stream immediately so resp.close() does not stall.
+                                call.cancel()
+                                break
+                            }
+                        }
                     }
                 }
             }
-            StreamReplyResult()
+            StreamReplyResult(message = matched, rateLimited = rateLimited)
         } catch (ce: kotlinx.coroutines.CancellationException) {
             call.cancel()
             throw ce
-        } catch (_: Throwable) {
-            StreamReplyResult()
+        } catch (t: Throwable) {
+            // If we already captured the matching reply before call.cancel() aborted resp.close(), return it!
+            if (matched != null) {
+                StreamReplyResult(message = matched)
+            } else {
+                if (t !is java.io.InterruptedIOException && !call.isCanceled()) {
+                    runCatching { com.openzeekr.app.util.Logx.w("sentryntfy", "stream wait failed: ${t.javaClass.simpleName}") }
+                }
+                StreamReplyResult(rateLimited = rateLimited)
+            }
         } finally {
+            runCatching { call.cancel() }
             cancelHandle?.dispose()
         }
     }
@@ -347,7 +368,7 @@ object SentryNtfyClient {
         serverUrl: String,
         topic: String,
         maxWaitMs: Long,
-        since: String = "30s",
+        since: String = "1m",
         predicate: (RawNtfyMessage) -> Boolean,
     ): RawNtfyMessage? = awaitReplyStreamingDetailed(serverUrl, topic, maxWaitMs, since, predicate).message
 
@@ -370,8 +391,8 @@ object SentryNtfyClient {
         serverUrl: String,
         topic: String,
         reqId: String,
-        maxWaitMs: Long = 8_000L,
-        since: String = "30s",
+        maxWaitMs: Long = 10_000L,
+        since: String = "1m",
     ): CfgAckResult? {
         val res = awaitReplyStreamingDetailed(serverUrl, topic, maxWaitMs = maxWaitMs, since = since) {
             it.isCfgAck && it.requestIdTag == reqId
@@ -425,11 +446,11 @@ object SentryNtfyClient {
     suspend fun requestLiveStatusWithRaw(
         serverUrl: String,
         topic: String,
-        maxWaitMs: Long = 6_000L,
+        maxWaitMs: Long = 10_000L,
     ): LiveStatusReply? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val reqId = newRequestId()
         if (publishStatusPing(serverUrl, topic, reqId).isFailure) return@withContext null
-        val match = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "30s") {
+        val match = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "1m") {
             it.isStatusReply && it.requestIdTag == reqId
         } ?: return@withContext null
         val parsed = com.openzeekr.app.carbridge.CarBridgeStore.parseLiveStatusJson(
@@ -541,9 +562,9 @@ object SentryNtfyClient {
         serverUrl: String,
         topic: String,
         reqId: String,
-        maxWaitMs: Long = 6_000L,
+        maxWaitMs: Long = 8_000L,
     ): ActionAckResult? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val match = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "30s") {
+        val match = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "1m") {
             it.isFindAck && it.requestIdTag == reqId
         }
         match?.let { ActionAckResult(ok = it.isAckOk, message = it.message) }
@@ -630,7 +651,7 @@ object SentryNtfyClient {
         reqId: String,
         maxWaitMs: Long = 10_000L,
     ): ActionAckResult? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val match = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "30s") {
+        val match = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "1m") {
             it.isWarnAck && it.requestIdTag == reqId
         }
         match?.let { ActionAckResult(ok = it.isAckOk, message = it.message) }

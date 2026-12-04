@@ -55,6 +55,15 @@ object BtAutoSentryLocation {
             return classifyPoint(phoneFix.latitude, phoneFix.longitude, zones, source = "phone-location-manager")
         }
 
+        val liveSnap = runCatching { com.openzeekr.app.carbridge.CarBridgeStore.get(context).currentLiveStatus() }.getOrNull()
+        val nowMs = System.currentTimeMillis()
+        if (liveSnap != null && liveSnap.lat != null && liveSnap.lon != null &&
+            isValidLatLng(liveSnap.lat, liveSnap.lon) &&
+            (nowMs - liveSnap.receivedAtMs) in 0L..MAX_CACHED_AGE_MS
+        ) {
+            return classifyPoint(liveSnap.lat, liveSnap.lon, zones, source = "vehicle-local-gps")
+        }
+
         return ZoneVerdict.LocationUnavailable
     }
 
@@ -179,7 +188,7 @@ object BtAutoSentryLocation {
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-    private const val MAX_CACHED_AGE_MS = 180_000L // 3 minutes
+    private const val MAX_CACHED_AGE_MS = 900_000L // 15 minutes (matches car-side pre-garage cache)
     private const val MAX_ACCEPTABLE_ACCURACY_M = 300f
     private const val PROVIDER_TIMEOUT_MS = 6_000L
 }

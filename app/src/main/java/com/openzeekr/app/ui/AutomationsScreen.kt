@@ -101,6 +101,7 @@ internal fun CarBridgeSyncCard(
     val detailColor = when {
         bridge.syncingNow -> Brand.accent
         bridge.isOutdated -> Brand.crit
+        bridge.hasSyncWarning -> Brand.energy
         bridge.isSynced && bridge.lastSyncedAtMs > 0L -> Brand.good
         else -> Brand.muted
     }
@@ -124,11 +125,16 @@ internal fun CarBridgeSyncCard(
             if (!ntfyCfg.isConfigured) {
                 StudioNote(stringResource(R.string.car_bridge_sync_not_configured), icon = Icons.Outlined.Info)
             } else {
-                Text(detailLine, fontSize = 12.5.sp, color = detailColor, fontWeight = if (bridge.isOutdated) FontWeight.SemiBold else FontWeight.Normal)
+                Text(
+                    detailLine,
+                    fontSize = 12.5.sp,
+                    color = detailColor,
+                    fontWeight = if (bridge.isOutdated || bridge.hasSyncWarning) FontWeight.SemiBold else FontWeight.Normal,
+                )
                 StudioButton(
                     text = stringResource(R.string.car_bridge_sync_now_btn),
                     modifier = Modifier.fillMaxWidth(),
-                    style = if (bridge.isOutdated) StudioButtonStyle.Primary else StudioButtonStyle.Tonal,
+                    style = if (bridge.isOutdated || bridge.hasSyncWarning) StudioButtonStyle.Primary else StudioButtonStyle.Tonal,
                     busy = bridge.syncingNow,
                     onClick = ::triggerSync,
                 )
@@ -150,7 +156,7 @@ internal fun CarBridgeSyncCard(
                             detailLine,
                             fontSize = 12.sp,
                             color = detailColor,
-                            fontWeight = if (bridge.isOutdated) FontWeight.SemiBold else FontWeight.Normal,
+                            fontWeight = if (bridge.isOutdated || bridge.hasSyncWarning) FontWeight.SemiBold else FontWeight.Normal,
                             modifier = Modifier.weight(1f).padding(end = 8.dp),
                         )
                         Text(pillText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = pillColor)
@@ -237,6 +243,7 @@ internal fun SmartReadyToDriveSection(
 internal fun syncPillInfo(bridge: CarBridgeConfig): Pair<String, androidx.compose.ui.graphics.Color> = when {
     bridge.syncingNow -> stringResource(R.string.car_bridge_sync_pill_syncing) to Brand.accent
     bridge.isOutdated -> stringResource(R.string.car_bridge_sync_pill_outdated) to Brand.crit
+    bridge.hasSyncWarning -> stringResource(R.string.car_bridge_sync_pill_pending) to Brand.energy
     bridge.isSynced && bridge.lastSyncedAtMs > 0L -> stringResource(R.string.car_bridge_sync_pill_synced) to Brand.good
     else -> stringResource(R.string.car_bridge_sync_pill_idle) to Brand.muted
 }
@@ -269,6 +276,15 @@ internal fun syncDetailLine(bridge: CarBridgeConfig): String {
                 "$base · ${bridge.lastSyncError}"
             } else {
                 base
+            }
+        }
+        bridge.hasSyncWarning -> {
+            val reason = bridge.lastSyncError.ifBlank { stringResource(R.string.car_bridge_sync_waiting_car) }
+            if (bridge.lastSyncedAtMs > 0L) {
+                val lastStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(bridge.lastSyncedAtMs))
+                stringResource(R.string.car_bridge_sync_status_retry_failed, lastStr, reason)
+            } else {
+                stringResource(R.string.car_bridge_sync_status_pending, reason)
             }
         }
         bridge.lastSyncedAtMs > 0L -> {

@@ -28,6 +28,8 @@
     <string name="bt_sentry_notif_skipped_open_body">Vehicle was not locked (%1$s open) %2$d min after disconnecting from %3$s.</string>
     <string name="bt_sentry_notif_skipped_offline">Auto-Sentry skipped: vehicle unreachable</string>
     <string name="bt_sentry_notif_skipped_offline_body">Could not read vehicle status from cloud after disconnecting from %1$s.</string>
+    <string name="bt_sentry_notif_skipped_no_loc_title">Auto-Sentry skipped: location unavailable</string>
+    <string name="bt_sentry_notif_skipped_no_loc_body">Could not verify Trusted Areas for %1$s (no car or phone GPS). Tap below to arm Sentry manually.</string>
     <string name="bt_sentry_notif_failed_title">Auto-Sentry could not arm</string>
     <string name="sentry_lock_widget_label">Sentry Status</string>
     <string name="sentry_lock_widget_desc">Compact Lock Screen &amp; AOD indicator showing live Sentry status (tap to refresh)</string>

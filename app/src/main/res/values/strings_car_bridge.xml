@@ -15,6 +15,7 @@
     <string name="car_bridge_sync_pill_syncing">Syncing…</string>
     <string name="car_bridge_sync_pill_idle">Ready</string>
     <string name="car_bridge_sync_status_synced">✓ Confirmed on car at %1$s</string>
+    <string name="car_bridge_sync_status_retry_failed">Last confirmed at %1$s · waiting for car (%2$s)</string>
     <string name="car_bridge_sync_status_pending">⏳ Pending sync — will catch up automatically on Bluetooth connect or car wake (%1$s)</string>
     <string name="car_bridge_sync_status_pending_short">⏳ Pending sync — will catch up on BT / wake</string>
     <string name="car_bridge_sync_status_never">Not synced yet — tap Sync now while the car is awake</string>
