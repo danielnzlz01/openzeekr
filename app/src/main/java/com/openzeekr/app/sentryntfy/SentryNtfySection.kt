@@ -416,7 +416,12 @@ fun SentryNtfySection(
                     }
                     StudioTextField(
                         value = serverDraft,
-                        onValueChange = { v -> applyEndpoint(v, topicDraft) },
+                        onValueChange = { v ->
+                            serverDraft = v
+                            if (SentryNtfyStore.normalizeServer(v).isNotEmpty()) {
+                                applyEndpoint(v, topicDraft)
+                            }
+                        },
                         label = stringResource(R.string.sentry_ntfy_server_label),
                     )
                     StudioTextField(

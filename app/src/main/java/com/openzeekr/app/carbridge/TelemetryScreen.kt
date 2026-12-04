@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -51,6 +52,7 @@ import com.openzeekr.app.ui.StudioPageHeader
 import com.openzeekr.app.ui.StudioPill
 import com.openzeekr.app.ui.theme.Brand
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -76,16 +78,15 @@ fun TelemetryScreen(
     val ntfyCfg by remember(ctx) { SentryNtfyStore.get(ctx).state }.collectAsState()
 
     var refreshing by remember { mutableStateOf(false) }
-    var lastTapMs by remember { mutableLongStateOf(0L) }
 
     fun refreshTelemetry() {
         if (!ntfyCfg.isConfigured || refreshing) return
         val now = System.currentTimeMillis()
-        if (now - lastTapMs < 5_000L) {
+        if (now - bridgeStore.lastTelemetryRefreshTapMs < 5_000L) {
             snackbar(ctx.getString(R.string.telemetry_cooldown_toast))
             return
         }
-        lastTapMs = now
+        bridgeStore.lastTelemetryRefreshTapMs = now
         refreshing = true
         scope.launch {
             val reply = withContext(Dispatchers.IO) {
@@ -94,6 +95,7 @@ fun TelemetryScreen(
                     topic = ntfyCfg.topic,
                 )
             }
+            bridgeStore.lastTelemetryRefreshTapMs = System.currentTimeMillis()
             refreshing = false
             if (reply != null) {
                 bridgeStore.updateLiveStatus(reply.status, reply.rawJson)
@@ -183,7 +185,16 @@ private fun TelemetryHeaderCard(
     refreshing: Boolean,
     onRefresh: () -> Unit,
 ) {
-    val nowMs = System.currentTimeMillis()
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(live?.receivedAtMs) {
+        nowMs = System.currentTimeMillis()
+        if (live != null) {
+            while (true) {
+                delay(15_000L)
+                nowMs = System.currentTimeMillis()
+            }
+        }
+    }
     val fresh = live != null && live.isFresh(nowMs)
     val badgeText = when {
         refreshing -> stringResource(R.string.live_dash_pill_pinging)
@@ -360,7 +371,7 @@ private fun winLabel(pct: Int): String = when {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TelemetryClimateCard(s: CarLiveStatus) {
-    if (s.cabinC == null && s.outC == null && s.battC == null && s.hvacOn == null && s.hvacDrvC == null) return
+    if (s.cabinC == null && s.outC == null && s.battC == null && s.hvacOn == null && s.hvacDrvC == null && s.hvacPasC == null) return
     TelemetryCardShell(title = stringResource(R.string.telemetry_card_climate)) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -385,7 +396,7 @@ private fun TelemetryClimateCard(s: CarLiveStatus) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TelemetryPowertrainCard(s: CarLiveStatus) {
-    if (s.soc == null && s.rangeKm == null && s.odoKm == null && s.gear == null && s.driveMode == null && s.ign == null) return
+    if (s.soc == null && s.rangeKm == null && s.odoKm == null && s.gear == null && s.speedKmh == null && s.driveMode == null && s.ign == null) return
     TelemetryCardShell(title = stringResource(R.string.telemetry_card_powertrain)) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -450,6 +461,9 @@ private fun TelemetryCabinLightsCard(s: CarLiveStatus) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TelemetryHeadUnitCard(s: CarLiveStatus) {
+    val hasUsb = s.usbFreeGb != null && s.usbTotalGb != null
+    val hasGps = s.lat != null && s.lon != null
+    if (s.screenOn == null && s.recording == null && !hasUsb && !hasGps && s.cfgVersion <= 0L && s.appVer == null) return
     TelemetryCardShell(title = stringResource(R.string.telemetry_card_headunit)) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -469,14 +483,14 @@ private fun TelemetryHeadUnitCard(s: CarLiveStatus) {
                     if (it) Brand.good else Brand.muted,
                 )
             }
-            if (s.usbFreeGb != null && s.usbTotalGb != null) {
+            if (hasUsb) {
                 MetricChip(
                     stringResource(R.string.telemetry_lbl_usb),
                     String.format(Locale.US, "%.1f / %.1f GB", s.usbFreeGb, s.usbTotalGb),
                     Brand.accent,
                 )
             }
-            if (s.lat != null && s.lon != null) {
+            if (hasGps) {
                 MetricChip(
                     stringResource(R.string.telemetry_lbl_gps),
                     String.format(Locale.US, "%.4f, %.4f", s.lat, s.lon),

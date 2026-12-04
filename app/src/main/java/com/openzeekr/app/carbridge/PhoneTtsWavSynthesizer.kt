@@ -91,7 +91,7 @@ object PhoneTtsWavSynthesizer {
                 runCatching { tts?.shutdown() }
                 runCatching { outFile.delete() }
             }
-        }
+        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
     }
 
     /**
@@ -132,10 +132,9 @@ object PhoneTtsWavSynthesizer {
             }
             at = body + size + (size and 1)
         }
-        require(dataOffset > 0 && dataSize > 0) { "WAV has no PCM data" }
-
         val bytesPerFrame = channels * 2
-        val srcFrames = dataSize / bytesPerFrame
+        val srcFrames = if (dataOffset > 0 && bytesPerFrame > 0) dataSize / bytesPerFrame else 0
+        require(dataOffset > 0 && srcFrames > 0) { "WAV has no PCM data" }
         val mono = ShortArray(srcFrames)
         for (i in 0 until srcFrames) {
             val pos = dataOffset + i * bytesPerFrame

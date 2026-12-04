@@ -127,6 +127,14 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
     private val _state = MutableStateFlow(read())
     val state: StateFlow<ValetModeConfig> = _state.asStateFlow()
     @Volatile private var lastAlarmRecordedAtMs: Long = 0L
+    @Volatile private var lastCarGeofenceAlertAtMs: Long = 0L
+
+    fun noteCarGeofenceAlert(nowMs: Long = System.currentTimeMillis()) {
+        lastCarGeofenceAlertAtMs = nowMs
+    }
+
+    fun wasCarGeofenceAlertRecent(nowMs: Long = System.currentTimeMillis(), windowMs: Long = 60_000L): Boolean =
+        lastCarGeofenceAlertAtMs > 0L && (nowMs - lastCarGeofenceAlertAtMs) in 0L..windowMs
 
     fun current(): ValetModeConfig = _state.value
 

@@ -125,6 +125,8 @@ data class CarBridgeConfig(
     val outdatedSinceMs: Long = 0L,
     /** True only when user explicitly tapped Sync Now or triggered a live session push awaiting car wake. */
     val syncRequested: Boolean = false,
+    /** True when a live Valet session start/stop is awaiting car confirmation (isolated from settings hash). */
+    val valetSyncPending: Boolean = false,
 
     // Smart Ready-to-Drive
     val defaultComfortOnConnect: Boolean = false,
@@ -147,9 +149,10 @@ data class CarBridgeConfig(
     /** Valet geofence radius in meters (`0` = off, default `300` m). */
     val valetGeofenceRadiusM: Int = CarBridgeStore.DEFAULT_VALET_GEOFENCE_M,
 ) {
-    /** True when local settings changed since the car last confirmed `car,cfg,ack`. */
+    /** True when local settings (or a live Valet session change) differ from the car's last confirmed ACK. */
     val pendingSync: Boolean
         get() = when {
+            valetSyncPending -> true
             syncedOverallHash.isNotEmpty() && currentOverallHash.isNotEmpty() ->
                 currentOverallHash != syncedOverallHash
             lastSyncedAtMs > 0L ->
@@ -159,7 +162,7 @@ data class CarBridgeConfig(
         }
 
     val isSynced: Boolean
-        get() = when {
+        get() = !valetSyncPending && when {
             syncedOverallHash.isNotEmpty() ->
                 currentOverallHash.isEmpty() || currentOverallHash == syncedOverallHash
             else ->
@@ -183,6 +186,10 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
     private val _liveStatus = MutableStateFlow(readPersistedLiveStatus())
     val liveStatus: StateFlow<CarLiveStatus?> = _liveStatus.asStateFlow()
 
+    /** Process-scoped Telemetry refresh cooldown timestamp (survives tab switches). */
+    @Volatile
+    var lastTelemetryRefreshTapMs: Long = 0L
+
     fun current(): CarBridgeConfig = _state.value
     fun currentLiveStatus(): CarLiveStatus? = _liveStatus.value
 
@@ -200,7 +207,9 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
      */
     fun ensureUpgradeBaseline(context: Context) = synchronized(lock) {
         val prev = _state.value
-        if (prev.syncedOverallHash.isEmpty() && prev.lastSyncedAtMs > 0L && prev.syncedCfgVersion >= prev.localCfgVersion) {
+        if (prev.syncedOverallHash.isEmpty() && prev.lastSyncedAtMs > 0L &&
+            prev.localCfgVersion > 0L && prev.syncedCfgVersion >= prev.localCfgVersion
+        ) {
             val fp = computeCurrentFingerprint(context, prev)
             val seeded = prev.copy(
                 syncedOverallHash = fp.overall,
@@ -262,7 +271,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             if (cur.syncedSunshadeHash.isNotEmpty() && fp.sunshade != cur.syncedSunshadeHash) add(SEC_SUNSHADE)
             if (cur.syncedRtdHash.isNotEmpty() && fp.readyToDrive != cur.syncedRtdHash) add(SEC_RTD)
             if (cur.syncedDeterHash.isNotEmpty() && fp.deterrence != cur.syncedDeterHash) add(SEC_DETER)
-            if (cur.syncedValetHash.isNotEmpty() && fp.valet != cur.syncedValetHash) add(SEC_VALET)
+            if (cur.valetSyncPending || (cur.syncedValetHash.isNotEmpty() && fp.valet != cur.syncedValetHash)) add(SEC_VALET)
         }
     }
 
@@ -283,6 +292,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
     fun markDirty(
         nowSec: Long = System.currentTimeMillis() / 1000L,
         requestSync: Boolean = true,
+        valetSessionChange: Boolean = false,
     ): CarBridgeConfig = synchronized(lock) {
         val prev = _state.value
         val nextVer = maxOf(prev.localCfgVersion + 1L, nowSec.coerceAtLeast(1L))
@@ -290,6 +300,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             localCfgVersion = nextVer,
             lastSyncError = "",
             syncRequested = requestSync || prev.syncRequested,
+            valetSyncPending = valetSessionChange || prev.valetSyncPending,
         )
         write(next)
         _state.value = next
@@ -306,11 +317,16 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
     fun recordSyncConfirmed(
         confirmedVersion: Long,
         syncedFingerprint: ConfigFingerprint? = null,
+        currentLiveFingerprint: ConfigFingerprint? = null,
         nowMs: Long = System.currentTimeMillis(),
     ): CarBridgeConfig = synchronized(lock) {
         val cur = _state.value
         val effLocal = maxOf(cur.localCfgVersion, confirmedVersion.coerceAtLeast(1L))
         val effSynced = maxOf(cur.syncedCfgVersion, confirmedVersion.coerceAtLeast(1L))
+        val nextSyncedHash = syncedFingerprint?.overall ?: cur.syncedOverallHash
+        val liveHash = currentLiveFingerprint?.overall ?: syncedFingerprint?.overall ?: cur.currentOverallHash
+        // If user edited a slider while Sync Now was in flight, keep Outdated instead of hiding their edit!
+        val editedDuringFlight = nextSyncedHash.isNotEmpty() && liveHash.isNotEmpty() && liveHash != nextSyncedHash
         val next = cur.copy(
             localCfgVersion = effLocal,
             syncedCfgVersion = effSynced,
@@ -318,14 +334,15 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             lastSyncAttemptAtMs = nowMs,
             lastSyncError = "",
             syncingNow = false,
-            syncedOverallHash = syncedFingerprint?.overall ?: cur.syncedOverallHash,
+            syncedOverallHash = nextSyncedHash,
             syncedSunshadeHash = syncedFingerprint?.sunshade ?: cur.syncedSunshadeHash,
             syncedRtdHash = syncedFingerprint?.readyToDrive ?: cur.syncedRtdHash,
             syncedDeterHash = syncedFingerprint?.deterrence ?: cur.syncedDeterHash,
             syncedValetHash = syncedFingerprint?.valet ?: cur.syncedValetHash,
-            currentOverallHash = syncedFingerprint?.overall ?: cur.currentOverallHash,
-            outdatedSinceMs = 0L,
+            currentOverallHash = liveHash,
+            outdatedSinceMs = if (editedDuringFlight) (if (cur.outdatedSinceMs > 0L) cur.outdatedSinceMs else nowMs) else 0L,
             syncRequested = false,
+            valetSyncPending = false,
         )
         write(next)
         _state.value = next
@@ -334,6 +351,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
 
     fun recordSyncPending(
         error: String,
+        keepSyncRequested: Boolean = true,
         nowMs: Long = System.currentTimeMillis(),
     ): CarBridgeConfig = synchronized(lock) {
         val cur = _state.value
@@ -341,7 +359,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             lastSyncAttemptAtMs = nowMs,
             lastSyncError = error.trim(),
             syncingNow = false,
-            syncRequested = true,
+            syncRequested = keepSyncRequested,
             outdatedSinceMs = if (cur.outdatedSinceMs > 0L) cur.outdatedSinceMs else nowMs,
         )
         write(next)
@@ -357,10 +375,12 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 .putLong(K_LAST_LIVE_AT_MS, status.receivedAtMs)
                 .apply()
         }
+        // Only adopt car cfgVersion when this phone already has a local config history (avoid falsely
+        // marking a brand-new install as synced from an older device's cfgVersion on the car).
         if (status.cfgVersion > 0L) {
             synchronized(lock) {
                 val cur = _state.value
-                if (status.cfgVersion > cur.syncedCfgVersion) {
+                if (cur.localCfgVersion > 0L && status.cfgVersion > cur.syncedCfgVersion) {
                     val next = cur.copy(
                         syncedCfgVersion = status.cfgVersion,
                         lastSyncedAtMs = if (cur.lastSyncedAtMs == 0L) status.receivedAtMs else cur.lastSyncedAtMs,
@@ -430,6 +450,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             currentOverallHash = prefs.getString(K_CUR_HASH, "").orEmpty(),
             outdatedSinceMs = prefs.getLong(K_OUTDATED_SINCE_MS, 0L),
             syncRequested = prefs.getBoolean(K_SYNC_REQUESTED, false),
+            valetSyncPending = prefs.getBoolean(K_VALET_SYNC_PENDING, false),
             defaultComfortOnConnect = prefs.getBoolean(K_COMFORT_DEFAULT, false),
             preserveSmartClimateHandoff = prefs.getBoolean(K_CLIMATE_HANDOFF, true),
             autoDeterOnAlarm = prefs.getBoolean(K_DETER_ALARM, true),
@@ -461,6 +482,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             putString(K_CUR_HASH, c.currentOverallHash)
             putLong(K_OUTDATED_SINCE_MS, c.outdatedSinceMs)
             putBoolean(K_SYNC_REQUESTED, c.syncRequested)
+            putBoolean(K_VALET_SYNC_PENDING, c.valetSyncPending)
             putBoolean(K_COMFORT_DEFAULT, c.defaultComfortOnConnect)
             putBoolean(K_CLIMATE_HANDOFF, c.preserveSmartClimateHandoff)
             putBoolean(K_DETER_ALARM, c.autoDeterOnAlarm)
@@ -506,6 +528,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         private const val K_CUR_HASH = "current_overall_hash"
         private const val K_OUTDATED_SINCE_MS = "outdated_since_ms"
         private const val K_SYNC_REQUESTED = "sync_requested"
+        private const val K_VALET_SYNC_PENDING = "valet_sync_pending"
         private const val K_LAST_LIVE_JSON = "last_live_status_json"
         private const val K_LAST_LIVE_AT_MS = "last_live_status_at_ms"
         private const val K_COMFORT_DEFAULT = "rtd_comfort_default"
@@ -529,15 +552,15 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
 
         fun get(context: Context): CarBridgeStore {
             val appCtx = context.applicationContext
-            val existing = instance
-            if (existing != null) return existing
-            val created = synchronized(this) {
+            instance?.let { return it }
+            return synchronized(this) {
                 instance ?: CarBridgeStore(
                     appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
-                ).also { instance = it }
+                ).also { created ->
+                    created.ensureUpgradeBaseline(appCtx)
+                    instance = created
+                }
             }
-            created.ensureUpgradeBaseline(appCtx)
-            return created
         }
 
         fun sanitizeGeofenceM(raw: Int): Int = if (raw <= 0) 0 else raw.coerceIn(100, 5000)
@@ -584,7 +607,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             nowMs: Long,
         ): CarBridgeConfig {
             if (prev.syncedOverallHash.isEmpty()) {
-                if (prev.lastSyncedAtMs > 0L && prev.syncedCfgVersion >= prev.localCfgVersion) {
+                if (prev.lastSyncedAtMs > 0L && prev.localCfgVersion > 0L && prev.syncedCfgVersion >= prev.localCfgVersion) {
                     return prev.copy(
                         syncedOverallHash = currentFp.overall,
                         syncedSunshadeHash = currentFp.sunshade,
@@ -602,18 +625,18 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             }
             return if (currentFp.overall == prev.syncedOverallHash) {
                 // Exact match (including if user moved a slider and placed it right back!).
+                // Preserve syncRequested when a live Valet session push is queued awaiting car wake.
                 prev.copy(
                     currentOverallHash = currentFp.overall,
-                    outdatedSinceMs = 0L,
-                    syncRequested = false,
-                    lastSyncError = "",
-                    syncedCfgVersion = maxOf(prev.syncedCfgVersion, prev.localCfgVersion),
+                    outdatedSinceMs = if (prev.valetSyncPending) prev.outdatedSinceMs else 0L,
+                    syncRequested = prev.valetSyncPending && prev.syncRequested,
+                    lastSyncError = if (prev.valetSyncPending) prev.lastSyncError else "",
+                    syncedCfgVersion = if (prev.valetSyncPending) prev.syncedCfgVersion else maxOf(prev.syncedCfgVersion, prev.localCfgVersion),
                 )
             } else {
                 prev.copy(
                     currentOverallHash = currentFp.overall,
                     outdatedSinceMs = if (prev.outdatedSinceMs > 0L) prev.outdatedSinceMs else nowMs,
-                    lastSyncError = "",
                 )
             }
         }

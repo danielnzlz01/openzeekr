@@ -168,7 +168,13 @@ fun VehicleScreen(
     val safety = status?.additionalVehicleStatus?.drivingSafetyStatus
     val maint = status?.additionalVehicleStatus?.maintenanceStatus
     val climate = status?.additionalVehicleStatus?.climateStatus
-    val liveFresh = liveStatus?.takeIf { it.isFresh() }
+    val cloudUpdateMs = status?.updateTime?.let { if (it in 1L..999_999_999_999L) it * 1000L else it } ?: 0L
+    var lastCommandAtMs by remember { mutableStateOf(0L) }
+    val liveFresh = liveStatus?.takeIf {
+        it.isFresh() &&
+            it.receivedAtMs >= cloudUpdateMs &&
+            it.receivedAtMs >= lastCommandAtMs
+    }
 
     // Driving vs idle: engineStatus "engine-off" = parked; anything else = the car is on/in use. A live
     // road speed (> 0) means it's actually moving. When driving we surface the current speed on the hero
@@ -231,6 +237,7 @@ fun VehicleScreen(
     val hero3d = remember(model.key, carAssetsRev) { Hero3dAssets.available(ctx, model.key) }
 
     fun fire(label: String, block: suspend () -> CallResult<*>) {
+        lastCommandAtMs = System.currentTimeMillis()
         snackbar(ctx.getString(R.string.vehicle_cmd_progress, label))
         scope.launch {
             when (val r = block()) {
@@ -244,6 +251,7 @@ fun VehicleScreen(
     // climate…) catches up once the car applies the command, instead of lagging to the next routine
     // poll. Deduped inside the holder: overlapping commands replace the in-flight burst.
     fun fireTracked(label: String, cmd: Command, extra: List<ServiceParameter> = emptyList()) {
+        lastCommandAtMs = System.currentTimeMillis()
         if (deps.vehicleControl.bleAvailable(cmd) && extra.isEmpty()) {
             fire(label) { deps.vehicleControl.send(cmd) }
             return
@@ -294,6 +302,7 @@ fun VehicleScreen(
     // "Climate ✓" toasts that landed after the sheet was already closed (debounced/late responses).
 
     fun fireQuiet(label: String, block: suspend () -> CallResult<*>) {
+        lastCommandAtMs = System.currentTimeMillis()
         scope.launch {
             when (val r = block()) {
                 is CallResult.Ok -> deps.vehicleState.refreshAfterCommand()
@@ -354,32 +363,29 @@ fun VehicleScreen(
         else -> R.string.vehicle_trunk_hint_unlock
     })
 
-    var securingAll by remember { mutableStateOf(false) }
-    var findingLights by remember { mutableStateOf(false) }
+    val securingAll by com.openzeekr.app.carbridge.CarRemoteActions.securingAll.collectAsState()
+    val findingLights by com.openzeekr.app.carbridge.CarRemoteActions.findingLights.collectAsState()
 
     fun runSecureAll() {
         if (securingAll) return
-        securingAll = true
-        scope.launch {
+        lastCommandAtMs = System.currentTimeMillis()
+        deps.appScope.launch {
             val outcome = com.openzeekr.app.carbridge.CarRemoteActions.closeAndSecureAll(
                 context = ctx,
                 deps = deps,
                 armSentry = null,
                 onStatus = snackbar,
             )
-            securingAll = false
             snackbar(outcome.summary)
         }
     }
 
     fun runFindLights() {
         if (findingLights) return
-        findingLights = true
         heroFx.onCommand(scope, Command.FLASH)
         snackbar(ctx.getString(R.string.car_action_find_lights_progress))
-        scope.launch {
+        deps.appScope.launch {
             val outcome = com.openzeekr.app.carbridge.CarRemoteActions.findCarFlashLights(ctx, deps)
-            findingLights = false
             snackbar(outcome.summary)
         }
     }
