@@ -256,6 +256,7 @@ internal fun syncDetailLine(bridge: CarBridgeConfig): String {
                     CarBridgeStore.SEC_RTD -> ctx.getString(R.string.car_bridge_sec_rtd)
                     CarBridgeStore.SEC_DETER -> ctx.getString(R.string.car_bridge_sec_deter)
                     CarBridgeStore.SEC_VALET -> ctx.getString(R.string.car_bridge_sec_valet)
+                    CarBridgeStore.SEC_AUTOSENTRY -> ctx.getString(R.string.car_bridge_sec_autosentry)
                     else -> id
                 }
             }

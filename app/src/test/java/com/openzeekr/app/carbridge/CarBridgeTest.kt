@@ -416,4 +416,43 @@ class CarBridgeTest {
         buf.put(0)
         PhoneTtsWavSynthesizer.normalizeTo16kMonoWav(buf.array())
     }
+
+    @Test
+    fun autoSentry_serializesTrustedZonesAndTracksExactDiff() {
+        val home = com.openzeekr.app.config.GeoZone("Home", 37.7749, -122.4194, 150.0)
+        val payload = CarBridgeStore.buildCarConfigPayloadJson(
+            reqId = "r_as",
+            cfgVersion = 20L,
+            nowSec = 1_700_000_000L,
+            sunriseOffsetMin = 0,
+            sunsetOffsetMin = 0,
+            bridge = CarBridgeConfig(),
+            valetActive = false,
+            valetExpiresAtSec = 0L,
+            autoSentryEnabled = true,
+            trustedZones = listOf(home),
+        )
+        assertTrue(payload.contains("\"autoSentry\""))
+        assertTrue(payload.contains("\"enabled\":true"))
+        assertTrue(payload.contains("\"name\":\"Home\""))
+        assertTrue(payload.contains("\"radiusM\":150"))
+
+        val fpBase = CarBridgeStore.computeConfigFingerprint(true, 0, 0, CarBridgeConfig(), autoSentryEnabled = true, trustedZones = listOf(home))
+        val synced = CarBridgeConfig(
+            localCfgVersion = 20L,
+            syncedCfgVersion = 20L,
+            lastSyncedAtMs = 1_000L,
+            syncedOverallHash = fpBase.overall,
+            syncedAutoSentryHash = fpBase.autoSentry,
+            currentOverallHash = fpBase.overall,
+        )
+        // Adding a zone marks Outdated; removing it returns cleanly to In Sync
+        val work = com.openzeekr.app.config.GeoZone("Work", 37.3346, -122.0090, 200.0)
+        val fpWithWork = CarBridgeStore.computeConfigFingerprint(true, 0, 0, synced, autoSentryEnabled = true, trustedZones = listOf(home, work))
+        val outdated = CarBridgeStore.applyFingerprintDiff(synced, fpWithWork, nowMs = 5_000L)
+        assertTrue(outdated.isOutdated)
+        val reverted = CarBridgeStore.applyFingerprintDiff(outdated, fpBase, nowMs = 6_000L)
+        assertFalse(reverted.isOutdated)
+        assertTrue(reverted.isSynced)
+    }
 }

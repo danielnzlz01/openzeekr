@@ -121,6 +121,7 @@ fun BtAutoSentrySection(deps: Deps, modifier: Modifier = Modifier) {
         if (perms.isEmpty()) {
             hasBtPerm = true
             store.update { it.copy(enabled = true) }
+            com.openzeekr.app.carbridge.CarBridgeStore.get(context).recomputeDirtyState(context)
             if (openPickerOnGrant) showDevicePicker = true
         } else {
             permLauncher.launch(perms.toTypedArray())
@@ -132,6 +133,7 @@ fun BtAutoSentrySection(deps: Deps, modifier: Modifier = Modifier) {
             requestPermissions(openPickerOnGrant = false)
         } else {
             store.update { it.copy(enabled = wantOn) }
+            com.openzeekr.app.carbridge.CarBridgeStore.get(context).recomputeDirtyState(context)
             if (wantOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 !com.openzeekr.app.resilience.AutomationStatusNotifier.canPost(context)
             ) {

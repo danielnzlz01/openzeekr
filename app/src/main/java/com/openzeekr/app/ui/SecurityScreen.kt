@@ -310,10 +310,14 @@ private fun SentryAutoArmSection(deps: Deps) {
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     // The actions, worked out once: the Classic section and the Studio card both call these.
-    val onAutoArm: (Boolean) -> Unit = { on -> store.update { it.copy(autoSentryOnLock = on) } }
+    val onAutoArm: (Boolean) -> Unit = { on ->
+        store.update { it.copy(autoSentryOnLock = on) }
+        com.openzeekr.app.carbridge.CarBridgeStore.get(ctx).recomputeDirtyState(ctx)
+    }
     val onRemoveZone: (GeoZone) -> Unit = { zone ->
         store.removeSentryExclusionZone(zone)
         sunshadeStore.removeCoveredZone(zone.name)
+        com.openzeekr.app.carbridge.CarBridgeStore.get(ctx).recomputeDirtyState(ctx)
     }
     // "Add current location": ask for the location permission first when it is missing.
     val onAddCurrent: () -> Unit = {
@@ -415,6 +419,7 @@ private fun SentryAutoArmSection(deps: Deps) {
             onDismiss = { pending = null },
             onConfirm = { name, radius ->
                 store.addSentryExclusionZone(GeoZone(name = name, lat = loc.latitude, lng = loc.longitude, radiusMeters = radius))
+                com.openzeekr.app.carbridge.CarBridgeStore.get(ctx).recomputeDirtyState(ctx)
                 pending = null
                 msg = ctx.getString(R.string.sec_saved_zone, name)
             },
@@ -426,6 +431,7 @@ private fun SentryAutoArmSection(deps: Deps) {
         onDismiss = { showPicker = false },
         onSave = { nm, la, lo, r ->
             store.addSentryExclusionZone(GeoZone(name = nm, lat = la, lng = lo, radiusMeters = r))
+            com.openzeekr.app.carbridge.CarBridgeStore.get(ctx).recomputeDirtyState(ctx)
             showPicker = false
             msg = ctx.getString(R.string.sec_saved_zone, nm)
         },
