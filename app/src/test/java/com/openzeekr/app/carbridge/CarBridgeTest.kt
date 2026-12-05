@@ -495,4 +495,12 @@ class CarBridgeTest {
         assertFalse(revertedBack.hasSyncWarning)
         assertTrue(revertedBack.isSynced)
     }
+
+    @Test
+    fun syncWorker_expeditesImmediateSyncAndUses15sAckBudget() {
+        assertTrue(CarBridgeSyncWorker.shouldUseExpeditedWork(0L))
+        assertFalse(CarBridgeSyncWorker.shouldUseExpeditedWork(8L))
+        assertFalse(CarBridgeSyncWorker.shouldUseExpeditedWork(45L))
+        assertTrue(CarBridgeSyncWorker.ACK_WAIT_MS >= 15_000L)
+    }
 }
