@@ -27,6 +27,12 @@ class CarBridgeTest {
             deterVoiceEnabled = true,
             deterChimeEnabled = true,
             deterLightsEnabled = false,
+            tier4Deter = DeterTierProfile.DEFAULT_TIER4.copy(
+                enabled = true,
+                hazard = false,
+                rearFog = false,
+                highBeam = false,
+            ),
             voiceLang = "es",
             valetMaxSpeedKmh = 30,
             valetAutoLockIdleMin = 5,
@@ -544,5 +550,107 @@ class CarBridgeTest {
         assertNotNull(parsed)
         assertEquals("listening", parsed!!.btBridge)
         assertEquals("4.25.5.8-alpha", parsed.appVer)
+    }
+
+    @Test
+    fun perTierDeterrence_serializesIndependentTier3AndTier4ProfilesAndTracksExactDiff() {
+        val t3 = DeterTierProfile(
+            enabled = true,
+            sound = "custom",
+            voice = "step_back",
+            hazard = true,
+            rearFog = false,
+            highBeam = true,
+        )
+        val t4 = DeterTierProfile(
+            enabled = true,
+            sound = "siren",
+            voice = "owner_watching",
+            hazard = true,
+            rearFog = true,
+            highBeam = true,
+        )
+        val cfg = CarBridgeConfig(
+            voiceLang = "en",
+            tier3Deter = t3,
+            tier4Deter = t4,
+        )
+        val raw = CarBridgeStore.buildCarConfigPayloadJson(
+            reqId = "r_deter",
+            cfgVersion = 30L,
+            nowSec = 1_700_000_000L,
+            sunriseOffsetMin = 0,
+            sunsetOffsetMin = 0,
+            bridge = cfg,
+            valetActive = false,
+            valetExpiresAtSec = 0L,
+        )
+        val det = Json.parseToJsonElement(raw).jsonObject["deterrence"]!!.jsonObject
+        assertEquals("en", det["lang"]!!.jsonPrimitive.content)
+        assertTrue(det["autoDeterOnAlert"]!!.jsonPrimitive.boolean)
+        assertTrue(det["autoDeterOnAlarm"]!!.jsonPrimitive.boolean)
+
+        val j3 = det["tier3"]!!.jsonObject
+        assertTrue(j3["enabled"]!!.jsonPrimitive.boolean)
+        assertEquals("custom", j3["sound"]!!.jsonPrimitive.content)
+        assertEquals("step_back", j3["voice"]!!.jsonPrimitive.content)
+        assertTrue(j3["hazard"]!!.jsonPrimitive.boolean)
+        assertFalse(j3["rearFog"]!!.jsonPrimitive.boolean)
+        assertTrue(j3["highBeam"]!!.jsonPrimitive.boolean)
+
+        val j4 = det["tier4"]!!.jsonObject
+        assertTrue(j4["enabled"]!!.jsonPrimitive.boolean)
+        assertEquals("siren", j4["sound"]!!.jsonPrimitive.content)
+        assertEquals("owner_watching", j4["voice"]!!.jsonPrimitive.content)
+        assertTrue(j4["hazard"]!!.jsonPrimitive.boolean)
+        assertTrue(j4["rearFog"]!!.jsonPrimitive.boolean)
+        assertTrue(j4["highBeam"]!!.jsonPrimitive.boolean)
+
+        // Exact-diff fingerprint detects per-tier checkbox changes and reverts cleanly
+        val fpBase = CarBridgeStore.computeConfigFingerprint(true, 0, 0, cfg)
+        val synced = cfg.copy(
+            localCfgVersion = 30L,
+            syncedCfgVersion = 30L,
+            lastSyncedAtMs = 1_000L,
+            syncedOverallHash = fpBase.overall,
+            syncedDeterHash = fpBase.deterrence,
+            currentOverallHash = fpBase.overall,
+        )
+        val toggled = synced.copy(tier3Deter = t3.copy(highBeam = false))
+        val fpToggled = CarBridgeStore.computeConfigFingerprint(true, 0, 0, toggled)
+        val outdated = CarBridgeStore.applyFingerprintDiff(toggled, fpToggled, nowMs = 5_000L)
+        assertTrue(outdated.isOutdated)
+
+        val reverted = outdated.copy(tier3Deter = t3)
+        val fpReverted = CarBridgeStore.computeConfigFingerprint(true, 0, 0, reverted)
+        val back = CarBridgeStore.applyFingerprintDiff(reverted, fpReverted, nowMs = 6_000L)
+        assertFalse(back.isOutdated)
+        assertTrue(back.isSynced)
+    }
+
+    @Test
+    fun customDeterAudioHelper_resamplesStereoAndTrimsToMaxSeconds() {
+        // 3 seconds of 48 kHz stereo PCM -> downmixed & resampled to 16 kHz mono, trimmed to 2 s
+        val sr = 48_000
+        val frames = sr * 3
+        val stereo = ShortArray(frames * 2) { i -> ((i % 200) * 50).toShort() }
+        val wav = CustomDeterAudioHelper.trimAndBuild16kMonoWav(
+            pcmShorts = stereo,
+            sampleRate = sr,
+            channels = 2,
+            maxSeconds = 2,
+        )
+        assertEquals(44 + 16_000 * 2 * 2, wav.size)
+        val bb = java.nio.ByteBuffer.wrap(wav).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        assertEquals(1.toShort(), bb.getShort(22)) // mono
+        assertEquals(16_000, bb.getInt(24)) // 16 kHz
+        assertEquals(16_000 * 2 * 2, bb.getInt(40)) // 2 s data chunk
+
+        // Trim again to 1 second via trim16kMonoWav
+        val trimmed = CustomDeterAudioHelper.trim16kMonoWav(wav, maxSeconds = 1)
+        assertEquals(44 + 16_000 * 2, trimmed.size)
+        val tbb = java.nio.ByteBuffer.wrap(trimmed).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        assertEquals(36 + 16_000 * 2, tbb.getInt(4))
+        assertEquals(16_000 * 2, tbb.getInt(40))
     }
 }
