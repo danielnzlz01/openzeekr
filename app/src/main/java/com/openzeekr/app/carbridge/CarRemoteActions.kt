@@ -102,19 +102,27 @@ object CarRemoteActions {
 
             if (ntfy.isConfigured) {
                 val reqId = SentryNtfyClient.newRequestId()
-                val pub = withContext(Dispatchers.IO) {
-                    SentryNtfyClient.publishSecureAll(
-                        serverUrl = ntfy.serverUrl,
-                        topic = ntfy.topic,
-                        armSentry = wantSentry,
-                        reqId = reqId,
-                    )
-                }
-                if (pub.isSuccess) {
-                    val ack = withContext(Dispatchers.IO) {
-                        SentryNtfyClient.awaitSecureAck(ntfy.serverUrl, ntfy.topic, reqId, maxWaitMs = 16_000L)
+                val btReply = CarBtBridgeClient.sendSecureAll(appCtx, ntfy.topic, wantSentry, reqId)
+                val ack = if (btReply != null) {
+                    SentryNtfyClient.ActionAckResult(ok = btReply.ok, message = btReply.message)
+                } else {
+                    val pub = withContext(Dispatchers.IO) {
+                        SentryNtfyClient.publishSecureAll(
+                            serverUrl = ntfy.serverUrl,
+                            topic = ntfy.topic,
+                            armSentry = wantSentry,
+                            reqId = reqId,
+                        )
                     }
-                    if (ack != null) {
+                    if (pub.isSuccess) {
+                        withContext(Dispatchers.IO) {
+                            SentryNtfyClient.awaitSecureAck(ntfy.serverUrl, ntfy.topic, reqId, maxWaitMs = 16_000L)
+                        }
+                    } else {
+                        null
+                    }
+                }
+                if (ack != null) {
                         if (ack.ok) {
                             // Hybrid exterior lock: ECARX SETTING_FUNC_CENTRAL_LOCK is the interior lock
                             // button (does not fold mirrors or trigger full exterior lock/Sentry transition).
@@ -179,7 +187,6 @@ object CarRemoteActions {
                             return ActionOutcome(false, body)
                         }
                     }
-                }
                 onStatus(appCtx.getString(R.string.car_action_secure_all_cloud_fallback))
             }
 
@@ -305,6 +312,11 @@ object CarRemoteActions {
             val ntfy = SentryNtfyStore.get(appCtx).current()
             if (ntfy.isConfigured) {
                 val reqId = SentryNtfyClient.newRequestId()
+                val btReply = CarBtBridgeClient.sendFindLights(appCtx, ntfy.topic, reqId)
+                if (btReply != null && btReply.ok) {
+                    Logx.d("carbridge", "find_lights confirmed by car head unit via BT")
+                    return ActionOutcome(true, appCtx.getString(R.string.car_action_find_lights_ok))
+                }
                 val pub = withContext(Dispatchers.IO) {
                     SentryNtfyClient.publishFindLights(ntfy.serverUrl, ntfy.topic, reqId)
                 }

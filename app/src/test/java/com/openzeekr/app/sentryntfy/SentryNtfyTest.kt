@@ -2,6 +2,8 @@ package com.openzeekr.app.sentryntfy
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -170,5 +172,45 @@ class SentryNtfyTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test fun photoZoomMathClampsPanAndTogglesDoubleTapScale() {
+        // At 1x zoom, pan is always snapped to origin
+        assertEquals(0f to 0f, SentryPhotoZoomMath.clampPan(150f, -200f, 1f, 1000f, 800f))
+
+        // At 3x zoom on 1000x800 viewport: maxX = 1000*(3-1)/2 = 1000, maxY = 800*(3-1)/2 = 800
+        assertEquals(1000f to -800f, SentryPhotoZoomMath.clampPan(2500f, -1500f, 3f, 1000f, 800f))
+        assertEquals(120f to -90f, SentryPhotoZoomMath.clampPan(120f, -90f, 3f, 1000f, 800f))
+
+        // Double-tap toggles 1x <-> 2.75x
+        assertEquals(SentryPhotoZoomMath.DOUBLE_TAP_SCALE, SentryPhotoZoomMath.nextDoubleTapScale(1f), 0.001f)
+        assertEquals(SentryPhotoZoomMath.MIN_SCALE, SentryPhotoZoomMath.nextDoubleTapScale(2.75f), 0.001f)
+    }
+
+    @Test fun sentryDeepLinkPreservesEventAcrossTabSwitchAndConsumesOnce() {
+        SentryDeepLink.resetForTest()
+        val tok = SentryDeepLink.postForTest("ev_42")
+        val initial = SentryDeepLink.pending.value
+        assertNotNull(initial)
+        assertTrue(initial!!.openSecurityTab)
+        assertEquals("ev_42", initial.eventId)
+
+        // Switching to Tab.SECURITY clears openSecurityTab while keeping eventId for SentryNtfySection
+        SentryDeepLink.markSecurityTabOpened(tok)
+        val afterTab = SentryDeepLink.pending.value
+        assertNotNull(afterTab)
+        assertFalse(afterTab!!.openSecurityTab)
+        assertEquals("ev_42", afterTab.eventId)
+
+        // Wrong token is ignored; matching token clears pending state cleanly
+        SentryDeepLink.consumeEvent(tok + 999L)
+        assertNotNull(SentryDeepLink.pending.value)
+        SentryDeepLink.consumeEvent(tok)
+        assertNull(SentryDeepLink.pending.value)
+
+        // Tab-only request (no eventId) clears immediately on markSecurityTabOpened
+        val tok2 = SentryDeepLink.postForTest(null)
+        SentryDeepLink.markSecurityTabOpened(tok2)
+        assertNull(SentryDeepLink.pending.value)
     }
 }

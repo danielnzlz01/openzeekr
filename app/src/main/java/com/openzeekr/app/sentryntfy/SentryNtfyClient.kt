@@ -446,7 +446,7 @@ object SentryNtfyClient {
     suspend fun requestLiveStatusWithRaw(
         serverUrl: String,
         topic: String,
-        maxWaitMs: Long = 10_000L,
+        maxWaitMs: Long = 15_000L,
     ): LiveStatusReply? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val reqId = newRequestId()
         if (publishStatusPing(serverUrl, topic, reqId).isFailure) return@withContext null

@@ -21,10 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PhotoCamera
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -91,7 +89,22 @@ fun SentryNtfySection(
 
     var topicDraft by remember(cfg.topic) { mutableStateOf(cfg.topic) }
     var serverDraft by remember(cfg.serverUrl) { mutableStateOf(cfg.serverUrl) }
-    var expandedPhotoEvent by remember { mutableStateOf<SentryNtfyEvent?>(null) }
+    var expandedPhotoEventId by remember { mutableStateOf<String?>(null) }
+    val pendingDeepLink by SentryDeepLink.pending.collectAsState()
+
+    LaunchedEffect(pendingDeepLink, cfg.events) {
+        val req = pendingDeepLink ?: return@LaunchedEffect
+        val targetId = req.eventId ?: return@LaunchedEffect
+        val matched = cfg.events.firstOrNull { it.id == targetId }
+            ?: cfg.events.firstOrNull()
+        if (matched != null) {
+            expandedPhotoEventId = matched.id
+            if (matched.localFileName == null) {
+                SentryNtfyWorker.enqueueDownloadOne(ctx, matched.id)
+            }
+            SentryDeepLink.consumeEvent(req.token)
+        }
+    }
 
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -361,7 +374,7 @@ fun SentryNtfySection(
                                 SentryNtfyWorker.enqueueDownloadOne(ctx, ev.id)
                                 snackbar(ctx.getString(R.string.sentry_ntfy_loading_photo_toast))
                             },
-                            onExpandPhoto = { expandedPhotoEvent = ev },
+                            onExpandPhoto = { expandedPhotoEventId = ev.id },
                         )
                     }
                 }
@@ -542,7 +555,7 @@ fun SentryNtfySection(
                                 SentryNtfyWorker.enqueueDownloadOne(ctx, ev.id)
                                 snackbar(ctx.getString(R.string.sentry_ntfy_loading_photo_toast))
                             },
-                            onExpandPhoto = { expandedPhotoEvent = ev },
+                            onExpandPhoto = { expandedPhotoEventId = ev.id },
                         )
                     }
                 }
@@ -552,78 +565,39 @@ fun SentryNtfySection(
 
     var showWarnFromModal by remember { mutableStateOf(false) }
 
-    expandedPhotoEvent?.let { ev ->
-        var bmp by remember(ev.localFileName) { mutableStateOf<ImageBitmap?>(null) }
-        LaunchedEffect(ev.localFileName) {
-            bmp = withContext(Dispatchers.IO) {
-                ev.localFileName
-                    ?.let { store.photoFile(it) }
-                    ?.takeIf { it.exists() }
-                    ?.let { f -> decodeSampledBitmap(f.absolutePath, maxDimPx = 1920) }
-            }
-        }
+    val expandedEvent = expandedPhotoEventId?.let { id -> cfg.events.firstOrNull { it.id == id } }
+    expandedEvent?.let { ev ->
         val eventEnhanceable = (nowSec - ev.timeSec) in 0..SentryNtfyStore.ENHANCE_WINDOW_SEC
-        AlertDialog(
-            onDismissRequest = { expandedPhotoEvent = null },
-            title = { Text(ev.title, fontWeight = FontWeight.SemiBold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp!!,
-                            contentDescription = ev.title,
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)),
-                            contentScale = ContentScale.FillWidth,
-                        )
-                    }
-                    if (ev.message.isNotBlank()) Text(ev.message, fontSize = 12.5.sp, color = Brand.muted)
-                    if (eventEnhanceable) {
-                        Text(
-                            stringResource(R.string.sentry_ntfy_modal_enhance_hint),
-                            fontSize = 11.5.sp,
-                            color = Brand.accent,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable {
-                                expandedPhotoEvent = null
-                                SentryNtfyWorker.enqueueManualCommand(
-                                    context = ctx,
-                                    cmd = SentryNtfyWorker.CMD_ENHANCE,
-                                    view = SnapshotView.fromWire(ev.viewWire),
-                                    quality = SnapshotQuality.HIGH,
-                                )
-                            },
-                        )
-                    }
-                    if (cfg.isConfigured) {
-                        Text(
-                            stringResource(R.string.deter_open_warn_btn),
-                            fontSize = 12.sp,
-                            color = Brand.energy,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable {
-                                expandedPhotoEvent = null
-                                showWarnFromModal = true
-                            },
-                        )
-                    }
-                }
+        SentryPhotoViewerDialog(
+            store = store,
+            event = ev,
+            canEnhance = eventEnhanceable,
+            ntfyConfigured = cfg.isConfigured,
+            onDismiss = { expandedPhotoEventId = null },
+            onLoadPhoto = {
+                SentryNtfyWorker.enqueueDownloadOne(ctx, ev.id)
+                snackbar(ctx.getString(R.string.sentry_ntfy_loading_photo_toast))
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    expandedPhotoEvent = null
-                    scope.launch {
-                        when (val r = deps.control.send(Command.FLASH_HORN)) {
-                            is CallResult.Ok -> snackbar(ctx.getString(R.string.sentry_ntfy_flash_sent_toast))
-                            is CallResult.Err -> snackbar(r.message)
-                        }
-                    }
-                }) {
-                    Text(stringResource(R.string.sentry_ntfy_action_flash_horn), color = Brand.energy)
-                }
+            onEnhance = {
+                expandedPhotoEventId = null
+                SentryNtfyWorker.enqueueManualCommand(
+                    context = ctx,
+                    cmd = SentryNtfyWorker.CMD_ENHANCE,
+                    view = SnapshotView.fromWire(ev.viewWire),
+                    quality = SnapshotQuality.HIGH,
+                )
             },
-            dismissButton = {
-                TextButton(onClick = { expandedPhotoEvent = null }) {
-                    Text(stringResource(R.string.sched_cancel))
+            onOpenWarn = {
+                expandedPhotoEventId = null
+                showWarnFromModal = true
+            },
+            onFlashHorn = {
+                expandedPhotoEventId = null
+                scope.launch {
+                    when (val r = deps.control.send(Command.FLASH_HORN)) {
+                        is CallResult.Ok -> snackbar(ctx.getString(R.string.sentry_ntfy_flash_sent_toast))
+                        is CallResult.Err -> snackbar(r.message)
+                    }
                 }
             },
         )

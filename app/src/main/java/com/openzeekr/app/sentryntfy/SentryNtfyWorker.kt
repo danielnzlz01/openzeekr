@@ -357,6 +357,51 @@ class SentryNtfyWorker(
             showLoadingProgress = true,
         )
         val cmdSentAtSec = System.currentTimeMillis() / 1000L
+        val btReply = com.openzeekr.app.carbridge.CarBtBridgeClient.requestSnapshot(
+            context = applicationContext,
+            topic = cfg.topic,
+            cmd = CMD_EVENT,
+            reqId = reqId,
+            view = SnapshotView.ALL,
+            quality = SnapshotQuality.STANDARD,
+            eventTimeSec = ev.timeSec,
+            eventId = ev.id,
+        )
+        if (btReply != null) {
+            if (btReply.ok && com.openzeekr.app.carbridge.CarBtBridgeClient.isValidJpegOrPng(btReply.binary)) {
+                val outFile = store.photoFile(destFileName)
+                val wrote = runCatching {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        outFile.writeBytes(btReply.binary)
+                    }
+                    btReply.binary.size.toLong()
+                }
+                wrote.onSuccess { bytes ->
+                    val updated = store.markPhotoDownloaded(
+                        eventId = ev.id,
+                        fileName = destFileName,
+                        downloadedBytes = bytes,
+                        capturedAtSec = System.currentTimeMillis() / 1000L,
+                    )
+                    if (updated != null) {
+                        SentryGalleryExporter.exportIfEnabled(applicationContext, outFile, updated)
+                        postEventNotification(applicationContext, store, updated, burstEval = null, silent = true)
+                    }
+                }
+                if (wrote.isSuccess) return Result.success()
+            } else if (!btReply.ok && btReply.message.isNotBlank()) {
+                postEventNotification(
+                    context = applicationContext,
+                    store = store,
+                    event = ev,
+                    burstEval = null,
+                    silent = true,
+                    statusNote = btReply.message,
+                )
+                return Result.success()
+            }
+        }
+
         val pub = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             SentryNtfyClient.publishSnapshotCommand(
                 serverUrl = cfg.serverUrl,
@@ -476,6 +521,55 @@ class SentryNtfyWorker(
                         store.setManualStatus(ManualSnapshotStatus.Error(armRes.message))
                         return Result.success()
                     }
+                }
+            }
+        } else {
+            val btReply = com.openzeekr.app.carbridge.CarBtBridgeClient.requestSnapshot(
+                context = applicationContext,
+                topic = cfg.topic,
+                cmd = cmd,
+                reqId = reqId,
+                view = view,
+                quality = quality,
+            )
+            if (btReply != null) {
+                if (btReply.ok && com.openzeekr.app.carbridge.CarBtBridgeClient.isValidJpegOrPng(btReply.binary)) {
+                    val fileName = "snap_$reqId.jpg"
+                    val outFile = store.photoFile(fileName)
+                    val writeRes = runCatching {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            outFile.writeBytes(btReply.binary)
+                        }
+                        btReply.binary.size.toLong()
+                    }
+                    if (writeRes.isSuccess) {
+                        val bytes = writeRes.getOrThrow()
+                        val nowSec = System.currentTimeMillis() / 1000L
+                        val snapEvent = SentryNtfyEvent(
+                            id = reqId,
+                            timeSec = nowSec,
+                            title = btReply.title.ifBlank { "Live snapshot · ${view.wire.uppercase(Locale.ROOT)}" },
+                            message = btReply.message,
+                            attachmentUrl = null,
+                            attachmentBytes = bytes,
+                            localFileName = fileName,
+                            isManualSnapshot = true,
+                            viewWire = view.wire,
+                            qualityWire = quality.wire,
+                        )
+                        store.recordManualSnapshot(
+                            event = snapEvent,
+                            downloadedBytes = bytes,
+                            capturedAtSec = nowSec,
+                        )
+                        SentryGalleryExporter.exportIfEnabled(applicationContext, outFile, snapEvent)
+                        store.setManualStatus(ManualSnapshotStatus.Ready(snapEvent.id, System.currentTimeMillis()))
+                        Logx.d("sentryntfy", "manual $cmd delivered via BT RFCOMM (${bytes / 1024} KB)")
+                        return Result.success()
+                    }
+                } else if (!btReply.ok && btReply.message.isNotBlank()) {
+                    store.setManualStatus(ManualSnapshotStatus.Error(btReply.message))
+                    return Result.success()
                 }
             }
         }
@@ -640,6 +734,31 @@ class SentryNtfyWorker(
         if (!ntfyCfg.isConfigured) return Result.success()
         val bridge = com.openzeekr.app.carbridge.CarBridgeStore.get(applicationContext).current()
         val reqId = SentryNtfyClient.newRequestId()
+        val btReply = com.openzeekr.app.carbridge.CarBtBridgeClient.sendWarnPreset(
+            context = applicationContext,
+            topic = ntfyCfg.topic,
+            preset = "sentry",
+            lang = bridge.voiceLang,
+            chime = true,
+            lights = true,
+            reqId = reqId,
+        )
+        if (btReply != null) {
+            val body = if (btReply.ok) {
+                applicationContext.getString(R.string.deter_warn_confirmed)
+            } else {
+                applicationContext.getString(R.string.deter_warn_failed, btReply.message)
+            }
+            AutomationStatusNotifier.postCompleted(
+                context = applicationContext,
+                notificationId = NOTIF_ID_ACTION,
+                category = CarNotificationCategory.SECURITY,
+                title = applicationContext.getString(R.string.deter_notif_action_warn),
+                body = body,
+                silent = true,
+            )
+            return Result.success()
+        }
         val pub = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             SentryNtfyClient.publishWarnPreset(
                 serverUrl = ntfyCfg.serverUrl,
@@ -767,16 +886,12 @@ class SentryNtfyWorker(
             }
             CarNotifier.ensureChannels(appCtx)
 
-            val launchPi = appCtx.packageManager
-                .getLaunchIntentForPackage(appCtx.packageName)
-                ?.let {
-                    PendingIntent.getActivity(
-                        appCtx,
-                        NOTIF_ID_ALERT,
-                        it.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    )
-                }
+            val launchPi = PendingIntent.getActivity(
+                appCtx,
+                NOTIF_ID_ALERT,
+                SentryDeepLink.buildEventLaunchIntent(appCtx, event.id),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
 
             val titleText = when {
                 event.isAlarm -> appCtx.getString(R.string.sentry_ntfy_alarm_banner_title)
@@ -830,7 +945,7 @@ class SentryNtfyWorker(
                         },
                     )
                     .setProgress(if (showLoadingProgress) 1 else 0, 0, showLoadingProgress)
-                if (launchPi != null) b.setContentIntent(launchPi)
+                b.setContentIntent(launchPi)
 
                 if (burstEval?.showMuteActions == true && !event.isAlarm) {
                     // >= 4 alerts in 30 min -> Mute 1 h · Mute until I'm back · It's real
@@ -922,12 +1037,16 @@ class SentryNtfyWorker(
             )
 
         fun enqueueWarnPreset(context: Context) {
+            val appCtx = context.applicationContext
+            val allowOfflineBt = com.openzeekr.app.carbridge.CarBtBridgeClient.isCarBtLinkActive(appCtx)
             val req = OneTimeWorkRequestBuilder<SentryNtfyWorker>()
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                .setConstraints(NET_CONSTRAINTS)
+                .apply {
+                    if (!allowOfflineBt) setConstraints(NET_CONSTRAINTS)
+                }
                 .setInputData(workDataOf(KEY_MODE to MODE_WARN_PRESET))
                 .build()
-            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+            WorkManager.getInstance(appCtx).enqueueUniqueWork(
                 WORK_WARN,
                 ExistingWorkPolicy.REPLACE,
                 req,
@@ -974,10 +1093,14 @@ class SentryNtfyWorker(
             quality: SnapshotQuality,
             armSentryFirst: Boolean = false,
         ) {
-            AutomationStatusNotifier.dismiss(context, NOTIF_ID_SNAP_STATUS)
+            val appCtx = context.applicationContext
+            AutomationStatusNotifier.dismiss(appCtx, NOTIF_ID_SNAP_STATUS)
+            val allowOfflineBt = !armSentryFirst && com.openzeekr.app.carbridge.CarBtBridgeClient.isCarBtLinkActive(appCtx)
             val req = OneTimeWorkRequestBuilder<SentryNtfyWorker>()
                 .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                .setConstraints(NET_CONSTRAINTS)
+                .apply {
+                    if (!allowOfflineBt) setConstraints(NET_CONSTRAINTS)
+                }
                 .setInputData(
                     workDataOf(
                         KEY_MODE to MODE_MANUAL_CMD,
@@ -988,7 +1111,7 @@ class SentryNtfyWorker(
                     ),
                 )
                 .build()
-            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+            WorkManager.getInstance(appCtx).enqueueUniqueWork(
                 WORK_MANUAL_CMD,
                 ExistingWorkPolicy.REPLACE,
                 req,

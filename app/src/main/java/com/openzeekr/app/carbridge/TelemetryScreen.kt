@@ -90,10 +90,19 @@ fun TelemetryScreen(
         refreshing = true
         scope.launch {
             val reply = withContext(Dispatchers.IO) {
-                SentryNtfyClient.requestLiveStatusWithRaw(
-                    serverUrl = ntfyCfg.serverUrl,
+                val btReply = CarBtBridgeClient.requestLiveStatusWithRaw(
+                    context = ctx,
                     topic = ntfyCfg.topic,
                 )
+                if (btReply != null) {
+                    btReply.copy(status = btReply.status.copy(transport = "bt"))
+                } else {
+                    SentryNtfyClient.requestLiveStatusWithRaw(
+                        serverUrl = ntfyCfg.serverUrl,
+                        topic = ntfyCfg.topic,
+                    )?.also { CarBtBridgeClient.noteTransport("ntfy") }
+                        ?.let { it.copy(status = it.status.copy(transport = "ntfy")) }
+                }
             }
             bridgeStore.lastTelemetryRefreshTapMs = System.currentTimeMillis()
             refreshing = false
@@ -198,6 +207,7 @@ private fun TelemetryHeaderCard(
     val fresh = live != null && live.isFresh(nowMs)
     val badgeText = when {
         refreshing -> stringResource(R.string.live_dash_pill_pinging)
+        fresh && live?.transport == "bt" -> stringResource(R.string.telemetry_pill_live_bt)
         fresh -> stringResource(R.string.telemetry_pill_live)
         live != null -> stringResource(R.string.telemetry_pill_cached)
         else -> stringResource(R.string.telemetry_pill_idle)
@@ -463,7 +473,7 @@ private fun TelemetryCabinLightsCard(s: CarLiveStatus) {
 private fun TelemetryHeadUnitCard(s: CarLiveStatus) {
     val hasUsb = s.usbFreeGb != null && s.usbTotalGb != null
     val hasGps = s.lat != null && s.lon != null
-    if (s.screenOn == null && s.recording == null && !hasUsb && !hasGps && s.cfgVersion <= 0L && s.appVer == null) return
+    if (s.screenOn == null && s.recording == null && !hasUsb && !hasGps && s.cfgVersion <= 0L && s.appVer == null && s.btBridge == null) return
     TelemetryCardShell(title = stringResource(R.string.telemetry_card_headunit)) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -482,6 +492,15 @@ private fun TelemetryHeadUnitCard(s: CarLiveStatus) {
                     stringResource(if (it) R.string.telemetry_recording else R.string.telemetry_idle),
                     if (it) Brand.good else Brand.muted,
                 )
+            }
+            s.btBridge?.let { raw ->
+                val (label, tint) = when {
+                    raw == "listening" -> stringResource(R.string.telemetry_bt_listening) to Brand.good
+                    raw.startsWith("unsupported") -> stringResource(R.string.telemetry_bt_unsupported) to Brand.energy
+                    raw == "stopped" -> stringResource(R.string.telemetry_bt_stopped) to Brand.muted
+                    else -> raw to Brand.muted
+                }
+                MetricChip(stringResource(R.string.telemetry_lbl_bt_bridge), label, tint)
             }
             if (hasUsb) {
                 MetricChip(

@@ -44,6 +44,7 @@ class BtAutoSentryReceiver : BroadcastReceiver() {
         if (action == BluetoothDevice.ACTION_ACL_CONNECTED) {
             store.onAclConnected(mac)
             if (BtAutoSentryStore.matchesTargetDevice(cfg.deviceMac, mac, name, isBonded = bonded)) {
+                com.openzeekr.app.carbridge.CarBtBridgeClient.resetFailureCooldown()
                 com.openzeekr.app.parkgate.ParkGateWorker.cancelAutomaticGate(appCtx)
                 SentryLockWidget.updateState(appCtx, armed = false)
                 AutomationStatusNotifier.dismiss(appCtx, com.openzeekr.app.parkgate.ParkGateWorker.NOTIF_ID_ALERT)

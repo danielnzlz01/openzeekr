@@ -1,11 +1,14 @@
 package com.openzeekr.app.carbridge
 
 import android.content.Context
+import androidx.core.app.NotificationCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
@@ -13,13 +16,15 @@ import com.openzeekr.app.R
 import com.openzeekr.app.resilience.CloudRetryPolicy
 import com.openzeekr.app.sentryntfy.SentryNtfyClient
 import com.openzeekr.app.sentryntfy.SentryNtfyStore
+import com.openzeekr.app.util.CarNotificationCategory
+import com.openzeekr.app.util.CarNotifier
 import com.openzeekr.app.util.Logx
 import java.util.concurrent.TimeUnit
 
 /**
  * Confirmed settings sync worker (`OpenZeekr -> zeekr-shortcut-car` via `ntfy <topic>-cmd`).
  *
- * Publishes the unified versioned `cmd: "car_cfg"` payload, waits up to ~8 seconds for the car's
+ * Publishes the unified versioned `cmd: "car_cfg"` payload, waits up to ~15 seconds for the car's
  * `car,cfg,ack,req_<id>,ok` reply, and updates [CarBridgeStore]:
  *  - Confirmed -> `✓ Synced` (`syncedCfgVersion = localCfgVersion`).
  *  - Unconfirmed (car asleep or parked underground) -> keeps `pendingSync = true` so the next car
@@ -29,6 +34,18 @@ class CarBridgeSyncWorker(
     appContext: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
+
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        CarNotifier.ensureChannels(applicationContext)
+        val notif = NotificationCompat.Builder(applicationContext, CarNotificationCategory.VEHICLE.channelId)
+            .setSmallIcon(com.openzeekr.core.R.drawable.ic_logo)
+            .setContentTitle(applicationContext.getString(R.string.car_bridge_sync_triggered))
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setSilent(true)
+            .setOngoing(true)
+            .build()
+        return ForegroundInfo(NOTIF_ID_SYNC, notif)
+    }
 
     override suspend fun doWork(): Result {
         val ntfyCfg = SentryNtfyStore.get(applicationContext).current()
@@ -83,6 +100,24 @@ class CarBridgeSyncWorker(
 
         bridgeStore.setSyncing(true)
         try {
+            val btReply = CarBtBridgeClient.sendCommand(
+                context = applicationContext,
+                topic = ntfyCfg.topic,
+                commandJson = payload,
+                readTimeoutMs = 8_000L,
+            )
+            if (btReply != null && btReply.ok) {
+                val confirmedVer = maxOf(targetVersion, btReply.cfgVersion ?: 0L)
+                val liveFp = bridgeStore.computeCurrentFingerprint(applicationContext)
+                bridgeStore.recordSyncConfirmed(
+                    confirmedVersion = confirmedVer,
+                    syncedFingerprint = targetFp,
+                    currentLiveFingerprint = liveFp,
+                )
+                Logx.d("carbridge", "car_cfg confirmed by car via BT (v=$confirmedVer)")
+                return Result.success()
+            }
+
             val pub = SentryNtfyClient.publishCarConfig(ntfyCfg.serverUrl, ntfyCfg.topic, payload)
             if (pub.isFailure) {
                 val rawErr = pub.exceptionOrNull()?.message.orEmpty()
@@ -101,6 +136,7 @@ class CarBridgeSyncWorker(
                 maxWaitMs = ACK_WAIT_MS,
             )
             if (ack != null && ack.ok) {
+                CarBtBridgeClient.noteTransport("ntfy")
                 val confirmedVer = maxOf(targetVersion, ack.carVersion ?: 0L)
                 val liveFp = bridgeStore.computeCurrentFingerprint(applicationContext)
                 bridgeStore.recordSyncConfirmed(
@@ -143,12 +179,15 @@ class CarBridgeSyncWorker(
 
     companion object {
         private const val WORK_NAME = "openzeekr_car_bridge_sync"
+        private const val NOTIF_ID_SYNC = 7209
         private const val KEY_FORCE = "force"
         private const val KEY_BT_CATCHUP = "bt_catchup"
         private const val KEY_ATTEMPT = "attempt"
-        private const val ACK_WAIT_MS = 10_000L
+        internal const val ACK_WAIT_MS = 15_000L
         private const val BT_INITIAL_DELAY_SEC = 8L
         private const val BT_FOLLOWUP_DELAY_SEC = 45L
+
+        internal fun shouldUseExpeditedWork(delaySec: Long): Boolean = delaySec <= 0L
 
         /** Immediately pushes the current config to the car and awaits `car,cfg,ack`. */
         fun syncNow(context: Context, force: Boolean = true) {
@@ -184,14 +223,22 @@ class CarBridgeSyncWorker(
             attempt: Int,
         ) {
             val appCtx = context.applicationContext
+            val expedited = shouldUseExpeditedWork(delaySec)
+            val allowOfflineBt = expedited && CarBtBridgeClient.isCarBtLinkActive(appCtx)
             val req = OneTimeWorkRequestBuilder<CarBridgeSyncWorker>()
-                .setConstraints(
-                    Constraints.Builder()
-                        .setRequiredNetworkType(NetworkType.CONNECTED)
-                        .build(),
-                )
                 .apply {
-                    if (delaySec > 0L) setInitialDelay(delaySec, TimeUnit.SECONDS)
+                    if (!allowOfflineBt) {
+                        setConstraints(
+                            Constraints.Builder()
+                                .setRequiredNetworkType(NetworkType.CONNECTED)
+                                .build(),
+                        )
+                    }
+                    if (expedited) {
+                        setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                    } else {
+                        setInitialDelay(delaySec, TimeUnit.SECONDS)
+                    }
                 }
                 .setInputData(
                     workDataOf(

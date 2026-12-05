@@ -209,6 +209,11 @@
     <string name="telemetry_idle">Idle</string>
     <string name="telemetry_lbl_mirrors">Mirrors (raw)</string>
     <string name="telemetry_mirror_raw">raw %1$d</string>
+    <string name="telemetry_pill_live_bt">● Live (BT)</string>
+    <string name="telemetry_lbl_bt_bridge">BT Bridge</string>
+    <string name="telemetry_bt_listening">Listening</string>
+    <string name="telemetry_bt_unsupported">Unsupported</string>
+    <string name="telemetry_bt_stopped">Stopped</string>
 
     <!-- Valet Mode Geofence (Offline Car-Side + Remote Cloud) -->
     <string name="valet_geofence_label">Valet geofence radius</string>

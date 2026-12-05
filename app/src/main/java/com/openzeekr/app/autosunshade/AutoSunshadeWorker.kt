@@ -398,6 +398,25 @@ class AutoSunshadeWorker(
 
             if (canBridgeInCar) {
                 val reqId = SentryNtfyClient.newRequestId()
+                val btReply = com.openzeekr.app.carbridge.CarBtBridgeClient.sendSunshade(
+                    context = applicationContext,
+                    topic = ntfyCfg.topic,
+                    action = actionWire,
+                    reqId = reqId,
+                )
+                if (btReply != null && btReply.ok) {
+                    Logx.d("sunshade", "$cmd confirmed locally via BT RFCOMM (reqId=$reqId)")
+                    recordConfirmedSuccess(
+                        store = store,
+                        effectiveAction = effectiveAction,
+                        reason = applicationContext.getString(R.string.auto_sunshade_via_shortcut, baseReason),
+                        timeStr = timeStr,
+                        periodKey = solar.currentPeriodKey,
+                        nextOpenedCloudsKey = nextOpenedCloudsKey,
+                        retryAttempt = retryAttempt,
+                    )
+                    return Result.success()
+                }
                 val pub = SentryNtfyClient.publishSunshadeCommand(
                     serverUrl = ntfyCfg.serverUrl,
                     topic = ntfyCfg.topic,
