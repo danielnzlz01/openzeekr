@@ -645,6 +645,92 @@ object SentryNtfyClient {
         }
     }
 
+    /**
+     * Uploads (or clears) a custom preloaded deterrence WAV clip for `slot` (`"tier3"` | `"tier4"`)
+     * to `zeekr-shortcut-car` over `<topic>-cmd` for 100%-offline local Sentry deterrence playback.
+     */
+    fun publishSaveDeterAudio(
+        serverUrl: String,
+        topic: String,
+        slot: String,
+        label: String,
+        wavBytes: ByteArray?,
+        clear: Boolean = false,
+        reqId: String = newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Result<Unit> = runCatching {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        val cleanSlot = slot.trim().lowercase()
+        require(base.isNotEmpty() && cmdTopic.isNotEmpty()) { "Invalid ntfy server or topic" }
+        require(cleanSlot == "tier3" || cleanSlot == "tier4") { "Invalid slot: $slot" }
+        val metaJson = buildJsonObject {
+            put("cmd", "save_deter_audio")
+            put("reqId", reqId)
+            put("slot", cleanSlot)
+            put("label", label.trim().take(48))
+            put("clear", clear)
+            put("ts", nowSec)
+        }.toString()
+        if (clear) {
+            val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: error("Malformed save_deter_audio URL")
+            val req = Request.Builder().url(url).post(metaJson.toRequestBody(jsonMediaType)).build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("save_deter_audio HTTP ${resp.code}")
+            }
+            return@runCatching
+        }
+        val bytes = wavBytes ?: error("Missing WAV audio")
+        require(bytes.size in 45..com.openzeekr.app.carbridge.PhoneTtsWavSynthesizer.MAX_WAV_BYTES) {
+            "Invalid WAV size (${bytes.size} bytes)"
+        }
+        val url = "$base/$cmdTopic".toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.addQueryParameter("filename", "${cleanSlot}.wav")
+            ?.addQueryParameter("message", metaJson)
+            ?.build()
+            ?: error("Malformed save_deter_audio URL")
+        val req = Request.Builder()
+            .url(url)
+            .put(bytes.toRequestBody("audio/wav".toMediaType()))
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("save_deter_audio HTTP ${resp.code}")
+        }
+    }
+
+    /** Fires a live on-demand test of a per-tier deterrence profile (`cmd: "test_deter"`). */
+    fun publishTestDeter(
+        serverUrl: String,
+        topic: String,
+        tier: String,
+        profile: com.openzeekr.app.carbridge.DeterTierProfile,
+        lang: String,
+        reqId: String = newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Result<Unit> = runCatching {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        require(base.isNotEmpty() && cmdTopic.isNotEmpty()) { "Invalid ntfy server or topic" }
+        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: error("Malformed test_deter URL")
+        val payload = buildJsonObject {
+            put("cmd", "test_deter")
+            put("reqId", reqId)
+            put("tier", if (tier.equals("tier3", ignoreCase = true)) "tier3" else "tier4")
+            put("sound", profile.sound)
+            put("voice", profile.voice)
+            put("lang", if (lang.equals("en", ignoreCase = true)) "en" else "es")
+            put("hazard", profile.hazard)
+            put("rearFog", profile.rearFog)
+            put("highBeam", profile.highBeam)
+            put("ts", nowSec)
+        }.toString()
+        val req = Request.Builder().url(url).post(payload.toRequestBody(jsonMediaType)).build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("test_deter HTTP ${resp.code}")
+        }
+    }
+
     suspend fun awaitWarnAck(
         serverUrl: String,
         topic: String,

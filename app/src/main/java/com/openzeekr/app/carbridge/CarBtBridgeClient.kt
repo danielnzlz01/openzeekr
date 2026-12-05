@@ -417,4 +417,60 @@ object CarBtBridgeClient {
         }.toString()
         return sendCommand(context, topic, payload, binaryPayload = wavBytes, readTimeoutMs = 14_000L)
     }
+
+    /** Local-first `cmd: "save_deter_audio"` with direct WAV bytes (or clear) over Bluetooth RFCOMM. */
+    suspend fun sendSaveDeterAudio(
+        context: Context,
+        topic: String,
+        slot: String,
+        label: String,
+        wavBytes: ByteArray?,
+        clear: Boolean = false,
+        reqId: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): BtReply? {
+        val cleanSlot = slot.trim().lowercase()
+        if (cleanSlot != "tier3" && cleanSlot != "tier4") return null
+        if (!clear && (wavBytes == null || wavBytes.size !in 45..MAX_REQ_BIN_BYTES)) return null
+        val payload = buildJsonObject {
+            put("cmd", "save_deter_audio")
+            put("reqId", reqId)
+            put("slot", cleanSlot)
+            put("label", label.trim().take(48))
+            put("clear", clear)
+            put("ts", nowSec)
+        }.toString()
+        return sendCommand(
+            context = context,
+            topic = topic,
+            commandJson = payload,
+            binaryPayload = if (clear) ByteArray(0) else (wavBytes ?: ByteArray(0)),
+            readTimeoutMs = 16_000L,
+        )
+    }
+
+    /** Local-first `cmd: "test_deter"` over Bluetooth RFCOMM. */
+    suspend fun sendTestDeter(
+        context: Context,
+        topic: String,
+        tier: String,
+        profile: DeterTierProfile,
+        lang: String,
+        reqId: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): BtReply? {
+        val payload = buildJsonObject {
+            put("cmd", "test_deter")
+            put("reqId", reqId)
+            put("tier", if (tier.equals("tier3", ignoreCase = true)) "tier3" else "tier4")
+            put("sound", profile.sound)
+            put("voice", profile.voice)
+            put("lang", if (lang.equals("en", ignoreCase = true)) "en" else "es")
+            put("hazard", profile.hazard)
+            put("rearFog", profile.rearFog)
+            put("highBeam", profile.highBeam)
+            put("ts", nowSec)
+        }.toString()
+        return sendCommand(context, topic, payload, readTimeoutMs = 18_000L)
+    }
 }

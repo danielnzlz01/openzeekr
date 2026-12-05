@@ -1,21 +1,28 @@
 package com.openzeekr.app.carbridge
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,8 +57,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Security-tab card for **Exterior Speaker & Sentry Auto-Deterrence** (synced to `zeekr-shortcut-car`)
- * plus the reusable [RemoteWarnDialog] (used here and inside Snapshot detail modals).
+ * Security-tab card for **Exterior Speaker & Per-Tier Sentry Auto-Deterrence**
+ * (synced to `zeekr-shortcut-car`), plus the custom preloaded sound uploader dialog
+ * and the reusable [RemoteWarnDialog] (used here and inside Snapshot detail modals).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -60,16 +68,70 @@ fun SentryDeterrenceSection(
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val bridgeStore = remember(ctx) { CarBridgeStore.get(ctx) }
     val bridge by bridgeStore.state.collectAsState()
     val ntfyCfg by remember(ctx) { SentryNtfyStore.get(ctx).state }.collectAsState()
     if (!ntfyCfg.isConfigured) return
 
     var showWarnDialog by remember { mutableStateOf(false) }
+    var customAudioDialogSlot by remember { mutableStateOf<String?>(null) }
+    var testingTier by remember { mutableStateOf<String?>(null) }
 
     fun updateAndSync(transform: (CarBridgeConfig) -> CarBridgeConfig) {
         bridgeStore.updateCarSetting(transform = transform)
         bridgeStore.recomputeDirtyState(ctx)
+    }
+
+    fun testTierOnCar(tier: String, profile: DeterTierProfile) {
+        if (testingTier != null || !ntfyCfg.isConfigured) return
+        if (!profile.hasAudio && !profile.hasAnyLight) return
+        testingTier = tier
+        snackbar(ctx.getString(R.string.deter_test_sending))
+        scope.launch {
+            val reqId = SentryNtfyClient.newRequestId()
+            val btReply = CarBtBridgeClient.sendTestDeter(
+                context = ctx,
+                topic = ntfyCfg.topic,
+                tier = tier,
+                profile = profile,
+                lang = bridge.voiceLang,
+                reqId = reqId,
+            )
+            if (btReply != null) {
+                testingTier = null
+                if (btReply.ok) {
+                    snackbar(ctx.getString(R.string.deter_test_ok))
+                } else {
+                    snackbar(ctx.getString(R.string.deter_warn_failed, btReply.message))
+                }
+                return@launch
+            }
+            val pub = withContext(Dispatchers.IO) {
+                SentryNtfyClient.publishTestDeter(
+                    serverUrl = ntfyCfg.serverUrl,
+                    topic = ntfyCfg.topic,
+                    tier = tier,
+                    profile = profile,
+                    lang = bridge.voiceLang,
+                    reqId = reqId,
+                )
+            }
+            if (pub.isFailure) {
+                testingTier = null
+                snackbar(ctx.getString(R.string.deter_warn_failed, pub.exceptionOrNull()?.message ?: "network"))
+                return@launch
+            }
+            val ack = withContext(Dispatchers.IO) {
+                SentryNtfyClient.awaitWarnAck(ntfyCfg.serverUrl, ntfyCfg.topic, reqId, maxWaitMs = 12_000L)
+            }
+            testingTier = null
+            when {
+                ack == null -> snackbar(ctx.getString(R.string.deter_warn_queued))
+                ack.ok -> snackbar(ctx.getString(R.string.deter_test_ok))
+                else -> snackbar(ctx.getString(R.string.deter_warn_failed, ack.message))
+            }
+        }
     }
 
     val (pillText, pillColor) = syncPillInfo(bridge)
@@ -100,35 +162,34 @@ fun SentryDeterrenceSection(
             }
 
             StudioDivider()
-            StudioSwitchRow(
+            DeterTierConfigBlock(
+                isStudio = true,
                 title = stringResource(R.string.deter_on_alarm_title),
-                checked = bridge.autoDeterOnAlarm,
                 subtitle = stringResource(R.string.deter_on_alarm_sub),
-                onCheckedChange = { on -> updateAndSync { it.copy(autoDeterOnAlarm = on) } },
+                profile = bridge.tier4Deter,
+                customLabel = bridge.tier4CustomAudioLabel,
+                testing = testingTier == "tier4",
+                anyTesting = testingTier != null,
+                onProfileChange = { updated -> updateAndSync { it.copy(tier4Deter = updated) } },
+                onManageCustomAudio = { customAudioDialogSlot = "tier4" },
+                onTestTier = { testTierOnCar("tier4", bridge.tier4Deter) },
             )
+
             StudioDivider()
-            StudioSwitchRow(
+            DeterTierConfigBlock(
+                isStudio = true,
                 title = stringResource(R.string.deter_on_alert_title),
-                checked = bridge.autoDeterOnAlert,
                 subtitle = stringResource(R.string.deter_on_alert_sub),
-                onCheckedChange = { on -> updateAndSync { it.copy(autoDeterOnAlert = on) } },
+                profile = bridge.tier3Deter,
+                customLabel = bridge.tier3CustomAudioLabel,
+                testing = testingTier == "tier3",
+                anyTesting = testingTier != null,
+                onProfileChange = { updated -> updateAndSync { it.copy(tier3Deter = updated) } },
+                onManageCustomAudio = { customAudioDialogSlot = "tier3" },
+                onTestTier = { testTierOnCar("tier3", bridge.tier3Deter) },
             )
+
             StudioDivider()
-            StudioSwitchRow(
-                title = stringResource(R.string.deter_chime_title),
-                checked = bridge.deterChimeEnabled,
-                onCheckedChange = { on -> updateAndSync { it.copy(deterChimeEnabled = on) } },
-            )
-            StudioSwitchRow(
-                title = stringResource(R.string.deter_voice_title),
-                checked = bridge.deterVoiceEnabled,
-                onCheckedChange = { on -> updateAndSync { it.copy(deterVoiceEnabled = on) } },
-            )
-            StudioSwitchRow(
-                title = stringResource(R.string.deter_lights_title),
-                checked = bridge.deterLightsEnabled,
-                onCheckedChange = { on -> updateAndSync { it.copy(deterLightsEnabled = on) } },
-            )
             StudioButton(
                 text = stringResource(R.string.deter_open_warn_btn),
                 modifier = Modifier.fillMaxWidth(),
@@ -153,33 +214,36 @@ fun SentryDeterrenceSection(
                         label = { Text(stringResource(R.string.deter_lang_en), fontSize = 12.sp) },
                     )
                 }
-                ClassicSwitchRow(
+
+                HorizontalDivider(color = Brand.line)
+                DeterTierConfigBlock(
+                    isStudio = false,
                     title = stringResource(R.string.deter_on_alarm_title),
                     subtitle = stringResource(R.string.deter_on_alarm_sub),
-                    checked = bridge.autoDeterOnAlarm,
-                    onCheckedChange = { on -> updateAndSync { it.copy(autoDeterOnAlarm = on) } },
+                    profile = bridge.tier4Deter,
+                    customLabel = bridge.tier4CustomAudioLabel,
+                    testing = testingTier == "tier4",
+                    anyTesting = testingTier != null,
+                    onProfileChange = { updated -> updateAndSync { it.copy(tier4Deter = updated) } },
+                    onManageCustomAudio = { customAudioDialogSlot = "tier4" },
+                    onTestTier = { testTierOnCar("tier4", bridge.tier4Deter) },
                 )
-                ClassicSwitchRow(
+
+                HorizontalDivider(color = Brand.line)
+                DeterTierConfigBlock(
+                    isStudio = false,
                     title = stringResource(R.string.deter_on_alert_title),
                     subtitle = stringResource(R.string.deter_on_alert_sub),
-                    checked = bridge.autoDeterOnAlert,
-                    onCheckedChange = { on -> updateAndSync { it.copy(autoDeterOnAlert = on) } },
+                    profile = bridge.tier3Deter,
+                    customLabel = bridge.tier3CustomAudioLabel,
+                    testing = testingTier == "tier3",
+                    anyTesting = testingTier != null,
+                    onProfileChange = { updated -> updateAndSync { it.copy(tier3Deter = updated) } },
+                    onManageCustomAudio = { customAudioDialogSlot = "tier3" },
+                    onTestTier = { testTierOnCar("tier3", bridge.tier3Deter) },
                 )
-                ClassicSwitchRow(
-                    title = stringResource(R.string.deter_chime_title),
-                    checked = bridge.deterChimeEnabled,
-                    onCheckedChange = { on -> updateAndSync { it.copy(deterChimeEnabled = on) } },
-                )
-                ClassicSwitchRow(
-                    title = stringResource(R.string.deter_voice_title),
-                    checked = bridge.deterVoiceEnabled,
-                    onCheckedChange = { on -> updateAndSync { it.copy(deterVoiceEnabled = on) } },
-                )
-                ClassicSwitchRow(
-                    title = stringResource(R.string.deter_lights_title),
-                    checked = bridge.deterLightsEnabled,
-                    onCheckedChange = { on -> updateAndSync { it.copy(deterLightsEnabled = on) } },
-                )
+
+                HorizontalDivider(color = Brand.line)
                 GhostButton(
                     text = stringResource(R.string.deter_open_warn_btn),
                     modifier = Modifier.fillMaxWidth(),
@@ -195,6 +259,213 @@ fun SentryDeterrenceSection(
             onDismiss = { showWarnDialog = false },
             snackbar = snackbar,
         )
+    }
+
+    val activeSlot = customAudioDialogSlot
+    if (activeSlot != null) {
+        val isTier3 = activeSlot == "tier3"
+        val tierLabel = if (isTier3) "Tier 3" else "Tier 4"
+        val currentLabel = if (isTier3) bridge.tier3CustomAudioLabel else bridge.tier4CustomAudioLabel
+        CustomDeterAudioDialog(
+            slot = activeSlot,
+            tierLabel = tierLabel,
+            currentLabel = currentLabel,
+            voiceLang = bridge.voiceLang,
+            bridgeStore = bridgeStore,
+            ntfyServerUrl = ntfyCfg.serverUrl,
+            ntfyTopic = ntfyCfg.topic,
+            onDismiss = { customAudioDialogSlot = null },
+            snackbar = snackbar,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DeterTierConfigBlock(
+    isStudio: Boolean,
+    title: String,
+    subtitle: String,
+    profile: DeterTierProfile,
+    customLabel: String,
+    testing: Boolean,
+    anyTesting: Boolean,
+    onProfileChange: (DeterTierProfile) -> Unit,
+    onManageCustomAudio: () -> Unit,
+    onTestTier: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (isStudio) {
+            StudioSwitchRow(
+                title = title,
+                subtitle = subtitle,
+                checked = profile.enabled,
+                onCheckedChange = { on -> onProfileChange(profile.copy(enabled = on)) },
+            )
+        } else {
+            ClassicSwitchRow(
+                title = title,
+                subtitle = subtitle,
+                checked = profile.enabled,
+                onCheckedChange = { on -> onProfileChange(profile.copy(enabled = on)) },
+            )
+        }
+
+        if (profile.enabled) {
+            // Sound effect chips
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    stringResource(R.string.deter_sound_label),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Brand.muted,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf(
+                        "none" to R.string.deter_sound_none,
+                        "chime" to R.string.deter_sound_chime,
+                        "chirp" to R.string.deter_sound_chirp,
+                        "siren" to R.string.deter_sound_siren,
+                        "custom" to R.string.deter_sound_custom,
+                    ).forEach { (wire, labelRes) ->
+                        FilterChip(
+                            selected = profile.sound == wire,
+                            onClick = { onProfileChange(profile.copy(sound = wire)) },
+                            label = { Text(stringResource(labelRes), fontSize = 11.5.sp) },
+                        )
+                    }
+                }
+            }
+
+            // Custom sound slot status + upload dialog button
+            if (profile.sound == "custom") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (customLabel.isNotBlank()) {
+                        Text(
+                            stringResource(R.string.deter_custom_slot_loaded, customLabel),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Brand.good,
+                        )
+                    } else {
+                        Text(
+                            stringResource(R.string.deter_custom_slot_empty),
+                            fontSize = 11.5.sp,
+                            color = Brand.muted,
+                        )
+                    }
+                    if (isStudio) {
+                        StudioButton(
+                            text = stringResource(R.string.deter_custom_manage_btn),
+                            modifier = Modifier.fillMaxWidth(),
+                            style = StudioButtonStyle.Outline,
+                            onClick = onManageCustomAudio,
+                        )
+                    } else {
+                        OutlinedButton(
+                            onClick = onManageCustomAudio,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(stringResource(R.string.deter_custom_manage_btn), fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
+            // Spoken voice clip chips
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    stringResource(R.string.deter_voice_label),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Brand.muted,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf(
+                        "none" to R.string.deter_voice_none,
+                        "sentry" to R.string.deter_preset_sentry,
+                        "step_back" to R.string.deter_preset_step_back,
+                        "owner_watching" to R.string.deter_preset_owner_watching,
+                    ).forEach { (wire, labelRes) ->
+                        FilterChip(
+                            selected = profile.voice == wire,
+                            onClick = { onProfileChange(profile.copy(voice = wire)) },
+                            label = { Text(stringResource(labelRes), fontSize = 11.5.sp) },
+                        )
+                    }
+                }
+            }
+
+            // Independent light checkboxes
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    stringResource(R.string.deter_lights_label),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Brand.muted,
+                )
+                DeterCheckboxRow(
+                    label = stringResource(R.string.deter_light_hazard),
+                    checked = profile.hazard,
+                    onCheckedChange = { on -> onProfileChange(profile.copy(hazard = on)) },
+                )
+                DeterCheckboxRow(
+                    label = stringResource(R.string.deter_light_rear_fog),
+                    checked = profile.rearFog,
+                    onCheckedChange = { on -> onProfileChange(profile.copy(rearFog = on)) },
+                )
+                DeterCheckboxRow(
+                    label = stringResource(R.string.deter_light_high_beam),
+                    checked = profile.highBeam,
+                    onCheckedChange = { on -> onProfileChange(profile.copy(highBeam = on)) },
+                )
+            }
+
+            // Per-tier live test button
+            val canTest = !anyTesting && (profile.hasAudio || profile.hasAnyLight)
+            if (isStudio) {
+                StudioButton(
+                    text = stringResource(R.string.deter_test_tier_btn),
+                    modifier = Modifier.fillMaxWidth(),
+                    style = StudioButtonStyle.Outline,
+                    enabled = canTest,
+                    busy = testing,
+                    onClick = onTestTier,
+                )
+            } else {
+                OutlinedButton(
+                    onClick = onTestTier,
+                    enabled = canTest,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.deter_test_tier_btn), fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeterCheckboxRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
+        Text(label, fontSize = 12.5.sp, color = Brand.text)
     }
 }
 
@@ -212,6 +483,312 @@ private fun ClassicSwitchRow(
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange, colors = brandSwitchColors(Brand.good))
     }
+}
+
+/**
+ * Dialog for preloading a per-tier custom sound onto `zeekr-shortcut-car` via either:
+ *  1) Picking an audio file from the phone (`.mp3`/`.wav`/`.m4a`/`.ogg`/`.aac`), OR
+ *  2) Synthesizing a custom spoken phrase with Android TTS,
+ * with local phone preview and BT-first -> ntfy fallback upload/clear.
+ */
+@Composable
+private fun CustomDeterAudioDialog(
+    slot: String,
+    tierLabel: String,
+    currentLabel: String,
+    voiceLang: String,
+    bridgeStore: CarBridgeStore,
+    ntfyServerUrl: String,
+    ntfyTopic: String,
+    onDismiss: () -> Unit,
+    snackbar: (String) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var ttsText by remember { mutableStateOf("") }
+    var preparedWav by remember { mutableStateOf<ByteArray?>(null) }
+    var preparedLabel by remember { mutableStateOf("") }
+    var preparedDurationSec by remember { mutableStateOf(0f) }
+    var busy by remember { mutableStateOf(false) }
+    var previewing by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose { CustomDeterAudioHelper.stopPreview() }
+    }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = true
+        errorText = null
+        CustomDeterAudioHelper.stopPreview()
+        scope.launch {
+            val res = CustomDeterAudioHelper.decodeUriToCompactWav(ctx, uri)
+            busy = false
+            res.onSuccess { decoded ->
+                preparedWav = decoded.wavBytes
+                preparedLabel = decoded.displayName
+                preparedDurationSec = decoded.durationSec
+            }.onFailure { err ->
+                errorText = ctx.getString(R.string.deter_custom_decode_err, err.message ?: "decode")
+            }
+        }
+    }
+
+    fun synthesizeTts() {
+        val phrase = ttsText.trim()
+        if (busy || phrase.isEmpty()) return
+        busy = true
+        errorText = null
+        CustomDeterAudioHelper.stopPreview()
+        scope.launch {
+            val res = PhoneTtsWavSynthesizer.synthesizeToCompactWav(ctx, phrase, voiceLang)
+            busy = false
+            res.onSuccess { wav ->
+                val trimmed = CustomDeterAudioHelper.trim16kMonoWav(wav)
+                val dur = ((trimmed.size - 44).coerceAtLeast(0) / 2f) / CustomDeterAudioHelper.TARGET_SAMPLE_RATE.toFloat()
+                preparedWav = trimmed
+                preparedLabel = phrase.take(36)
+                preparedDurationSec = dur
+            }.onFailure { err ->
+                errorText = ctx.getString(R.string.deter_custom_decode_err, err.message ?: "TTS")
+            }
+        }
+    }
+
+    fun uploadToCar() {
+        val wav = preparedWav ?: return
+        if (busy) return
+        busy = true
+        errorText = null
+        CustomDeterAudioHelper.stopPreview()
+        snackbar(ctx.getString(R.string.deter_custom_uploading))
+        scope.launch {
+            val reqId = SentryNtfyClient.newRequestId()
+            val cleanLabel = preparedLabel.ifBlank { "custom_$slot" }
+            val btReply = CarBtBridgeClient.sendSaveDeterAudio(
+                context = ctx,
+                topic = ntfyTopic,
+                slot = slot,
+                label = cleanLabel,
+                wavBytes = wav,
+                clear = false,
+                reqId = reqId,
+            )
+            if (btReply != null) {
+                busy = false
+                if (btReply.ok) {
+                    bridgeStore.recordCustomAudioSaved(slot, cleanLabel)
+                    snackbar(ctx.getString(R.string.deter_custom_saved_toast))
+                    onDismiss()
+                } else {
+                    errorText = ctx.getString(R.string.deter_warn_failed, btReply.message)
+                }
+                return@launch
+            }
+            val pub = withContext(Dispatchers.IO) {
+                SentryNtfyClient.publishSaveDeterAudio(
+                    serverUrl = ntfyServerUrl,
+                    topic = ntfyTopic,
+                    slot = slot,
+                    label = cleanLabel,
+                    wavBytes = wav,
+                    clear = false,
+                    reqId = reqId,
+                )
+            }
+            if (pub.isFailure) {
+                busy = false
+                errorText = ctx.getString(R.string.deter_warn_failed, pub.exceptionOrNull()?.message ?: "upload")
+                return@launch
+            }
+            val ack = withContext(Dispatchers.IO) {
+                SentryNtfyClient.awaitWarnAck(ntfyServerUrl, ntfyTopic, reqId, maxWaitMs = 12_000L)
+            }
+            busy = false
+            when {
+                ack == null -> {
+                    bridgeStore.recordCustomAudioSaved(slot, cleanLabel)
+                    snackbar(ctx.getString(R.string.deter_warn_queued))
+                    onDismiss()
+                }
+                ack.ok -> {
+                    bridgeStore.recordCustomAudioSaved(slot, cleanLabel)
+                    snackbar(ctx.getString(R.string.deter_custom_saved_toast))
+                    onDismiss()
+                }
+                else -> errorText = ctx.getString(R.string.deter_warn_failed, ack.message)
+            }
+        }
+    }
+
+    fun clearSlot() {
+        if (busy) return
+        busy = true
+        errorText = null
+        CustomDeterAudioHelper.stopPreview()
+        scope.launch {
+            val reqId = SentryNtfyClient.newRequestId()
+            val btReply = CarBtBridgeClient.sendSaveDeterAudio(
+                context = ctx,
+                topic = ntfyTopic,
+                slot = slot,
+                label = "",
+                wavBytes = null,
+                clear = true,
+                reqId = reqId,
+            )
+            if (btReply != null) {
+                busy = false
+                if (btReply.ok) {
+                    bridgeStore.recordCustomAudioSaved(slot, "")
+                    snackbar(ctx.getString(R.string.deter_custom_cleared_toast))
+                    onDismiss()
+                } else {
+                    errorText = ctx.getString(R.string.deter_warn_failed, btReply.message)
+                }
+                return@launch
+            }
+            val pub = withContext(Dispatchers.IO) {
+                SentryNtfyClient.publishSaveDeterAudio(
+                    serverUrl = ntfyServerUrl,
+                    topic = ntfyTopic,
+                    slot = slot,
+                    label = "",
+                    wavBytes = null,
+                    clear = true,
+                    reqId = reqId,
+                )
+            }
+            if (pub.isFailure) {
+                busy = false
+                errorText = ctx.getString(R.string.deter_warn_failed, pub.exceptionOrNull()?.message ?: "network")
+                return@launch
+            }
+            val ack = withContext(Dispatchers.IO) {
+                SentryNtfyClient.awaitWarnAck(ntfyServerUrl, ntfyTopic, reqId, maxWaitMs = 10_000L)
+            }
+            busy = false
+            when {
+                ack == null || ack.ok -> {
+                    bridgeStore.recordCustomAudioSaved(slot, "")
+                    snackbar(ctx.getString(R.string.deter_custom_cleared_toast))
+                    onDismiss()
+                }
+                else -> errorText = ctx.getString(R.string.deter_warn_failed, ack.message)
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = {
+            Text(
+                stringResource(R.string.deter_custom_dialog_title, tierLabel),
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(stringResource(R.string.deter_custom_dialog_sub), fontSize = 12.sp, color = Brand.muted)
+
+                if (currentLabel.isNotBlank()) {
+                    Text(
+                        stringResource(R.string.deter_custom_slot_loaded, currentLabel),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Brand.good,
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = { filePicker.launch(arrayOf("audio/*")) },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.deter_custom_pick_file_btn), fontSize = 12.5.sp)
+                }
+
+                Text(
+                    stringResource(R.string.deter_custom_tts_label),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                OutlinedTextField(
+                    value = ttsText,
+                    onValueChange = { ttsText = it.take(PhoneTtsWavSynthesizer.MAX_TEXT_CHARS) },
+                    placeholder = { Text(stringResource(R.string.deter_custom_tts_hint), fontSize = 12.sp) },
+                    enabled = !busy,
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedButton(
+                    onClick = ::synthesizeTts,
+                    enabled = !busy && ttsText.trim().isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.deter_custom_synth_btn), fontSize = 12.5.sp)
+                }
+
+                val wav = preparedWav
+                if (wav != null) {
+                    Text(
+                        stringResource(
+                            R.string.deter_custom_ready_fmt,
+                            preparedLabel,
+                            preparedDurationSec,
+                            (wav.size / 1024).coerceAtLeast(1),
+                        ),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Brand.good,
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            previewing = true
+                            CustomDeterAudioHelper.previewWavOnPhone(ctx, wav) { previewing = false }
+                        },
+                        enabled = !busy && !previewing,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.deter_custom_preview_btn), fontSize = 12.5.sp)
+                    }
+                }
+
+                if (errorText != null) {
+                    Text(errorText!!, fontSize = 12.sp, color = Brand.crit)
+                }
+
+                if (currentLabel.isNotBlank()) {
+                    TextButton(
+                        onClick = ::clearSlot,
+                        enabled = !busy,
+                    ) {
+                        Text(stringResource(R.string.deter_custom_clear_btn), color = Brand.crit)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !busy && preparedWav != null,
+                onClick = ::uploadToCar,
+            ) {
+                Text(stringResource(R.string.deter_custom_upload_btn), fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !busy, onClick = onDismiss) {
+                Text(stringResource(R.string.sched_cancel))
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -236,7 +813,7 @@ fun RemoteWarnDialog(
         snackbar(ctx.getString(R.string.deter_warn_sending))
         scope.launch {
             val reqId = SentryNtfyClient.newRequestId()
-            val chimeFlag = includeChime && preset != "chime"
+            val chimeFlag = includeChime && preset != "chime" && preset != "chirp" && preset != "siren"
             val btReply = CarBtBridgeClient.sendWarnPreset(
                 context = ctx,
                 topic = ntfyCfg.topic,
@@ -365,6 +942,8 @@ fun RemoteWarnDialog(
                         "step_back" to R.string.deter_preset_step_back,
                         "owner_watching" to R.string.deter_preset_owner_watching,
                         "chime" to R.string.deter_preset_chime,
+                        "chirp" to R.string.deter_preset_chirp,
+                        "siren" to R.string.deter_preset_siren,
                     ).forEach { (preset, labelRes) ->
                         FilterChip(
                             selected = false,

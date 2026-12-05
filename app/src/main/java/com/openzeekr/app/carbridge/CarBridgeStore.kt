@@ -107,6 +107,40 @@ data class ConfigFingerprint(
     val autoSentry: String = "",
 )
 
+/** Per-tier Sentry deterrence profile synced to `zeekr-shortcut-car` (`deterrence.tier3` / `tier4`). */
+data class DeterTierProfile(
+    val enabled: Boolean,
+    /** `"none"` | `"chime"` | `"chirp"` | `"siren"` | `"custom"`. */
+    val sound: String,
+    /** `"none"` | `"sentry"` | `"step_back"` | `"owner_watching"`. */
+    val voice: String,
+    val hazard: Boolean,
+    val rearFog: Boolean,
+    val highBeam: Boolean = false,
+) {
+    val hasAudio: Boolean get() = sound != "none" || voice != "none"
+    val hasAnyLight: Boolean get() = hazard || rearFog || highBeam
+
+    companion object {
+        val DEFAULT_TIER3 = DeterTierProfile(
+            enabled = false,
+            sound = "chirp",
+            voice = "none",
+            hazard = true,
+            rearFog = false,
+            highBeam = false,
+        )
+        val DEFAULT_TIER4 = DeterTierProfile(
+            enabled = true,
+            sound = "chime",
+            voice = "sentry",
+            hazard = true,
+            rearFog = true,
+            highBeam = false,
+        )
+    }
+}
+
 /**
  * Persisted configuration and confirmation state for two-way `OpenZeekr <-> zeekr-shortcut-car`
  * synchronization via `ntfy` (`cmd: "car_cfg"` / `car,cfg,ack`).
@@ -136,7 +170,7 @@ data class CarBridgeConfig(
     val defaultComfortOnConnect: Boolean = false,
     val preserveSmartClimateHandoff: Boolean = true,
 
-    // Sentry Auto-Deterrence
+    // Sentry Auto-Deterrence (legacy mirrors + independent per-tier profiles)
     val autoDeterOnAlarm: Boolean = true,
     val autoDeterOnAlert: Boolean = false,
     val deterVoiceEnabled: Boolean = true,
@@ -144,6 +178,11 @@ data class CarBridgeConfig(
     val deterLightsEnabled: Boolean = true,
     /** Bundled voice language: `"es"` (default Spanish) or `"en"` (English). */
     val voiceLang: String = CarBridgeStore.DEFAULT_VOICE_LANG,
+    val tier3Deter: DeterTierProfile = DeterTierProfile.DEFAULT_TIER3,
+    val tier4Deter: DeterTierProfile = DeterTierProfile.DEFAULT_TIER4,
+    /** Display label of the custom audio clip confirmed saved on the car for each tier slot. */
+    val tier3CustomAudioLabel: String = "",
+    val tier4CustomAudioLabel: String = "",
 
     // Offline Car-Side Valet Guard rules
     val valetMaxSpeedKmh: Int = CarBridgeStore.DEFAULT_VALET_MAX_SPEED_KMH,
@@ -466,38 +505,103 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         return parseLiveStatusJson(raw, receivedAtMs = atMs)?.copy(transport = transport)
     }
 
-    private fun read(): CarBridgeConfig = sanitize(
-        CarBridgeConfig(
-            localCfgVersion = prefs.getLong(K_LOCAL_VER, 0L),
-            syncedCfgVersion = prefs.getLong(K_SYNCED_VER, 0L),
-            lastSyncedAtMs = prefs.getLong(K_LAST_SYNCED_MS, 0L),
-            lastSyncAttemptAtMs = prefs.getLong(K_LAST_ATTEMPT_MS, 0L),
-            lastSyncError = prefs.getString(K_LAST_ERR, "").orEmpty(),
-            syncedOverallHash = prefs.getString(K_SYNCED_HASH, "").orEmpty(),
-            syncedSunshadeHash = prefs.getString(K_SYNCED_SUN_HASH, "").orEmpty(),
-            syncedRtdHash = prefs.getString(K_SYNCED_RTD_HASH, "").orEmpty(),
-            syncedDeterHash = prefs.getString(K_SYNCED_DETER_HASH, "").orEmpty(),
-            syncedValetHash = prefs.getString(K_SYNCED_VALET_HASH, "").orEmpty(),
-            syncedAutoSentryHash = prefs.getString(K_SYNCED_AUTOSENTRY_HASH, "").orEmpty(),
-            currentOverallHash = prefs.getString(K_CUR_HASH, "").orEmpty(),
-            outdatedSinceMs = prefs.getLong(K_OUTDATED_SINCE_MS, 0L),
-            syncRequested = prefs.getBoolean(K_SYNC_REQUESTED, false),
-            valetSyncPending = prefs.getBoolean(K_VALET_SYNC_PENDING, false),
-            defaultComfortOnConnect = prefs.getBoolean(K_COMFORT_DEFAULT, false),
-            preserveSmartClimateHandoff = prefs.getBoolean(K_CLIMATE_HANDOFF, true),
-            autoDeterOnAlarm = prefs.getBoolean(K_DETER_ALARM, true),
-            autoDeterOnAlert = prefs.getBoolean(K_DETER_ALERT, false),
-            deterVoiceEnabled = prefs.getBoolean(K_DETER_VOICE, true),
-            deterChimeEnabled = prefs.getBoolean(K_DETER_CHIME, true),
-            deterLightsEnabled = prefs.getBoolean(K_DETER_LIGHTS, true),
-            voiceLang = prefs.getString(K_VOICE_LANG, DEFAULT_VOICE_LANG).orEmpty(),
-            valetMaxSpeedKmh = prefs.getInt(K_VALET_MAX_SPEED, DEFAULT_VALET_MAX_SPEED_KMH),
-            valetAutoLockIdleMin = prefs.getInt(K_VALET_IDLE_MIN, DEFAULT_VALET_IDLE_LOCK_MIN),
-            valetEnforceComfort = prefs.getBoolean(K_VALET_COMFORT, true),
-            valetCabinWarnings = prefs.getBoolean(K_VALET_CABIN_WARN, true),
-            valetGeofenceRadiusM = prefs.getInt(K_VALET_GEOFENCE_M, DEFAULT_VALET_GEOFENCE_M),
-        ),
-    )
+    /** Persists the display label of a custom preloaded deterrence sound confirmed on the car. */
+    fun recordCustomAudioSaved(slot: String, label: String) = synchronized(lock) {
+        val clean = label.trim().take(48)
+        val cur = _state.value
+        val next = when (slot.trim().lowercase()) {
+            "tier3" -> cur.copy(tier3CustomAudioLabel = clean)
+            "tier4" -> cur.copy(tier4CustomAudioLabel = clean)
+            else -> return
+        }
+        write(next)
+        _state.value = next
+    }
+
+    private fun read(): CarBridgeConfig {
+        val legacyAlarm = prefs.getBoolean(K_DETER_ALARM, true)
+        val legacyAlert = prefs.getBoolean(K_DETER_ALERT, false)
+        val legacyVoice = prefs.getBoolean(K_DETER_VOICE, true)
+        val legacyChime = prefs.getBoolean(K_DETER_CHIME, true)
+        val legacyLights = prefs.getBoolean(K_DETER_LIGHTS, true)
+
+        val tier3 = if (prefs.getBoolean(K_T3_CFG, false)) {
+            DeterTierProfile(
+                enabled = prefs.getBoolean(K_T3_ENABLED, false),
+                sound = prefs.getString(K_T3_SOUND, "chirp").orEmpty(),
+                voice = prefs.getString(K_T3_VOICE, "none").orEmpty(),
+                hazard = prefs.getBoolean(K_T3_HAZARD, true),
+                rearFog = prefs.getBoolean(K_T3_REAR_FOG, false),
+                highBeam = prefs.getBoolean(K_T3_HIGH_BEAM, false),
+            )
+        } else {
+            DeterTierProfile(
+                enabled = legacyAlert,
+                sound = if (legacyAlert) (if (legacyChime) "chime" else "none") else "chirp",
+                voice = if (legacyAlert) (if (legacyVoice) "sentry" else "none") else "none",
+                hazard = if (legacyAlert) legacyLights else true,
+                rearFog = if (legacyAlert) legacyLights else false,
+                highBeam = false,
+            )
+        }
+
+        val tier4 = if (prefs.getBoolean(K_T4_CFG, false)) {
+            DeterTierProfile(
+                enabled = prefs.getBoolean(K_T4_ENABLED, true),
+                sound = prefs.getString(K_T4_SOUND, "chime").orEmpty(),
+                voice = prefs.getString(K_T4_VOICE, "sentry").orEmpty(),
+                hazard = prefs.getBoolean(K_T4_HAZARD, true),
+                rearFog = prefs.getBoolean(K_T4_REAR_FOG, true),
+                highBeam = prefs.getBoolean(K_T4_HIGH_BEAM, false),
+            )
+        } else {
+            DeterTierProfile(
+                enabled = legacyAlarm,
+                sound = if (legacyChime) "chime" else "none",
+                voice = if (legacyVoice) "sentry" else "none",
+                hazard = legacyLights,
+                rearFog = legacyLights,
+                highBeam = false,
+            )
+        }
+
+        return sanitize(
+            CarBridgeConfig(
+                localCfgVersion = prefs.getLong(K_LOCAL_VER, 0L),
+                syncedCfgVersion = prefs.getLong(K_SYNCED_VER, 0L),
+                lastSyncedAtMs = prefs.getLong(K_LAST_SYNCED_MS, 0L),
+                lastSyncAttemptAtMs = prefs.getLong(K_LAST_ATTEMPT_MS, 0L),
+                lastSyncError = prefs.getString(K_LAST_ERR, "").orEmpty(),
+                syncedOverallHash = prefs.getString(K_SYNCED_HASH, "").orEmpty(),
+                syncedSunshadeHash = prefs.getString(K_SYNCED_SUN_HASH, "").orEmpty(),
+                syncedRtdHash = prefs.getString(K_SYNCED_RTD_HASH, "").orEmpty(),
+                syncedDeterHash = prefs.getString(K_SYNCED_DETER_HASH, "").orEmpty(),
+                syncedValetHash = prefs.getString(K_SYNCED_VALET_HASH, "").orEmpty(),
+                syncedAutoSentryHash = prefs.getString(K_SYNCED_AUTOSENTRY_HASH, "").orEmpty(),
+                currentOverallHash = prefs.getString(K_CUR_HASH, "").orEmpty(),
+                outdatedSinceMs = prefs.getLong(K_OUTDATED_SINCE_MS, 0L),
+                syncRequested = prefs.getBoolean(K_SYNC_REQUESTED, false),
+                valetSyncPending = prefs.getBoolean(K_VALET_SYNC_PENDING, false),
+                defaultComfortOnConnect = prefs.getBoolean(K_COMFORT_DEFAULT, false),
+                preserveSmartClimateHandoff = prefs.getBoolean(K_CLIMATE_HANDOFF, true),
+                autoDeterOnAlarm = tier4.enabled,
+                autoDeterOnAlert = tier3.enabled,
+                deterVoiceEnabled = tier4.voice != "none",
+                deterChimeEnabled = tier4.sound != "none",
+                deterLightsEnabled = tier4.hasAnyLight,
+                voiceLang = prefs.getString(K_VOICE_LANG, DEFAULT_VOICE_LANG).orEmpty(),
+                tier3Deter = tier3,
+                tier4Deter = tier4,
+                tier3CustomAudioLabel = prefs.getString(K_T3_CUSTOM_LABEL, "").orEmpty(),
+                tier4CustomAudioLabel = prefs.getString(K_T4_CUSTOM_LABEL, "").orEmpty(),
+                valetMaxSpeedKmh = prefs.getInt(K_VALET_MAX_SPEED, DEFAULT_VALET_MAX_SPEED_KMH),
+                valetAutoLockIdleMin = prefs.getInt(K_VALET_IDLE_MIN, DEFAULT_VALET_IDLE_LOCK_MIN),
+                valetEnforceComfort = prefs.getBoolean(K_VALET_COMFORT, true),
+                valetCabinWarnings = prefs.getBoolean(K_VALET_CABIN_WARN, true),
+                valetGeofenceRadiusM = prefs.getInt(K_VALET_GEOFENCE_M, DEFAULT_VALET_GEOFENCE_M),
+            ),
+        )
+    }
 
     private fun write(c: CarBridgeConfig) {
         prefs.edit().apply {
@@ -518,12 +622,28 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             putBoolean(K_VALET_SYNC_PENDING, c.valetSyncPending)
             putBoolean(K_COMFORT_DEFAULT, c.defaultComfortOnConnect)
             putBoolean(K_CLIMATE_HANDOFF, c.preserveSmartClimateHandoff)
-            putBoolean(K_DETER_ALARM, c.autoDeterOnAlarm)
-            putBoolean(K_DETER_ALERT, c.autoDeterOnAlert)
-            putBoolean(K_DETER_VOICE, c.deterVoiceEnabled)
-            putBoolean(K_DETER_CHIME, c.deterChimeEnabled)
-            putBoolean(K_DETER_LIGHTS, c.deterLightsEnabled)
+            putBoolean(K_DETER_ALARM, c.tier4Deter.enabled)
+            putBoolean(K_DETER_ALERT, c.tier3Deter.enabled)
+            putBoolean(K_DETER_VOICE, c.tier4Deter.voice != "none")
+            putBoolean(K_DETER_CHIME, c.tier4Deter.sound != "none")
+            putBoolean(K_DETER_LIGHTS, c.tier4Deter.hasAnyLight)
             putString(K_VOICE_LANG, c.voiceLang)
+            putBoolean(K_T3_CFG, true)
+            putBoolean(K_T3_ENABLED, c.tier3Deter.enabled)
+            putString(K_T3_SOUND, c.tier3Deter.sound)
+            putString(K_T3_VOICE, c.tier3Deter.voice)
+            putBoolean(K_T3_HAZARD, c.tier3Deter.hazard)
+            putBoolean(K_T3_REAR_FOG, c.tier3Deter.rearFog)
+            putBoolean(K_T3_HIGH_BEAM, c.tier3Deter.highBeam)
+            putString(K_T3_CUSTOM_LABEL, c.tier3CustomAudioLabel)
+            putBoolean(K_T4_CFG, true)
+            putBoolean(K_T4_ENABLED, c.tier4Deter.enabled)
+            putString(K_T4_SOUND, c.tier4Deter.sound)
+            putString(K_T4_VOICE, c.tier4Deter.voice)
+            putBoolean(K_T4_HAZARD, c.tier4Deter.hazard)
+            putBoolean(K_T4_REAR_FOG, c.tier4Deter.rearFog)
+            putBoolean(K_T4_HIGH_BEAM, c.tier4Deter.highBeam)
+            putString(K_T4_CUSTOM_LABEL, c.tier4CustomAudioLabel)
             putInt(K_VALET_MAX_SPEED, c.valetMaxSpeedKmh)
             putInt(K_VALET_IDLE_MIN, c.valetAutoLockIdleMin)
             putBoolean(K_VALET_COMFORT, c.valetEnforceComfort)
@@ -575,6 +695,22 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         private const val K_DETER_CHIME = "deter_chime"
         private const val K_DETER_LIGHTS = "deter_lights"
         private const val K_VOICE_LANG = "voice_lang"
+        private const val K_T3_CFG = "deter_t3_cfg"
+        private const val K_T3_ENABLED = "deter_t3_enabled"
+        private const val K_T3_SOUND = "deter_t3_sound"
+        private const val K_T3_VOICE = "deter_t3_voice"
+        private const val K_T3_HAZARD = "deter_t3_hazard"
+        private const val K_T3_REAR_FOG = "deter_t3_rear_fog"
+        private const val K_T3_HIGH_BEAM = "deter_t3_high_beam"
+        private const val K_T3_CUSTOM_LABEL = "deter_t3_custom_label"
+        private const val K_T4_CFG = "deter_t4_cfg"
+        private const val K_T4_ENABLED = "deter_t4_enabled"
+        private const val K_T4_SOUND = "deter_t4_sound"
+        private const val K_T4_VOICE = "deter_t4_voice"
+        private const val K_T4_HAZARD = "deter_t4_hazard"
+        private const val K_T4_REAR_FOG = "deter_t4_rear_fog"
+        private const val K_T4_HIGH_BEAM = "deter_t4_high_beam"
+        private const val K_T4_CUSTOM_LABEL = "deter_t4_custom_label"
         private const val K_VALET_MAX_SPEED = "valet_max_speed_kmh"
         private const val K_VALET_IDLE_MIN = "valet_idle_lock_min"
         private const val K_VALET_COMFORT = "valet_enforce_comfort"
@@ -601,14 +737,47 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
 
         fun sanitizeGeofenceM(raw: Int): Int = if (raw <= 0) 0 else raw.coerceIn(100, 5000)
 
-        fun sanitize(c: CarBridgeConfig): CarBridgeConfig = c.copy(
-            localCfgVersion = c.localCfgVersion.coerceAtLeast(0L),
-            syncedCfgVersion = c.syncedCfgVersion.coerceAtLeast(0L),
-            voiceLang = if (c.voiceLang.equals("en", ignoreCase = true)) "en" else "es",
-            valetMaxSpeedKmh = c.valetMaxSpeedKmh.coerceIn(15, 120),
-            valetAutoLockIdleMin = c.valetAutoLockIdleMin.coerceIn(2, 30),
-            valetGeofenceRadiusM = sanitizeGeofenceM(c.valetGeofenceRadiusM),
+        fun sanitizeDeterSound(raw: String): String = when (raw.trim().lowercase()) {
+            "chime" -> "chime"
+            "chirp" -> "chirp"
+            "siren" -> "siren"
+            "custom" -> "custom"
+            else -> "none"
+        }
+
+        fun sanitizeDeterVoice(raw: String): String = when (raw.trim().lowercase()) {
+            "sentry", "recording" -> "sentry"
+            "step_back", "stepback" -> "step_back"
+            "owner_watching", "watching" -> "owner_watching"
+            else -> "none"
+        }
+
+        fun sanitizeTierProfile(p: DeterTierProfile): DeterTierProfile = p.copy(
+            sound = sanitizeDeterSound(p.sound),
+            voice = sanitizeDeterVoice(p.voice),
         )
+
+        fun sanitize(c: CarBridgeConfig): CarBridgeConfig {
+            val t3 = sanitizeTierProfile(c.tier3Deter)
+            val t4 = sanitizeTierProfile(c.tier4Deter)
+            return c.copy(
+                localCfgVersion = c.localCfgVersion.coerceAtLeast(0L),
+                syncedCfgVersion = c.syncedCfgVersion.coerceAtLeast(0L),
+                voiceLang = if (c.voiceLang.equals("en", ignoreCase = true)) "en" else "es",
+                tier3Deter = t3,
+                tier4Deter = t4,
+                autoDeterOnAlert = t3.enabled,
+                autoDeterOnAlarm = t4.enabled,
+                deterChimeEnabled = t4.sound != "none",
+                deterVoiceEnabled = t4.voice != "none",
+                deterLightsEnabled = t4.hasAnyLight,
+                tier3CustomAudioLabel = c.tier3CustomAudioLabel.trim().take(48),
+                tier4CustomAudioLabel = c.tier4CustomAudioLabel.trim().take(48),
+                valetMaxSpeedKmh = c.valetMaxSpeedKmh.coerceIn(15, 120),
+                valetAutoLockIdleMin = c.valetAutoLockIdleMin.coerceIn(2, 30),
+                valetGeofenceRadiusM = sanitizeGeofenceM(c.valetGeofenceRadiusM),
+            )
+        }
 
         /** Pure deterministic SHA-256 fingerprint of all non-transient synced settings. */
         fun computeConfigFingerprint(
@@ -622,7 +791,11 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             val s = sanitize(bridge)
             val sunRaw = "sun:$sunshadeEnabled:${sunriseOffsetMin.coerceIn(-120, 120)}:${sunsetOffsetMin.coerceIn(-120, 120)}"
             val rtdRaw = "rtd:${s.defaultComfortOnConnect}:${s.preserveSmartClimateHandoff}"
-            val detRaw = "det:${s.autoDeterOnAlarm}:${s.autoDeterOnAlert}:${s.deterVoiceEnabled}:${s.deterChimeEnabled}:${s.deterLightsEnabled}:${s.voiceLang}"
+            val t3 = s.tier3Deter
+            val t4 = s.tier4Deter
+            val detRaw = "det:${s.voiceLang}" +
+                "|t3:${t3.enabled}:${t3.sound}:${t3.voice}:${t3.hazard}:${t3.rearFog}:${t3.highBeam}" +
+                "|t4:${t4.enabled}:${t4.sound}:${t4.voice}:${t4.hazard}:${t4.rearFog}:${t4.highBeam}"
             val valRaw = "val:${s.valetMaxSpeedKmh}:${s.valetAutoLockIdleMin}:${s.valetEnforceComfort}:${s.valetCabinWarnings}:${s.valetGeofenceRadiusM}"
             val zonesCanonical = trustedZones
                 .take(20)
@@ -729,7 +902,9 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             valetAnchorLon: Double? = null,
             autoSentryEnabled: Boolean? = null,
             trustedZones: List<com.openzeekr.app.config.GeoZone> = emptyList(),
-        ): String = buildJsonObject {
+        ): String {
+            val s = sanitize(bridge)
+            return buildJsonObject {
             put("cmd", "car_cfg")
             put("reqId", reqId)
             put("cfgVersion", cfgVersion.coerceAtLeast(1L))
@@ -747,16 +922,34 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 }
             }
             putJsonObject("readyToDrive") {
-                put("defaultComfortOnConnect", bridge.defaultComfortOnConnect)
-                put("preserveSmartClimateHandoff", bridge.preserveSmartClimateHandoff)
+                put("defaultComfortOnConnect", s.defaultComfortOnConnect)
+                put("preserveSmartClimateHandoff", s.preserveSmartClimateHandoff)
             }
             putJsonObject("deterrence") {
-                put("autoDeterOnAlarm", bridge.autoDeterOnAlarm)
-                put("autoDeterOnAlert", bridge.autoDeterOnAlert)
-                put("voiceEnabled", bridge.deterVoiceEnabled)
-                put("chimeEnabled", bridge.deterChimeEnabled)
-                put("lightsEnabled", bridge.deterLightsEnabled)
-                put("lang", if (bridge.voiceLang.equals("en", ignoreCase = true)) "en" else "es")
+                val t3 = s.tier3Deter
+                val t4 = s.tier4Deter
+                put("autoDeterOnAlarm", t4.enabled)
+                put("autoDeterOnAlert", t3.enabled)
+                put("voiceEnabled", t4.voice != "none")
+                put("chimeEnabled", t4.sound != "none")
+                put("lightsEnabled", t4.hasAnyLight)
+                put("lang", s.voiceLang)
+                putJsonObject("tier3") {
+                    put("enabled", t3.enabled)
+                    put("sound", t3.sound)
+                    put("voice", t3.voice)
+                    put("hazard", t3.hazard)
+                    put("rearFog", t3.rearFog)
+                    put("highBeam", t3.highBeam)
+                }
+                putJsonObject("tier4") {
+                    put("enabled", t4.enabled)
+                    put("sound", t4.sound)
+                    put("voice", t4.voice)
+                    put("hazard", t4.hazard)
+                    put("rearFog", t4.rearFog)
+                    put("highBeam", t4.highBeam)
+                }
             }
             putJsonObject("valet") {
                 put("active", valetActive)
@@ -800,7 +993,8 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                     )
                 }
             }
-        }.toString()
+            }.toString()
+        }
 
         /** Pure parser for `zeekr-shortcut-car`'s `car,status` JSON body. */
         fun parseLiveStatusJson(rawJson: String, receivedAtMs: Long = System.currentTimeMillis()): CarLiveStatus? {
