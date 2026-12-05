@@ -67,6 +67,8 @@ data class CarLiveStatus(
     val lon: Double? = null,
     val appVer: String? = null,
     val mirrorFold: Int? = null,
+    val btBridge: String? = null,
+    val transport: String? = null,
 ) {
     fun isFresh(nowMs: Long = System.currentTimeMillis(), maxAgeMs: Long = FRESH_WINDOW_MS): Boolean =
         receivedAtMs > 0L && (nowMs - receivedAtMs) in 0L..maxAgeMs
@@ -393,6 +395,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             prefs.edit()
                 .putString(K_LAST_LIVE_JSON, rawJson)
                 .putLong(K_LAST_LIVE_AT_MS, status.receivedAtMs)
+                .putString(K_LAST_LIVE_TRANSPORT, status.transport.orEmpty())
                 .apply()
         }
         // Only adopt car cfgVersion when this phone already has a local config history (avoid falsely
@@ -459,7 +462,8 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         val raw = prefs.getString(K_LAST_LIVE_JSON, null) ?: return null
         val atMs = prefs.getLong(K_LAST_LIVE_AT_MS, 0L)
         if (atMs <= 0L) return null
-        return parseLiveStatusJson(raw, receivedAtMs = atMs)
+        val transport = prefs.getString(K_LAST_LIVE_TRANSPORT, null)?.takeIf { it.isNotBlank() }
+        return parseLiveStatusJson(raw, receivedAtMs = atMs)?.copy(transport = transport)
     }
 
     private fun read(): CarBridgeConfig = sanitize(
@@ -562,6 +566,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         private const val K_VALET_SYNC_PENDING = "valet_sync_pending"
         private const val K_LAST_LIVE_JSON = "last_live_status_json"
         private const val K_LAST_LIVE_AT_MS = "last_live_status_at_ms"
+        private const val K_LAST_LIVE_TRANSPORT = "last_live_status_transport"
         private const val K_COMFORT_DEFAULT = "rtd_comfort_default"
         private const val K_CLIMATE_HANDOFF = "rtd_climate_handoff"
         private const val K_DETER_ALARM = "deter_alarm"
@@ -843,6 +848,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 lon = obj.doubleOf("lon"),
                 appVer = obj.strOf("appVer"),
                 mirrorFold = obj.intOf("mirrorFold"),
+                btBridge = obj.strOf("btBridge"),
             )
         }
 

@@ -236,13 +236,33 @@ fun RemoteWarnDialog(
         snackbar(ctx.getString(R.string.deter_warn_sending))
         scope.launch {
             val reqId = SentryNtfyClient.newRequestId()
+            val chimeFlag = includeChime && preset != "chime"
+            val btReply = CarBtBridgeClient.sendWarnPreset(
+                context = ctx,
+                topic = ntfyCfg.topic,
+                preset = preset,
+                lang = bridge.voiceLang,
+                chime = chimeFlag,
+                lights = includeLights,
+                reqId = reqId,
+            )
+            if (btReply != null) {
+                busy = false
+                if (btReply.ok) {
+                    snackbar(ctx.getString(R.string.deter_warn_confirmed))
+                    onDismiss()
+                } else {
+                    snackbar(ctx.getString(R.string.deter_warn_failed, btReply.message))
+                }
+                return@launch
+            }
             val pub = withContext(Dispatchers.IO) {
                 SentryNtfyClient.publishWarnPreset(
                     serverUrl = ntfyCfg.serverUrl,
                     topic = ntfyCfg.topic,
                     preset = preset,
                     lang = bridge.voiceLang,
-                    chime = includeChime && preset != "chime",
+                    chime = chimeFlag,
                     lights = includeLights,
                     reqId = reqId,
                 )
@@ -279,13 +299,32 @@ fun RemoteWarnDialog(
                 snackbar(ctx.getString(R.string.deter_warn_failed, wavRes.exceptionOrNull()?.message ?: "TTS"))
                 return@launch
             }
+            val wavBytes = wavRes.getOrThrow()
             snackbar(ctx.getString(R.string.deter_warn_sending))
             val reqId = SentryNtfyClient.newRequestId()
+            val btReply = CarBtBridgeClient.sendWarnCustomAudio(
+                context = ctx,
+                topic = ntfyCfg.topic,
+                wavBytes = wavBytes,
+                chime = includeChime,
+                lights = includeLights,
+                reqId = reqId,
+            )
+            if (btReply != null) {
+                busy = false
+                if (btReply.ok) {
+                    snackbar(ctx.getString(R.string.deter_warn_confirmed))
+                    onDismiss()
+                } else {
+                    snackbar(ctx.getString(R.string.deter_warn_failed, btReply.message))
+                }
+                return@launch
+            }
             val pub = withContext(Dispatchers.IO) {
                 SentryNtfyClient.publishWarnCustomAudio(
                     serverUrl = ntfyCfg.serverUrl,
                     topic = ntfyCfg.topic,
-                    wavBytes = wavRes.getOrThrow(),
+                    wavBytes = wavBytes,
                     chime = includeChime,
                     lights = includeLights,
                     reqId = reqId,

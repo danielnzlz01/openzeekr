@@ -252,12 +252,25 @@ fun AppRoot(deps: Deps) {
 
     // Track the selected tab by enum (not index) so filtering the tab list (owner-only Updates) can't
     // shift indices out from under us.
+    val pendingSentryLink by com.openzeekr.app.sentryntfy.SentryDeepLink.pending.collectAsState()
     var selectedTab by remember { mutableStateOf(Tab.SETTINGS) }
     LaunchedEffect(loggedIn, provisioned) {
+        if (pendingSentryLink != null && Tab.SECURITY in tabs) {
+            selectedTab = Tab.SECURITY
+            return@LaunchedEffect
+        }
         selectedTab = when {
             !loggedIn -> Tab.SETTINGS
             !provisioned -> Tab.KEY
             else -> Tab.VEHICLE
+        }
+    }
+    LaunchedEffect(pendingSentryLink, tabs) {
+        val req = pendingSentryLink ?: return@LaunchedEffect
+        if (req.openSecurityTab && Tab.SECURITY in tabs) {
+            showInbox = false
+            selectedTab = Tab.SECURITY
+            com.openzeekr.app.sentryntfy.SentryDeepLink.markSecurityTabOpened(req.token)
         }
     }
     // If the current tab stops being visible (e.g. Updates while on a shared account), fall back.

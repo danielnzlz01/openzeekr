@@ -100,6 +100,24 @@ class CarBridgeSyncWorker(
 
         bridgeStore.setSyncing(true)
         try {
+            val btReply = CarBtBridgeClient.sendCommand(
+                context = applicationContext,
+                topic = ntfyCfg.topic,
+                commandJson = payload,
+                readTimeoutMs = 8_000L,
+            )
+            if (btReply != null && btReply.ok) {
+                val confirmedVer = maxOf(targetVersion, btReply.cfgVersion ?: 0L)
+                val liveFp = bridgeStore.computeCurrentFingerprint(applicationContext)
+                bridgeStore.recordSyncConfirmed(
+                    confirmedVersion = confirmedVer,
+                    syncedFingerprint = targetFp,
+                    currentLiveFingerprint = liveFp,
+                )
+                Logx.d("carbridge", "car_cfg confirmed by car via BT (v=$confirmedVer)")
+                return Result.success()
+            }
+
             val pub = SentryNtfyClient.publishCarConfig(ntfyCfg.serverUrl, ntfyCfg.topic, payload)
             if (pub.isFailure) {
                 val rawErr = pub.exceptionOrNull()?.message.orEmpty()
@@ -118,6 +136,7 @@ class CarBridgeSyncWorker(
                 maxWaitMs = ACK_WAIT_MS,
             )
             if (ack != null && ack.ok) {
+                CarBtBridgeClient.noteTransport("ntfy")
                 val confirmedVer = maxOf(targetVersion, ack.carVersion ?: 0L)
                 val liveFp = bridgeStore.computeCurrentFingerprint(applicationContext)
                 bridgeStore.recordSyncConfirmed(
@@ -204,14 +223,18 @@ class CarBridgeSyncWorker(
             attempt: Int,
         ) {
             val appCtx = context.applicationContext
+            val expedited = shouldUseExpeditedWork(delaySec)
+            val allowOfflineBt = expedited && CarBtBridgeClient.isCarBtLinkActive(appCtx)
             val req = OneTimeWorkRequestBuilder<CarBridgeSyncWorker>()
-                .setConstraints(
-                    Constraints.Builder()
-                        .setRequiredNetworkType(NetworkType.CONNECTED)
-                        .build(),
-                )
                 .apply {
-                    if (shouldUseExpeditedWork(delaySec)) {
+                    if (!allowOfflineBt) {
+                        setConstraints(
+                            Constraints.Builder()
+                                .setRequiredNetworkType(NetworkType.CONNECTED)
+                                .build(),
+                        )
+                    }
+                    if (expedited) {
                         setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                     } else {
                         setInitialDelay(delaySec, TimeUnit.SECONDS)

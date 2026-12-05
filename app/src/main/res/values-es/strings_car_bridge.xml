@@ -209,6 +209,11 @@
     <string name="telemetry_idle">Inactiva</string>
     <string name="telemetry_lbl_mirrors">Espejos (raw)</string>
     <string name="telemetry_mirror_raw">raw %1$d</string>
+    <string name="telemetry_pill_live_bt">● En vivo (BT)</string>
+    <string name="telemetry_lbl_bt_bridge">Puente BT</string>
+    <string name="telemetry_bt_listening">Activo</string>
+    <string name="telemetry_bt_unsupported">No soportado</string>
+    <string name="telemetry_bt_stopped">Detenido</string>
 
     <!-- Geocerca de Modo Valet (offline en coche + remoto nube) -->
     <string name="valet_geofence_label">Radio de geocerca Valet</string>

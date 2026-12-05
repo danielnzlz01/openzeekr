@@ -69,4 +69,9 @@
     <string name="sentry_ntfy_sync_err">Sync error at %1$s: %2$s</string>
     <string name="sentry_ntfy_save_gallery_title">Save photos to Gallery (DCIM/Sentry)</string>
     <string name="sentry_ntfy_save_gallery_sub">Copies every received Sentry alert &amp; 360° snapshot into the DCIM/Sentry album</string>
+    <string name="sentry_ntfy_viewer_zoom_hint">Pinch or double-tap to zoom</string>
+    <string name="sentry_ntfy_viewer_tap_reset">Tap to reset</string>
+    <string name="sentry_ntfy_viewer_reset_btn">Reset zoom</string>
+    <string name="sentry_ntfy_viewer_loading_hint">Snapshot not downloaded yet</string>
+    <string name="sentry_ntfy_viewer_fetch_btn">Download photo now</string>
 </resources>

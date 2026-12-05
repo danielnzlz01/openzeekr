@@ -1,0 +1,420 @@
+package com.openzeekr.app.carbridge
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothSocket
+import android.content.Context
+import com.openzeekr.app.btautosentry.BtAutoSentryStore
+import com.openzeekr.app.sentryntfy.SentryNtfyClient
+import com.openzeekr.app.sentryntfy.SentryNtfyStore
+import com.openzeekr.app.sentryntfy.SnapshotQuality
+import com.openzeekr.app.sentryntfy.SnapshotView
+import com.openzeekr.app.util.Logx
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.MessageDigest
+import java.util.UUID
+
+/**
+ * Optional local-first Classic Bluetooth RFCOMM/SPP client paired with `zeekr-shortcut-car`'s
+ * `CarBtBridgeServer`.
+ *
+ * - Attempts direct encrypted RFCOMM only when the car's paired Classic BT ACL is actively
+ *   connected (so remote/parked requests never pay a BT connect delay).
+ * - Uses the exact same JSON command schema as `ntfy <topic>-cmd` plus a SHA-256 topic-derived
+ *   auth token (`oz-bt-v1:<topic>`, 32 hex chars) — never transmits or logs the raw topic name.
+ * - Falls back seamlessly to `ntfy` on any connect/SDP failure with a 60 s cooldown so blocked
+ *   automotive containers incur zero repeated latency.
+ */
+object CarBtBridgeClient {
+
+    val BRIDGE_UUID: UUID = UUID.fromString("9f4c2a10-7b3e-4d5a-9c81-3e2f1a0b5c7d")
+
+    const val MAX_JSON_BYTES = 64 * 1024
+    const val MAX_REQ_BIN_BYTES = 512 * 1024
+    const val MAX_RESP_BIN_BYTES = 4 * 1024 * 1024
+
+    private const val AUTH_SALT = "oz-bt-v1:"
+    private const val AUTH_HEX_LEN = 32
+    private const val CONNECT_TIMEOUT_MS = 3_500L
+    private const val FAILURE_COOLDOWN_MS = 60_000L
+
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    @Volatile
+    private var lastFailureAtMs: Long = 0L
+
+    @Volatile
+    private var lastUsedTransport: String = ""
+
+    data class Frame(
+        val json: String,
+        val binary: ByteArray = ByteArray(0),
+    )
+
+    data class BtReply(
+        val ok: Boolean,
+        val reqId: String,
+        val tags: String,
+        val title: String,
+        val message: String,
+        val cfgVersion: Long?,
+        val binary: ByteArray = ByteArray(0),
+    )
+
+    /** Clears failure cooldown when a fresh Bluetooth ACL connection to the car is established. */
+    fun resetFailureCooldown() {
+        lastFailureAtMs = 0L
+    }
+
+    /** Last successful transport observed (`"bt"`, `"ntfy"`, or `""`). */
+    fun lastTransport(): String = lastUsedTransport
+
+    internal fun noteTransport(transport: String) {
+        lastUsedTransport = transport
+    }
+
+    /** Derives the same 32-hex-char (128-bit) auth token as `CarBtBridgeServer.computeAuthToken`. */
+    fun computeAuthToken(topic: String): String {
+        val trimmed = topic.trim()
+        if (!SentryNtfyStore.isValidTopic(trimmed)) return ""
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest((AUTH_SALT + trimmed).toByteArray(Charsets.UTF_8))
+        val sb = StringBuilder(AUTH_HEX_LEN)
+        for (b in digest) {
+            if (sb.length >= AUTH_HEX_LEN) break
+            val v = b.toInt() and 0xFF
+            sb.append(Character.forDigit((v ushr 4) and 0xF, 16))
+            sb.append(Character.forDigit(v and 0xF, 16))
+        }
+        return sb.toString()
+    }
+
+    /** Injects `"auth"` into a command JSON object string without altering existing fields. */
+    internal fun injectAuth(commandJson: String, authToken: String): String? {
+        if (authToken.length != AUTH_HEX_LEN) return null
+        val obj = runCatching { json.parseToJsonElement(commandJson).jsonObject }.getOrNull() ?: return null
+        val merged = buildJsonObject {
+            for ((k, v) in obj) {
+                put(k, v)
+            }
+            put("auth", authToken)
+        }
+        return merged.toString()
+    }
+
+    internal fun writeFrame(out: OutputStream, jsonStr: String, binary: ByteArray = ByteArray(0)) {
+        val jsonBytes = jsonStr.toByteArray(Charsets.UTF_8)
+        require(jsonBytes.isNotEmpty() && jsonBytes.size <= MAX_JSON_BYTES) {
+            "JSON frame size out of bounds: ${jsonBytes.size}"
+        }
+        require(binary.size <= MAX_REQ_BIN_BYTES) {
+            "Binary request frame size out of bounds: ${binary.size}"
+        }
+        val dos = DataOutputStream(BufferedOutputStream(out))
+        dos.writeInt(jsonBytes.size)
+        dos.write(jsonBytes)
+        dos.writeInt(binary.size)
+        if (binary.isNotEmpty()) {
+            dos.write(binary)
+        }
+        dos.flush()
+    }
+
+    internal fun readFrame(input: InputStream, maxBinaryBytes: Int = MAX_RESP_BIN_BYTES): Frame {
+        val dis = DataInputStream(BufferedInputStream(input))
+        val jsonLen = dis.readInt()
+        if (jsonLen <= 0 || jsonLen > MAX_JSON_BYTES) {
+            throw IOException("Invalid JSON reply length: $jsonLen")
+        }
+        val jsonBytes = ByteArray(jsonLen)
+        dis.readFully(jsonBytes)
+        val binLen = dis.readInt()
+        if (binLen < 0 || binLen > maxBinaryBytes) {
+            throw IOException("Invalid binary reply length: $binLen")
+        }
+        val binBytes = ByteArray(binLen)
+        if (binLen > 0) {
+            dis.readFully(binBytes)
+        }
+        return Frame(String(jsonBytes, Charsets.UTF_8), binBytes)
+    }
+
+    internal fun parseReply(frame: Frame): BtReply? {
+        val obj = runCatching { json.parseToJsonElement(frame.json).jsonObject }.getOrNull() ?: return null
+        val ok = (obj["ok"] as? JsonPrimitive)?.booleanOrNull ?: false
+        val reqId = (obj["reqId"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val tags = (obj["tags"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val title = (obj["title"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val message = (obj["message"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val cfgVer = (obj["cfgVersion"] as? JsonPrimitive)?.longOrNull
+        return BtReply(
+            ok = ok,
+            reqId = reqId,
+            tags = tags,
+            title = title,
+            message = message,
+            cfgVersion = cfgVer,
+            binary = frame.binary,
+        )
+    }
+
+    internal fun isValidJpegOrPng(bytes: ByteArray): Boolean {
+        if (bytes.size < 4 || bytes.size > MAX_RESP_BIN_BYTES) return false
+        val jpeg = bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()
+        val png = bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte()
+        return jpeg || png
+    }
+
+    /** True when the phone currently has an active Classic Bluetooth ACL link to the car. */
+    fun isCarBtLinkActive(context: Context): Boolean = findConnectedCarDevice(context) != null
+
+    @SuppressLint("MissingPermission")
+    private fun findConnectedCarDevice(context: Context): BluetoothDevice? {
+        if (!BtAutoSentryStore.hasBluetoothConnectPermission(context)) return null
+        val btStore = BtAutoSentryStore.get(context)
+        val btCfg = btStore.current()
+        val mgr = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return null
+        val adapter = mgr.adapter ?: return null
+        if (!adapter.isEnabled) return null
+        val bonded = runCatching { adapter.bondedDevices.orEmpty() }.getOrDefault(emptySet())
+        if (bonded.isEmpty()) return null
+
+        val target = bonded.firstOrNull { dev ->
+            val addr = runCatching { dev.address }.getOrNull()
+            val name = runCatching { dev.name }.getOrNull()
+            BtAutoSentryStore.matchesTargetDevice(btCfg.deviceMac, addr, name, isBonded = true)
+        } ?: return null
+
+        val addr = runCatching { target.address }.getOrNull() ?: return null
+        val connectedByStore = btStore.isAclConnected(addr)
+        val connectedByReflection = runCatching {
+            val m = target.javaClass.getMethod("isConnected")
+            (m.invoke(target) as? Boolean) == true
+        }.getOrDefault(false)
+        return if (connectedByStore || connectedByReflection) target else null
+    }
+
+    /**
+     * Attempts a single framed RFCOMM exchange with `zeekr-shortcut-car`.
+     * Returns `null` immediately if BT isn't actively connected, permission is missing, cooldown is
+     * active, or the car's RFCOMM server is unreachable — allowing callers to fall back to `ntfy`.
+     */
+    @SuppressLint("MissingPermission")
+    suspend fun sendCommand(
+        context: Context,
+        topic: String,
+        commandJson: String,
+        binaryPayload: ByteArray = ByteArray(0),
+        readTimeoutMs: Long = 12_000L,
+    ): BtReply? = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (lastFailureAtMs > 0L && (now - lastFailureAtMs) < FAILURE_COOLDOWN_MS) {
+            return@withContext null
+        }
+        val auth = computeAuthToken(topic)
+        if (auth.isEmpty()) return@withContext null
+        val signedJson = injectAuth(commandJson, auth) ?: return@withContext null
+        val device = findConnectedCarDevice(context) ?: return@withContext null
+
+        var socket: BluetoothSocket? = null
+        try {
+            val s = device.createRfcommSocketToServiceRecord(BRIDGE_UUID)
+            socket = s
+            val connected = withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
+                s.connect()
+                true
+            } ?: false
+            if (!connected) {
+                runCatching { s.close() }
+                lastFailureAtMs = System.currentTimeMillis()
+                Logx.d("carbridge", "BT RFCOMM connect timed out -> falling back to ntfy")
+                return@withContext null
+            }
+
+            val replyFrame = withTimeoutOrNull(readTimeoutMs) {
+                writeFrame(s.outputStream, signedJson, binaryPayload)
+                readFrame(s.inputStream, MAX_RESP_BIN_BYTES)
+            }
+            if (replyFrame == null) {
+                runCatching { s.close() }
+                Logx.d("carbridge", "BT RFCOMM reply timed out -> falling back to ntfy")
+                return@withContext null
+            }
+            val parsed = parseReply(replyFrame)
+            if (parsed != null) {
+                lastFailureAtMs = 0L
+                noteTransport("bt")
+            }
+            parsed
+        } catch (t: Throwable) {
+            lastFailureAtMs = System.currentTimeMillis()
+            Logx.d("carbridge", "BT RFCOMM unavailable (${t.javaClass.simpleName}) -> falling back to ntfy")
+            null
+        } finally {
+            runCatching { socket?.close() }
+        }
+    }
+
+    /** Local-first `cmd: "status"` live telemetry over Bluetooth RFCOMM. */
+    suspend fun requestLiveStatusWithRaw(
+        context: Context,
+        topic: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): SentryNtfyClient.LiveStatusReply? {
+        val reqId = SentryNtfyClient.newRequestId(nowSec)
+        val payload = buildJsonObject {
+            put("cmd", "status")
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 8_000L) ?: return null
+        if (!reply.ok || reply.message.isBlank()) return null
+        val parsed = CarBridgeStore.parseLiveStatusJson(
+            rawJson = reply.message,
+            receivedAtMs = System.currentTimeMillis(),
+        ) ?: return null
+        return SentryNtfyClient.LiveStatusReply(parsed, reply.message)
+    }
+
+    /** Local-first `snap` / `enhance` / `event` over Bluetooth RFCOMM (JPEG returned directly in `binary`). */
+    suspend fun requestSnapshot(
+        context: Context,
+        topic: String,
+        cmd: String,
+        reqId: String,
+        view: SnapshotView,
+        quality: SnapshotQuality,
+        eventTimeSec: Long? = null,
+        eventId: String? = null,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): BtReply? {
+        val payload = buildJsonObject {
+            put("cmd", cmd)
+            put("reqId", reqId)
+            put("view", view.wire)
+            put("quality", quality.wire)
+            put("ts", nowSec)
+            if (eventTimeSec != null && eventTimeSec > 0L) put("eventTimeSec", eventTimeSec)
+            if (!eventId.isNullOrBlank()) put("eventId", eventId)
+        }.toString()
+        return sendCommand(context, topic, payload, readTimeoutMs = 28_000L)
+    }
+
+    /** Local-first `cmd: "sunshade"` over Bluetooth RFCOMM. */
+    suspend fun sendSunshade(
+        context: Context,
+        topic: String,
+        action: String,
+        reqId: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): BtReply? {
+        val act = action.trim().lowercase()
+        if (act != "open" && act != "close") return null
+        val payload = buildJsonObject {
+            put("cmd", "sunshade")
+            put("action", act)
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        return sendCommand(context, topic, payload, readTimeoutMs = 8_000L)
+    }
+
+    /** Local-first `cmd: "find_lights"` over Bluetooth RFCOMM. */
+    suspend fun sendFindLights(
+        context: Context,
+        topic: String,
+        reqId: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): BtReply? {
+        val payload = buildJsonObject {
+            put("cmd", "find_lights")
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        return sendCommand(context, topic, payload, readTimeoutMs = 10_000L)
+    }
+
+    /** Local-first `cmd: "secure_all"` over Bluetooth RFCOMM. */
+    suspend fun sendSecureAll(
+        context: Context,
+        topic: String,
+        armSentry: Boolean,
+        reqId: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): BtReply? {
+        val payload = buildJsonObject {
+            put("cmd", "secure_all")
+            put("armSentry", armSentry)
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        return sendCommand(context, topic, payload, readTimeoutMs = 20_000L)
+    }
+
+    /** Local-first `cmd: "warn"` preset over Bluetooth RFCOMM. */
+    suspend fun sendWarnPreset(
+        context: Context,
+        topic: String,
+        preset: String,
+        lang: String,
+        chime: Boolean,
+        lights: Boolean,
+        target: String = "exterior",
+        reqId: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): BtReply? {
+        val payload = buildJsonObject {
+            put("cmd", "warn")
+            put("reqId", reqId)
+            put("preset", preset)
+            put("lang", if (lang.equals("en", ignoreCase = true)) "en" else "es")
+            put("chime", chime)
+            put("lights", lights)
+            put("target", target)
+            put("ts", nowSec)
+        }.toString()
+        return sendCommand(context, topic, payload, readTimeoutMs = 12_000L)
+    }
+
+    /** Local-first `cmd: "warn_audio"` with direct WAV bytes over Bluetooth RFCOMM (zero ntfy upload). */
+    suspend fun sendWarnCustomAudio(
+        context: Context,
+        topic: String,
+        wavBytes: ByteArray,
+        chime: Boolean,
+        lights: Boolean,
+        target: String = "exterior",
+        reqId: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): BtReply? {
+        if (wavBytes.size !in 45..MAX_REQ_BIN_BYTES) return null
+        val payload = buildJsonObject {
+            put("cmd", "warn_audio")
+            put("reqId", reqId)
+            put("chime", chime)
+            put("lights", lights)
+            put("target", target)
+            put("ts", nowSec)
+        }.toString()
+        return sendCommand(context, topic, payload, binaryPayload = wavBytes, readTimeoutMs = 14_000L)
+    }
+}

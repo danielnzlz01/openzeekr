@@ -503,4 +503,46 @@ class CarBridgeTest {
         assertFalse(CarBridgeSyncWorker.shouldUseExpeditedWork(45L))
         assertTrue(CarBridgeSyncWorker.ACK_WAIT_MS >= 15_000L)
     }
+
+    @Test
+    fun btBridgeClient_authFramingAndReplyParsingMatchCarProtocol() {
+        val topic = "zeekrsc_aB3dE5fG7hJ9kL2mN4pQ6rS8tU0vW1xY3zA5bC7d"
+        val auth = CarBtBridgeClient.computeAuthToken(topic)
+        assertEquals(32, auth.length)
+        assertEquals(auth, CarBtBridgeClient.computeAuthToken("  $topic  "))
+        assertEquals("", CarBtBridgeClient.computeAuthToken("ab"))
+        assertEquals("", CarBtBridgeClient.computeAuthToken("bad topic!"))
+
+        val signed = CarBtBridgeClient.injectAuth("""{"cmd":"status","reqId":"r1","ts":1700000000}""", auth)
+        assertNotNull(signed)
+        assertTrue(signed!!.contains("\"auth\":\"$auth\""))
+        assertTrue(signed.contains("\"cmd\":\"status\""))
+
+        val jpegLike = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x11, 0x22)
+        val baos = java.io.ByteArrayOutputStream()
+        CarBtBridgeClient.writeFrame(
+            baos,
+            """{"ok":true,"reqId":"r1","tags":"manual,req_r1","title":"Live","message":"ok","cfgVersion":9,"transport":"bt"}""",
+            jpegLike,
+        )
+        val frame = CarBtBridgeClient.readFrame(java.io.ByteArrayInputStream(baos.toByteArray()))
+        val reply = CarBtBridgeClient.parseReply(frame)
+        assertNotNull(reply)
+        assertTrue(reply!!.ok)
+        assertEquals("r1", reply.reqId)
+        assertEquals(9L, reply.cfgVersion)
+        assertTrue(CarBtBridgeClient.isValidJpegOrPng(reply.binary))
+        assertFalse(CarBtBridgeClient.isValidJpegOrPng(byteArrayOf(0x00, 0x01, 0x02, 0x03)))
+    }
+
+    @Test
+    fun parseLiveStatusJson_parsesBtBridgeStatus() {
+        val parsed = CarBridgeStore.parseLiveStatusJson(
+            """{"ts":1700000100,"btBridge":"listening","appVer":"4.25.5.8-alpha"}""",
+            receivedAtMs = 95_000L,
+        )
+        assertNotNull(parsed)
+        assertEquals("listening", parsed!!.btBridge)
+        assertEquals("4.25.5.8-alpha", parsed.appVer)
+    }
 }
