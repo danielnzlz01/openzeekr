@@ -309,11 +309,11 @@ private fun TelemetrySecurityCard(s: CarLiveStatus) {
             MetricChip(stringResource(R.string.telemetry_lbl_sentry), sentryLabel, sentryColor)
             MetricChip(stringResource(R.string.telemetry_lbl_valet), valetLabel, valetColor)
             MetricChip(stringResource(R.string.telemetry_lbl_charge_port), portLabel, if (s.chargePortOpen == null) Brand.muted else portColor)
-            s.mirrorFold?.let { raw ->
+            s.mirrorsFolded?.let { folded ->
                 MetricChip(
                     label = stringResource(R.string.telemetry_lbl_mirrors),
-                    value = stringResource(R.string.telemetry_mirror_raw, raw),
-                    color = Brand.accent,
+                    value = stringResource(if (folded) R.string.telemetry_mirrors_folded else R.string.telemetry_mirrors_open),
+                    color = if (folded) Brand.good else Brand.accent,
                 )
             }
         }
@@ -496,6 +496,8 @@ private fun TelemetryHeadUnitCard(s: CarLiveStatus) {
             s.btBridge?.let { raw ->
                 val (label, tint) = when {
                     raw == "listening" -> stringResource(R.string.telemetry_bt_listening) to Brand.good
+                    raw == "bt_off" -> stringResource(R.string.telemetry_bt_car_off) to Brand.muted
+                    raw == "no_permission" -> stringResource(R.string.telemetry_bt_no_perm) to Brand.energy
                     raw.startsWith("unsupported") -> stringResource(R.string.telemetry_bt_unsupported) to Brand.energy
                     raw == "stopped" -> stringResource(R.string.telemetry_bt_stopped) to Brand.muted
                     else -> raw to Brand.muted

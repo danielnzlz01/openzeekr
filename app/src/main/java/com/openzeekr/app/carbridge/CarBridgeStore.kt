@@ -92,6 +92,14 @@ data class CarLiveStatus(
     val drlOn: Boolean get() = ((lightsMask ?: 0) and 4) != 0
     val rearFogOn: Boolean get() = ((lightsMask ?: 0) and 8) != 0
 
+    /** Field-verified on Zeekr 7X (`BCM_FUNC_FOLD_REAR_MIRROR`): `0` = folded/closed, `1` = open/unfolded. */
+    val mirrorsFolded: Boolean?
+        get() = when (mirrorFold) {
+            0 -> true
+            1 -> false
+            else -> null
+        }
+
     companion object {
         const val FRESH_WINDOW_MS = 90_000L
     }

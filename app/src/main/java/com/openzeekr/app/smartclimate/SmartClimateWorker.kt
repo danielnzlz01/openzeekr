@@ -809,13 +809,28 @@ class SmartClimateWorker(
             if (!ntfy.isConfigured) return
             val nowSec = System.currentTimeMillis() / 1000L
             val validUntil = if (validMinutes > 0L) nowSec + validMinutes * 60L else 0L
+            val reqId = com.openzeekr.app.sentryntfy.SentryNtfyClient.newRequestId()
             uiRefreshScope.launch {
+                val btReply = com.openzeekr.app.carbridge.CarBtBridgeClient.sendClimateHandoff(
+                    context = appCtx,
+                    topic = ntfy.topic,
+                    tempC = tempC,
+                    mode = mode,
+                    validUntilSec = validUntil,
+                    reqId = reqId,
+                    nowSec = nowSec,
+                )
+                if (btReply != null && btReply.ok) {
+                    Logx.d("smartclimate", "Climate handoff confirmed locally via BT RFCOMM")
+                    return@launch
+                }
                 com.openzeekr.app.sentryntfy.SentryNtfyClient.publishClimateHandoff(
                     serverUrl = ntfy.serverUrl,
                     topic = ntfy.topic,
                     tempC = tempC,
                     mode = mode,
                     validUntilSec = validUntil,
+                    reqId = reqId,
                     nowSec = nowSec,
                 )
             }

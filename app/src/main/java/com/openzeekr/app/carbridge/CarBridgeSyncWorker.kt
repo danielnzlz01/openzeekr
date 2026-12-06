@@ -189,6 +189,12 @@ class CarBridgeSyncWorker(
 
         internal fun shouldUseExpeditedWork(delaySec: Long): Boolean = delaySec <= 0L
 
+        internal fun shouldAllowOfflineBt(
+            delaySec: Long,
+            isBtCatchUp: Boolean,
+            btLinkActive: Boolean,
+        ): Boolean = btLinkActive && (shouldUseExpeditedWork(delaySec) || isBtCatchUp)
+
         /** Immediately pushes the current config to the car and awaits `car,cfg,ack`. */
         fun syncNow(context: Context, force: Boolean = true) {
             enqueue(context, delaySec = 0L, force = force, isBtCatchUp = false, attempt = 0)
@@ -224,7 +230,11 @@ class CarBridgeSyncWorker(
         ) {
             val appCtx = context.applicationContext
             val expedited = shouldUseExpeditedWork(delaySec)
-            val allowOfflineBt = expedited && CarBtBridgeClient.isCarBtLinkActive(appCtx)
+            val allowOfflineBt = shouldAllowOfflineBt(
+                delaySec = delaySec,
+                isBtCatchUp = isBtCatchUp,
+                btLinkActive = CarBtBridgeClient.isCarBtLinkActive(appCtx),
+            )
             val req = OneTimeWorkRequestBuilder<CarBridgeSyncWorker>()
                 .apply {
                     if (!allowOfflineBt) {

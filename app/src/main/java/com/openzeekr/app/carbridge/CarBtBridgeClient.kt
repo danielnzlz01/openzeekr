@@ -473,4 +473,33 @@ object CarBtBridgeClient {
         }.toString()
         return sendCommand(context, topic, payload, readTimeoutMs = 18_000L)
     }
+
+    internal fun buildClimateHandoffJson(
+        tempC: Double,
+        mode: String,
+        validUntilSec: Long,
+        reqId: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): String = buildJsonObject {
+        put("cmd", "climate_handoff")
+        put("reqId", reqId)
+        put("tempC", tempC)
+        put("mode", mode)
+        put("validUntilSec", validUntilSec.coerceAtLeast(0L))
+        put("ts", nowSec)
+    }.toString()
+
+    /** Local-first `cmd: "climate_handoff"` over Bluetooth RFCOMM (zero LTE needed underground). */
+    suspend fun sendClimateHandoff(
+        context: Context,
+        topic: String,
+        tempC: Double,
+        mode: String,
+        validUntilSec: Long,
+        reqId: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): BtReply? {
+        val payload = buildClimateHandoffJson(tempC, mode, validUntilSec, reqId, nowSec)
+        return sendCommand(context, topic, payload, readTimeoutMs = 8_000L)
+    }
 }

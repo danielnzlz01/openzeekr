@@ -1004,6 +1004,15 @@ internal suspend fun tryLocalSunshadeBridge(
     onAttempting?.invoke()
     val actionWire = if (cmd == Command.SUNSHADE_OPEN) "open" else "close"
     val reqId = com.openzeekr.app.sentryntfy.SentryNtfyClient.newRequestId()
+    val btReply = com.openzeekr.app.carbridge.CarBtBridgeClient.sendSunshade(
+        context = ctx,
+        topic = ntfyCfg.topic,
+        action = actionWire,
+        reqId = reqId,
+    )
+    if (btReply != null && btReply.ok) {
+        return LocalSunshadeBridgeOutcome.CONFIRMED
+    }
     val ack = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val pub = com.openzeekr.app.sentryntfy.SentryNtfyClient.publishSunshadeCommand(
             serverUrl = ntfyCfg.serverUrl,
