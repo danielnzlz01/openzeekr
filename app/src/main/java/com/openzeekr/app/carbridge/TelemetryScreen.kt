@@ -70,6 +70,7 @@ import java.util.Locale
 fun TelemetryScreen(
     snackbar: (String) -> Unit,
     modifier: Modifier = Modifier,
+    showPageHeader: Boolean = true,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -126,22 +127,42 @@ fun TelemetryScreen(
         )
         val snap = live
         if (ntfyCfg.isConfigured && snap != null) {
-            TelemetrySecurityCard(snap)
-            TelemetryDoorsCard(snap)
-            TelemetryWindowsShadeCard(snap)
-            TelemetryClimateCard(snap)
-            TelemetryPowertrainCard(snap)
-            TelemetryCabinLightsCard(snap)
-            TelemetryHeadUnitCard(snap)
+            val cards = buildList<@Composable () -> Unit> {
+                add { TelemetrySecurityCard(snap) }
+                add { TelemetryDoorsCard(snap) }
+                if (snap.winFL != null || snap.winFR != null || snap.winRL != null || snap.winRR != null || snap.shadePct != null) {
+                    add { TelemetryWindowsShadeCard(snap) }
+                }
+                if (snap.cabinC != null || snap.outC != null || snap.battC != null || snap.hvacOn != null || snap.hvacDrvC != null || snap.hvacPasC != null) {
+                    add { TelemetryClimateCard(snap) }
+                }
+                if (snap.soc != null || snap.rangeKm != null || snap.odoKm != null || snap.gear != null || snap.speedKmh != null || snap.driveMode != null || snap.ign != null) {
+                    add { TelemetryPowertrainCard(snap) }
+                }
+                if (snap.seatsMask != null || snap.drvBelt != null || snap.lightsMask != null) {
+                    add { TelemetryCabinLightsCard(snap) }
+                }
+                val hasUsb = snap.usbFreeGb != null && snap.usbTotalGb != null
+                val hasGps = snap.lat != null && snap.lon != null
+                if (snap.screenOn != null || snap.recording != null || hasUsb || hasGps || snap.cfgVersion > 0L || snap.appVer != null || snap.btBridge != null) {
+                    add { TelemetryHeadUnitCard(snap) }
+                }
+            }
+            com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(
+                items = cards,
+                spacing = if (Brand.isStudio) 12.dp else 14.dp,
+            )
         }
     }
 
     if (Brand.isStudio) {
         StudioPage(modifier) {
-            StudioPageHeader(
-                stringResource(R.string.nav_tab_telemetry),
-                stringResource(R.string.telemetry_subtitle),
-            )
+            if (showPageHeader) {
+                StudioPageHeader(
+                    stringResource(R.string.nav_tab_telemetry),
+                    stringResource(R.string.telemetry_subtitle),
+                )
+            }
             body()
         }
     } else {

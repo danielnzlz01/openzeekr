@@ -366,17 +366,22 @@ fun SentryNtfySection(
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                         )
                     }
-                    cfg.events.take(8).forEach { ev ->
-                        SentryEventTile(
-                            store = store,
-                            event = ev,
-                            onLoadPhoto = {
-                                SentryNtfyWorker.enqueueDownloadOne(ctx, ev.id)
-                                snackbar(ctx.getString(R.string.sentry_ntfy_loading_photo_toast))
-                            },
-                            onExpandPhoto = { expandedPhotoEventId = ev.id },
-                        )
-                    }
+                    com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(
+                        items = cfg.events.take(8).map { ev ->
+                            {
+                                SentryEventTile(
+                                    store = store,
+                                    event = ev,
+                                    onLoadPhoto = {
+                                        SentryNtfyWorker.enqueueDownloadOne(ctx, ev.id)
+                                        snackbar(ctx.getString(R.string.sentry_ntfy_loading_photo_toast))
+                                    },
+                                    onExpandPhoto = { expandedPhotoEventId = ev.id },
+                                )
+                            }
+                        },
+                        spacing = 10.dp,
+                    )
                 }
             }
         }
@@ -547,17 +552,22 @@ fun SentryNtfySection(
                             )
                         }
                     }
-                    cfg.events.take(8).forEach { ev ->
-                        SentryEventTile(
-                            store = store,
-                            event = ev,
-                            onLoadPhoto = {
-                                SentryNtfyWorker.enqueueDownloadOne(ctx, ev.id)
-                                snackbar(ctx.getString(R.string.sentry_ntfy_loading_photo_toast))
-                            },
-                            onExpandPhoto = { expandedPhotoEventId = ev.id },
-                        )
-                    }
+                    com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(
+                        items = cfg.events.take(8).map { ev ->
+                            {
+                                SentryEventTile(
+                                    store = store,
+                                    event = ev,
+                                    onLoadPhoto = {
+                                        SentryNtfyWorker.enqueueDownloadOne(ctx, ev.id)
+                                        snackbar(ctx.getString(R.string.sentry_ntfy_loading_photo_toast))
+                                    },
+                                    onExpandPhoto = { expandedPhotoEventId = ev.id },
+                                )
+                            }
+                        },
+                        spacing = 10.dp,
+                    )
                 }
             }
         }

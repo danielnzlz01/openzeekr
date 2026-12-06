@@ -316,6 +316,7 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
                 ThemePicker(liveCfg.theme, ::pickTheme)
                 com.openzeekr.app.applang.AppLanguageSection()
                 com.openzeekr.app.updater.CarAssetPackSection()
+                com.openzeekr.app.foldable.FoldableLayoutSettingsSection()
             },
             region = { RegionSection(liveCfg, store) { deps.onEndpointChanged() } },
             secrets = if (baked) null else {
@@ -384,6 +385,7 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
             ThemePicker(liveCfg.theme, ::pickTheme)
             com.openzeekr.app.applang.AppLanguageSection()
             com.openzeekr.app.updater.CarAssetPackSection()
+            com.openzeekr.app.foldable.FoldableLayoutSettingsSection()
         }
 
         // -------- units --------
