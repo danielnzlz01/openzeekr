@@ -686,4 +686,57 @@ class CarBridgeTest {
         assertEquals("cool", obj["mode"]!!.jsonPrimitive.content)
         assertEquals(1_700_001_800L, obj["validUntilSec"]!!.jsonPrimitive.long)
     }
+
+    @Test
+    fun recircKeeperAndSmartComfort_serializeAndTrackExactDiff() {
+        val baseCfg = CarBridgeConfig()
+        assertFalse(baseCfg.keepRecircOnAcOff)
+        assertFalse(baseCfg.autoSeatVentEnabled)
+        assertFalse(baseCfg.autoSeatHeatEnabled)
+        assertFalse(baseCfg.autoSteerHeatEnabled)
+        assertFalse(baseCfg.autoDriverMassageEnabled)
+
+        val custom = baseCfg.copy(
+            keepRecircOnAcOff = true,
+            autoSeatVentEnabled = true,
+            autoSeatVentMinC = 27,
+            autoSeatHeatEnabled = true,
+            autoSeatHeatMaxC = 12,
+            autoSteerHeatEnabled = true,
+            autoDriverMassageEnabled = true,
+            autoMassageDelayMin = 15,
+        )
+        val raw = CarBridgeStore.buildCarConfigPayloadJson(
+            reqId = "r_p1",
+            cfgVersion = 42L,
+            nowSec = 1_700_000_000L,
+            sunriseOffsetMin = 0,
+            sunsetOffsetMin = 0,
+            bridge = custom,
+            valetActive = false,
+            valetExpiresAtSec = 0L,
+        )
+        val rtd = Json.parseToJsonElement(raw).jsonObject["readyToDrive"]!!.jsonObject
+        assertTrue(rtd["keepRecircOnAcOff"]!!.jsonPrimitive.boolean)
+        assertTrue(rtd["autoSeatVentEnabled"]!!.jsonPrimitive.boolean)
+        assertEquals(27, rtd["autoSeatVentMinC"]!!.jsonPrimitive.int)
+        assertTrue(rtd["autoSeatHeatEnabled"]!!.jsonPrimitive.boolean)
+        assertEquals(12, rtd["autoSeatHeatMaxC"]!!.jsonPrimitive.int)
+        assertTrue(rtd["autoSteerHeatEnabled"]!!.jsonPrimitive.boolean)
+        assertTrue(rtd["autoDriverMassageEnabled"]!!.jsonPrimitive.boolean)
+        assertEquals(15, rtd["autoMassageDelayMin"]!!.jsonPrimitive.int)
+
+        val fpBase = CarBridgeStore.computeConfigFingerprint(true, 0, 0, baseCfg)
+        val fpCustom = CarBridgeStore.computeConfigFingerprint(true, 0, 0, custom)
+        assertTrue(fpBase.readyToDrive != fpCustom.readyToDrive)
+        assertTrue(fpBase.overall != fpCustom.overall)
+
+        val parsed = CarBridgeStore.parseLiveStatusJson(
+            """{"ts":1700000100,"ign":"DRIVING","circ":1}""",
+            receivedAtMs = 95_000L,
+        )
+        assertNotNull(parsed)
+        assertEquals("DRIVING", parsed!!.ign)
+        assertEquals(1, parsed.circ)
+    }
 }

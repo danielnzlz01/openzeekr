@@ -157,10 +157,10 @@ fun TelemetryScreen(
                 if (snap.winFL != null || snap.winFR != null || snap.winRL != null || snap.winRR != null || snap.shadePct != null) {
                     add { TelemetryWindowsShadeCard(snap) }
                 }
-                if (snap.cabinC != null || snap.outC != null || snap.battC != null || snap.hvacOn != null || snap.hvacDrvC != null || snap.hvacPasC != null) {
+                if (snap.cabinC != null || snap.outC != null || snap.battC != null || snap.hvacOn != null || snap.hvacDrvC != null || snap.hvacPasC != null || snap.circ != null) {
                     add { TelemetryClimateCard(snap) }
                 }
-                if (snap.soc != null || snap.rangeKm != null || snap.odoKm != null || snap.gear != null || snap.speedKmh != null || snap.driveMode != null || snap.ign != null) {
+                if (snap.soc != null || snap.rangeKm != null || snap.odoKm != null || snap.gear != null || snap.speedKmh != null || snap.driveMode != null) {
                     add { TelemetryPowertrainCard(snap) }
                 }
                 if (snap.seatsMask != null || snap.drvBelt != null || snap.lightsMask != null) {
@@ -526,28 +526,21 @@ private fun TelemetrySecurityCard(s: CarLiveStatus) {
     }
     val valetLabel = if (s.valetActive) stringResource(R.string.live_dash_valet_active) else stringResource(R.string.telemetry_off)
     val valetColor = if (s.valetActive) Brand.energy else Brand.muted
-    val portLabel = when (s.chargePortOpen) {
-        true -> stringResource(R.string.telemetry_open)
-        false -> stringResource(R.string.telemetry_closed)
-        null -> dash
+    val (ignLabel, ignColor) = when (s.ign?.uppercase(Locale.ROOT)) {
+        "DRIVING" -> stringResource(R.string.telemetry_ign_driving) to Brand.good
+        "ON" -> stringResource(R.string.telemetry_ign_on) to Brand.accent
+        "ACC" -> stringResource(R.string.telemetry_ign_acc) to Brand.energy
+        "OFF" -> stringResource(R.string.telemetry_ign_off) to Brand.muted
+        null -> dash to Brand.muted
+        else -> s.ign to Brand.muted
     }
-    val portColor = if (s.chargePortOpen == true) Brand.energy else Brand.good
 
-    val cells = buildList {
-        add(MetricCell(stringResource(R.string.telemetry_lbl_lock), lockLabel, lockColor))
-        add(MetricCell(stringResource(R.string.telemetry_lbl_sentry), sentryLabel, sentryColor))
-        add(MetricCell(stringResource(R.string.telemetry_lbl_valet), valetLabel, valetColor))
-        add(MetricCell(stringResource(R.string.telemetry_lbl_charge_port), portLabel, if (s.chargePortOpen == null) Brand.muted else portColor))
-        s.mirrorsFolded?.let { folded ->
-            add(
-                MetricCell(
-                    label = stringResource(R.string.telemetry_lbl_mirrors),
-                    value = stringResource(if (folded) R.string.telemetry_mirrors_folded else R.string.telemetry_mirrors_open),
-                    color = if (folded) Brand.good else Brand.accent,
-                ),
-            )
-        }
-    }
+    val cells = listOf(
+        MetricCell(stringResource(R.string.telemetry_lbl_lock), lockLabel, lockColor),
+        MetricCell(stringResource(R.string.telemetry_lbl_sentry), sentryLabel, sentryColor),
+        MetricCell(stringResource(R.string.telemetry_lbl_valet), valetLabel, valetColor),
+        MetricCell(stringResource(R.string.telemetry_lbl_ignition), ignLabel, ignColor),
+    )
 
     TelemetryCardShell(title = stringResource(R.string.telemetry_card_security)) {
         MetricChipGrid(cells)
@@ -556,6 +549,7 @@ private fun TelemetrySecurityCard(s: CarLiveStatus) {
 
 @Composable
 private fun TelemetryDoorsCard(s: CarLiveStatus) {
+    val dash = "—"
     val closed = stringResource(R.string.telemetry_closed)
     val open = stringResource(R.string.telemetry_open)
     fun doorCell(name: String, isOpen: Boolean) = MetricCell(
@@ -563,7 +557,22 @@ private fun TelemetryDoorsCard(s: CarLiveStatus) {
         value = if (isOpen) open else closed,
         color = if (isOpen) Brand.energy else Brand.good,
     )
-    TelemetryCardShell(title = stringResource(R.string.telemetry_card_doors)) {
+    val portLabel = when (s.chargePortOpen) {
+        true -> open
+        false -> closed
+        null -> dash
+    }
+    val portColor = when (s.chargePortOpen) {
+        true -> Brand.energy
+        false -> Brand.good
+        null -> Brand.muted
+    }
+    val (mirrorLabel, mirrorColor) = when (s.mirrorsFolded) {
+        true -> stringResource(R.string.telemetry_mirrors_folded) to Brand.good
+        false -> stringResource(R.string.telemetry_mirrors_open) to Brand.accent
+        null -> dash to Brand.muted
+    }
+    TelemetryCardShell(title = stringResource(R.string.telemetry_card_exterior_doors)) {
         MetricChipGrid(
             listOf(
                 doorCell(stringResource(R.string.live_dash_part_driver), s.doorDriverOpen),
@@ -572,6 +581,8 @@ private fun TelemetryDoorsCard(s: CarLiveStatus) {
                 doorCell(stringResource(R.string.live_dash_part_rr), s.doorRearRightOpen),
                 doorCell(stringResource(R.string.live_dash_part_frunk), s.frunkOpen),
                 doorCell(stringResource(R.string.live_dash_part_trunk), s.trunkOpen),
+                MetricCell(stringResource(R.string.telemetry_lbl_charge_port), portLabel, portColor),
+                MetricCell(stringResource(R.string.telemetry_lbl_mirrors), mirrorLabel, mirrorColor),
             ),
         )
     }
@@ -617,7 +628,7 @@ private fun winLabel(pct: Int): String = when {
 
 @Composable
 private fun TelemetryClimateCard(s: CarLiveStatus) {
-    if (s.cabinC == null && s.outC == null && s.battC == null && s.hvacOn == null && s.hvacDrvC == null && s.hvacPasC == null) return
+    if (s.cabinC == null && s.outC == null && s.battC == null && s.hvacOn == null && s.hvacDrvC == null && s.hvacPasC == null && s.circ == null) return
     val cells = buildList {
         s.cabinC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_cabin), fmtDeg(it), Brand.accent)) }
         s.outC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_outside), fmtDeg(it), Brand.muted)) }
@@ -633,6 +644,15 @@ private fun TelemetryClimateCard(s: CarLiveStatus) {
         }
         s.hvacDrvC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_set_drv), fmtDeg(it), Brand.accent)) }
         s.hvacPasC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_set_pas), fmtDeg(it), Brand.accent)) }
+        s.circ?.let { mode ->
+            val (label, tint) = when (mode) {
+                1 -> stringResource(R.string.telemetry_recirc_inner) to Brand.good
+                2 -> stringResource(R.string.telemetry_recirc_outer) to Brand.energy
+                3 -> stringResource(R.string.telemetry_recirc_auto) to Brand.accent
+                else -> "#$mode" to Brand.muted
+            }
+            add(MetricCell(stringResource(R.string.telemetry_lbl_recirc), label, tint))
+        }
     }
     TelemetryCardShell(title = stringResource(R.string.telemetry_card_climate)) {
         MetricChipGrid(cells)
@@ -641,7 +661,7 @@ private fun TelemetryClimateCard(s: CarLiveStatus) {
 
 @Composable
 private fun TelemetryPowertrainCard(s: CarLiveStatus) {
-    if (s.soc == null && s.rangeKm == null && s.odoKm == null && s.gear == null && s.speedKmh == null && s.driveMode == null && s.ign == null) return
+    if (s.soc == null && s.rangeKm == null && s.odoKm == null && s.gear == null && s.speedKmh == null && s.driveMode == null) return
     val cells = buildList {
         s.soc?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_soc), "$it%", if (it <= 20) Brand.crit else Brand.good)) }
         s.rangeKm?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_range), "$it km", Brand.accent)) }
@@ -657,7 +677,6 @@ private fun TelemetryPowertrainCard(s: CarLiveStatus) {
             }
             add(MetricCell(stringResource(R.string.telemetry_lbl_drive_mode), name, Brand.accent))
         }
-        s.ign?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_ignition), it, Brand.muted)) }
     }
     TelemetryCardShell(title = stringResource(R.string.telemetry_card_powertrain)) {
         MetricChipGrid(cells)

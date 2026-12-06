@@ -265,4 +265,32 @@
     <string name="car_action_sentry_armed_short">Sentry armed</string>
     <string name="car_action_sentry_skipped_zone">Sentry skipped (%1$s)</string>
     <string name="car_action_sentry_skipped_no_loc">Sentry skipped (location unknown)</string>
+
+    <!-- Phase 1: Telemetry Symmetry + Air Recirculation + Smart Cabin Comfort -->
+    <string name="telemetry_card_exterior_doors">Exterior &amp; Doors</string>
+    <string name="telemetry_lbl_recirc">Air intake</string>
+    <string name="telemetry_recirc_inner">Recirculation</string>
+    <string name="telemetry_recirc_outer">Outside air</string>
+    <string name="telemetry_recirc_auto">Auto</string>
+    <string name="telemetry_ign_driving">Driving</string>
+    <string name="telemetry_ign_on">On</string>
+    <string name="telemetry_ign_acc">ACC</string>
+    <string name="telemetry_ign_off">Off</string>
+
+    <string name="rtd_keep_recirc_title">Keep Recirculation on A/C Off</string>
+    <string name="rtd_keep_recirc_sub">Restores inner recirculation once when turning A/C off (smog protection). Manual outside-air switches are never blocked.</string>
+    <string name="rtd_seat_vent_title">Auto Seat Ventilation</string>
+    <string name="rtd_seat_vent_sub">Cools driver &amp; occupied passenger seat once on entry when cabin is hot.</string>
+    <string name="rtd_seat_vent_threshold">Start cooling above</string>
+    <string name="rtd_seat_heat_title">Auto Seat Heating</string>
+    <string name="rtd_seat_heat_sub">Warms driver &amp; occupied passenger/rear seats once on entry when cabin is cold.</string>
+    <string name="rtd_seat_heat_threshold">Start heating below</string>
+    <string name="rtd_steer_heat_title">Auto Steering Wheel Heat</string>
+    <string name="rtd_steer_heat_sub">Warms steering wheel once on entry below the cold threshold.</string>
+    <string name="rtd_driver_massage_title">Auto Driver Massage</string>
+    <string name="rtd_driver_massage_sub">Starts driver seat massage once per trip after your chosen driving delay.</string>
+    <string name="rtd_massage_delay_label">Start after</string>
+    <string name="rtd_massage_immediate">On start</string>
+    <string name="rtd_massage_min_chip">%1$d min</string>
+    <string name="rtd_temp_c_chip">%1$d°C</string>
 </resources>

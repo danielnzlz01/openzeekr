@@ -265,4 +265,32 @@
     <string name="car_action_sentry_armed_short">Centinela activado</string>
     <string name="car_action_sentry_skipped_zone">Centinela omitido (%1$s)</string>
     <string name="car_action_sentry_skipped_no_loc">Centinela omitido (ubicación desconocida)</string>
+
+    <!-- Fase 1: Simetría de telemetría + Recirculación + Confort inteligente de cabina -->
+    <string name="telemetry_card_exterior_doors">Exterior y puertas</string>
+    <string name="telemetry_lbl_recirc">Entrada de aire</string>
+    <string name="telemetry_recirc_inner">Recirculación</string>
+    <string name="telemetry_recirc_outer">Aire exterior</string>
+    <string name="telemetry_recirc_auto">Automático</string>
+    <string name="telemetry_ign_driving">En marcha</string>
+    <string name="telemetry_ign_on">Encendido</string>
+    <string name="telemetry_ign_acc">ACC</string>
+    <string name="telemetry_ign_off">Apagado</string>
+
+    <string name="rtd_keep_recirc_title">Mantener recirculación al apagar A/C</string>
+    <string name="rtd_keep_recirc_sub">Restaura recirculación interna una vez al apagar el A/C (protección contra smog). Nunca bloquea cambios manuales a aire exterior.</string>
+    <string name="rtd_seat_vent_title">Ventilación automática de asientos</string>
+    <string name="rtd_seat_vent_sub">Enfría asiento del conductor y copiloto (si está ocupado) una vez al subir cuando hace calor.</string>
+    <string name="rtd_seat_vent_threshold">Activar arriba de</string>
+    <string name="rtd_seat_heat_title">Calefacción automática de asientos</string>
+    <string name="rtd_seat_heat_sub">Calienta conductor y asientos ocupados una vez al subir cuando hace frío.</string>
+    <string name="rtd_seat_heat_threshold">Activar debajo de</string>
+    <string name="rtd_steer_heat_title">Calefacción automática de volante</string>
+    <string name="rtd_steer_heat_sub">Calienta el volante una vez al subir cuando la cabina está bajo el umbral frío.</string>
+    <string name="rtd_driver_massage_title">Masaje automático del conductor</string>
+    <string name="rtd_driver_massage_sub">Inicia el masaje del conductor una vez por viaje tras el tiempo de conducción elegido.</string>
+    <string name="rtd_massage_delay_label">Iniciar tras</string>
+    <string name="rtd_massage_immediate">Al iniciar</string>
+    <string name="rtd_massage_min_chip">%1$d min</string>
+    <string name="rtd_temp_c_chip">%1$d°C</string>
 </resources>
