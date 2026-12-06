@@ -567,4 +567,27 @@ object CarBtBridgeClient {
         if (!reply.ok || !isValidJpegOrPng(reply.binary)) return null
         return reply.binary
     }
+
+    /** Local-first `cmd: "sync_logs"` incremental trip & charge log sync over Bluetooth RFCOMM. */
+    suspend fun requestSyncLogs(
+        context: Context,
+        topic: String,
+        sinceTripId: Long,
+        sinceChargeId: Long,
+        limit: Int = 25,
+        reqId: String = SentryNtfyClient.newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): String? {
+        val payload = buildJsonObject {
+            put("cmd", "sync_logs")
+            put("sinceTripId", sinceTripId.coerceAtLeast(0L))
+            put("sinceChargeId", sinceChargeId.coerceAtLeast(0L))
+            put("limit", limit.coerceIn(1, 40))
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 10_000L) ?: return null
+        if (!reply.ok || reply.message.isBlank()) return null
+        return reply.message
+    }
 }

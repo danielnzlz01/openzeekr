@@ -329,4 +329,41 @@
     <string name="usb_browser_save_failed_toast">Could not save photo to Gallery</string>
     <string name="usb_browser_close">Close</string>
     <string name="usb_browser_count_fmt">%1$d photos · via %2$s</string>
+
+    <!-- Phase 3: Offline Trip & Charging Tracker + Tariff/Cost Calculator -->
+    <string name="car_logs_charging_sub">Recorded offline on the head unit — auto-syncs via Bluetooth, with ntfy fallback when away.</string>
+    <string name="car_logs_pill_offline_ready">Offline-ready</string>
+    <string name="car_logs_month_kwh">Month kWh</string>
+    <string name="car_logs_month_cost">Month cost</string>
+    <string name="car_logs_month_sessions">Home / Public</string>
+    <string name="car_logs_sync_btn">Sync Logs</string>
+    <string name="car_logs_tariffs_btn">Tariffs</string>
+    <string name="car_logs_csv_short">CSV</string>
+    <string name="car_logs_export_csv">Export Trips &amp; Charging CSV</string>
+    <string name="car_logs_tariff_summary_fmt">Home %1$s/kWh · Public %2$s/kWh · Battery %3$d kWh</string>
+    <string name="car_logs_charges_empty">No charging sessions synced yet. Sessions record locally on the car and sync via Bluetooth or ntfy.</string>
+    <string name="car_logs_tap_receipt_hint">Tap any charging session to enter exact public receipt cost, kWh, or charger name.</string>
+    <string name="car_logs_zone_home">Home</string>
+    <string name="car_logs_zone_public">Public</string>
+    <string name="car_logs_sync_ok_fmt">Synced +%1$d trips, +%2$d charges (%3$s)</string>
+    <string name="car_logs_sync_offline">Car did not reply (connect BT or try when car is awake)</string>
+    <string name="car_logs_tariffs_title">Charging Tariffs &amp; Battery</string>
+    <string name="car_logs_home_rate_lbl">Home tariff (%1$s / kWh)</string>
+    <string name="car_logs_public_rate_lbl">Default public tariff (%1$s / kWh)</string>
+    <string name="car_logs_batt_kwh_lbl">Usable battery capacity (kWh)</string>
+    <string name="car_logs_home_zone_lbl">Home Trusted Area name</string>
+    <string name="car_logs_save_btn">Save</string>
+    <string name="car_logs_tariffs_saved">Tariffs updated</string>
+    <string name="car_logs_receipt_title">Edit Charging Receipt</string>
+    <string name="car_logs_receipt_cost_lbl">Total paid (%1$s, optional)</string>
+    <string name="car_logs_receipt_kwh_lbl">Exact energy billed (kWh, optional)</string>
+    <string name="car_logs_receipt_charger_lbl">Charger / Network (optional)</string>
+    <string name="car_logs_receipt_note_lbl">Note (optional)</string>
+    <string name="car_logs_receipt_saved">Receipt saved</string>
+    <string name="car_logs_trips_title">Trip &amp; Efficiency Log</string>
+    <string name="car_logs_trips_sub">Offline car-recorded drives with distance, Wh/km efficiency, regen ratio, and Trusted Area routes.</string>
+    <string name="car_logs_month_dist">Month km</string>
+    <string name="car_logs_month_eff">Avg efficiency</string>
+    <string name="car_logs_month_regen">Avg regen</string>
+    <string name="car_logs_trips_empty">No trips synced yet. Completed drives record locally on the head unit and sync automatically over Bluetooth.</string>
 </resources>

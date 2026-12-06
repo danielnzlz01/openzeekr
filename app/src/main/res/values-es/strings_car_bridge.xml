@@ -329,4 +329,41 @@
     <string name="usb_browser_save_failed_toast">No se pudo guardar la foto en Galería</string>
     <string name="usb_browser_close">Cerrar</string>
     <string name="usb_browser_count_fmt">%1$d fotos · vía %2$s</string>
+
+    <!-- Fase 3: Registro offline de viajes y cargas + Calculadora de tarifas -->
+    <string name="car_logs_charging_sub">Registrado offline en el coche — sincroniza automático por Bluetooth con respaldo ntfy a distancia.</string>
+    <string name="car_logs_pill_offline_ready">Listo offline</string>
+    <string name="car_logs_month_kwh">kWh del mes</string>
+    <string name="car_logs_month_cost">Gasto del mes</string>
+    <string name="car_logs_month_sessions">Casa / Público</string>
+    <string name="car_logs_sync_btn">Sincronizar</string>
+    <string name="car_logs_tariffs_btn">Tarifas</string>
+    <string name="car_logs_csv_short">CSV</string>
+    <string name="car_logs_export_csv">Exportar viajes y cargas (CSV)</string>
+    <string name="car_logs_tariff_summary_fmt">Casa %1$s/kWh · Público %2$s/kWh · Batería %3$d kWh</string>
+    <string name="car_logs_charges_empty">Aún no hay sesiones de carga sincronizadas. Se guardan localmente en el coche y sincronizan por Bluetooth o ntfy.</string>
+    <string name="car_logs_tap_receipt_hint">Toca cualquier carga para editar costo exacto del recibo, kWh o red de carga.</string>
+    <string name="car_logs_zone_home">Casa</string>
+    <string name="car_logs_zone_public">Público</string>
+    <string name="car_logs_sync_ok_fmt">Sincronizado +%1$d viajes, +%2$d cargas (%3$s)</string>
+    <string name="car_logs_sync_offline">El coche no respondió (conecta BT o intenta con el coche despierto)</string>
+    <string name="car_logs_tariffs_title">Tarifas de carga y batería</string>
+    <string name="car_logs_home_rate_lbl">Tarifa en casa (%1$s / kWh)</string>
+    <string name="car_logs_public_rate_lbl">Tarifa pública predeterminada (%1$s / kWh)</string>
+    <string name="car_logs_batt_kwh_lbl">Capacidad útil de batería (kWh)</string>
+    <string name="car_logs_home_zone_lbl">Nombre de zona de confianza Casa</string>
+    <string name="car_logs_save_btn">Guardar</string>
+    <string name="car_logs_tariffs_saved">Tarifas actualizadas</string>
+    <string name="car_logs_receipt_title">Editar recibo de carga</string>
+    <string name="car_logs_receipt_cost_lbl">Total pagado (%1$s, opcional)</string>
+    <string name="car_logs_receipt_kwh_lbl">Energía facturada (kWh, opcional)</string>
+    <string name="car_logs_receipt_charger_lbl">Cargador / Red (opcional)</string>
+    <string name="car_logs_receipt_note_lbl">Nota (opcional)</string>
+    <string name="car_logs_receipt_saved">Recibo guardado</string>
+    <string name="car_logs_trips_title">Registro de viajes y eficiencia</string>
+    <string name="car_logs_trips_sub">Recorridos guardados offline con distancia, eficiencia Wh/km, regeneración y rutas por zona.</string>
+    <string name="car_logs_month_dist">km del mes</string>
+    <string name="car_logs_month_eff">Eficiencia prom.</string>
+    <string name="car_logs_month_regen">Regen prom.</string>
+    <string name="car_logs_trips_empty">Aún no hay viajes sincronizados. Los recorridos se guardan localmente en el coche y sincronizan automático por Bluetooth.</string>
 </resources>
