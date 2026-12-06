@@ -162,31 +162,36 @@ fun SentryDeterrenceSection(
             }
 
             StudioDivider()
-            DeterTierConfigBlock(
-                isStudio = true,
-                title = stringResource(R.string.deter_on_alarm_title),
-                subtitle = stringResource(R.string.deter_on_alarm_sub),
-                profile = bridge.tier4Deter,
-                customLabel = bridge.tier4CustomAudioLabel,
-                testing = testingTier == "tier4",
-                anyTesting = testingTier != null,
-                onProfileChange = { updated -> updateAndSync { it.copy(tier4Deter = updated) } },
-                onManageCustomAudio = { customAudioDialogSlot = "tier4" },
-                onTestTier = { testTierOnCar("tier4", bridge.tier4Deter) },
-            )
-
-            StudioDivider()
-            DeterTierConfigBlock(
-                isStudio = true,
-                title = stringResource(R.string.deter_on_alert_title),
-                subtitle = stringResource(R.string.deter_on_alert_sub),
-                profile = bridge.tier3Deter,
-                customLabel = bridge.tier3CustomAudioLabel,
-                testing = testingTier == "tier3",
-                anyTesting = testingTier != null,
-                onProfileChange = { updated -> updateAndSync { it.copy(tier3Deter = updated) } },
-                onManageCustomAudio = { customAudioDialogSlot = "tier3" },
-                onTestTier = { testTierOnCar("tier3", bridge.tier3Deter) },
+            com.openzeekr.app.foldable.AdaptiveSideBySidePair(
+                divider = { StudioDivider() },
+                first = {
+                    DeterTierConfigBlock(
+                        isStudio = true,
+                        title = stringResource(R.string.deter_on_alarm_title),
+                        subtitle = stringResource(R.string.deter_on_alarm_sub),
+                        profile = bridge.tier4Deter,
+                        customLabel = bridge.tier4CustomAudioLabel,
+                        testing = testingTier == "tier4",
+                        anyTesting = testingTier != null,
+                        onProfileChange = { updated -> updateAndSync { it.copy(tier4Deter = updated) } },
+                        onManageCustomAudio = { customAudioDialogSlot = "tier4" },
+                        onTestTier = { testTierOnCar("tier4", bridge.tier4Deter) },
+                    )
+                },
+                second = {
+                    DeterTierConfigBlock(
+                        isStudio = true,
+                        title = stringResource(R.string.deter_on_alert_title),
+                        subtitle = stringResource(R.string.deter_on_alert_sub),
+                        profile = bridge.tier3Deter,
+                        customLabel = bridge.tier3CustomAudioLabel,
+                        testing = testingTier == "tier3",
+                        anyTesting = testingTier != null,
+                        onProfileChange = { updated -> updateAndSync { it.copy(tier3Deter = updated) } },
+                        onManageCustomAudio = { customAudioDialogSlot = "tier3" },
+                        onTestTier = { testTierOnCar("tier3", bridge.tier3Deter) },
+                    )
+                },
             )
 
             StudioDivider()
@@ -216,31 +221,36 @@ fun SentryDeterrenceSection(
                 }
 
                 HorizontalDivider(color = Brand.line)
-                DeterTierConfigBlock(
-                    isStudio = false,
-                    title = stringResource(R.string.deter_on_alarm_title),
-                    subtitle = stringResource(R.string.deter_on_alarm_sub),
-                    profile = bridge.tier4Deter,
-                    customLabel = bridge.tier4CustomAudioLabel,
-                    testing = testingTier == "tier4",
-                    anyTesting = testingTier != null,
-                    onProfileChange = { updated -> updateAndSync { it.copy(tier4Deter = updated) } },
-                    onManageCustomAudio = { customAudioDialogSlot = "tier4" },
-                    onTestTier = { testTierOnCar("tier4", bridge.tier4Deter) },
-                )
-
-                HorizontalDivider(color = Brand.line)
-                DeterTierConfigBlock(
-                    isStudio = false,
-                    title = stringResource(R.string.deter_on_alert_title),
-                    subtitle = stringResource(R.string.deter_on_alert_sub),
-                    profile = bridge.tier3Deter,
-                    customLabel = bridge.tier3CustomAudioLabel,
-                    testing = testingTier == "tier3",
-                    anyTesting = testingTier != null,
-                    onProfileChange = { updated -> updateAndSync { it.copy(tier3Deter = updated) } },
-                    onManageCustomAudio = { customAudioDialogSlot = "tier3" },
-                    onTestTier = { testTierOnCar("tier3", bridge.tier3Deter) },
+                com.openzeekr.app.foldable.AdaptiveSideBySidePair(
+                    divider = { HorizontalDivider(color = Brand.line) },
+                    first = {
+                        DeterTierConfigBlock(
+                            isStudio = false,
+                            title = stringResource(R.string.deter_on_alarm_title),
+                            subtitle = stringResource(R.string.deter_on_alarm_sub),
+                            profile = bridge.tier4Deter,
+                            customLabel = bridge.tier4CustomAudioLabel,
+                            testing = testingTier == "tier4",
+                            anyTesting = testingTier != null,
+                            onProfileChange = { updated -> updateAndSync { it.copy(tier4Deter = updated) } },
+                            onManageCustomAudio = { customAudioDialogSlot = "tier4" },
+                            onTestTier = { testTierOnCar("tier4", bridge.tier4Deter) },
+                        )
+                    },
+                    second = {
+                        DeterTierConfigBlock(
+                            isStudio = false,
+                            title = stringResource(R.string.deter_on_alert_title),
+                            subtitle = stringResource(R.string.deter_on_alert_sub),
+                            profile = bridge.tier3Deter,
+                            customLabel = bridge.tier3CustomAudioLabel,
+                            testing = testingTier == "tier3",
+                            anyTesting = testingTier != null,
+                            onProfileChange = { updated -> updateAndSync { it.copy(tier3Deter = updated) } },
+                            onManageCustomAudio = { customAudioDialogSlot = "tier3" },
+                            onTestTier = { testTierOnCar("tier3", bridge.tier3Deter) },
+                        )
+                    },
                 )
 
                 HorizontalDivider(color = Brand.line)

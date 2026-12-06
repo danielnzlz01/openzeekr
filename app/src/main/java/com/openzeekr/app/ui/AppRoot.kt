@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -251,30 +252,53 @@ fun AppRoot(deps: Deps) {
     }
 
     // Track the selected tab by enum (not index) so filtering the tab list (owner-only Updates) can't
-    // shift indices out from under us.
+    // shift indices out from under us; persisted via rememberSaveable so folding/unfolding keeps the tab.
     val pendingSentryLink by com.openzeekr.app.sentryntfy.SentryDeepLink.pending.collectAsState()
-    var selectedTab by remember { mutableStateOf(Tab.SETTINGS) }
+    var selectedTabName by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var lastAuthTabKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    val selectedTab = Tab.entries.firstOrNull { it.name == selectedTabName } ?: when {
+        !loggedIn -> Tab.SETTINGS
+        !provisioned -> Tab.KEY
+        else -> Tab.VEHICLE
+    }
+    fun selectTab(t: Tab) { selectedTabName = t.name }
     LaunchedEffect(loggedIn, provisioned) {
+        val authKey = "$loggedIn:$provisioned"
         if (pendingSentryLink != null && Tab.SECURITY in tabs) {
-            selectedTab = Tab.SECURITY
+            selectTab(Tab.SECURITY)
+            lastAuthTabKey = authKey
             return@LaunchedEffect
         }
-        selectedTab = when {
-            !loggedIn -> Tab.SETTINGS
-            !provisioned -> Tab.KEY
-            else -> Tab.VEHICLE
+        if (selectedTabName.isEmpty() || lastAuthTabKey != authKey) {
+            selectTab(
+                when {
+                    !loggedIn -> Tab.SETTINGS
+                    !provisioned -> Tab.KEY
+                    else -> Tab.VEHICLE
+                },
+            )
+            lastAuthTabKey = authKey
         }
     }
     LaunchedEffect(pendingSentryLink, tabs) {
         val req = pendingSentryLink ?: return@LaunchedEffect
         if (req.openSecurityTab && Tab.SECURITY in tabs) {
             showInbox = false
-            selectedTab = Tab.SECURITY
+            selectTab(Tab.SECURITY)
             com.openzeekr.app.sentryntfy.SentryDeepLink.markSecurityTabOpened(req.token)
         }
     }
     // If the current tab stops being visible (e.g. Updates while on a shared account), fall back.
-    LaunchedEffect(tabs) { if (selectedTab !in tabs) selectedTab = Tab.VEHICLE }
+    LaunchedEffect(tabs) { if (selectedTab !in tabs) selectTab(Tab.VEHICLE) }
+
+    val foldable = com.openzeekr.app.foldable.rememberFoldableLayoutState()
+    val foldableStore = remember(context) { com.openzeekr.app.foldable.FoldableUiStore.get(context) }
+    val foldableCfg by foldableStore.state.collectAsState()
+    val bridgeCfg by remember(context) { com.openzeekr.app.carbridge.CarBridgeStore.get(context).state }.collectAsState()
+    val attentionTabs = buildSet {
+        if (update != null) add(Tab.SETTINGS)
+        if (bridgeCfg.pendingSync) add(Tab.AUTOMATIONS)
+    }
 
     Scaffold(
         topBar = {
@@ -374,91 +398,87 @@ fun AppRoot(deps: Deps) {
             }
         },
         bottomBar = {
-            // The tab count grew past what fits on a phone (8 tabs), so the bar is now
-            // HORIZONTALLY SCROLLABLE with fixed-width items and explicit left/right chevrons that
-            // appear only when there is more off-screen in that direction (canScrollBackward /
-            // canScrollForward). Tapping a chevron smoothly scrolls the row that way. On a wide
-            // screen where every tab fits, the row is centered and the chevrons hide. Labels stay
-            // under every icon now that it scrolls; selected = Brand.accent, unselected = Brand.muted.
-            val navScroll = rememberScrollState()
-            val navScope = rememberCoroutineScope()
-            val density = LocalDensity.current
-            val tabWidth = 78.dp
-            val bridgeCfg by remember(context) { com.openzeekr.app.carbridge.CarBridgeStore.get(context).state }.collectAsState()
-            if (Brand.isStudio) {
-                // An app update is found under Settings; pending car sync is under Automations.
-                val attentionTabs = buildSet {
-                    if (update != null) add(Tab.SETTINGS)
-                    if (bridgeCfg.pendingSync) add(Tab.AUTOMATIONS)
-                }
-                StudioTabBar(tabs, selectedTab, attention = attentionTabs) { selectedTab = it }
-            } else Column {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Brand.line))
-                BoxWithConstraints(
-                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).navigationBarsPadding(),
-                ) {
-                    val fits = tabWidth * tabs.size.coerceAtLeast(1) <= maxWidth
-                    val rowBase = if (fits) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().horizontalScroll(navScroll)
-                    Row(
-                        rowBase.padding(horizontal = 4.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = if (fits) Arrangement.Center else Arrangement.Start,
+            if (!foldable.useExpandedChrome) {
+                // The tab count grew past what fits on a phone (8 tabs), so the bar is now
+                // HORIZONTALLY SCROLLABLE with fixed-width items and explicit left/right chevrons that
+                // appear only when there is more off-screen in that direction (canScrollBackward /
+                // canScrollForward). Tapping a chevron smoothly scrolls the row that way. On a wide
+                // screen where every tab fits, the row is centered and the chevrons hide. Labels stay
+                // under every icon now that it scrolls; selected = Brand.accent, unselected = Brand.muted.
+                val navScroll = rememberScrollState()
+                val navScope = rememberCoroutineScope()
+                val density = LocalDensity.current
+                val tabWidth = 78.dp
+                if (Brand.isStudio) {
+                    StudioTabBar(tabs, selectedTab, attention = attentionTabs) { selectTab(it) }
+                } else Column {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Brand.line))
+                    BoxWithConstraints(
+                        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).navigationBarsPadding(),
                     ) {
-                        tabs.forEach { t ->
-                            val selected = selectedTab == t
-                            val tint = if (selected) Brand.accent else Brand.muted
-                            Column(
-                                Modifier.width(tabWidth).clip(RoundedCornerShape(14.dp))
-                                    .clickable { selectedTab = t }.padding(vertical = 6.dp, horizontal = 2.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                Icon(t.icon, stringResource(t.labelRes), tint = tint, modifier = Modifier.size(24.dp))
-                                Text(
-                                    stringResource(t.labelRes), color = tint, fontSize = 10.sp,
-                                    maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                )
+                        val fits = tabWidth * tabs.size.coerceAtLeast(1) <= maxWidth
+                        val rowBase = if (fits) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().horizontalScroll(navScroll)
+                        Row(
+                            rowBase.padding(horizontal = 4.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = if (fits) Arrangement.Center else Arrangement.Start,
+                        ) {
+                            tabs.forEach { t ->
+                                val selected = selectedTab == t
+                                val tint = if (selected) Brand.accent else Brand.muted
+                                Column(
+                                    Modifier.width(tabWidth).clip(RoundedCornerShape(14.dp))
+                                        .clickable { selectTab(t) }.padding(vertical = 6.dp, horizontal = 2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Icon(t.icon, stringResource(t.labelRes), tint = tint, modifier = Modifier.size(24.dp))
+                                    Text(
+                                        stringResource(t.labelRes), color = tint, fontSize = 10.sp,
+                                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    // Left / right scroll affordances: only drawn when the row can actually scroll
-                    // that way. Each sits over a short surface->transparent fade so it reads as "more".
-                    val surface = MaterialTheme.colorScheme.surface
-                    val step = with(density) { (tabWidth * 2).toPx() }
-                    // matchParentSize() overlays each affordance at the tab row's height WITHOUT
-                    // forcing the bar to grow. A direct fillMaxHeight() child here fills the bottomBar's
-                    // LOOSE height constraint (the whole screen), which stretched the nav to full height
-                    // (tabs pinned top, chevron floating mid-screen, content squeezed to nothing). Only
-                    // the chevron box inside is clickable, so taps on the tabs still register.
-                    if (navScroll.canScrollBackward) {
-                        Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.Start,
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                Modifier.fillMaxHeight()
-                                    .background(Brush.horizontalGradient(listOf(surface, Color.Transparent)))
-                                    .clickable { navScope.launch { navScroll.animateScrollBy(-step) } }
-                                    .padding(horizontal = 2.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Filled.ChevronLeft, stringResource(R.string.nav_scroll_left_cd),
-                                    tint = Brand.accent, modifier = Modifier.size(26.dp))
+                        // Left / right scroll affordances: only drawn when the row can actually scroll
+                        // that way. Each sits over a short surface->transparent fade so it reads as "more".
+                        val surface = MaterialTheme.colorScheme.surface
+                        val step = with(density) { (tabWidth * 2).toPx() }
+                        // matchParentSize() overlays each affordance at the tab row's height WITHOUT
+                        // forcing the bar to grow. A direct fillMaxHeight() child here fills the bottomBar's
+                        // LOOSE height constraint (the whole screen), which stretched the nav to full height
+                        // (tabs pinned top, chevron floating mid-screen, content squeezed to nothing). Only
+                        // the chevron box inside is clickable, so taps on the tabs still register.
+                        if (navScroll.canScrollBackward) {
+                            Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.Start,
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    Modifier.fillMaxHeight()
+                                        .background(Brush.horizontalGradient(listOf(surface, Color.Transparent)))
+                                        .clickable { navScope.launch { navScroll.animateScrollBy(-step) } }
+                                        .padding(horizontal = 2.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Filled.ChevronLeft, stringResource(R.string.nav_scroll_left_cd),
+                                        tint = Brand.accent, modifier = Modifier.size(26.dp))
+                                }
                             }
                         }
-                    }
-                    if (navScroll.canScrollForward) {
-                        Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                Modifier.fillMaxHeight()
-                                    .background(Brush.horizontalGradient(listOf(Color.Transparent, surface)))
-                                    .clickable { navScope.launch { navScroll.animateScrollBy(step) } }
-                                    .padding(horizontal = 2.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Filled.ChevronRight, stringResource(R.string.nav_scroll_right_cd),
-                                    tint = Brand.accent, modifier = Modifier.size(26.dp))
+                        if (navScroll.canScrollForward) {
+                            Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    Modifier.fillMaxHeight()
+                                        .background(Brush.horizontalGradient(listOf(Color.Transparent, surface)))
+                                        .clickable { navScope.launch { navScroll.animateScrollBy(step) } }
+                                        .padding(horizontal = 2.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Filled.ChevronRight, stringResource(R.string.nav_scroll_right_cd),
+                                        tint = Brand.accent, modifier = Modifier.size(26.dp))
+                                }
                             }
                         }
                     }
@@ -467,38 +487,107 @@ fun AppRoot(deps: Deps) {
         },
         snackbarHost = { SnackbarHost(snackbarHost) },
     ) { pad ->
-        val m = Modifier.padding(pad)
-        when (selectedTab) {
-            Tab.VEHICLE -> VehicleScreen(deps, snackbar, m, onOpenTelemetry = { selectedTab = Tab.TELEMETRY })
-            Tab.TELEMETRY -> com.openzeekr.app.carbridge.TelemetryScreen(snackbar = snackbar, modifier = m)
-            Tab.PARKING -> ParkingScreen(deps, m)
-            Tab.SECURITY -> SecurityScreen(deps, snackbar, m)
-            Tab.AUTOMATIONS -> AutomationsScreen(deps, snackbar, m)
-            Tab.TRACKERS -> TrackersScreen(deps, snackbar, m)
-            Tab.SCHEDULE -> ScheduleScreen(deps, snackbar, m)
-            Tab.KEY -> androidx.compose.foundation.layout.Box(m) {
-                SetupScreen(
-                    provisioning = deps.provisioning,
-                    ble = deps.ble,
-                    lock = deps.lock,
-                    config = deps.config,
-                    calib = deps.calibTest,
-                    sentryAutoArm = deps.sentryAutoArm,
-                    isProvisioned = { deps.dkIdentity.isProvisioned },
-                    dkId = remember(provisioned) { runCatching { deps.dkIdentity.credential()?.dkId }.getOrNull() },
-                    onRemoveKey = {
-                        // Revoke cloud-side (car forgets it) + wipe ALL local material + purge the watch.
-                        scope.launch {
-                            deps.provisioning.removeKey()
-                            com.openzeekr.app.wear.PhoneKeyPush.purgeWatches(pushCtx)
-                        }
-                    },
-                    snackbar = snackbar,
-                )
+        val renderTab: @Composable (Tab, Modifier) -> Unit = { tab, tabMod ->
+            when (tab) {
+                Tab.VEHICLE -> VehicleScreen(deps, snackbar, tabMod, onOpenTelemetry = { selectTab(Tab.TELEMETRY) })
+                Tab.TELEMETRY -> com.openzeekr.app.carbridge.TelemetryScreen(snackbar = snackbar, modifier = tabMod)
+                Tab.PARKING -> ParkingScreen(deps, tabMod)
+                Tab.SECURITY -> SecurityScreen(deps, snackbar, tabMod)
+                Tab.AUTOMATIONS -> AutomationsScreen(deps, snackbar, tabMod)
+                Tab.TRACKERS -> TrackersScreen(deps, snackbar, tabMod)
+                Tab.SCHEDULE -> ScheduleScreen(deps, snackbar, tabMod)
+                Tab.KEY -> androidx.compose.foundation.layout.Box(tabMod) {
+                    SetupScreen(
+                        provisioning = deps.provisioning,
+                        ble = deps.ble,
+                        lock = deps.lock,
+                        config = deps.config,
+                        calib = deps.calibTest,
+                        sentryAutoArm = deps.sentryAutoArm,
+                        isProvisioned = { deps.dkIdentity.isProvisioned },
+                        dkId = remember(provisioned) { runCatching { deps.dkIdentity.credential()?.dkId }.getOrNull() },
+                        onRemoveKey = {
+                            // Revoke cloud-side (car forgets it) + wipe ALL local material + purge the watch.
+                            scope.launch {
+                                deps.provisioning.removeKey()
+                                com.openzeekr.app.wear.PhoneKeyPush.purgeWatches(pushCtx)
+                            }
+                        },
+                        snackbar = snackbar,
+                    )
+                }
+                Tab.UPDATES -> OtaScreen(deps, tabMod)
+                Tab.ANDROID_AUTO -> AndroidAutoScreen(deps, tabMod)
+                Tab.SETTINGS -> SettingsScreen(deps, tabMod)
             }
-            Tab.UPDATES -> OtaScreen(deps, m)
-            Tab.ANDROID_AUTO -> AndroidAutoScreen(deps, m)
-            Tab.SETTINGS -> SettingsScreen(deps, m)
+        }
+        if (!foldable.useExpandedChrome) {
+            renderTab(selectedTab, Modifier.padding(pad))
+        } else {
+            Row(Modifier.padding(pad).fillMaxSize()) {
+                com.openzeekr.app.foldable.FoldableNavRail(
+                    items = tabs.map { t ->
+                        com.openzeekr.app.foldable.FoldableNavItem(
+                            id = t,
+                            label = stringResource(t.labelRes),
+                            icon = t.icon,
+                            attention = t in attentionTabs,
+                        )
+                    },
+                    selected = selectedTab,
+                    onSelect = { selectTab(it) },
+                )
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    if (selectedTab == Tab.VEHICLE && foldable.useDualPaneVehicle) {
+                        com.openzeekr.app.foldable.FoldableDualPaneVehicle(
+                            companionPane = foldableCfg.companionPane,
+                            onSelectCompanion = { foldableStore.setCompanionPane(it) },
+                            onExpandCompanion = { pane ->
+                                selectTab(
+                                    when (pane) {
+                                        com.openzeekr.app.foldable.CompanionPane.TELEMETRY -> Tab.TELEMETRY
+                                        com.openzeekr.app.foldable.CompanionPane.SECURITY -> Tab.SECURITY
+                                        com.openzeekr.app.foldable.CompanionPane.PARKING -> Tab.PARKING
+                                        com.openzeekr.app.foldable.CompanionPane.AUTOMATIONS -> Tab.AUTOMATIONS
+                                    },
+                                )
+                            },
+                            vehicleContent = { vMod ->
+                                VehicleScreen(
+                                    deps = deps,
+                                    snackbar = snackbar,
+                                    modifier = vMod,
+                                    onOpenTelemetry = {
+                                        if (foldableCfg.companionPane == com.openzeekr.app.foldable.CompanionPane.TELEMETRY) {
+                                            selectTab(Tab.TELEMETRY)
+                                        } else {
+                                            foldableStore.setCompanionPane(com.openzeekr.app.foldable.CompanionPane.TELEMETRY)
+                                        }
+                                    },
+                                )
+                            },
+                            companionContent = { pane, cMod ->
+                                when (pane) {
+                                    com.openzeekr.app.foldable.CompanionPane.TELEMETRY ->
+                                        com.openzeekr.app.carbridge.TelemetryScreen(snackbar = snackbar, modifier = cMod, showPageHeader = false)
+                                    com.openzeekr.app.foldable.CompanionPane.SECURITY ->
+                                        SecurityScreen(deps, snackbar, cMod)
+                                    com.openzeekr.app.foldable.CompanionPane.PARKING ->
+                                        ParkingScreen(deps, cMod)
+                                    com.openzeekr.app.foldable.CompanionPane.AUTOMATIONS ->
+                                        AutomationsScreen(deps, snackbar, cMod, showPageHeader = false)
+                                }
+                            },
+                        )
+                    } else {
+                        com.openzeekr.app.foldable.FoldableReadableContainer(
+                            fullWidth = com.openzeekr.app.foldable.FoldableMetrics.usesFullWidthPane(selectedTab.name),
+                        ) { paneMod ->
+                            renderTab(selectedTab, paneMod)
+                        }
+                    }
+                }
+            }
         }
     }
 

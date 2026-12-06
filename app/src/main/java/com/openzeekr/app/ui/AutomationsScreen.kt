@@ -51,18 +51,24 @@ fun AutomationsScreen(
     deps: Deps,
     snackbar: (String) -> Unit,
     modifier: Modifier = Modifier,
+    showPageHeader: Boolean = true,
 ) {
+    val cards = listOf<@Composable () -> Unit>(
+        { SmartReadyToDriveSection(snackbar = snackbar) },
+        { AutoSunshadeSection(deps, snackbar) },
+        { CabinOverheatSection(deps, snackbar) },
+        { ValetModeSection(deps, snackbar) },
+    )
     if (Brand.isStudio) {
         StudioPage(modifier) {
-            StudioPageHeader(
-                stringResource(R.string.nav_tab_automations),
-                stringResource(R.string.automations_subtitle),
-            )
+            if (showPageHeader) {
+                StudioPageHeader(
+                    stringResource(R.string.nav_tab_automations),
+                    stringResource(R.string.automations_subtitle),
+                )
+            }
             CarBridgeSyncCard(snackbar = snackbar)
-            SmartReadyToDriveSection(snackbar = snackbar)
-            AutoSunshadeSection(deps, snackbar)
-            CabinOverheatSection(deps, snackbar)
-            ValetModeSection(deps, snackbar)
+            com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(items = cards, spacing = 12.dp)
         }
     } else {
         Column(
@@ -73,10 +79,7 @@ fun AutomationsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             CarBridgeSyncCard(snackbar = snackbar)
-            SmartReadyToDriveSection(snackbar = snackbar)
-            AutoSunshadeSection(deps, snackbar)
-            CabinOverheatSection(deps, snackbar)
-            ValetModeSection(deps, snackbar)
+            com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(items = cards, spacing = 16.dp)
             Spacer(Modifier.size(8.dp))
         }
     }
