@@ -1,21 +1,28 @@
 package com.openzeekr.app.carbridge
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,7 +40,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openzeekr.app.R
@@ -61,7 +70,7 @@ import java.util.Locale
 
 /**
  * Dedicated **Telemetry** tab displaying rich, on-demand ECARX car data fetched directly from
- * `zeekr-shortcut-car` over `ntfy` (`cmd: "status"` — 2 total HTTP calls: 1 POST + 1 streaming GET).
+ * `zeekr-shortcut-car` via Classic BT RFCOMM (local-first) or `ntfy` (`cmd: "status"`).
  *
  * Never polls automatically on tab switch; shows the last persisted snapshot with its exact
  * timestamp and enforces a 5-second refresh cooldown to protect `ntfy` rate limits.
@@ -123,6 +132,7 @@ fun TelemetryScreen(
             ntfyConfigured = ntfyCfg.isConfigured,
             live = live,
             refreshing = refreshing,
+            compact = !showPageHeader,
             onRefresh = ::refreshTelemetry,
         )
         val snap = live
@@ -213,6 +223,7 @@ private fun TelemetryHeaderCard(
     ntfyConfigured: Boolean,
     live: CarLiveStatus?,
     refreshing: Boolean,
+    compact: Boolean,
     onRefresh: () -> Unit,
 ) {
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -240,6 +251,97 @@ private fun TelemetryHeaderCard(
         else -> Brand.faint
     }
 
+    val ageStr = if (live != null) {
+        val ageMin = ((nowMs - live.receivedAtMs) / 60_000L).coerceAtLeast(0L)
+        when {
+            ageMin == 0L -> stringResource(R.string.live_dash_age_just_now)
+            ageMin < 60L -> stringResource(R.string.telemetry_age_min, ageMin.toInt())
+            else -> stringResource(R.string.telemetry_age_hr, (ageMin / 60L).toInt())
+        }
+    } else {
+        ""
+    }
+    val clock = if (live != null) SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(live.receivedAtMs)) else ""
+    val clockFull = if (live != null) SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(live.receivedAtMs)) else ""
+
+    // Sleek single-row status bar when rendered inside the Dual-Pane right companion pane (~120 dp saved!)
+    if (compact && ntfyConfigured) {
+        val refreshPill: @Composable () -> Unit = {
+            val btnShape = RoundedCornerShape(14.dp)
+            Row(
+                modifier = Modifier
+                    .clip(btnShape)
+                    .background(Brand.surface2)
+                    .border(1.dp, Brand.cardBorder, btnShape)
+                    .clickable(enabled = !refreshing, role = Role.Button, onClick = onRefresh)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (refreshing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = Brand.accent,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = null,
+                        tint = Brand.text,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.foldable_refresh_short),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Brand.text,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+        val compactRow: @Composable () -> Unit = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (Brand.isStudio) {
+                            StudioPill(badgeText, badgeColor)
+                        } else {
+                            Text(badgeText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = badgeColor)
+                        }
+                    }
+                    Text(
+                        text = if (live != null) "$clock · $ageStr" else stringResource(R.string.telemetry_pill_idle),
+                        fontSize = 11.5.sp,
+                        color = if (fresh) Brand.good else Brand.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                refreshPill()
+            }
+        }
+        if (Brand.isStudio) {
+            StudioCard(padding = PaddingValues(horizontal = 14.dp, vertical = 10.dp), radius = 18.dp) {
+                compactRow()
+            }
+        } else {
+            CockpitCard {
+                compactRow()
+            }
+        }
+        return
+    }
+
     TelemetryCardShell(
         title = stringResource(R.string.telemetry_source_title),
         subtitle = stringResource(R.string.telemetry_source_sub),
@@ -256,41 +358,67 @@ private fun TelemetryHeaderCard(
             }
         } else {
             val tsLine = if (live != null) {
-                val clock = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(live.receivedAtMs))
-                val ageMin = ((nowMs - live.receivedAtMs) / 60_000L).coerceAtLeast(0L)
-                val ageStr = when {
-                    ageMin == 0L -> stringResource(R.string.live_dash_age_just_now)
-                    ageMin < 60L -> stringResource(R.string.telemetry_age_min, ageMin.toInt())
-                    else -> stringResource(R.string.telemetry_age_hr, (ageMin / 60L).toInt())
-                }
-                stringResource(R.string.telemetry_last_updated_fmt, clock, ageStr)
+                stringResource(R.string.telemetry_last_updated_fmt, clockFull, ageStr)
             } else {
                 stringResource(R.string.telemetry_empty_hint)
             }
-            Text(tsLine, fontSize = 12.5.sp, color = if (fresh) Brand.good else Brand.muted)
-
-            if (Brand.isStudio) {
-                StudioButton(
-                    text = stringResource(R.string.telemetry_refresh_btn),
-                    modifier = Modifier.fillMaxWidth(),
-                    style = StudioButtonStyle.Tonal,
-                    busy = refreshing,
-                    onClick = onRefresh,
-                )
-            } else {
-                GhostButton(
-                    text = if (refreshing) stringResource(R.string.live_dash_pill_pinging)
-                    else stringResource(R.string.telemetry_refresh_btn),
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !refreshing,
-                    onClick = onRefresh,
-                )
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val inlineWide = maxWidth.value.toInt() >= com.openzeekr.app.foldable.FoldableMetrics.TWO_COLUMN_PANE_DP
+                if (inlineWide) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            tsLine,
+                            fontSize = 12.5.sp,
+                            color = if (fresh) Brand.good else Brand.muted,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (Brand.isStudio) {
+                            StudioButton(
+                                text = stringResource(R.string.telemetry_refresh_btn),
+                                style = StudioButtonStyle.Tonal,
+                                busy = refreshing,
+                                onClick = onRefresh,
+                            )
+                        } else {
+                            GhostButton(
+                                text = if (refreshing) stringResource(R.string.live_dash_pill_pinging)
+                                else stringResource(R.string.telemetry_refresh_btn),
+                                enabled = !refreshing,
+                                onClick = onRefresh,
+                            )
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(tsLine, fontSize = 12.5.sp, color = if (fresh) Brand.good else Brand.muted)
+                        if (Brand.isStudio) {
+                            StudioButton(
+                                text = stringResource(R.string.telemetry_refresh_btn),
+                                modifier = Modifier.fillMaxWidth(),
+                                style = StudioButtonStyle.Tonal,
+                                busy = refreshing,
+                                onClick = onRefresh,
+                            )
+                        } else {
+                            GhostButton(
+                                text = if (refreshing) stringResource(R.string.live_dash_pill_pinging)
+                                else stringResource(R.string.telemetry_refresh_btn),
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !refreshing,
+                                onClick = onRefresh,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TelemetrySecurityCard(s: CarLiveStatus) {
     val dash = "—"
@@ -321,43 +449,47 @@ private fun TelemetrySecurityCard(s: CarLiveStatus) {
     }
     val portColor = if (s.chargePortOpen == true) Brand.energy else Brand.good
 
-    TelemetryCardShell(title = stringResource(R.string.telemetry_card_security)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            MetricChip(stringResource(R.string.telemetry_lbl_lock), lockLabel, lockColor)
-            MetricChip(stringResource(R.string.telemetry_lbl_sentry), sentryLabel, sentryColor)
-            MetricChip(stringResource(R.string.telemetry_lbl_valet), valetLabel, valetColor)
-            MetricChip(stringResource(R.string.telemetry_lbl_charge_port), portLabel, if (s.chargePortOpen == null) Brand.muted else portColor)
-            s.mirrorsFolded?.let { folded ->
-                MetricChip(
+    val cells = buildList {
+        add(MetricCell(stringResource(R.string.telemetry_lbl_lock), lockLabel, lockColor))
+        add(MetricCell(stringResource(R.string.telemetry_lbl_sentry), sentryLabel, sentryColor))
+        add(MetricCell(stringResource(R.string.telemetry_lbl_valet), valetLabel, valetColor))
+        add(MetricCell(stringResource(R.string.telemetry_lbl_charge_port), portLabel, if (s.chargePortOpen == null) Brand.muted else portColor))
+        s.mirrorsFolded?.let { folded ->
+            add(
+                MetricCell(
                     label = stringResource(R.string.telemetry_lbl_mirrors),
                     value = stringResource(if (folded) R.string.telemetry_mirrors_folded else R.string.telemetry_mirrors_open),
                     color = if (folded) Brand.good else Brand.accent,
-                )
-            }
+                ),
+            )
         }
+    }
+
+    TelemetryCardShell(title = stringResource(R.string.telemetry_card_security)) {
+        MetricChipGrid(cells)
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TelemetryDoorsCard(s: CarLiveStatus) {
     val closed = stringResource(R.string.telemetry_closed)
     val open = stringResource(R.string.telemetry_open)
+    fun doorCell(name: String, isOpen: Boolean) = MetricCell(
+        label = name,
+        value = if (isOpen) open else closed,
+        color = if (isOpen) Brand.energy else Brand.good,
+    )
     TelemetryCardShell(title = stringResource(R.string.telemetry_card_doors)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            DoorChip(stringResource(R.string.live_dash_part_driver), s.doorDriverOpen, open, closed)
-            DoorChip(stringResource(R.string.live_dash_part_passenger), s.doorPassengerOpen, open, closed)
-            DoorChip(stringResource(R.string.live_dash_part_rl), s.doorRearLeftOpen, open, closed)
-            DoorChip(stringResource(R.string.live_dash_part_rr), s.doorRearRightOpen, open, closed)
-            DoorChip(stringResource(R.string.live_dash_part_frunk), s.frunkOpen, open, closed)
-            DoorChip(stringResource(R.string.live_dash_part_trunk), s.trunkOpen, open, closed)
-        }
+        MetricChipGrid(
+            listOf(
+                doorCell(stringResource(R.string.live_dash_part_driver), s.doorDriverOpen),
+                doorCell(stringResource(R.string.live_dash_part_passenger), s.doorPassengerOpen),
+                doorCell(stringResource(R.string.live_dash_part_rl), s.doorRearLeftOpen),
+                doorCell(stringResource(R.string.live_dash_part_rr), s.doorRearRightOpen),
+                doorCell(stringResource(R.string.live_dash_part_frunk), s.frunkOpen),
+                doorCell(stringResource(R.string.live_dash_part_trunk), s.trunkOpen),
+            ),
+        )
     }
 }
 
@@ -399,60 +531,55 @@ private fun winLabel(pct: Int): String = when {
     else -> "$pct%"
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TelemetryClimateCard(s: CarLiveStatus) {
     if (s.cabinC == null && s.outC == null && s.battC == null && s.hvacOn == null && s.hvacDrvC == null && s.hvacPasC == null) return
-    TelemetryCardShell(title = stringResource(R.string.telemetry_card_climate)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            s.cabinC?.let { MetricChip(stringResource(R.string.telemetry_lbl_cabin), fmtDeg(it), Brand.accent) }
-            s.outC?.let { MetricChip(stringResource(R.string.telemetry_lbl_outside), fmtDeg(it), Brand.muted) }
-            s.battC?.let { MetricChip(stringResource(R.string.telemetry_lbl_batt_temp), fmtDeg(it), Brand.energy) }
-            s.hvacOn?.let {
-                MetricChip(
+    val cells = buildList {
+        s.cabinC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_cabin), fmtDeg(it), Brand.accent)) }
+        s.outC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_outside), fmtDeg(it), Brand.muted)) }
+        s.battC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_batt_temp), fmtDeg(it), Brand.energy)) }
+        s.hvacOn?.let {
+            add(
+                MetricCell(
                     stringResource(R.string.telemetry_lbl_hvac),
                     stringResource(if (it) R.string.telemetry_on else R.string.telemetry_off),
                     if (it) Brand.accent else Brand.muted,
-                )
-            }
-            s.hvacDrvC?.let { MetricChip(stringResource(R.string.telemetry_lbl_set_drv), fmtDeg(it), Brand.accent) }
-            s.hvacPasC?.let { MetricChip(stringResource(R.string.telemetry_lbl_set_pas), fmtDeg(it), Brand.accent) }
+                ),
+            )
         }
+        s.hvacDrvC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_set_drv), fmtDeg(it), Brand.accent)) }
+        s.hvacPasC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_set_pas), fmtDeg(it), Brand.accent)) }
+    }
+    TelemetryCardShell(title = stringResource(R.string.telemetry_card_climate)) {
+        MetricChipGrid(cells)
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TelemetryPowertrainCard(s: CarLiveStatus) {
     if (s.soc == null && s.rangeKm == null && s.odoKm == null && s.gear == null && s.speedKmh == null && s.driveMode == null && s.ign == null) return
-    TelemetryCardShell(title = stringResource(R.string.telemetry_card_powertrain)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            s.soc?.let { MetricChip(stringResource(R.string.telemetry_lbl_soc), "$it%", if (it <= 20) Brand.crit else Brand.good) }
-            s.rangeKm?.let { MetricChip(stringResource(R.string.telemetry_lbl_range), "$it km", Brand.accent) }
-            s.odoKm?.let { MetricChip(stringResource(R.string.telemetry_lbl_odo), "$it km", Brand.muted) }
-            s.gear?.let { MetricChip(stringResource(R.string.telemetry_lbl_gear), it, Brand.text) }
-            s.speedKmh?.let { MetricChip(stringResource(R.string.telemetry_lbl_speed), "$it km/h", Brand.text) }
-            s.driveMode?.let { dm ->
-                val name = when (dm) {
-                    0x22010101 -> stringResource(R.string.telemetry_mode_comfort)
-                    0x22010102 -> stringResource(R.string.telemetry_mode_standard)
-                    0x22010103 -> stringResource(R.string.telemetry_mode_sport)
-                    else -> "#$dm"
-                }
-                MetricChip(stringResource(R.string.telemetry_lbl_drive_mode), name, Brand.accent)
+    val cells = buildList {
+        s.soc?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_soc), "$it%", if (it <= 20) Brand.crit else Brand.good)) }
+        s.rangeKm?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_range), "$it km", Brand.accent)) }
+        s.odoKm?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_odo), "$it km", Brand.muted)) }
+        s.gear?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_gear), it, Brand.text)) }
+        s.speedKmh?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_speed), "$it km/h", Brand.text)) }
+        s.driveMode?.let { dm ->
+            val name = when (dm) {
+                0x22010101 -> stringResource(R.string.telemetry_mode_comfort)
+                0x22010102 -> stringResource(R.string.telemetry_mode_standard)
+                0x22010103 -> stringResource(R.string.telemetry_mode_sport)
+                else -> "#$dm"
             }
-            s.ign?.let { MetricChip(stringResource(R.string.telemetry_lbl_ignition), it, Brand.muted) }
+            add(MetricCell(stringResource(R.string.telemetry_lbl_drive_mode), name, Brand.accent))
         }
+        s.ign?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_ignition), it, Brand.muted)) }
+    }
+    TelemetryCardShell(title = stringResource(R.string.telemetry_card_powertrain)) {
+        MetricChipGrid(cells)
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TelemetryCabinLightsCard(s: CarLiveStatus) {
     if (s.seatsMask == null && s.drvBelt == null && s.lightsMask == null) return
@@ -460,114 +587,166 @@ private fun TelemetryCabinLightsCard(s: CarLiveStatus) {
     val empty = stringResource(R.string.telemetry_empty)
     val onStr = stringResource(R.string.telemetry_on)
     val offStr = stringResource(R.string.telemetry_off)
-    TelemetryCardShell(title = stringResource(R.string.telemetry_card_cabin_lights)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (s.seatsMask != null) {
-                MetricChip(stringResource(R.string.telemetry_seat_drv), if (s.seatDriverOccupied) occ else empty, if (s.seatDriverOccupied) Brand.accent else Brand.muted)
-                MetricChip(stringResource(R.string.telemetry_seat_pas), if (s.seatPassengerOccupied) occ else empty, if (s.seatPassengerOccupied) Brand.accent else Brand.muted)
-                MetricChip(stringResource(R.string.telemetry_seat_rl), if (s.seatRearLeftOccupied) occ else empty, if (s.seatRearLeftOccupied) Brand.accent else Brand.muted)
-                MetricChip(stringResource(R.string.telemetry_seat_rc), if (s.seatRearCenterOccupied) occ else empty, if (s.seatRearCenterOccupied) Brand.accent else Brand.muted)
-                MetricChip(stringResource(R.string.telemetry_seat_rr), if (s.seatRearRightOccupied) occ else empty, if (s.seatRearRightOccupied) Brand.accent else Brand.muted)
-            }
-            s.drvBelt?.let {
-                MetricChip(
+    val cells = buildList {
+        if (s.seatsMask != null) {
+            add(MetricCell(stringResource(R.string.telemetry_seat_drv), if (s.seatDriverOccupied) occ else empty, if (s.seatDriverOccupied) Brand.accent else Brand.muted))
+            add(MetricCell(stringResource(R.string.telemetry_seat_pas), if (s.seatPassengerOccupied) occ else empty, if (s.seatPassengerOccupied) Brand.accent else Brand.muted))
+            add(MetricCell(stringResource(R.string.telemetry_seat_rl), if (s.seatRearLeftOccupied) occ else empty, if (s.seatRearLeftOccupied) Brand.accent else Brand.muted))
+            add(MetricCell(stringResource(R.string.telemetry_seat_rc), if (s.seatRearCenterOccupied) occ else empty, if (s.seatRearCenterOccupied) Brand.accent else Brand.muted))
+            add(MetricCell(stringResource(R.string.telemetry_seat_rr), if (s.seatRearRightOccupied) occ else empty, if (s.seatRearRightOccupied) Brand.accent else Brand.muted))
+        }
+        s.drvBelt?.let {
+            add(
+                MetricCell(
                     stringResource(R.string.telemetry_lbl_drv_belt),
                     stringResource(if (it) R.string.telemetry_fastened else R.string.telemetry_unfastened),
                     if (it) Brand.good else Brand.muted,
-                )
-            }
-            if (s.lightsMask != null) {
-                MetricChip(stringResource(R.string.telemetry_light_low), if (s.lowBeamOn) onStr else offStr, if (s.lowBeamOn) Brand.accent else Brand.muted)
-                MetricChip(stringResource(R.string.telemetry_light_high), if (s.highBeamOn) onStr else offStr, if (s.highBeamOn) Brand.accent else Brand.muted)
-                MetricChip(stringResource(R.string.telemetry_light_drl), if (s.drlOn) onStr else offStr, if (s.drlOn) Brand.accent else Brand.muted)
-                MetricChip(stringResource(R.string.telemetry_light_fog), if (s.rearFogOn) onStr else offStr, if (s.rearFogOn) Brand.energy else Brand.muted)
-            }
+                ),
+            )
         }
+        if (s.lightsMask != null) {
+            add(MetricCell(stringResource(R.string.telemetry_light_low), if (s.lowBeamOn) onStr else offStr, if (s.lowBeamOn) Brand.accent else Brand.muted))
+            add(MetricCell(stringResource(R.string.telemetry_light_high), if (s.highBeamOn) onStr else offStr, if (s.highBeamOn) Brand.accent else Brand.muted))
+            add(MetricCell(stringResource(R.string.telemetry_light_drl), if (s.drlOn) onStr else offStr, if (s.drlOn) Brand.accent else Brand.muted))
+            add(MetricCell(stringResource(R.string.telemetry_light_fog), if (s.rearFogOn) onStr else offStr, if (s.rearFogOn) Brand.energy else Brand.muted))
+        }
+    }
+    TelemetryCardShell(title = stringResource(R.string.telemetry_card_cabin_lights)) {
+        MetricChipGrid(cells)
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TelemetryHeadUnitCard(s: CarLiveStatus) {
     val hasUsb = s.usbFreeGb != null && s.usbTotalGb != null
     val hasGps = s.lat != null && s.lon != null
     if (s.screenOn == null && s.recording == null && !hasUsb && !hasGps && s.cfgVersion <= 0L && s.appVer == null && s.btBridge == null) return
-    TelemetryCardShell(title = stringResource(R.string.telemetry_card_headunit)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            s.screenOn?.let {
-                MetricChip(
+    val cells = buildList {
+        s.screenOn?.let {
+            add(
+                MetricCell(
                     stringResource(R.string.telemetry_lbl_screen),
                     stringResource(if (it) R.string.telemetry_awake else R.string.telemetry_dark),
                     if (it) Brand.good else Brand.muted,
-                )
-            }
-            s.recording?.let {
-                MetricChip(
+                ),
+            )
+        }
+        s.recording?.let {
+            add(
+                MetricCell(
                     stringResource(R.string.telemetry_lbl_recording),
                     stringResource(if (it) R.string.telemetry_recording else R.string.telemetry_idle),
                     if (it) Brand.good else Brand.muted,
-                )
+                ),
+            )
+        }
+        s.btBridge?.let { raw ->
+            val (label, tint) = when {
+                raw == "listening" -> stringResource(R.string.telemetry_bt_listening) to Brand.good
+                raw == "bt_off" -> stringResource(R.string.telemetry_bt_car_off) to Brand.muted
+                raw == "no_permission" -> stringResource(R.string.telemetry_bt_no_perm) to Brand.energy
+                raw.startsWith("unsupported") -> stringResource(R.string.telemetry_bt_unsupported) to Brand.energy
+                raw == "stopped" -> stringResource(R.string.telemetry_bt_stopped) to Brand.muted
+                else -> raw to Brand.muted
             }
-            s.btBridge?.let { raw ->
-                val (label, tint) = when {
-                    raw == "listening" -> stringResource(R.string.telemetry_bt_listening) to Brand.good
-                    raw == "bt_off" -> stringResource(R.string.telemetry_bt_car_off) to Brand.muted
-                    raw == "no_permission" -> stringResource(R.string.telemetry_bt_no_perm) to Brand.energy
-                    raw.startsWith("unsupported") -> stringResource(R.string.telemetry_bt_unsupported) to Brand.energy
-                    raw == "stopped" -> stringResource(R.string.telemetry_bt_stopped) to Brand.muted
-                    else -> raw to Brand.muted
-                }
-                MetricChip(stringResource(R.string.telemetry_lbl_bt_bridge), label, tint)
-            }
-            if (hasUsb) {
-                MetricChip(
+            add(MetricCell(stringResource(R.string.telemetry_lbl_bt_bridge), label, tint))
+        }
+        if (hasUsb) {
+            add(
+                MetricCell(
                     stringResource(R.string.telemetry_lbl_usb),
                     String.format(Locale.US, "%.1f / %.1f GB", s.usbFreeGb, s.usbTotalGb),
                     Brand.accent,
-                )
-            }
-            if (hasGps) {
-                MetricChip(
+                ),
+            )
+        }
+        if (hasGps) {
+            add(
+                MetricCell(
                     stringResource(R.string.telemetry_lbl_gps),
                     String.format(Locale.US, "%.4f, %.4f", s.lat, s.lon),
                     Brand.muted,
+                ),
+            )
+        }
+        if (s.cfgVersion > 0L) {
+            add(MetricCell(stringResource(R.string.telemetry_lbl_cfg_ver), "v${s.cfgVersion}", Brand.muted))
+        }
+        s.appVer?.let {
+            add(MetricCell(stringResource(R.string.telemetry_lbl_app_ver), it, Brand.muted))
+        }
+    }
+    TelemetryCardShell(title = stringResource(R.string.telemetry_card_headunit)) {
+        MetricChipGrid(cells)
+    }
+}
+
+private data class MetricCell(
+    val label: String,
+    val value: String,
+    val color: Color,
+)
+
+/** Uniform equal-width 2-column metric grid so every telemetry chip aligns cleanly to the edge. */
+@Composable
+private fun MetricChipGrid(cells: List<MetricCell>) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        cells.chunked(2).forEach { pair ->
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MetricChip(
+                    label = pair[0].label,
+                    value = pair[0].value,
+                    color = pair[0].color,
+                    modifier = Modifier.weight(1f),
                 )
-            }
-            if (s.cfgVersion > 0L) {
-                MetricChip(stringResource(R.string.telemetry_lbl_cfg_ver), "v${s.cfgVersion}", Brand.muted)
-            }
-            s.appVer?.let {
-                MetricChip(stringResource(R.string.telemetry_lbl_app_ver), it, Brand.muted)
+                if (pair.size == 2) {
+                    MetricChip(
+                        label = pair[1].label,
+                        value = pair[1].value,
+                        color = pair[1].color,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
             }
         }
     }
 }
 
 @Composable
-private fun DoorChip(name: String, isOpen: Boolean, openText: String, closedText: String) {
-    MetricChip(
-        label = name,
-        value = if (isOpen) openText else closedText,
-        color = if (isOpen) Brand.energy else Brand.good,
-    )
-}
-
-@Composable
-private fun MetricChip(label: String, value: String, color: Color) {
+private fun MetricChip(
+    label: String,
+    value: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(12.dp)
     Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+        modifier = modifier
+            .clip(shape)
             .background(color.copy(alpha = 0.11f))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .border(0.5.dp, color.copy(alpha = 0.22f), shape)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
     ) {
-        Text(label, fontSize = 10.5.sp, color = Brand.muted)
-        Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = color)
+        Text(
+            text = label,
+            fontSize = 10.5.sp,
+            color = Brand.muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = value,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

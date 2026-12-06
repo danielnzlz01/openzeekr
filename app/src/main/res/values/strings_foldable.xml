@@ -5,7 +5,10 @@
     <string name="foldable_settings_sub">Use a left navigation rail, side-by-side Vehicle cockpit, and 2-column dashboards when unfolded or on wide screens</string>
     <string name="foldable_companion_telemetry">Telemetry</string>
     <string name="foldable_companion_security">Security</string>
-    <string name="foldable_companion_parking">Parking</string>
-    <string name="foldable_companion_automations">Automations</string>
+    <string name="foldable_companion_parking">Location</string>
+    <string name="foldable_companion_automations">Auto</string>
     <string name="foldable_expand_pane_cd">Open full-width</string>
+    <string name="foldable_rail_automations_short">Auto</string>
+    <string name="foldable_rail_aa_short">AA</string>
+    <string name="foldable_refresh_short">Refresh</string>
 </resources>

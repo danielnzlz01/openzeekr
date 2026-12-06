@@ -42,6 +42,7 @@ fun LiveTelemetryBar(
     onFindLights: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val inDualPane = com.openzeekr.app.foldable.LocalInDualPaneCockpit.current
     val nowMs = System.currentTimeMillis()
     val fresh = ntfyConfigured && liveStatus != null && liveStatus.isFresh(nowMs)
     val pillColor = if (fresh) Brand.good else Brand.muted
@@ -58,7 +59,7 @@ fun LiveTelemetryBar(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (ntfyConfigured) {
+        if (ntfyConfigured && !inDualPane) {
             Text(
                 text = pillLabel,
                 fontSize = 11.5.sp,

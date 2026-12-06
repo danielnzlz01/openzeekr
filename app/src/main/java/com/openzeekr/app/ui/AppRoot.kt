@@ -527,11 +527,17 @@ fun AppRoot(deps: Deps) {
             Row(Modifier.padding(pad).fillMaxSize()) {
                 com.openzeekr.app.foldable.FoldableNavRail(
                     items = tabs.map { t ->
+                        val railLabel = when (t) {
+                            Tab.AUTOMATIONS -> stringResource(R.string.foldable_rail_automations_short)
+                            Tab.ANDROID_AUTO -> stringResource(R.string.foldable_rail_aa_short)
+                            else -> stringResource(t.labelRes)
+                        }
                         com.openzeekr.app.foldable.FoldableNavItem(
                             id = t,
-                            label = stringResource(t.labelRes),
+                            label = railLabel,
                             icon = t.icon,
                             attention = t in attentionTabs,
+                            sectionBreakBefore = t == Tab.SCHEDULE,
                         )
                     },
                     selected = selectedTab,

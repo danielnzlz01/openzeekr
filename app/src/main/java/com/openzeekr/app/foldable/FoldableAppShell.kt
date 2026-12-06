@@ -1,14 +1,19 @@
 package com.openzeekr.app.foldable
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,6 +41,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,12 +56,14 @@ data class FoldableNavItem<T>(
     val label: String,
     val icon: ImageVector,
     val attention: Boolean = false,
+    val sectionBreakBefore: Boolean = false,
 )
 
 /**
  * Sleek left-edge Navigation Rail used when unfolded (`>= 600 dp`) in both Studio and Classic
- * looks. Vertically scrollable so all 10–11 tabs fit cleanly in portrait, landscape, or larger
- * display scaling without ever hiding tabs behind horizontal scroll chevrons.
+ * looks. In Studio, renders as a floating rounded card (`22 dp` corners) matching `StudioCard`
+ * instead of a harsh full-height wireframe strip, with a subtle group divider separating daily
+ * driving tabs from setup/system tabs.
  */
 @Composable
 fun <T> FoldableNavRail(
@@ -63,78 +73,64 @@ fun <T> FoldableNavRail(
     modifier: Modifier = Modifier,
 ) {
     val studio = Brand.isStudio
-    val railBg = if (studio) Brand.surface else MaterialTheme.colorScheme.surface
-    Row(modifier.fillMaxHeight()) {
-        Column(
-            modifier = Modifier
-                .width(FoldableMetrics.RAIL_WIDTH_DP.dp)
+    if (studio) {
+        val shape = RoundedCornerShape(22.dp)
+        Box(
+            modifier = modifier
                 .fillMaxHeight()
-                .background(railBg)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 5.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(start = 8.dp, top = 4.dp, bottom = 10.dp),
         ) {
-            items.forEach { item ->
-                val isSelected = item.id == selected
-                if (studio) {
+            Column(
+                modifier = Modifier
+                    .width(FoldableMetrics.RAIL_WIDTH_DP.dp)
+                    .fillMaxHeight()
+                    .clip(shape)
+                    .background(Brand.surface)
+                    .border(1.dp, Brand.cardBorder, shape)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                items.forEach { item ->
+                    if (item.sectionBreakBefore) {
+                        Box(
+                            Modifier
+                                .padding(vertical = 5.dp)
+                                .width(28.dp)
+                                .height(1.dp)
+                                .background(Brand.line),
+                        )
+                    }
+                    val isSelected = item.id == selected
                     val tint = if (isSelected) Brand.text else Brand.muted
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .selectable(selected = isSelected, role = Role.Tab) { onSelect(item.id) }
-                            .padding(vertical = 5.dp, horizontal = 2.dp),
+                            .padding(vertical = 4.dp, horizontal = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(width = 56.dp, height = 30.dp)
-                                .clip(RoundedCornerShape(15.dp))
+                                .size(width = 48.dp, height = 28.dp)
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(if (isSelected) Brand.surface2 else Color.Transparent),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(item.icon, contentDescription = item.label, tint = tint, modifier = Modifier.size(22.dp))
+                            Icon(
+                                item.icon,
+                                contentDescription = item.label,
+                                tint = tint,
+                                modifier = Modifier.size(20.dp),
+                            )
                             if (item.attention) {
                                 Box(
                                     Modifier
                                         .align(Alignment.TopEnd)
-                                        .padding(top = 3.dp, end = 11.dp)
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(Brand.accent),
-                                )
-                            }
-                        }
-                        Text(
-                            text = item.label,
-                            color = tint,
-                            fontSize = 10.5.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        )
-                    }
-                } else {
-                    val tint = if (isSelected) Brand.accent else Brand.muted
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isSelected) Brand.accent.copy(alpha = 0.12f) else Color.Transparent)
-                            .selectable(selected = isSelected, role = Role.Tab) { onSelect(item.id) }
-                            .padding(vertical = 7.dp, horizontal = 2.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(item.icon, contentDescription = item.label, tint = tint, modifier = Modifier.size(22.dp))
-                            if (item.attention) {
-                                Box(
-                                    Modifier
-                                        .align(Alignment.TopEnd)
+                                        .padding(top = 3.dp, end = 9.dp)
                                         .size(7.dp)
                                         .clip(CircleShape)
                                         .background(Brand.accent),
@@ -148,27 +144,91 @@ fun <T> FoldableNavRail(
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         )
                     }
                 }
             }
         }
-        Box(
-            Modifier
-                .fillMaxHeight()
-                .width(1.dp)
-                .background(Brand.line),
-        )
+    } else {
+        Row(modifier.fillMaxHeight()) {
+            Column(
+                modifier = Modifier
+                    .width(FoldableMetrics.RAIL_WIDTH_DP.dp)
+                    .fillMaxHeight()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                items.forEach { item ->
+                    if (item.sectionBreakBefore) {
+                        Box(
+                            Modifier
+                                .padding(vertical = 4.dp)
+                                .width(28.dp)
+                                .height(1.dp)
+                                .background(Brand.line),
+                        )
+                    }
+                    val isSelected = item.id == selected
+                    val tint = if (isSelected) Brand.accent else Brand.muted
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isSelected) Brand.accent.copy(alpha = 0.13f) else Color.Transparent)
+                            .selectable(selected = isSelected, role = Role.Tab) { onSelect(item.id) }
+                            .padding(vertical = 6.dp, horizontal = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                item.icon,
+                                contentDescription = item.label,
+                                tint = tint,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            if (item.attention) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(Brand.accent),
+                                )
+                            }
+                        }
+                        Text(
+                            text = item.label,
+                            color = tint,
+                            fontSize = 9.5.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .width(1.dp)
+                    .background(Brand.line),
+            )
+        }
     }
 }
 
 /**
  * Dual-Pane unfolded Cockpit layout for the Vehicle home tab:
- *  - **Left pane (52%):** Upstream `VehicleScreen` at natural phone-like width (~340 dp) so the
- *    3D car hero, slide-to-lock, and quick controls stay crisp with zero upstream edits.
- *  - **Right pane (48%):** Switchable live companion (`Telemetry` default, `Security`, `Parking`,
- *    `Automations`) with an expand button to open that section full-width on the rail.
+ *  - **Left pane (54%):** Upstream `VehicleScreen` with enough width (~340–360 dp) so the 3D car
+ *    hero, `Slide to unlock`, and single-row quick action pills stay crisp with zero truncation.
+ *  - **Right pane (46%):** Switchable live companion (`Telemetry` default, `Security`, `Location`,
+ *    `Auto`) with a floating segmented control, smooth crossfade, and one-tap full-width expand.
  */
 @Composable
 fun FoldableDualPaneVehicle(
@@ -184,23 +244,30 @@ fun FoldableDualPaneVehicle(
             vehicleContent(Modifier.fillMaxSize())
             return@BoxWithConstraints
         }
+        val studio = Brand.isStudio
         Row(Modifier.fillMaxSize()) {
             Box(
                 Modifier
-                    .weight(0.52f)
+                    .weight(0.54f)
                     .fillMaxHeight(),
             ) {
-                vehicleContent(Modifier.fillMaxSize())
+                CompositionLocalProvider(LocalInDualPaneCockpit provides true) {
+                    vehicleContent(Modifier.fillMaxSize())
+                }
             }
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .width(1.dp)
-                    .background(Brand.line),
-            )
+            if (!studio) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .width(1.dp)
+                        .background(Brand.line),
+                )
+            } else {
+                Spacer(Modifier.width(2.dp))
+            }
             Column(
                 Modifier
-                    .weight(0.48f)
+                    .weight(0.46f)
                     .fillMaxHeight(),
             ) {
                 CompanionSwitcherBar(
@@ -208,18 +275,28 @@ fun FoldableDualPaneVehicle(
                     onSelect = onSelectCompanion,
                     onExpand = { onExpandCompanion(companionPane) },
                 )
-                Box(
-                    Modifier
+                AnimatedContent(
+                    targetState = companionPane,
+                    transitionSpec = {
+                        fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
+                    },
+                    label = "companion_pane",
+                    modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                ) {
-                    companionContent(companionPane, Modifier.fillMaxSize())
+                ) { pane ->
+                    companionContent(pane, Modifier.fillMaxSize())
                 }
             }
         }
     }
 }
 
+/**
+ * Floating segmented companion bar: active segment displays icon + full title in an elevated
+ * capsule while inactive segments show compact icon buttons — fits all 4 cleanly in EN & ES
+ * without horizontal scrolling or text truncation.
+ */
 @Composable
 private fun CompanionSwitcherBar(
     selected: CompanionPane,
@@ -227,73 +304,86 @@ private fun CompanionSwitcherBar(
     onExpand: () -> Unit,
 ) {
     val studio = Brand.isStudio
-    val barBg = if (studio) Brand.bg else MaterialTheme.colorScheme.surface
-    Column(Modifier.fillMaxWidth().background(barBg)) {
+    val capsuleBg = if (studio) Brand.surface else MaterialTheme.colorScheme.surfaceVariant
+    val capsuleBorder = if (studio) Brand.cardBorder else Brand.line
+    val capsuleShape = RoundedCornerShape(18.dp)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                .weight(1f)
+                .clip(capsuleShape)
+                .background(capsuleBg)
+                .border(1.dp, capsuleBorder, capsuleShape)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CompanionPane.entries.forEach { pane ->
-                    val on = pane == selected
-                    val bg = when {
-                        on && studio -> Brand.accent.copy(alpha = 0.16f)
-                        on -> Brand.accent.copy(alpha = 0.18f)
-                        studio -> Brand.surface
-                        else -> MaterialTheme.colorScheme.surfaceVariant
-                    }
-                    val borderColor = if (on) Brand.accent.copy(alpha = 0.55f) else Brand.line
-                    val fg = if (on) Brand.accent else Brand.muted
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(bg)
-                            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
-                            .selectable(selected = on, role = Role.Tab) { onSelect(pane) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
+            CompanionPane.entries.forEach { pane ->
+                val on = pane == selected
+                val label = stringResource(pane.labelRes)
+                val pillShape = RoundedCornerShape(14.dp)
+                val bg = if (on) Brand.accent.copy(alpha = 0.16f) else Color.Transparent
+                val fg = if (on) Brand.accent else Brand.muted
+                Row(
+                    modifier = Modifier
+                        .then(if (on) Modifier.weight(1f) else Modifier)
+                        .height(32.dp)
+                        .clip(pillShape)
+                        .background(bg)
+                        .then(
+                            if (on) Modifier.border(1.dp, Brand.accent.copy(alpha = 0.45f), pillShape)
+                            else Modifier,
+                        )
+                        .semantics { contentDescription = label }
+                        .selectable(selected = on, role = Role.Tab) { onSelect(pane) }
+                        .padding(horizontal = if (on) 10.dp else 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = pane.icon,
+                        contentDescription = null,
+                        tint = fg,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    if (on) {
+                        Spacer(Modifier.width(5.dp))
                         Text(
-                            text = stringResource(pane.labelRes),
+                            text = label,
                             fontSize = 11.5.sp,
-                            fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = FontWeight.Bold,
                             color = fg,
                             maxLines = 1,
                             softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
             }
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = onExpand),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.OpenInFull,
-                    contentDescription = stringResource(R.string.foldable_expand_pane_cd),
-                    tint = Brand.muted,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
         }
         Box(
-            Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(Brand.line),
-        )
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(capsuleBg)
+                .border(1.dp, capsuleBorder, CircleShape)
+                .clickable(role = Role.Button, onClick = onExpand),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.OpenInFull,
+                contentDescription = stringResource(R.string.foldable_expand_pane_cd),
+                tint = Brand.muted,
+                modifier = Modifier.size(16.dp),
+            )
+        }
     }
 }
 
