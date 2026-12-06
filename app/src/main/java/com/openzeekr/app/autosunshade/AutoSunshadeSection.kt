@@ -92,6 +92,40 @@ fun AutoSunshadeSection(
     var checkingSky by remember { mutableStateOf(false) }
     var liveSky by remember { mutableStateOf<CloudySkyClient.SkySnapshot?>(null) }
     var liveSkyError by remember { mutableStateOf<String?>(null) }
+    var exactAlarmAllowed by remember(ctx) { mutableStateOf(AutoSunshadeScheduler.canScheduleExactAlarms(ctx)) }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, ctx) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val nowAllowed = AutoSunshadeScheduler.canScheduleExactAlarms(ctx)
+                val newlyGranted = !exactAlarmAllowed && nowAllowed
+                exactAlarmAllowed = nowAllowed
+                if (newlyGranted && store.current().enabled) {
+                    AutoSunshadeScheduler.syncSchedule(ctx)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    fun openExactAlarmSettings() {
+        val pkgUri = android.net.Uri.parse("package:${ctx.packageName}")
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkgUri)
+        } else {
+            android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
+        }.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { ctx.startActivity(intent) }.onFailure {
+            runCatching {
+                ctx.startActivity(
+                    android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        }
+    }
 
     fun syncOffsetsToCar(@Suppress("UNUSED_PARAMETER") riseMin: Int, @Suppress("UNUSED_PARAMETER") setMin: Int) {
         if (!ntfyCfg.isConfigured) return
@@ -303,6 +337,38 @@ fun AutoSunshadeSection(
             )
 
             if (cfg.enabled) {
+                if (!exactAlarmAllowed) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Brand.energy.copy(alpha = 0.12f))
+                            .border(1.dp, Brand.energy.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                stringResource(R.string.auto_sunshade_exact_alarm_title),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Brand.energy,
+                            )
+                            Text(
+                                stringResource(R.string.auto_sunshade_exact_alarm_sub),
+                                fontSize = 11.sp,
+                                color = Brand.muted,
+                                lineHeight = 14.5.sp,
+                            )
+                        }
+                        StudioButton(
+                            text = stringResource(R.string.auto_sunshade_exact_alarm_btn),
+                            style = StudioButtonStyle.Tonal,
+                            onClick = ::openExactAlarmSettings,
+                        )
+                    }
+                }
                 StudioDivider()
                 StudioSwitchRow(
                     title = stringResource(R.string.auto_sunshade_in_car_title),
@@ -544,6 +610,36 @@ fun AutoSunshadeSection(
                 }
 
                 if (cfg.enabled) {
+                    if (!exactAlarmAllowed) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Brand.energy.copy(alpha = 0.12f))
+                                .border(1.dp, Brand.energy.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    stringResource(R.string.auto_sunshade_exact_alarm_title),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Brand.energy,
+                                )
+                                Text(
+                                    stringResource(R.string.auto_sunshade_exact_alarm_sub),
+                                    fontSize = 11.sp,
+                                    color = Brand.muted,
+                                )
+                            }
+                            GhostButton(
+                                text = stringResource(R.string.auto_sunshade_exact_alarm_btn),
+                                onClick = ::openExactAlarmSettings,
+                            )
+                        }
+                    }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(stringResource(R.string.auto_sunshade_in_car_title), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)

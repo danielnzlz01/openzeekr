@@ -132,6 +132,13 @@ object AutoSunshadeScheduler {
         Logx.d("sunshade", "cancelled all Auto Sunshade alarms and pending work")
     }
 
+    /** True on Android < 12 or whenever the OS allows exact sunrise/retry alarms for OpenZeekr. */
+    fun canScheduleExactAlarms(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val am = context.applicationContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+        return runCatching { am.canScheduleExactAlarms() }.getOrDefault(false)
+    }
+
     private fun scheduleDozeAlarm(
         am: AlarmManager?,
         triggerMs: Long,

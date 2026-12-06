@@ -119,6 +119,9 @@ class CarBridgeSyncWorker(
                     currentLiveFingerprint = liveFp,
                 )
                 Logx.d("carbridge", "car_cfg confirmed by car via BT (v=$confirmedVer)")
+                if (force) {
+                    refreshTelemetryAfterSync(ntfyCfg, preferBt = true, bridgeStore = bridgeStore)
+                }
                 return Result.success()
             }
 
@@ -149,6 +152,9 @@ class CarBridgeSyncWorker(
                     currentLiveFingerprint = liveFp,
                 )
                 Logx.d("carbridge", "car_cfg confirmed by car (v=$confirmedVer)")
+                if (force) {
+                    refreshTelemetryAfterSync(ntfyCfg, preferBt = false, bridgeStore = bridgeStore)
+                }
                 return Result.success()
             }
 
@@ -166,6 +172,31 @@ class CarBridgeSyncWorker(
             return Result.success()
         } finally {
             bridgeStore.setSyncing(false)
+        }
+    }
+
+    private suspend fun refreshTelemetryAfterSync(
+        ntfyCfg: com.openzeekr.app.sentryntfy.SentryNtfyConfig,
+        preferBt: Boolean,
+        bridgeStore: CarBridgeStore,
+    ) {
+        val reply = runCatching {
+            if (preferBt) {
+                CarBtBridgeClient.requestLiveStatusWithRaw(
+                    context = applicationContext,
+                    topic = ntfyCfg.topic,
+                )?.let { it.copy(status = it.status.copy(transport = "bt")) }
+            } else {
+                SentryNtfyClient.requestLiveStatusWithRaw(
+                    serverUrl = ntfyCfg.serverUrl,
+                    topic = ntfyCfg.topic,
+                    maxWaitMs = POST_SYNC_TELEMETRY_WAIT_MS,
+                )?.let { it.copy(status = it.status.copy(transport = "ntfy")) }
+            }
+        }.getOrNull()
+        if (reply != null) {
+            bridgeStore.updateLiveStatus(reply.status, reply.rawJson)
+            Logx.d("carbridge", "post-sync telemetry refreshed via ${reply.status.transport}")
         }
     }
 
@@ -188,6 +219,7 @@ class CarBridgeSyncWorker(
         private const val KEY_BT_CATCHUP = "bt_catchup"
         private const val KEY_ATTEMPT = "attempt"
         internal const val ACK_WAIT_MS = 15_000L
+        private const val POST_SYNC_TELEMETRY_WAIT_MS = 8_000L
         private const val BT_INITIAL_DELAY_SEC = 8L
         private const val BT_FOLLOWUP_DELAY_SEC = 45L
 

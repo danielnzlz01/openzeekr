@@ -62,4 +62,7 @@
     <string name="auto_sunshade_covered_summary_none">No zones marked Covered yet (tap a zone below or in Security → Trusted Areas).</string>
     <string name="auto_sunshade_reason_parked_sunny_breakout">sun broke out while parked</string>
     <string name="auto_sunshade_offsets_synced">Offsets synced to car (%1$s / %2$s)</string>
+    <string name="auto_sunshade_exact_alarm_title">Exact sunrise alarms disabled</string>
+    <string name="auto_sunshade_exact_alarm_sub">Android Doze may shift sunrise triggers by ~10 min. Allow exact alarms for on-the-minute closing.</string>
+    <string name="auto_sunshade_exact_alarm_btn">Allow</string>
 </resources>
