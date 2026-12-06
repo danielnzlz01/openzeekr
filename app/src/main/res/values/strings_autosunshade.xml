@@ -50,7 +50,7 @@
     <string name="auto_sunshade_notif_opened_title">Sunshade opened</string>
     <string name="auto_sunshade_notif_closed_title">Sunshade closed</string>
     <string name="auto_sunshade_in_car_title">Managed in-car by Zeekr Shortcut</string>
-    <string name="auto_sunshade_in_car_sub">Zeekr Shortcut opens offline on phone BT after sunset &amp; closes while driving; OpenZeekr only closes at sunrise if parked overnight after a night trip</string>
+    <string name="auto_sunshade_in_car_sub">Zeekr Shortcut opens offline on phone BT after sunset and closes while driving or parked in Sentry; OpenZeekr checks ntfy first and falls back to Zeekr Cloud if the car is asleep</string>
     <string name="auto_sunshade_status_handled_in_car">Handled offline in-car by Zeekr Shortcut (%1$s)</string>
     <string name="auto_sunshade_status_skipped_sunrise_no_night_trip">Sunrise skipped at %1$s (no night trip opened the shade)</string>
     <string name="auto_sunshade_manual_trying_car">%1$s · trying car directly…</string>

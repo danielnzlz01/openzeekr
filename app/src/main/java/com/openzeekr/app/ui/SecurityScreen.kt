@@ -335,7 +335,10 @@ private fun SentryAutoArmSection(deps: Deps) {
     val onAddOnMap: () -> Unit = { openMapPicker() }
     val onToggleCovered: (GeoZone) -> Unit = { zone ->
         val key = zone.name.trim()
-        if (key.isNotEmpty()) sunshadeStore.toggleCoveredZone(key)
+        if (key.isNotEmpty()) {
+            sunshadeStore.toggleCoveredZone(key)
+            com.openzeekr.app.carbridge.CarBridgeStore.get(ctx).recomputeDirtyState(ctx)
+        }
     }
 
     if (Brand.isStudio) {

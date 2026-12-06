@@ -389,10 +389,18 @@ class AutoSunshadeWorker(
             val baseReason = reasonOverride ?: triggerLabel(trigger, deviceLabel)
             Logx.d("sunshade", "sending $cmd (trigger=$trigger, period=${solar.currentPeriodKey}, bt=$carBtConnected, soc=${soc ?: "?"}%)")
 
-            // Local in-car bridge via Zeekr Shortcut (`<topic>-cmd`): bypasses the cloud T-Box's
-            // Park-only restriction so driving across Sunset (or shifting straight into D) still works!
+            // Local in-car bridge via Zeekr Shortcut (`<topic>-cmd`):
+            //  - When BT connected (driving/in-car): BT RFCOMM -> ntfy (bypasses T-Box Park-only gate).
+            //  - When parked & closing (Sunrise / Manual): try ntfy first (5 s ack) in case the head
+            //    unit is awake in Sentry (either confirming Tier 1 already closed it or closing locally
+            //    with 0 Zeekr Cloud calls); if asleep/rejected, seamlessly fall back to Zeekr Cloud TSP.
             val ntfyCfg = SentryNtfyStore.get(applicationContext).current()
             val canBridgeInCar = carBtConnected && ntfyCfg.isConfigured
+            val tryParkedNtfy = shouldTryParkedNtfyBridge(
+                carBtConnected = carBtConnected,
+                ntfyConfigured = ntfyCfg.isConfigured,
+                effectiveAction = effectiveAction,
+            )
             var localReqId: String? = null
             var localBridgeSent = false
 
@@ -463,6 +471,39 @@ class AutoSunshadeWorker(
                     }
                 } else {
                     Logx.w("sunshade", "local <topic>-cmd sunshade publish failed: ${pub.exceptionOrNull()?.message}")
+                }
+            } else if (tryParkedNtfy) {
+                val reqId = SentryNtfyClient.newRequestId()
+                val pub = SentryNtfyClient.publishSunshadeCommand(
+                    serverUrl = ntfyCfg.serverUrl,
+                    topic = ntfyCfg.topic,
+                    action = actionWire,
+                    reqId = reqId,
+                )
+                if (pub.isSuccess) {
+                    Logx.d("sunshade", "parked $cmd trying ntfy before cloud (reqId=$reqId)")
+                    val ack = SentryNtfyClient.awaitSunshadeAck(
+                        serverUrl = ntfyCfg.serverUrl,
+                        topic = ntfyCfg.topic,
+                        reqId = reqId,
+                        maxWaitMs = PARKED_NTFY_ACK_WAIT_MS,
+                    )
+                    if (ack == true) {
+                        Logx.d("sunshade", "parked $cmd confirmed via Zeekr Shortcut ntfy -> 0 Zeekr Cloud calls")
+                        recordConfirmedSuccess(
+                            store = store,
+                            effectiveAction = effectiveAction,
+                            reason = applicationContext.getString(R.string.auto_sunshade_via_shortcut, baseReason),
+                            timeStr = timeStr,
+                            periodKey = solar.currentPeriodKey,
+                            nextOpenedCloudsKey = nextOpenedCloudsKey,
+                            retryAttempt = retryAttempt,
+                        )
+                        return Result.success()
+                    }
+                    Logx.d("sunshade", "parked $cmd ntfy ack=$ack (car asleep or refused) -> falling back to Zeekr Cloud")
+                } else {
+                    Logx.w("sunshade", "parked ntfy publish failed: ${pub.exceptionOrNull()?.message} -> falling back to Zeekr Cloud")
                 }
             }
 
@@ -660,9 +701,19 @@ class AutoSunshadeWorker(
         nextAttempt: Int,
         delaySec: Int,
     ) {
+        // Primary: Doze-piercing AlarmManager wakeup -> enqueues an expedited worker on time.
+        AutoSunshadeScheduler.scheduleRetryAlarm(
+            context = applicationContext,
+            trigger = trigger,
+            expectedPeriodKey = expectedPeriodKey,
+            deviceName = deviceName,
+            nextAttempt = nextAttempt,
+            delaySec = delaySec,
+        )
+        // Safety net (+20s grace): WorkManager backup in case OEM drops the alarm.
         val workName = if (trigger == TriggerSource.SOLAR_ALARM) WORK_SOLAR_NOW else WORK_BT_EVENT
         val req = OneTimeWorkRequestBuilder<AutoSunshadeWorker>()
-            .setInitialDelay(delaySec.toLong(), TimeUnit.SECONDS)
+            .setInitialDelay((delaySec + RETRY_BACKUP_GRACE_SEC).toLong(), TimeUnit.SECONDS)
             .setConstraints(NET_CONSTRAINTS)
             .setInputData(
                 workDataOf(
@@ -675,7 +726,7 @@ class AutoSunshadeWorker(
             .build()
         WorkManager.getInstance(applicationContext).enqueueUniqueWork(
             workName,
-            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            ExistingWorkPolicy.REPLACE,
             req,
         )
     }
@@ -727,7 +778,8 @@ class AutoSunshadeWorker(
     /**
      * Zero-car-wakeup Parked Cloudy-to-Sunny Watch:
      * runs every ~25 min while parked outdoors with the shade still open from a cloudy drive.
-     * Only wakes Zeekr Cloud to send `SUNSHADE_CLOSE` if the sun actually breaks out!
+     * Only wakes Zeekr Cloud to send `SUNSHADE_CLOSE` if the sun actually breaks out (trying
+     * `ntfy` first if the head unit is awake in Sentry).
      */
     private suspend fun runCloudyParkedWatch(
         deps: com.openzeekr.app.Deps,
@@ -819,9 +871,41 @@ class AutoSunshadeWorker(
             return Result.success()
         }
 
-        // Sun broke out while parked outdoors! Close the sunshade once via cloud TSP.
+        // Sun broke out while parked outdoors! Try Zeekr Shortcut over ntfy first (if awake in Sentry),
+        // then fall back to Zeekr Cloud TSP if asleep.
         Logx.d("sunshade", "cloudy parked watch: sun came out (${CloudySkyClient.describeSky(sky)}) -> closing sunshade")
         val reason = applicationContext.getString(R.string.auto_sunshade_reason_parked_sunny_breakout)
+        val ntfyCfg = SentryNtfyStore.get(applicationContext).current()
+        if (ntfyCfg.isConfigured) {
+            val reqId = SentryNtfyClient.newRequestId()
+            val pub = SentryNtfyClient.publishSunshadeCommand(
+                serverUrl = ntfyCfg.serverUrl,
+                topic = ntfyCfg.topic,
+                action = "close",
+                reqId = reqId,
+            )
+            if (pub.isSuccess) {
+                val ack = SentryNtfyClient.awaitSunshadeAck(
+                    serverUrl = ntfyCfg.serverUrl,
+                    topic = ntfyCfg.topic,
+                    reqId = reqId,
+                    maxWaitMs = PARKED_NTFY_ACK_WAIT_MS,
+                )
+                if (ack == true) {
+                    Logx.d("sunshade", "cloudy parked watch close confirmed via Zeekr Shortcut ntfy -> 0 Zeekr Cloud calls")
+                    recordConfirmedSuccess(
+                        store = store,
+                        effectiveAction = SolarCalculator.SunshadeAction.CLOSE,
+                        reason = applicationContext.getString(R.string.auto_sunshade_via_shortcut, reason),
+                        timeStr = timeStr,
+                        periodKey = solar.currentPeriodKey,
+                        nextOpenedCloudsKey = "",
+                        retryAttempt = retryAttempt,
+                    )
+                    return Result.success()
+                }
+            }
+        }
         return when (
             val outcome = deps.commandTracker.sendAndAwaitConfirmation(
                 cmd = Command.SUNSHADE_CLOSE,
@@ -875,6 +959,8 @@ class AutoSunshadeWorker(
         const val KEY_RETRY_ATTEMPT = "retry_attempt"
         const val CLOUDY_WATCH_INTERVAL_MIN = 25L
         private const val MAX_CLOUDY_WATCH_CLOSE_RETRIES = 3
+        private const val PARKED_NTFY_ACK_WAIT_MS = 5_000L
+        private const val RETRY_BACKUP_GRACE_SEC = 20
 
         private const val WORK_SOLAR_NOW = "auto_sunshade_solar_now"
         private const val WORK_BT_EVENT = "auto_sunshade_bt_event"
@@ -888,6 +974,17 @@ class AutoSunshadeWorker(
         private val NET_CONSTRAINTS = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
+
+        /**
+         * Pure Tier-2 routing helper: when parked (`!carBtConnected`) and closing the sunshade with
+         * `ntfy` configured, try `ntfy` first so an awake Sentry head unit can confirm Tier 1 or
+         * close locally without hitting Zeekr Cloud.
+         */
+        internal fun shouldTryParkedNtfyBridge(
+            carBtConnected: Boolean,
+            ntfyConfigured: Boolean,
+            effectiveAction: SolarCalculator.SunshadeAction,
+        ): Boolean = !carBtConnected && ntfyConfigured && effectiveAction == SolarCalculator.SunshadeAction.CLOSE
 
         fun enqueueSolarAlarm(context: Context, expectedPeriodKey: String) {
             val req = OneTimeWorkRequestBuilder<AutoSunshadeWorker>()
@@ -903,6 +1000,33 @@ class AutoSunshadeWorker(
                 .build()
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
                 WORK_SOLAR_NOW,
+                ExistingWorkPolicy.REPLACE,
+                req,
+            )
+        }
+
+        fun enqueueRetryNow(
+            context: Context,
+            trigger: TriggerSource,
+            expectedPeriodKey: String,
+            deviceName: String,
+            retryAttempt: Int,
+        ) {
+            val workName = if (trigger == TriggerSource.SOLAR_ALARM) WORK_SOLAR_NOW else WORK_BT_EVENT
+            val req = OneTimeWorkRequestBuilder<AutoSunshadeWorker>()
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .setConstraints(NET_CONSTRAINTS)
+                .setInputData(
+                    workDataOf(
+                        KEY_TRIGGER to trigger.name,
+                        KEY_EXPECTED_PERIOD to expectedPeriodKey,
+                        KEY_DEVICE_NAME to deviceName,
+                        KEY_RETRY_ATTEMPT to retryAttempt,
+                    ),
+                )
+                .build()
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                workName,
                 ExistingWorkPolicy.REPLACE,
                 req,
             )
@@ -960,11 +1084,13 @@ class AutoSunshadeWorker(
         }
 
         fun cancelAllRetries(context: Context) {
-            val wm = WorkManager.getInstance(context.applicationContext)
+            val appCtx = context.applicationContext
+            AutoSunshadeScheduler.cancelRetryAlarm(appCtx)
+            val wm = WorkManager.getInstance(appCtx)
             wm.cancelUniqueWork(WORK_BT_EVENT)
             wm.cancelUniqueWork(WORK_SOLAR_NOW)
             wm.cancelUniqueWork(WORK_CLOUDY_WATCH)
-            AutomationStatusNotifier.dismiss(context, NOTIF_ID_RESULT)
+            AutomationStatusNotifier.dismiss(appCtx, NOTIF_ID_RESULT)
         }
     }
 }
