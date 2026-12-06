@@ -312,6 +312,54 @@ fun AdaptivePairedRow(
 }
 
 /**
+ * True independent 2-column masonry container (`left` column + `right` column) when wide
+ * (`>= 540 dp`), stacking `left` then `right` in a single column when narrow. Unlike
+ * [AdaptivePairedRow], cards inside each column pack tightly with zero empty gap even when
+ * cards expand/collapse to different heights.
+ */
+@Composable
+fun AdaptiveTwoColumns(
+    left: List<@Composable () -> Unit>,
+    right: List<@Composable () -> Unit>,
+    modifier: Modifier = Modifier,
+    spacing: Dp = 12.dp,
+) {
+    val ctx = LocalContext.current
+    val cfg by remember(ctx) { FoldableUiStore.get(ctx).state }.collectAsState()
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val twoCol = FoldableMetrics.shouldUseTwoColumns(maxWidth.value.toInt(), cfg.enabled)
+        if (!twoCol) {
+            Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(spacing),
+            ) {
+                left.forEach { it() }
+                right.forEach { it() }
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(spacing),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(
+                    Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(spacing),
+                ) {
+                    left.forEach { it() }
+                }
+                Column(
+                    Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(spacing),
+                ) {
+                    right.forEach { it() }
+                }
+            }
+        }
+    }
+}
+
+/**
  * Compact Appearance toggle allowing the user to enable/disable the unfolded dual-pane +
  * navigation rail layout anytime (works in both Studio and Classic Settings).
  */

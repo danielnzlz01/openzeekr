@@ -80,7 +80,12 @@ import kotlinx.coroutines.launch
  * are placeholders pending their serviceId wiring (ZAD/ZAG/ms-vehicle-trail).
  */
 @Composable
-fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = Modifier) {
+fun SecurityScreen(
+    deps: Deps,
+    snackbar: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    includeCameraAndDeterrence: Boolean = true,
+) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val cfg by deps.config.config.collectAsState()
@@ -184,8 +189,10 @@ fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
         ) {
             SentryAutoArmSection(deps)
             com.openzeekr.app.btautosentry.BtAutoSentrySection(deps)
-            com.openzeekr.app.sentryntfy.SentryNtfySection(deps, snackbar)
-            com.openzeekr.app.carbridge.SentryDeterrenceSection(snackbar)
+            if (includeCameraAndDeterrence) {
+                com.openzeekr.app.sentryntfy.SentryNtfySection(deps, snackbar)
+                com.openzeekr.app.carbridge.SentryDeterrenceSection(snackbar)
+            }
         }
     } else Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
         Label(stringResource(R.string.sec_header))
@@ -198,8 +205,10 @@ fun SecurityScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
             // toggle rather than in Settings - it's a security control.
             SentryAutoArmSection(deps)
             com.openzeekr.app.btautosentry.BtAutoSentrySection(deps)
-            com.openzeekr.app.sentryntfy.SentryNtfySection(deps, snackbar)
-            com.openzeekr.app.carbridge.SentryDeterrenceSection(snackbar)
+            if (includeCameraAndDeterrence) {
+                com.openzeekr.app.sentryntfy.SentryNtfySection(deps, snackbar)
+                com.openzeekr.app.carbridge.SentryDeterrenceSection(snackbar)
+            }
             // Owner-only (shared accounts are refused server-side). Both need the user's PIN.
             if (owner) {
                 SecRow(Icons.Filled.Inventory2, stringResource(R.string.sec_glovebox_lock),
