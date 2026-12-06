@@ -84,13 +84,18 @@ fun TelemetryScreen(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val bridgeStore = remember(ctx) { CarBridgeStore.get(ctx) }
+    val bridge by bridgeStore.state.collectAsState()
     val live by bridgeStore.liveStatus.collectAsState()
     val ntfyCfg by remember(ctx) { SentryNtfyStore.get(ctx).state }.collectAsState()
+
+    LaunchedEffect(Unit) {
+        bridgeStore.recomputeDirtyState(ctx)
+    }
 
     var refreshing by remember { mutableStateOf(false) }
 
     fun refreshTelemetry() {
-        if (!ntfyCfg.isConfigured || refreshing) return
+        if (!ntfyCfg.isConfigured || refreshing || bridge.syncingNow) return
         val now = System.currentTimeMillis()
         if (now - bridgeStore.lastTelemetryRefreshTapMs < 5_000L) {
             snackbar(ctx.getString(R.string.telemetry_cooldown_toast))
@@ -127,13 +132,22 @@ fun TelemetryScreen(
         }
     }
 
+    fun syncAndRefresh() {
+        if (!ntfyCfg.isConfigured || refreshing || bridge.syncingNow) return
+        bridgeStore.markDirty(requestSync = true)
+        CarBridgeSyncWorker.syncNow(ctx, force = true)
+        snackbar(ctx.getString(R.string.car_bridge_sync_triggered))
+    }
+
     val body: @Composable () -> Unit = {
         TelemetryHeaderCard(
             ntfyConfigured = ntfyCfg.isConfigured,
+            bridge = bridge,
             live = live,
             refreshing = refreshing,
             compact = !showPageHeader,
             onRefresh = ::refreshTelemetry,
+            onSyncAndRefresh = ::syncAndRefresh,
         )
         val snap = live
         if (ntfyCfg.isConfigured && snap != null) {
@@ -221,10 +235,12 @@ private fun TelemetryCardShell(
 @Composable
 private fun TelemetryHeaderCard(
     ntfyConfigured: Boolean,
+    bridge: CarBridgeConfig,
     live: CarLiveStatus?,
     refreshing: Boolean,
     compact: Boolean,
     onRefresh: () -> Unit,
+    onSyncAndRefresh: () -> Unit,
 ) {
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(live?.receivedAtMs) {
@@ -236,8 +252,22 @@ private fun TelemetryHeaderCard(
             }
         }
     }
+    val needsConfigSync = bridge.isOutdated || bridge.hasSyncWarning
+    val busy = refreshing || bridge.syncingNow
+    val showSyncStrip = ntfyConfigured && (needsConfigSync || bridge.syncingNow)
+    val (syncPillText, syncPillColor) = com.openzeekr.app.ui.syncPillInfo(bridge)
+    val syncDetail = if (showSyncStrip) com.openzeekr.app.ui.syncDetailLine(bridge) else ""
+    val syncDetailColor = when {
+        bridge.syncingNow -> Brand.accent
+        bridge.isOutdated -> Brand.crit
+        bridge.hasSyncWarning -> Brand.energy
+        else -> Brand.muted
+    }
+    val primaryAction = if (needsConfigSync) onSyncAndRefresh else onRefresh
+
     val fresh = live != null && live.isFresh(nowMs)
     val badgeText = when {
+        bridge.syncingNow -> stringResource(R.string.car_bridge_sync_pill_syncing)
         refreshing -> stringResource(R.string.live_dash_pill_pinging)
         fresh && live?.transport == "bt" -> stringResource(R.string.telemetry_pill_live_bt)
         fresh -> stringResource(R.string.telemetry_pill_live)
@@ -245,7 +275,7 @@ private fun TelemetryHeaderCard(
         else -> stringResource(R.string.telemetry_pill_idle)
     }
     val badgeColor = when {
-        refreshing -> Brand.accent
+        busy -> Brand.accent
         fresh -> Brand.good
         live != null -> Brand.muted
         else -> Brand.faint
@@ -264,79 +294,103 @@ private fun TelemetryHeaderCard(
     val clock = if (live != null) SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(live.receivedAtMs)) else ""
     val clockFull = if (live != null) SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(live.receivedAtMs)) else ""
 
-    // Sleek single-row status bar when rendered inside the Dual-Pane right companion pane (~120 dp saved!)
+    // Sleek compact status bar inside the Dual-Pane right companion pane (~120 dp saved!)
+    // Automatically expands a crisp 1-line diff footer only when car settings are Outdated/Pending.
     if (compact && ntfyConfigured) {
-        val refreshPill: @Composable () -> Unit = {
+        val actionPill: @Composable () -> Unit = {
             val btnShape = RoundedCornerShape(14.dp)
+            val isPrimary = needsConfigSync
+            val bg = if (isPrimary) Brand.accent else Brand.surface2
+            val border = if (isPrimary) Brand.accent else Brand.cardBorder
+            val fg = if (isPrimary) Color.White else Brand.text
             Row(
                 modifier = Modifier
                     .clip(btnShape)
-                    .background(Brand.surface2)
-                    .border(1.dp, Brand.cardBorder, btnShape)
-                    .clickable(enabled = !refreshing, role = Role.Button, onClick = onRefresh)
+                    .background(bg)
+                    .border(1.dp, border, btnShape)
+                    .clickable(enabled = !busy, role = Role.Button, onClick = primaryAction)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                if (refreshing) {
+                if (busy) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(14.dp),
                         strokeWidth = 2.dp,
-                        color = Brand.accent,
+                        color = if (isPrimary) Color.White else Brand.accent,
                     )
                 } else {
                     Icon(
                         imageVector = Icons.Filled.Refresh,
                         contentDescription = null,
-                        tint = Brand.text,
+                        tint = fg,
                         modifier = Modifier.size(15.dp),
                     )
                 }
                 Text(
-                    text = stringResource(R.string.foldable_refresh_short),
+                    text = stringResource(
+                        if (isPrimary) R.string.car_bridge_sync_now_btn else R.string.foldable_refresh_short,
+                    ),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Brand.text,
+                    color = fg,
                     maxLines = 1,
                     softWrap = false,
                 )
             }
         }
-        val compactRow: @Composable () -> Unit = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (Brand.isStudio) {
-                            StudioPill(badgeText, badgeColor)
-                        } else {
-                            Text(badgeText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = badgeColor)
+        val compactBody: @Composable () -> Unit = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (Brand.isStudio) {
+                                StudioPill(badgeText, badgeColor)
+                                if (showSyncStrip && !bridge.syncingNow) {
+                                    StudioPill(syncPillText, syncPillColor)
+                                }
+                            } else {
+                                Text(badgeText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = badgeColor)
+                                if (showSyncStrip && !bridge.syncingNow) {
+                                    Text("· $syncPillText", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = syncPillColor)
+                                }
+                            }
                         }
+                        Text(
+                            text = if (live != null) "$clock · $ageStr" else stringResource(R.string.telemetry_pill_idle),
+                            fontSize = 11.5.sp,
+                            color = if (fresh) Brand.good else Brand.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
+                    actionPill()
+                }
+                if (showSyncStrip && syncDetail.isNotBlank()) {
                     Text(
-                        text = if (live != null) "$clock · $ageStr" else stringResource(R.string.telemetry_pill_idle),
+                        text = syncDetail,
                         fontSize = 11.5.sp,
-                        color = if (fresh) Brand.good else Brand.muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        lineHeight = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = syncDetailColor,
                     )
                 }
-                refreshPill()
             }
         }
         if (Brand.isStudio) {
             StudioCard(padding = PaddingValues(horizontal = 14.dp, vertical = 10.dp), radius = 18.dp) {
-                compactRow()
+                compactBody()
             }
         } else {
             CockpitCard {
-                compactRow()
+                compactBody()
             }
         }
         return
@@ -346,8 +400,17 @@ private fun TelemetryHeaderCard(
         title = stringResource(R.string.telemetry_source_title),
         subtitle = stringResource(R.string.telemetry_source_sub),
         badge = {
-            if (Brand.isStudio) StudioPill(badgeText, badgeColor)
-            else Text(badgeText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = badgeColor)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (showSyncStrip && !bridge.syncingNow) {
+                    if (Brand.isStudio) StudioPill(syncPillText, syncPillColor)
+                    else Text(syncPillText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = syncPillColor)
+                }
+                if (Brand.isStudio) StudioPill(badgeText, badgeColor)
+                else Text(badgeText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = badgeColor)
+            }
         },
     ) {
         if (!ntfyConfigured) {
@@ -362,6 +425,12 @@ private fun TelemetryHeaderCard(
             } else {
                 stringResource(R.string.telemetry_empty_hint)
             }
+            val btnLabel = stringResource(
+                if (needsConfigSync) R.string.car_bridge_sync_now_btn else R.string.telemetry_refresh_btn,
+            )
+            val classicBusyLabel = stringResource(
+                if (bridge.syncingNow) R.string.car_bridge_sync_pill_syncing else R.string.live_dash_pill_pinging,
+            )
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val inlineWide = maxWidth.value.toInt() >= com.openzeekr.app.foldable.FoldableMetrics.TWO_COLUMN_PANE_DP
                 if (inlineWide) {
@@ -370,46 +439,61 @@ private fun TelemetryHeaderCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text(
-                            tsLine,
-                            fontSize = 12.5.sp,
-                            color = if (fresh) Brand.good else Brand.muted,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                tsLine,
+                                fontSize = 12.5.sp,
+                                color = if (fresh) Brand.good else Brand.muted,
+                            )
+                            if (showSyncStrip && syncDetail.isNotBlank()) {
+                                Text(
+                                    syncDetail,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = syncDetailColor,
+                                )
+                            }
+                        }
                         if (Brand.isStudio) {
                             StudioButton(
-                                text = stringResource(R.string.telemetry_refresh_btn),
-                                style = StudioButtonStyle.Tonal,
-                                busy = refreshing,
-                                onClick = onRefresh,
+                                text = btnLabel,
+                                style = if (needsConfigSync) StudioButtonStyle.Primary else StudioButtonStyle.Tonal,
+                                busy = busy,
+                                onClick = primaryAction,
                             )
                         } else {
                             GhostButton(
-                                text = if (refreshing) stringResource(R.string.live_dash_pill_pinging)
-                                else stringResource(R.string.telemetry_refresh_btn),
-                                enabled = !refreshing,
-                                onClick = onRefresh,
+                                text = if (busy) classicBusyLabel else btnLabel,
+                                enabled = !busy,
+                                onClick = primaryAction,
                             )
                         }
                     }
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(tsLine, fontSize = 12.5.sp, color = if (fresh) Brand.good else Brand.muted)
+                        if (showSyncStrip && syncDetail.isNotBlank()) {
+                            Text(
+                                syncDetail,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = syncDetailColor,
+                            )
+                        }
                         if (Brand.isStudio) {
                             StudioButton(
-                                text = stringResource(R.string.telemetry_refresh_btn),
+                                text = btnLabel,
                                 modifier = Modifier.fillMaxWidth(),
-                                style = StudioButtonStyle.Tonal,
-                                busy = refreshing,
-                                onClick = onRefresh,
+                                style = if (needsConfigSync) StudioButtonStyle.Primary else StudioButtonStyle.Tonal,
+                                busy = busy,
+                                onClick = primaryAction,
                             )
                         } else {
                             GhostButton(
-                                text = if (refreshing) stringResource(R.string.live_dash_pill_pinging)
-                                else stringResource(R.string.telemetry_refresh_btn),
+                                text = if (busy) classicBusyLabel else btnLabel,
                                 modifier = Modifier.fillMaxWidth(),
-                                enabled = !refreshing,
-                                onClick = onRefresh,
+                                enabled = !busy,
+                                onClick = primaryAction,
                             )
                         }
                     }
