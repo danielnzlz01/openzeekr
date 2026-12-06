@@ -15,14 +15,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -39,15 +46,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** True when rendering inside the Dual-Pane Vehicle Cockpit (so fork bars can omit redundant shortcuts). */
+val LocalInDualPaneCockpit = compositionLocalOf { false }
+
 /** Companion panes available alongside the Vehicle cockpit on unfolded foldables / tablets. */
 enum class CompanionPane(
     val wire: String,
     @StringRes val labelRes: Int,
+    val icon: ImageVector,
 ) {
-    TELEMETRY("telemetry", R.string.foldable_companion_telemetry),
-    SECURITY("security", R.string.foldable_companion_security),
-    PARKING("parking", R.string.foldable_companion_parking),
-    AUTOMATIONS("automations", R.string.foldable_companion_automations),
+    TELEMETRY("telemetry", R.string.foldable_companion_telemetry, Icons.Filled.Speed),
+    SECURITY("security", R.string.foldable_companion_security, Icons.Filled.Shield),
+    PARKING("parking", R.string.foldable_companion_parking, Icons.Filled.LocationOn),
+    AUTOMATIONS("automations", R.string.foldable_companion_automations, Icons.Filled.AutoAwesome),
     ;
 
     companion object {
@@ -70,7 +81,7 @@ data class FoldableLayoutState(
  */
 object FoldableMetrics {
     const val EXPANDED_SCREEN_DP = 600
-    const val RAIL_WIDTH_DP = 82
+    const val RAIL_WIDTH_DP = 70
     const val DUAL_PANE_CONTENT_DP = 560
     const val TWO_COLUMN_PANE_DP = 540
     const val READABLE_MAX_WIDTH_DP = 620

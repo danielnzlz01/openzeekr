@@ -6,6 +6,9 @@
     <string name="foldable_companion_telemetry">Telemetría</string>
     <string name="foldable_companion_security">Seguridad</string>
     <string name="foldable_companion_parking">Ubicación</string>
-    <string name="foldable_companion_automations">Automatiz.</string>
+    <string name="foldable_companion_automations">Auto</string>
     <string name="foldable_expand_pane_cd">Abrir a pantalla completa</string>
+    <string name="foldable_rail_automations_short">Auto</string>
+    <string name="foldable_rail_aa_short">AA</string>
+    <string name="foldable_refresh_short">Actualizar</string>
 </resources>

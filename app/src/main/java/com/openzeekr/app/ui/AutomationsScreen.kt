@@ -128,19 +128,46 @@ internal fun CarBridgeSyncCard(
             if (!ntfyCfg.isConfigured) {
                 StudioNote(stringResource(R.string.car_bridge_sync_not_configured), icon = Icons.Outlined.Info)
             } else {
-                Text(
-                    detailLine,
-                    fontSize = 12.5.sp,
-                    color = detailColor,
-                    fontWeight = if (bridge.isOutdated || bridge.hasSyncWarning) FontWeight.SemiBold else FontWeight.Normal,
-                )
-                StudioButton(
-                    text = stringResource(R.string.car_bridge_sync_now_btn),
-                    modifier = Modifier.fillMaxWidth(),
-                    style = if (bridge.isOutdated || bridge.hasSyncWarning) StudioButtonStyle.Primary else StudioButtonStyle.Tonal,
-                    busy = bridge.syncingNow,
-                    onClick = ::triggerSync,
-                )
+                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val inlineWide = maxWidth.value.toInt() >= com.openzeekr.app.foldable.FoldableMetrics.TWO_COLUMN_PANE_DP
+                    if (inlineWide) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                detailLine,
+                                fontSize = 12.5.sp,
+                                color = detailColor,
+                                fontWeight = if (bridge.isOutdated || bridge.hasSyncWarning) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier.weight(1f),
+                            )
+                            StudioButton(
+                                text = stringResource(R.string.car_bridge_sync_now_btn),
+                                style = if (bridge.isOutdated || bridge.hasSyncWarning) StudioButtonStyle.Primary else StudioButtonStyle.Tonal,
+                                busy = bridge.syncingNow,
+                                onClick = ::triggerSync,
+                            )
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                detailLine,
+                                fontSize = 12.5.sp,
+                                color = detailColor,
+                                fontWeight = if (bridge.isOutdated || bridge.hasSyncWarning) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                            StudioButton(
+                                text = stringResource(R.string.car_bridge_sync_now_btn),
+                                modifier = Modifier.fillMaxWidth(),
+                                style = if (bridge.isOutdated || bridge.hasSyncWarning) StudioButtonStyle.Primary else StudioButtonStyle.Tonal,
+                                busy = bridge.syncingNow,
+                                onClick = ::triggerSync,
+                            )
+                        }
+                    }
+                }
             }
         }
     } else {
