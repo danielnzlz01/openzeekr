@@ -89,9 +89,22 @@ object SentryNtfyClient {
             get() = tags.any { it.equals("valet", ignoreCase = true) } &&
                 tags.any { it.equals("car", ignoreCase = true) }
 
+        val isActionAck: Boolean
+            get() = tags.any { it.equals("action", ignoreCase = true) } &&
+                tags.any { it.equals("ack", ignoreCase = true) }
+
+        val isUsbListReply: Boolean
+            get() = tags.any { it.equals("usb", ignoreCase = true) } &&
+                tags.any { it.equals("list", ignoreCase = true) }
+
+        val isUsbPhotoReply: Boolean
+            get() = tags.any { it.equals("usb", ignoreCase = true) } &&
+                tags.any { it.equals("photo", ignoreCase = true) }
+
         /** Control/telemetry replies that should never pollute the Sentry camera alert list. */
         val isSilentControlReply: Boolean
-            get() = isSunshadeAck || isCfgAck || isStatusReply || isSecureAck || isFindAck || isWarnAck
+            get() = isSunshadeAck || isCfgAck || isStatusReply || isSecureAck || isFindAck ||
+                isWarnAck || isActionAck || isUsbListReply || isUsbPhotoReply
 
         val isAckOk: Boolean
             get() = tags.any { it.equals("ok", ignoreCase = true) }
@@ -741,6 +754,158 @@ object SentryNtfyClient {
             it.isWarnAck && it.requestIdTag == reqId
         }
         match?.let { ActionAckResult(ok = it.isAckOk, message = it.message) }
+    }
+
+    data class UsbPhotoEntry(
+        val name: String,
+        val tsSec: Long,
+        val bytes: Long,
+    )
+
+    /** Publishes a `cmd: "car_action"` command to `<topic>-cmd`. */
+    fun publishCarAction(
+        serverUrl: String,
+        topic: String,
+        action: String,
+        reqId: String = newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Result<Unit> = runCatching {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        require(base.isNotEmpty() && cmdTopic.isNotEmpty()) { "Invalid ntfy server or topic" }
+        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: error("Malformed car_action URL")
+        val payload = buildJsonObject {
+            put("cmd", "car_action")
+            put("action", action.trim().lowercase())
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        val req = Request.Builder().url(url).post(payload.toRequestBody(jsonMediaType)).build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("car_action HTTP ${resp.code}")
+        }
+    }
+
+    suspend fun awaitActionAck(
+        serverUrl: String,
+        topic: String,
+        reqId: String,
+        maxWaitMs: Long = 12_000L,
+    ): ActionAckResult? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val match = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "1m") {
+            it.isActionAck && it.requestIdTag == reqId
+        }
+        match?.let { ActionAckResult(ok = it.isAckOk, message = it.message) }
+    }
+
+    /** Parses `{"files":[{"name":"...","tsSec":...,"bytes":...}]}` returned by `cmd: "usb_list"`. */
+    fun parseUsbPhotoListJson(rawJson: String): List<UsbPhotoEntry> {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty() || !trimmed.startsWith("{")) return emptyList()
+        val root = runCatching { json.parseToJsonElement(trimmed).jsonObject }.getOrNull() ?: return emptyList()
+        val arr = root["files"] as? JsonArray ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val name = o.str("name")?.trim()?.takeIf { it.isNotEmpty() && "/" !in it && "\\" !in it && ".." !in it }
+                ?: return@mapNotNull null
+            val ts = o.longOf("tsSec") ?: 0L
+            val bytes = o.longOf("bytes") ?: 0L
+            UsbPhotoEntry(name = name, tsSec = ts, bytes = bytes)
+        }
+    }
+
+    /** Requests the newest USB photo filenames over `ntfy` (`cmd: "usb_list"`). */
+    suspend fun requestUsbPhotoList(
+        serverUrl: String,
+        topic: String,
+        limit: Int = 24,
+        maxWaitMs: Long = 12_000L,
+    ): List<UsbPhotoEntry>? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        if (base.isEmpty() || cmdTopic.isEmpty()) return@withContext null
+        val reqId = newRequestId()
+        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: return@withContext null
+        val payload = buildJsonObject {
+            put("cmd", "usb_list")
+            put("limit", limit.coerceIn(1, 48))
+            put("reqId", reqId)
+            put("ts", System.currentTimeMillis() / 1000L)
+        }.toString()
+        val pubOk = runCatching {
+            val req = Request.Builder().url(url).post(payload.toRequestBody(jsonMediaType)).build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+        if (!pubOk) return@withContext null
+        val reply = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "1m") {
+            it.isUsbListReply && it.requestIdTag == reqId
+        } ?: return@withContext null
+        if (!reply.isAckOk) return@withContext null
+        parseUsbPhotoListJson(reply.message)
+    }
+
+    /** Requests a specific USB photo JPEG over `ntfy` (`cmd: "usb_photo"`) and downloads its bounded attachment. */
+    suspend fun fetchUsbPhotoBytes(
+        serverUrl: String,
+        topic: String,
+        fileName: String,
+        quality: SnapshotQuality = SnapshotQuality.STANDARD,
+        view: SnapshotView = SnapshotView.ALL,
+        maxWaitMs: Long = 20_000L,
+    ): ByteArray? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        if (base.isEmpty() || cmdTopic.isEmpty()) return@withContext null
+        val reqId = newRequestId()
+        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: return@withContext null
+        val payload = buildJsonObject {
+            put("cmd", "usb_photo")
+            put("file", fileName.trim())
+            put("view", view.wire)
+            put("quality", quality.wire)
+            put("reqId", reqId)
+            put("ts", System.currentTimeMillis() / 1000L)
+        }.toString()
+        val pubOk = runCatching {
+            val req = Request.Builder().url(url).post(payload.toRequestBody(jsonMediaType)).build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+        if (!pubOk) return@withContext null
+        val reply = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "1m") {
+            it.isUsbPhotoReply && it.requestIdTag == reqId
+        } ?: return@withContext null
+        val attUrl = reply.attachmentUrl ?: return@withContext null
+        if (!reply.isAckOk) return@withContext null
+        downloadSnapshotBytes(attUrl).getOrNull()
+    }
+
+    /** Downloads a bounded JPEG/PNG attachment directly into memory (verifying size cap & magic bytes). */
+    fun downloadSnapshotBytes(attachmentUrl: String): Result<ByteArray> = runCatching {
+        require(attachmentUrl.startsWith("https://", ignoreCase = true)) { "Attachment URL must use HTTPS" }
+        val req = Request.Builder().url(attachmentUrl).get().build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("Snapshot HTTP ${resp.code}")
+            val contentLen = resp.body?.contentLength() ?: -1L
+            if (contentLen > MAX_SNAPSHOT_BYTES) error("Snapshot exceeds budget")
+            val stream = resp.body?.byteStream() ?: error("Empty body")
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8 * 1024)
+            var total = 0L
+            while (true) {
+                val n = stream.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > MAX_SNAPSHOT_BYTES) error("Snapshot exceeds budget")
+                out.write(buf, 0, n)
+            }
+            val bytes = out.toByteArray()
+            val valid = bytes.size >= 4 && (
+                (bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()) ||
+                    (bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte())
+                )
+            check(valid) { "Invalid JPEG/PNG" }
+            bytes
+        }
     }
 
     /** Fetch cached messages since [sinceCursorOrDuration] (`poll=1` closes immediately, 0 idle stream). */

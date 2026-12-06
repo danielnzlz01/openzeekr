@@ -293,4 +293,40 @@
     <string name="rtd_massage_immediate">On start</string>
     <string name="rtd_massage_min_chip">%1$d min</string>
     <string name="rtd_temp_c_chip">%1$d°C</string>
+
+    <!-- Phase 2: Quick Car Actions + Car USB Photo Browser -->
+    <string name="car_quick_actions_pill">Car Actions</string>
+    <string name="car_quick_actions_title">Quick Car Actions</string>
+    <string name="car_quick_actions_sub">Local ECARX controls — instant over Bluetooth, with automatic ntfy fallback.</string>
+    <string name="car_quick_actions_grp_modes">Modes &amp; Comfort</string>
+    <string name="car_quick_actions_grp_exterior">Exterior &amp; Access</string>
+    <string name="car_quick_actions_grp_climate">Climate &amp; Seats</string>
+    <string name="car_qa_camp">Camp Mode</string>
+    <string name="car_qa_theater">Theater Mode</string>
+    <string name="car_qa_smart_comfort">Smart Comfort</string>
+    <string name="car_qa_mirror_fold">Fold / Unfold Mirrors</string>
+    <string name="car_qa_charge_port">Charge Port Cap</string>
+    <string name="car_qa_close_doors">Close Doors &amp; Trunk</string>
+    <string name="car_qa_defrost_front">Front Defrost</string>
+    <string name="car_qa_defrost_rear">Rear Defrost</string>
+    <string name="car_qa_recirc_toggle">Cycle Air Intake</string>
+    <string name="car_qa_massage_driver">Driver Massage</string>
+    <string name="car_qa_massage_passenger">Passenger Massage</string>
+    <string name="car_qa_done_fmt">%1$s · Done (%2$s)</string>
+    <string name="car_qa_failed_fmt">%1$s · %2$s</string>
+    <string name="car_qa_offline">Car did not reply (asleep or offline)</string>
+
+    <string name="usb_browser_btn">Browse Car USB</string>
+    <string name="usb_browser_title">Car USB Photos</string>
+    <string name="usb_browser_sub">Browse recent dashcam &amp; Sentry photos directly from the car USB drive (BT first, ntfy fallback).</string>
+    <string name="usb_browser_refresh">Refresh list</string>
+    <string name="usb_browser_loading">Loading USB photo list…</string>
+    <string name="usb_browser_empty">No photos found on car USB (or car is asleep).</string>
+    <string name="usb_browser_fetching">Fetching photo…</string>
+    <string name="usb_browser_fetch_failed">Could not load photo from car USB.</string>
+    <string name="usb_browser_save_gallery">Save to Gallery</string>
+    <string name="usb_browser_saved_toast">Saved to DCIM/Sentry</string>
+    <string name="usb_browser_save_failed_toast">Could not save photo to Gallery</string>
+    <string name="usb_browser_close">Close</string>
+    <string name="usb_browser_count_fmt">%1$d photos · via %2$s</string>
 </resources>

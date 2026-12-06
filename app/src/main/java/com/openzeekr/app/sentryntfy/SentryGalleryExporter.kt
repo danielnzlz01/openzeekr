@@ -88,6 +88,30 @@ object SentryGalleryExporter {
         return saved
     }
 
+    /** Explicitly saves a user-selected USB/Sentry JPEG into `DCIM/Sentry` regardless of auto-export toggle. */
+    @Synchronized
+    fun exportManualPhoto(context: Context, sourceFile: File, rawName: String, timeSec: Long): Boolean {
+        val appCtx = context.applicationContext
+        if (!sourceFile.exists() || sourceFile.length() <= 0L) return false
+        val cleanBase = rawName.substringAfterLast('/').substringAfterLast('\\')
+            .filter { it.isLetterOrDigit() || it == '_' || it == '-' || it == '.' }
+            .ifBlank { "CarUSB_${timeSec}.jpg" }
+        val displayName = if (cleanBase.endsWith(".jpg", true) || cleanBase.endsWith(".jpeg", true) || cleanBase.endsWith(".png", true)) {
+            cleanBase
+        } else {
+            "$cleanBase.jpg"
+        }
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                saveViaMediaStore(appCtx, sourceFile, displayName, timeSec)
+            } else {
+                saveLegacyDcim(appCtx, sourceFile, displayName)
+            }
+        }.onFailure { err ->
+            Logx.w("sentryntfy", "Manual DCIM/Sentry export failed for $displayName: ${err.message}")
+        }.getOrDefault(false)
+    }
+
     private fun saveViaMediaStore(
         context: Context,
         sourceFile: File,

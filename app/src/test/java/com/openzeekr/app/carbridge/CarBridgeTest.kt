@@ -739,4 +739,35 @@ class CarBridgeTest {
         assertEquals("DRIVING", parsed!!.ign)
         assertEquals(1, parsed.circ)
     }
+
+    @Test
+    fun quickCarActionAndUsbPhotoBrowser_parseAndFilterSilentReplies() {
+        val actJson = CarBtBridgeClient.buildCarActionJson("camp_toggle", "r_act1", 1_700_000_000L)
+        val actObj = Json.parseToJsonElement(actJson).jsonObject
+        assertEquals("car_action", actObj["cmd"]!!.jsonPrimitive.content)
+        assertEquals("camp_toggle", actObj["action"]!!.jsonPrimitive.content)
+
+        val entries = com.openzeekr.app.sentryntfy.SentryNtfyClient.parseUsbPhotoListJson(
+            """{"files":[{"name":"shot_1.jpg","tsSec":1700000100,"bytes":512000},{"name":"../evil.jpg","tsSec":1700000200,"bytes":100}]}""",
+        )
+        assertEquals(1, entries.size)
+        assertEquals("shot_1.jpg", entries[0].name)
+        assertEquals(512000L, entries[0].bytes)
+
+        val actionAck = com.openzeekr.app.sentryntfy.SentryNtfyClient.RawNtfyMessage(
+            id = "m1", timeSec = 100L, title = "Done", message = "DONE",
+            tags = listOf("car", "action", "ack", "req_r1", "ok"),
+            attachmentUrl = null, attachmentBytes = null,
+        )
+        assertTrue(actionAck.isActionAck)
+        assertTrue(actionAck.isSilentControlReply)
+
+        val usbList = actionAck.copy(tags = listOf("car", "usb", "list", "req_r2", "ok"))
+        assertTrue(usbList.isUsbListReply)
+        assertTrue(usbList.isSilentControlReply)
+
+        val usbPhoto = actionAck.copy(tags = listOf("car", "usb", "photo", "req_r3", "ok"))
+        assertTrue(usbPhoto.isUsbPhotoReply)
+        assertTrue(usbPhoto.isSilentControlReply)
+    }
 }

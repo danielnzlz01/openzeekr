@@ -93,6 +93,7 @@ fun TelemetryScreen(
     }
 
     var refreshing by remember { mutableStateOf(false) }
+    var showQuickActions by remember { mutableStateOf(false) }
 
     fun refreshTelemetry() {
         if (!ntfyCfg.isConfigured || refreshing || bridge.syncingNow) return
@@ -139,6 +140,13 @@ fun TelemetryScreen(
         snackbar(ctx.getString(R.string.car_bridge_sync_triggered))
     }
 
+    if (showQuickActions) {
+        CarQuickActionsSheet(
+            onDismiss = { showQuickActions = false },
+            onResult = snackbar,
+        )
+    }
+
     val body: @Composable () -> Unit = {
         TelemetryHeaderCard(
             ntfyConfigured = ntfyCfg.isConfigured,
@@ -148,6 +156,7 @@ fun TelemetryScreen(
             compact = !showPageHeader,
             onRefresh = ::refreshTelemetry,
             onSyncAndRefresh = ::syncAndRefresh,
+            onOpenQuickActions = { showQuickActions = true },
         )
         val snap = live
         if (ntfyCfg.isConfigured && snap != null) {
@@ -241,6 +250,7 @@ private fun TelemetryHeaderCard(
     compact: Boolean,
     onRefresh: () -> Unit,
     onSyncAndRefresh: () -> Unit,
+    onOpenQuickActions: () -> Unit,
 ) {
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(live?.receivedAtMs) {
@@ -344,7 +354,7 @@ private fun TelemetryHeaderCard(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Row(
@@ -371,6 +381,18 @@ private fun TelemetryHeaderCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    Text(
+                        text = stringResource(R.string.car_quick_actions_pill),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Brand.good,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Brand.good.copy(alpha = 0.13f))
+                            .border(1.dp, Brand.good.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                            .clickable(role = Role.Button, onClick = onOpenQuickActions)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
                     actionPill()
                 }
                 if (showSyncStrip && syncDetail.isNotBlank()) {
@@ -437,7 +459,7 @@ private fun TelemetryHeaderCard(
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
@@ -456,12 +478,22 @@ private fun TelemetryHeaderCard(
                         }
                         if (Brand.isStudio) {
                             StudioButton(
+                                text = stringResource(R.string.car_quick_actions_pill),
+                                style = StudioButtonStyle.Tonal,
+                                onClick = onOpenQuickActions,
+                            )
+                            StudioButton(
                                 text = btnLabel,
                                 style = if (needsConfigSync) StudioButtonStyle.Primary else StudioButtonStyle.Tonal,
                                 busy = busy,
                                 onClick = primaryAction,
                             )
                         } else {
+                            GhostButton(
+                                text = stringResource(R.string.car_quick_actions_pill),
+                                tint = Brand.good,
+                                onClick = onOpenQuickActions,
+                            )
                             GhostButton(
                                 text = if (busy) classicBusyLabel else btnLabel,
                                 enabled = !busy,
@@ -480,21 +512,33 @@ private fun TelemetryHeaderCard(
                                 color = syncDetailColor,
                             )
                         }
-                        if (Brand.isStudio) {
-                            StudioButton(
-                                text = btnLabel,
-                                modifier = Modifier.fillMaxWidth(),
-                                style = if (needsConfigSync) StudioButtonStyle.Primary else StudioButtonStyle.Tonal,
-                                busy = busy,
-                                onClick = primaryAction,
-                            )
-                        } else {
-                            GhostButton(
-                                text = if (busy) classicBusyLabel else btnLabel,
-                                modifier = Modifier.fillMaxWidth(),
-                                enabled = !busy,
-                                onClick = primaryAction,
-                            )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (Brand.isStudio) {
+                                StudioButton(
+                                    text = btnLabel,
+                                    modifier = Modifier.weight(1f),
+                                    style = if (needsConfigSync) StudioButtonStyle.Primary else StudioButtonStyle.Tonal,
+                                    busy = busy,
+                                    onClick = primaryAction,
+                                )
+                                StudioButton(
+                                    text = stringResource(R.string.car_quick_actions_pill),
+                                    style = StudioButtonStyle.Tonal,
+                                    onClick = onOpenQuickActions,
+                                )
+                            } else {
+                                GhostButton(
+                                    text = if (busy) classicBusyLabel else btnLabel,
+                                    modifier = Modifier.weight(1f),
+                                    enabled = !busy,
+                                    onClick = primaryAction,
+                                )
+                                GhostButton(
+                                    text = stringResource(R.string.car_quick_actions_pill),
+                                    tint = Brand.good,
+                                    onClick = onOpenQuickActions,
+                                )
+                            }
                         }
                     }
                 }

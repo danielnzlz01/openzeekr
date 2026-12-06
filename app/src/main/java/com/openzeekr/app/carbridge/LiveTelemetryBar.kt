@@ -11,6 +11,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
@@ -26,6 +30,7 @@ import com.openzeekr.app.ui.theme.Brand
  *    dedicated Telemetry tab without auto-firing any `ntfy` call)
  *  - `Close & Secure All`
  *  - `Find (Flash)`
+ *  - `Car Actions` (opens local-first [CarQuickActionsSheet] for ECARX toggles)
  *
  * Detailed live ECARX data (temps, windows, sunshade, doors, seats, lights, powertrain, USB)
  * lives cleanly in [TelemetryScreen].
@@ -43,6 +48,7 @@ fun LiveTelemetryBar(
     modifier: Modifier = Modifier,
 ) {
     val inDualPane = com.openzeekr.app.foldable.LocalInDualPaneCockpit.current
+    var showQuickActions by remember { mutableStateOf(false) }
     val nowMs = System.currentTimeMillis()
     val fresh = ntfyConfigured && liveStatus != null && liveStatus.isFresh(nowMs)
     val pillColor = if (fresh) Brand.good else Brand.muted
@@ -96,6 +102,27 @@ fun LiveTelemetryBar(
                 .border(1.dp, Brand.energy.copy(alpha = 0.4f), CircleShape)
                 .clickable(enabled = !findingLights, onClick = onFindLights)
                 .padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+        if (ntfyConfigured) {
+            Text(
+                text = stringResource(R.string.car_quick_actions_pill),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Brand.good,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Brand.good.copy(alpha = 0.12f))
+                    .border(1.dp, Brand.good.copy(alpha = 0.4f), CircleShape)
+                    .clickable { showQuickActions = true }
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+    }
+
+    if (showQuickActions) {
+        CarQuickActionsSheet(
+            onDismiss = { showQuickActions = false },
+            onResult = {},
         )
     }
 }
