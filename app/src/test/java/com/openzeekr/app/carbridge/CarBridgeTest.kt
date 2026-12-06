@@ -653,4 +653,37 @@ class CarBridgeTest {
         assertEquals(36 + 16_000 * 2, tbb.getInt(4))
         assertEquals(16_000 * 2, tbb.getInt(40))
     }
+
+    @Test
+    fun mirrorsFolded_mapsZeroToFoldedAndOneToOpen() {
+        val folded = CarBridgeStore.parseLiveStatusJson("""{"ts":1700000100,"mirrorFold":0}""", 90_000L)
+        assertEquals(true, folded?.mirrorsFolded)
+
+        val open = CarBridgeStore.parseLiveStatusJson("""{"ts":1700000100,"mirrorFold":1}""", 90_000L)
+        assertEquals(false, open?.mirrorsFolded)
+
+        val unknown = CarBridgeStore.parseLiveStatusJson("""{"ts":1700000100}""", 90_000L)
+        assertNull(unknown?.mirrorsFolded)
+    }
+
+    @Test
+    fun btBridge_allowsOfflineBtCatchUpSyncAndBuildsClimateHandoffPayload() {
+        assertTrue(CarBridgeSyncWorker.shouldAllowOfflineBt(delaySec = 0L, isBtCatchUp = false, btLinkActive = true))
+        assertTrue(CarBridgeSyncWorker.shouldAllowOfflineBt(delaySec = 8L, isBtCatchUp = true, btLinkActive = true))
+        assertFalse(CarBridgeSyncWorker.shouldAllowOfflineBt(delaySec = 45L, isBtCatchUp = false, btLinkActive = true))
+        assertFalse(CarBridgeSyncWorker.shouldAllowOfflineBt(delaySec = 8L, isBtCatchUp = true, btLinkActive = false))
+
+        val raw = CarBtBridgeClient.buildClimateHandoffJson(
+            tempC = 21.5,
+            mode = "cool",
+            validUntilSec = 1_700_001_800L,
+            reqId = "r_hvac",
+            nowSec = 1_700_000_000L,
+        )
+        val obj = Json.parseToJsonElement(raw).jsonObject
+        assertEquals("climate_handoff", obj["cmd"]!!.jsonPrimitive.content)
+        assertEquals("r_hvac", obj["reqId"]!!.jsonPrimitive.content)
+        assertEquals("cool", obj["mode"]!!.jsonPrimitive.content)
+        assertEquals(1_700_001_800L, obj["validUntilSec"]!!.jsonPrimitive.long)
+    }
 }

@@ -8,7 +8,7 @@
 
     <!-- ===== Car Bridge Confirmed Settings Sync ===== -->
     <string name="car_bridge_sync_title">Car Sync (Zeekr Shortcut)</string>
-    <string name="car_bridge_sync_sub">Confirmed two-way sync over ntfy with Bluetooth catch-up</string>
+    <string name="car_bridge_sync_sub">Direct Bluetooth link in car · ntfy fallback remotely</string>
     <string name="car_bridge_sync_not_configured">Set up Sentry Camera Alerts (ntfy) in the Security tab to enable live car sync and telemetry.</string>
     <string name="car_bridge_sync_pill_synced">✓ Synced</string>
     <string name="car_bridge_sync_pill_pending">⏳ Pending</string>
@@ -152,7 +152,7 @@
 
     <!-- ===== Exact-Diff Manual Sync & Telemetry Tab ===== -->
     <string name="nav_tab_telemetry">Telemetry</string>
-    <string name="telemetry_subtitle">On-demand direct car signals from Zeekr Shortcut (ntfy)</string>
+    <string name="telemetry_subtitle">On-demand direct car signals from Zeekr Shortcut (BT / ntfy)</string>
     <string name="live_dash_pill_telemetry">● Telemetry →</string>
     <string name="live_dash_pill_telemetry_live">● Live Telemetry →</string>
     <string name="car_bridge_sync_pill_outdated">Outdated</string>
@@ -241,13 +241,16 @@
     <string name="telemetry_dark">Dark</string>
     <string name="telemetry_recording">Recording</string>
     <string name="telemetry_idle">Idle</string>
-    <string name="telemetry_lbl_mirrors">Mirrors (raw)</string>
-    <string name="telemetry_mirror_raw">raw %1$d</string>
+    <string name="telemetry_lbl_mirrors">Side Mirrors</string>
+    <string name="telemetry_mirrors_folded">Folded</string>
+    <string name="telemetry_mirrors_open">Open</string>
     <string name="telemetry_pill_live_bt">● Live (BT)</string>
-    <string name="telemetry_lbl_bt_bridge">BT Bridge</string>
-    <string name="telemetry_bt_listening">Listening</string>
-    <string name="telemetry_bt_unsupported">Unsupported</string>
-    <string name="telemetry_bt_stopped">Stopped</string>
+    <string name="telemetry_lbl_bt_bridge">Local BT Link</string>
+    <string name="telemetry_bt_listening">Ready</string>
+    <string name="telemetry_bt_car_off">Car BT Off</string>
+    <string name="telemetry_bt_no_perm">No Permission</string>
+    <string name="telemetry_bt_unsupported">Unavailable</string>
+    <string name="telemetry_bt_stopped">Standby</string>
 
     <!-- Valet Mode Geofence (Offline Car-Side + Remote Cloud) -->
     <string name="valet_geofence_label">Valet geofence radius</string>

@@ -8,7 +8,7 @@
 
     <!-- ===== Sincronización confirmada con el coche ===== -->
     <string name="car_bridge_sync_title">Sincronización (Zeekr Shortcut)</string>
-    <string name="car_bridge_sync_sub">Sincronización confirmada por ntfy con respaldo por Bluetooth</string>
+    <string name="car_bridge_sync_sub">Enlace Bluetooth directo en el coche · respaldo remoto por ntfy</string>
     <string name="car_bridge_sync_not_configured">Configura las alertas de cámara Centinela (ntfy) en Seguridad para activar la sincronización y telemetría en vivo.</string>
     <string name="car_bridge_sync_pill_synced">✓ Sincronizado</string>
     <string name="car_bridge_sync_pill_pending">⏳ Pendiente</string>
@@ -152,7 +152,7 @@
 
     <!-- ===== Sincronización manual exacta y pestaña Telemetría ===== -->
     <string name="nav_tab_telemetry">Telemetría</string>
-    <string name="telemetry_subtitle">Señales directas del coche bajo demanda desde Zeekr Shortcut (ntfy)</string>
+    <string name="telemetry_subtitle">Señales directas del coche bajo demanda desde Zeekr Shortcut (BT / ntfy)</string>
     <string name="live_dash_pill_telemetry">● Telemetría →</string>
     <string name="live_dash_pill_telemetry_live">● En vivo →</string>
     <string name="car_bridge_sync_pill_outdated">Desactualizado</string>
@@ -241,13 +241,16 @@
     <string name="telemetry_dark">Apagada</string>
     <string name="telemetry_recording">Grabando</string>
     <string name="telemetry_idle">Inactiva</string>
-    <string name="telemetry_lbl_mirrors">Espejos (raw)</string>
-    <string name="telemetry_mirror_raw">raw %1$d</string>
+    <string name="telemetry_lbl_mirrors">Espejos laterales</string>
+    <string name="telemetry_mirrors_folded">Plegados</string>
+    <string name="telemetry_mirrors_open">Abiertos</string>
     <string name="telemetry_pill_live_bt">● En vivo (BT)</string>
-    <string name="telemetry_lbl_bt_bridge">Puente BT</string>
-    <string name="telemetry_bt_listening">Activo</string>
-    <string name="telemetry_bt_unsupported">No soportado</string>
-    <string name="telemetry_bt_stopped">Detenido</string>
+    <string name="telemetry_lbl_bt_bridge">Enlace BT local</string>
+    <string name="telemetry_bt_listening">Listo</string>
+    <string name="telemetry_bt_car_off">BT apagado</string>
+    <string name="telemetry_bt_no_perm">Sin permiso</string>
+    <string name="telemetry_bt_unsupported">No disponible</string>
+    <string name="telemetry_bt_stopped">En espera</string>
 
     <!-- Geocerca de Modo Valet (offline en coche + remoto nube) -->
     <string name="valet_geofence_label">Radio de geocerca Valet</string>
