@@ -502,4 +502,69 @@ object CarBtBridgeClient {
         val payload = buildClimateHandoffJson(tempC, mode, validUntilSec, reqId, nowSec)
         return sendCommand(context, topic, payload, readTimeoutMs = 8_000L)
     }
+
+    internal fun buildCarActionJson(
+        action: String,
+        reqId: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): String = buildJsonObject {
+        put("cmd", "car_action")
+        put("action", action.trim().lowercase())
+        put("reqId", reqId)
+        put("ts", nowSec)
+    }.toString()
+
+    /** Local-first `cmd: "car_action"` over Bluetooth RFCOMM. */
+    suspend fun sendCarAction(
+        context: Context,
+        topic: String,
+        action: String,
+        reqId: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): BtReply? {
+        val payload = buildCarActionJson(action, reqId, nowSec)
+        return sendCommand(context, topic, payload, readTimeoutMs = 15_000L)
+    }
+
+    /** Local-first `cmd: "usb_list"` over Bluetooth RFCOMM. */
+    suspend fun requestUsbPhotoList(
+        context: Context,
+        topic: String,
+        limit: Int = 24,
+        reqId: String = SentryNtfyClient.newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): List<SentryNtfyClient.UsbPhotoEntry>? {
+        val payload = buildJsonObject {
+            put("cmd", "usb_list")
+            put("limit", limit.coerceIn(1, 48))
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 8_000L) ?: return null
+        if (!reply.ok) return null
+        return SentryNtfyClient.parseUsbPhotoListJson(reply.message)
+    }
+
+    /** Local-first `cmd: "usb_photo"` binary JPEG fetch over Bluetooth RFCOMM. */
+    suspend fun fetchUsbPhotoBytes(
+        context: Context,
+        topic: String,
+        fileName: String,
+        quality: SnapshotQuality = SnapshotQuality.STANDARD,
+        view: SnapshotView = SnapshotView.ALL,
+        reqId: String = SentryNtfyClient.newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): ByteArray? {
+        val payload = buildJsonObject {
+            put("cmd", "usb_photo")
+            put("file", fileName.trim())
+            put("view", view.wire)
+            put("quality", quality.wire)
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 18_000L) ?: return null
+        if (!reply.ok || !isValidJpegOrPng(reply.binary)) return null
+        return reply.binary
+    }
 }

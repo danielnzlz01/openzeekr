@@ -338,4 +338,44 @@ object CarRemoteActions {
             _findingLights.value = false
         }
     }
+
+    /**
+     * Executes a Quick Car Action (`cmd: "car_action"`) via local Classic BT RFCOMM first,
+     * falling back automatically to `ntfy` when away from the car.
+     */
+    suspend fun sendCarAction(
+        context: Context,
+        action: String,
+        label: String,
+    ): ActionOutcome {
+        val appCtx = context.applicationContext
+        val ntfy = SentryNtfyStore.get(appCtx).current()
+        if (!ntfy.isConfigured) {
+            return ActionOutcome(false, appCtx.getString(R.string.car_bridge_sync_not_configured))
+        }
+        val reqId = SentryNtfyClient.newRequestId()
+        val btReply = CarBtBridgeClient.sendCarAction(appCtx, ntfy.topic, action, reqId)
+        if (btReply != null) {
+            return if (btReply.ok) {
+                ActionOutcome(true, appCtx.getString(R.string.car_qa_done_fmt, label, "BT"))
+            } else {
+                ActionOutcome(false, appCtx.getString(R.string.car_qa_failed_fmt, label, btReply.message.ifBlank { "error" }))
+            }
+        }
+        val pub = withContext(Dispatchers.IO) {
+            SentryNtfyClient.publishCarAction(ntfy.serverUrl, ntfy.topic, action, reqId)
+        }
+        if (pub.isFailure) {
+            return ActionOutcome(false, appCtx.getString(R.string.car_qa_offline))
+        }
+        val ack = withContext(Dispatchers.IO) {
+            SentryNtfyClient.awaitActionAck(ntfy.serverUrl, ntfy.topic, reqId, maxWaitMs = 12_000L)
+        } ?: return ActionOutcome(false, appCtx.getString(R.string.car_qa_offline))
+        CarBtBridgeClient.noteTransport("ntfy")
+        return if (ack.ok) {
+            ActionOutcome(true, appCtx.getString(R.string.car_qa_done_fmt, label, "ntfy"))
+        } else {
+            ActionOutcome(false, appCtx.getString(R.string.car_qa_failed_fmt, label, ack.message.ifBlank { "error" }))
+        }
+    }
 }

@@ -90,6 +90,7 @@ fun SentryNtfySection(
     var topicDraft by remember(cfg.topic) { mutableStateOf(cfg.topic) }
     var serverDraft by remember(cfg.serverUrl) { mutableStateOf(cfg.serverUrl) }
     var expandedPhotoEventId by remember { mutableStateOf<String?>(null) }
+    var showUsbBrowser by remember { mutableStateOf(false) }
     val pendingDeepLink by SentryDeepLink.pending.collectAsState()
 
     LaunchedEffect(pendingDeepLink, cfg.events) {
@@ -328,16 +329,26 @@ fun SentryNtfySection(
                     onCheckedChange = { on -> store.update { it.copy(saveToGallery = on) } },
                 )
 
-                StudioButton(
-                    text = stringResource(R.string.sentry_ntfy_check_now),
-                    modifier = Modifier.fillMaxWidth(),
-                    style = StudioButtonStyle.Tonal,
-                    enabled = cfg.isConfigured,
-                    onClick = {
-                        SentryNtfyWorker.enqueueManualPoll(ctx)
-                        snackbar(ctx.getString(R.string.sentry_ntfy_checking_toast))
-                    },
-                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioButton(
+                        text = stringResource(R.string.sentry_ntfy_check_now),
+                        modifier = Modifier.weight(1f),
+                        style = StudioButtonStyle.Tonal,
+                        enabled = cfg.isConfigured,
+                        onClick = {
+                            SentryNtfyWorker.enqueueManualPoll(ctx)
+                            snackbar(ctx.getString(R.string.sentry_ntfy_checking_toast))
+                        },
+                    )
+                    if (cfg.isConfigured) {
+                        StudioButton(
+                            text = stringResource(R.string.usb_browser_btn),
+                            modifier = Modifier.weight(1f),
+                            style = StudioButtonStyle.Tonal,
+                            onClick = { showUsbBrowser = true },
+                        )
+                    }
+                }
 
                 if (cfg.events.isNotEmpty()) {
                     StudioDivider()
@@ -520,10 +531,17 @@ fun SentryNtfySection(
                             colors = brandSwitchColors(),
                         )
                     }
-                    GhostButton(stringResource(R.string.sentry_ntfy_check_now), Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GhostButton(stringResource(R.string.sentry_ntfy_check_now), Modifier.weight(1f)) {
+                            if (cfg.isConfigured) {
+                                SentryNtfyWorker.enqueueManualPoll(ctx)
+                                snackbar(ctx.getString(R.string.sentry_ntfy_checking_toast))
+                            }
+                        }
                         if (cfg.isConfigured) {
-                            SentryNtfyWorker.enqueueManualPoll(ctx)
-                            snackbar(ctx.getString(R.string.sentry_ntfy_checking_toast))
+                            GhostButton(stringResource(R.string.usb_browser_btn), Modifier.weight(1f), tint = Brand.accent) {
+                                showUsbBrowser = true
+                            }
                         }
                     }
                     if (cfg.events.isNotEmpty()) {
@@ -571,6 +589,15 @@ fun SentryNtfySection(
                 }
             }
         }
+    }
+
+    if (showUsbBrowser && cfg.isConfigured) {
+        UsbPhotoBrowserSheet(
+            serverUrl = cfg.serverUrl,
+            topic = cfg.topic,
+            onDismiss = { showUsbBrowser = false },
+            snackbar = snackbar,
+        )
     }
 
     var showWarnFromModal by remember { mutableStateOf(false) }

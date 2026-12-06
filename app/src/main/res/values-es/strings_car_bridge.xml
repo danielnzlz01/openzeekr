@@ -293,4 +293,40 @@
     <string name="rtd_massage_immediate">Al iniciar</string>
     <string name="rtd_massage_min_chip">%1$d min</string>
     <string name="rtd_temp_c_chip">%1$d°C</string>
+
+    <!-- Fase 2: Acciones rápidas del coche + Explorador USB del coche -->
+    <string name="car_quick_actions_pill">Acciones</string>
+    <string name="car_quick_actions_title">Acciones rápidas del coche</string>
+    <string name="car_quick_actions_sub">Controles ECARX locales — instantáneos por Bluetooth con respaldo automático por ntfy.</string>
+    <string name="car_quick_actions_grp_modes">Modos y confort</string>
+    <string name="car_quick_actions_grp_exterior">Exterior y accesos</string>
+    <string name="car_quick_actions_grp_climate">Clima y asientos</string>
+    <string name="car_qa_camp">Modo Camping</string>
+    <string name="car_qa_theater">Modo Cine</string>
+    <string name="car_qa_smart_comfort">Confort Inteligente</string>
+    <string name="car_qa_mirror_fold">Plegar / Abrir espejos</string>
+    <string name="car_qa_charge_port">Tapa de carga</string>
+    <string name="car_qa_close_doors">Cerrar puertas y cajuela</string>
+    <string name="car_qa_defrost_front">Desempañador frontal</string>
+    <string name="car_qa_defrost_rear">Desempañador trasero</string>
+    <string name="car_qa_recirc_toggle">Cambiar entrada de aire</string>
+    <string name="car_qa_massage_driver">Masaje conductor</string>
+    <string name="car_qa_massage_passenger">Masaje copiloto</string>
+    <string name="car_qa_done_fmt">%1$s · Listo (%2$s)</string>
+    <string name="car_qa_failed_fmt">%1$s · %2$s</string>
+    <string name="car_qa_offline">El coche no respondió (dormido o sin conexión)</string>
+
+    <string name="usb_browser_btn">Explorar USB del coche</string>
+    <string name="usb_browser_title">Fotos USB del coche</string>
+    <string name="usb_browser_sub">Explora fotos recientes de dashcam y Centinela directo del USB del coche (BT primero, respaldo ntfy).</string>
+    <string name="usb_browser_refresh">Actualizar lista</string>
+    <string name="usb_browser_loading">Cargando lista USB…</string>
+    <string name="usb_browser_empty">No hay fotos en el USB (o el coche está dormido).</string>
+    <string name="usb_browser_fetching">Descargando foto…</string>
+    <string name="usb_browser_fetch_failed">No se pudo cargar la foto del USB del coche.</string>
+    <string name="usb_browser_save_gallery">Guardar en Galería</string>
+    <string name="usb_browser_saved_toast">Guardada en DCIM/Sentry</string>
+    <string name="usb_browser_save_failed_toast">No se pudo guardar la foto en Galería</string>
+    <string name="usb_browser_close">Cerrar</string>
+    <string name="usb_browser_count_fmt">%1$d fotos · vía %2$s</string>
 </resources>
