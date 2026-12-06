@@ -67,6 +67,7 @@ data class CarLiveStatus(
     val lon: Double? = null,
     val appVer: String? = null,
     val mirrorFold: Int? = null,
+    val circ: Int? = null,
     val btBridge: String? = null,
     val transport: String? = null,
 ) {
@@ -174,9 +175,17 @@ data class CarBridgeConfig(
     /** True when a live Valet session start/stop is awaiting car confirmation (isolated from settings hash). */
     val valetSyncPending: Boolean = false,
 
-    // Smart Ready-to-Drive
+    // Smart Ready-to-Drive & Cabin Comfort
     val defaultComfortOnConnect: Boolean = false,
     val preserveSmartClimateHandoff: Boolean = true,
+    val keepRecircOnAcOff: Boolean = false,
+    val autoSeatVentEnabled: Boolean = false,
+    val autoSeatVentMinC: Int = CarBridgeStore.DEFAULT_SEAT_VENT_MIN_C,
+    val autoSeatHeatEnabled: Boolean = false,
+    val autoSeatHeatMaxC: Int = CarBridgeStore.DEFAULT_SEAT_HEAT_MAX_C,
+    val autoSteerHeatEnabled: Boolean = false,
+    val autoDriverMassageEnabled: Boolean = false,
+    val autoMassageDelayMin: Int = CarBridgeStore.DEFAULT_MASSAGE_DELAY_MIN,
 
     // Sentry Auto-Deterrence (legacy mirrors + independent per-tier profiles)
     val autoDeterOnAlarm: Boolean = true,
@@ -596,6 +605,14 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 valetSyncPending = prefs.getBoolean(K_VALET_SYNC_PENDING, false),
                 defaultComfortOnConnect = prefs.getBoolean(K_COMFORT_DEFAULT, false),
                 preserveSmartClimateHandoff = prefs.getBoolean(K_CLIMATE_HANDOFF, true),
+                keepRecircOnAcOff = prefs.getBoolean(K_KEEP_RECIRC_AC_OFF, false),
+                autoSeatVentEnabled = prefs.getBoolean(K_AUTO_SEAT_VENT, false),
+                autoSeatVentMinC = prefs.getInt(K_AUTO_SEAT_VENT_MIN_C, DEFAULT_SEAT_VENT_MIN_C),
+                autoSeatHeatEnabled = prefs.getBoolean(K_AUTO_SEAT_HEAT, false),
+                autoSeatHeatMaxC = prefs.getInt(K_AUTO_SEAT_HEAT_MAX_C, DEFAULT_SEAT_HEAT_MAX_C),
+                autoSteerHeatEnabled = prefs.getBoolean(K_AUTO_STEER_HEAT, false),
+                autoDriverMassageEnabled = prefs.getBoolean(K_AUTO_DRIVER_MASSAGE, false),
+                autoMassageDelayMin = prefs.getInt(K_AUTO_MASSAGE_DELAY_MIN, DEFAULT_MASSAGE_DELAY_MIN),
                 autoDeterOnAlarm = tier4.enabled,
                 autoDeterOnAlert = tier3.enabled,
                 deterVoiceEnabled = tier4.voice != "none",
@@ -634,6 +651,14 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             putBoolean(K_VALET_SYNC_PENDING, c.valetSyncPending)
             putBoolean(K_COMFORT_DEFAULT, c.defaultComfortOnConnect)
             putBoolean(K_CLIMATE_HANDOFF, c.preserveSmartClimateHandoff)
+            putBoolean(K_KEEP_RECIRC_AC_OFF, c.keepRecircOnAcOff)
+            putBoolean(K_AUTO_SEAT_VENT, c.autoSeatVentEnabled)
+            putInt(K_AUTO_SEAT_VENT_MIN_C, c.autoSeatVentMinC)
+            putBoolean(K_AUTO_SEAT_HEAT, c.autoSeatHeatEnabled)
+            putInt(K_AUTO_SEAT_HEAT_MAX_C, c.autoSeatHeatMaxC)
+            putBoolean(K_AUTO_STEER_HEAT, c.autoSteerHeatEnabled)
+            putBoolean(K_AUTO_DRIVER_MASSAGE, c.autoDriverMassageEnabled)
+            putInt(K_AUTO_MASSAGE_DELAY_MIN, c.autoMassageDelayMin)
             putBoolean(K_DETER_ALARM, c.tier4Deter.enabled)
             putBoolean(K_DETER_ALERT, c.tier3Deter.enabled)
             putBoolean(K_DETER_VOICE, c.tier4Deter.voice != "none")
@@ -669,10 +694,16 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         const val DEFAULT_VALET_IDLE_LOCK_MIN = 5
         const val DEFAULT_VALET_GEOFENCE_M = 300
         const val DEFAULT_VOICE_LANG = "es"
+        const val DEFAULT_SEAT_VENT_MIN_C = 25
+        const val DEFAULT_SEAT_HEAT_MAX_C = 14
+        const val DEFAULT_MASSAGE_DELAY_MIN = 20
         val VALET_SPEED_PRESETS_KMH = listOf(20, 30, 40, 50)
         val VALET_IDLE_PRESETS_MIN = listOf(3, 5, 10, 15)
         /** `0` = Off; otherwise meters from Valet handover anchor. */
         val VALET_GEOFENCE_PRESETS_M = listOf(0, 150, 300, 500, 1000)
+        val SEAT_VENT_PRESETS_C = listOf(22, 24, 25, 27, 30)
+        val SEAT_HEAT_PRESETS_C = listOf(8, 12, 14, 16, 18)
+        val MASSAGE_DELAY_PRESETS_MIN = listOf(0, 15, 20, 30)
 
         const val SEC_SUNSHADE = "sunshade"
         const val SEC_RTD = "rtd"
@@ -701,6 +732,14 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         private const val K_LAST_LIVE_TRANSPORT = "last_live_status_transport"
         private const val K_COMFORT_DEFAULT = "rtd_comfort_default"
         private const val K_CLIMATE_HANDOFF = "rtd_climate_handoff"
+        private const val K_KEEP_RECIRC_AC_OFF = "rtd_keep_recirc_ac_off"
+        private const val K_AUTO_SEAT_VENT = "rtd_auto_seat_vent"
+        private const val K_AUTO_SEAT_VENT_MIN_C = "rtd_auto_seat_vent_min_c"
+        private const val K_AUTO_SEAT_HEAT = "rtd_auto_seat_heat"
+        private const val K_AUTO_SEAT_HEAT_MAX_C = "rtd_auto_seat_heat_max_c"
+        private const val K_AUTO_STEER_HEAT = "rtd_auto_steer_heat"
+        private const val K_AUTO_DRIVER_MASSAGE = "rtd_auto_driver_massage"
+        private const val K_AUTO_MASSAGE_DELAY_MIN = "rtd_auto_massage_delay_min"
         private const val K_DETER_ALARM = "deter_alarm"
         private const val K_DETER_ALERT = "deter_alert"
         private const val K_DETER_VOICE = "deter_voice"
@@ -775,6 +814,9 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             return c.copy(
                 localCfgVersion = c.localCfgVersion.coerceAtLeast(0L),
                 syncedCfgVersion = c.syncedCfgVersion.coerceAtLeast(0L),
+                autoSeatVentMinC = c.autoSeatVentMinC.coerceIn(18, 35),
+                autoSeatHeatMaxC = c.autoSeatHeatMaxC.coerceIn(0, 22),
+                autoMassageDelayMin = c.autoMassageDelayMin.coerceIn(0, 60),
                 voiceLang = if (c.voiceLang.equals("en", ignoreCase = true)) "en" else "es",
                 tier3Deter = t3,
                 tier4Deter = t4,
@@ -804,7 +846,10 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         ): ConfigFingerprint {
             val s = sanitize(bridge)
             val sunRaw = "sun:$sunshadeEnabled:${sunriseOffsetMin.coerceIn(-120, 120)}:${sunsetOffsetMin.coerceIn(-120, 120)}:$sunshadeSkipCoveredZones"
-            val rtdRaw = "rtd:${s.defaultComfortOnConnect}:${s.preserveSmartClimateHandoff}"
+            val rtdRaw = "rtd:${s.defaultComfortOnConnect}:${s.preserveSmartClimateHandoff}" +
+                ":${s.keepRecircOnAcOff}:${s.autoSeatVentEnabled}:${s.autoSeatVentMinC}" +
+                ":${s.autoSeatHeatEnabled}:${s.autoSeatHeatMaxC}:${s.autoSteerHeatEnabled}" +
+                ":${s.autoDriverMassageEnabled}:${s.autoMassageDelayMin}"
             val t3 = s.tier3Deter
             val t4 = s.tier4Deter
             val detRaw = "det:${s.voiceLang}" +
@@ -943,6 +988,14 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             putJsonObject("readyToDrive") {
                 put("defaultComfortOnConnect", s.defaultComfortOnConnect)
                 put("preserveSmartClimateHandoff", s.preserveSmartClimateHandoff)
+                put("keepRecircOnAcOff", s.keepRecircOnAcOff)
+                put("autoSeatVentEnabled", s.autoSeatVentEnabled)
+                put("autoSeatVentMinC", s.autoSeatVentMinC)
+                put("autoSeatHeatEnabled", s.autoSeatHeatEnabled)
+                put("autoSeatHeatMaxC", s.autoSeatHeatMaxC)
+                put("autoSteerHeatEnabled", s.autoSteerHeatEnabled)
+                put("autoDriverMassageEnabled", s.autoDriverMassageEnabled)
+                put("autoMassageDelayMin", s.autoMassageDelayMin)
             }
             putJsonObject("deterrence") {
                 val t3 = s.tier3Deter
@@ -1064,6 +1117,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 lon = obj.doubleOf("lon"),
                 appVer = obj.strOf("appVer"),
                 mirrorFold = obj.intOf("mirrorFold"),
+                circ = obj.intOf("circ"),
                 btBridge = obj.strOf("btBridge"),
             )
         }
