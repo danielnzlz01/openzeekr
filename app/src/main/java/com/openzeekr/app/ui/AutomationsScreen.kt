@@ -1,5 +1,7 @@
 package com.openzeekr.app.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,19 +17,25 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openzeekr.app.Deps
@@ -229,9 +237,79 @@ internal fun SmartReadyToDriveSection(
     val bridgeStore = remember(ctx) { CarBridgeStore.get(ctx) }
     val bridge by bridgeStore.state.collectAsState()
 
+    var ventExpanded by remember { mutableStateOf(false) }
+    var heatExpanded by remember { mutableStateOf(false) }
+    var steerExpanded by remember { mutableStateOf(false) }
+    var massageExpanded by remember { mutableStateOf(false) }
+
     fun updateLocal(transform: (CarBridgeConfig) -> CarBridgeConfig) {
         bridgeStore.updateCarSetting(transform = transform)
         bridgeStore.recomputeDirtyState(ctx)
+    }
+
+    val seatDrvShort = stringResource(R.string.rtd_seat_driver_short)
+    val seatPasShort = stringResource(R.string.rtd_seat_passenger_short)
+    val seatRearShort = stringResource(R.string.rtd_seat_rear_short)
+
+    fun formatSeatsSummary(mask: Int, includeRear: Boolean): String {
+        val parts = buildList {
+            if ((mask and CarBridgeStore.SEAT_DRIVER) != 0) add(seatDrvShort)
+            if ((mask and CarBridgeStore.SEAT_PASSENGER) != 0) add(seatPasShort)
+            if (includeRear && (mask and CarBridgeStore.SEAT_REAR) != 0) add(seatRearShort)
+        }
+        return parts.joinToString(" + ").ifEmpty { seatDrvShort }
+    }
+
+    val autoSummaryLabel = stringResource(R.string.rtd_level_auto_summary)
+    fun formatLevelSummary(level: Int): String = if (level <= 0) {
+        autoSummaryLabel
+    } else {
+        ctx.getString(R.string.rtd_level_chip, level)
+    }
+
+    val ventSummary = stringResource(
+        R.string.rtd_summary_vent_fmt,
+        formatSeatsSummary(bridge.autoSeatVentSeats, includeRear = false),
+        bridge.autoSeatVentMinC,
+        formatLevelSummary(bridge.autoSeatVentLevel),
+    )
+    val heatSummary = stringResource(
+        R.string.rtd_summary_heat_fmt,
+        formatSeatsSummary(bridge.autoSeatHeatSeats, includeRear = true),
+        bridge.autoSeatHeatMaxC,
+        formatLevelSummary(bridge.autoSeatHeatLevel),
+    )
+    val steerSummary = stringResource(
+        R.string.rtd_summary_steer_fmt,
+        bridge.autoSeatHeatMaxC,
+        formatLevelSummary(bridge.autoSteerHeatLevel),
+    )
+    val massageDelayStr = if (bridge.autoMassageDelayMin == 0) {
+        stringResource(R.string.rtd_massage_immediate)
+    } else {
+        stringResource(R.string.rtd_massage_min_chip, bridge.autoMassageDelayMin)
+    }
+    val massageSummary = stringResource(
+        R.string.rtd_summary_massage_fmt,
+        formatSeatsSummary(bridge.autoMassageSeats, includeRear = false),
+        bridge.autoMassageLevel,
+        massageDelayStr,
+    )
+
+    val ventTempOptions = CarBridgeStore.SEAT_VENT_PRESETS_C.map { c -> c to stringResource(R.string.rtd_temp_c_chip, c) }
+    val heatTempOptions = CarBridgeStore.SEAT_HEAT_PRESETS_C.map { c -> c to stringResource(R.string.rtd_temp_c_chip, c) }
+    val autoLevelOptions = CarBridgeStore.SEAT_LEVEL_PRESETS_AUTO.map { lvl ->
+        lvl to if (lvl == 0) stringResource(R.string.rtd_level_auto) else stringResource(R.string.rtd_level_chip, lvl)
+    }
+    val massageLevelOptions = CarBridgeStore.MASSAGE_LEVEL_PRESETS.map { lvl ->
+        lvl to stringResource(R.string.rtd_level_chip, lvl)
+    }
+    val massageDelayOptions = CarBridgeStore.MASSAGE_DELAY_PRESETS_MIN.map { min ->
+        min to if (min == 0) {
+            stringResource(R.string.rtd_massage_immediate)
+        } else {
+            stringResource(R.string.rtd_massage_min_chip, min)
+        }
     }
 
     @Composable
@@ -245,7 +323,7 @@ internal fun SmartReadyToDriveSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 4.dp, bottom = 2.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Text(label, fontSize = 11.5.sp, color = Brand.muted, fontWeight = FontWeight.Medium)
             Row(
@@ -253,34 +331,290 @@ internal fun SmartReadyToDriveSection(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 options.forEach { (value, text) ->
-                    val isSelected = value == selected
-                    if (Brand.isStudio) {
-                        StudioChoiceChip(
-                            text = text,
-                            selected = isSelected,
-                            onClick = { onSelect(value) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    } else {
-                        ClassicChoiceChip(
-                            text = text,
-                            selected = isSelected,
-                            onClick = { onSelect(value) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                    ChoiceChipBox(
+                        text = text,
+                        selected = value == selected,
+                        onClick = { onSelect(value) },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }
     }
 
-    val ventOptions = CarBridgeStore.SEAT_VENT_PRESETS_C.map { c -> c to stringResource(R.string.rtd_temp_c_chip, c) }
-    val heatOptions = CarBridgeStore.SEAT_HEAT_PRESETS_C.map { c -> c to stringResource(R.string.rtd_temp_c_chip, c) }
-    val massageOptions = CarBridgeStore.MASSAGE_DELAY_PRESETS_MIN.map { min ->
-        min to if (min == 0) {
-            stringResource(R.string.rtd_massage_immediate)
-        } else {
-            stringResource(R.string.rtd_massage_min_chip, min)
+    @Composable
+    fun SeatMaskRow(
+        mask: Int,
+        includeRear: Boolean,
+        onToggleBit: (Int) -> Unit,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp, bottom = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(stringResource(R.string.rtd_seats_label), fontSize = 11.5.sp, color = Brand.muted, fontWeight = FontWeight.Medium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ChoiceChipBox(
+                    text = stringResource(R.string.rtd_seat_driver),
+                    selected = (mask and CarBridgeStore.SEAT_DRIVER) != 0,
+                    onClick = { onToggleBit(CarBridgeStore.SEAT_DRIVER) },
+                    modifier = Modifier.weight(1f),
+                )
+                ChoiceChipBox(
+                    text = stringResource(R.string.rtd_seat_passenger),
+                    selected = (mask and CarBridgeStore.SEAT_PASSENGER) != 0,
+                    onClick = { onToggleBit(CarBridgeStore.SEAT_PASSENGER) },
+                    modifier = Modifier.weight(1f),
+                )
+                if (includeRear) {
+                    ChoiceChipBox(
+                        text = stringResource(R.string.rtd_seat_rear),
+                        selected = (mask and CarBridgeStore.SEAT_REAR) != 0,
+                        onClick = { onToggleBit(CarBridgeStore.SEAT_REAR) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun ExpandableRuleRow(
+        title: String,
+        summary: String,
+        checked: Boolean,
+        expanded: Boolean,
+        onToggleExpand: () -> Unit,
+        onCheckedChange: (Boolean) -> Unit,
+        drawerContent: @Composable () -> Unit,
+    ) {
+        val chevronDeg by animateFloatAsState(targetValue = if (expanded) 180f else 0f, label = "rtd_chevron")
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onToggleExpand)
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = title,
+                            fontSize = if (Brand.isStudio) 13.5.sp else 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Brand.text,
+                        )
+                        Text(
+                            text = summary,
+                            fontSize = 11.5.sp,
+                            color = if (checked) Brand.accent else Brand.muted,
+                            lineHeight = 15.sp,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Filled.ExpandMore,
+                        contentDescription = null,
+                        tint = if (expanded) Brand.accent else Brand.muted,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .rotate(chevronDeg),
+                    )
+                }
+                Switch(
+                    checked = checked,
+                    onCheckedChange = onCheckedChange,
+                    colors = brandSwitchColors(if (Brand.isStudio) Brand.accent else Brand.good),
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 4.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Brand.surface2.copy(alpha = 0.65f))
+                        .border(1.dp, Brand.cardBorder, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    drawerContent()
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun SmartSeatRulesContent() {
+        ExpandableRuleRow(
+            title = stringResource(R.string.rtd_seat_vent_title),
+            summary = ventSummary,
+            checked = bridge.autoSeatVentEnabled,
+            expanded = ventExpanded,
+            onToggleExpand = { ventExpanded = !ventExpanded },
+            onCheckedChange = { on ->
+                updateLocal { it.copy(autoSeatVentEnabled = on) }
+                ventExpanded = on
+            },
+        ) {
+            SeatMaskRow(
+                mask = bridge.autoSeatVentSeats,
+                includeRear = false,
+                onToggleBit = { bit ->
+                    updateLocal {
+                        it.copy(
+                            autoSeatVentSeats = CarBridgeStore.toggleSeatBit(
+                                it.autoSeatVentSeats,
+                                bit,
+                                CarBridgeStore.SEAT_DRIVER or CarBridgeStore.SEAT_PASSENGER,
+                            ),
+                        )
+                    }
+                },
+            )
+            PresetChipRow(
+                label = stringResource(R.string.rtd_level_label),
+                options = autoLevelOptions,
+                selected = bridge.autoSeatVentLevel,
+                onSelect = { lvl -> updateLocal { it.copy(autoSeatVentLevel = lvl) } },
+            )
+            PresetChipRow(
+                label = stringResource(R.string.rtd_seat_vent_threshold),
+                options = ventTempOptions,
+                selected = bridge.autoSeatVentMinC,
+                onSelect = { c -> updateLocal { it.copy(autoSeatVentMinC = c) } },
+            )
+            Text(
+                text = stringResource(R.string.rtd_seat_occupancy_note),
+                fontSize = 10.5.sp,
+                color = Brand.muted,
+            )
+        }
+        if (Brand.isStudio) StudioDivider()
+        ExpandableRuleRow(
+            title = stringResource(R.string.rtd_seat_heat_title),
+            summary = heatSummary,
+            checked = bridge.autoSeatHeatEnabled,
+            expanded = heatExpanded,
+            onToggleExpand = { heatExpanded = !heatExpanded },
+            onCheckedChange = { on ->
+                updateLocal { it.copy(autoSeatHeatEnabled = on) }
+                heatExpanded = on
+            },
+        ) {
+            SeatMaskRow(
+                mask = bridge.autoSeatHeatSeats,
+                includeRear = true,
+                onToggleBit = { bit ->
+                    updateLocal {
+                        it.copy(
+                            autoSeatHeatSeats = CarBridgeStore.toggleSeatBit(
+                                it.autoSeatHeatSeats,
+                                bit,
+                                CarBridgeStore.SEAT_DRIVER or CarBridgeStore.SEAT_PASSENGER or CarBridgeStore.SEAT_REAR,
+                            ),
+                        )
+                    }
+                },
+            )
+            PresetChipRow(
+                label = stringResource(R.string.rtd_level_label),
+                options = autoLevelOptions,
+                selected = bridge.autoSeatHeatLevel,
+                onSelect = { lvl -> updateLocal { it.copy(autoSeatHeatLevel = lvl) } },
+            )
+            PresetChipRow(
+                label = stringResource(R.string.rtd_seat_heat_threshold),
+                options = heatTempOptions,
+                selected = bridge.autoSeatHeatMaxC,
+                onSelect = { c -> updateLocal { it.copy(autoSeatHeatMaxC = c) } },
+            )
+            Text(
+                text = stringResource(R.string.rtd_seat_occupancy_note),
+                fontSize = 10.5.sp,
+                color = Brand.muted,
+            )
+        }
+        if (Brand.isStudio) StudioDivider()
+        ExpandableRuleRow(
+            title = stringResource(R.string.rtd_steer_heat_title),
+            summary = steerSummary,
+            checked = bridge.autoSteerHeatEnabled,
+            expanded = steerExpanded,
+            onToggleExpand = { steerExpanded = !steerExpanded },
+            onCheckedChange = { on ->
+                updateLocal { it.copy(autoSteerHeatEnabled = on) }
+                steerExpanded = on
+            },
+        ) {
+            PresetChipRow(
+                label = stringResource(R.string.rtd_level_label),
+                options = autoLevelOptions,
+                selected = bridge.autoSteerHeatLevel,
+                onSelect = { lvl -> updateLocal { it.copy(autoSteerHeatLevel = lvl) } },
+            )
+            PresetChipRow(
+                label = stringResource(R.string.rtd_seat_heat_threshold),
+                options = heatTempOptions,
+                selected = bridge.autoSeatHeatMaxC,
+                onSelect = { c -> updateLocal { it.copy(autoSeatHeatMaxC = c) } },
+            )
+        }
+        if (Brand.isStudio) StudioDivider()
+        ExpandableRuleRow(
+            title = stringResource(R.string.rtd_driver_massage_title),
+            summary = massageSummary,
+            checked = bridge.autoDriverMassageEnabled,
+            expanded = massageExpanded,
+            onToggleExpand = { massageExpanded = !massageExpanded },
+            onCheckedChange = { on ->
+                updateLocal { it.copy(autoDriverMassageEnabled = on) }
+                massageExpanded = on
+            },
+        ) {
+            SeatMaskRow(
+                mask = bridge.autoMassageSeats,
+                includeRear = false,
+                onToggleBit = { bit ->
+                    updateLocal {
+                        it.copy(
+                            autoMassageSeats = CarBridgeStore.toggleSeatBit(
+                                it.autoMassageSeats,
+                                bit,
+                                CarBridgeStore.SEAT_DRIVER or CarBridgeStore.SEAT_PASSENGER,
+                            ),
+                        )
+                    }
+                },
+            )
+            PresetChipRow(
+                label = stringResource(R.string.rtd_level_label),
+                options = massageLevelOptions,
+                selected = bridge.autoMassageLevel,
+                onSelect = { lvl -> updateLocal { it.copy(autoMassageLevel = lvl) } },
+            )
+            PresetChipRow(
+                label = stringResource(R.string.rtd_massage_delay_label),
+                options = massageDelayOptions,
+                selected = bridge.autoMassageDelayMin,
+                onSelect = { m -> updateLocal { it.copy(autoMassageDelayMin = m) } },
+            )
+            Text(
+                text = stringResource(R.string.rtd_seat_occupancy_note),
+                fontSize = 10.5.sp,
+                color = Brand.muted,
+            )
         }
     }
 
@@ -311,57 +645,7 @@ internal fun SmartReadyToDriveSection(
                 onCheckedChange = { on -> updateLocal { it.copy(keepRecircOnAcOff = on) } },
             )
             StudioDivider()
-            StudioSwitchRow(
-                title = stringResource(R.string.rtd_seat_vent_title),
-                checked = bridge.autoSeatVentEnabled,
-                subtitle = stringResource(R.string.rtd_seat_vent_sub),
-                onCheckedChange = { on -> updateLocal { it.copy(autoSeatVentEnabled = on) } },
-            )
-            if (bridge.autoSeatVentEnabled) {
-                PresetChipRow(
-                    label = stringResource(R.string.rtd_seat_vent_threshold),
-                    options = ventOptions,
-                    selected = bridge.autoSeatVentMinC,
-                    onSelect = { c -> updateLocal { it.copy(autoSeatVentMinC = c) } },
-                )
-            }
-            StudioDivider()
-            StudioSwitchRow(
-                title = stringResource(R.string.rtd_seat_heat_title),
-                checked = bridge.autoSeatHeatEnabled,
-                subtitle = stringResource(R.string.rtd_seat_heat_sub),
-                onCheckedChange = { on -> updateLocal { it.copy(autoSeatHeatEnabled = on) } },
-            )
-            if (bridge.autoSeatHeatEnabled || bridge.autoSteerHeatEnabled) {
-                PresetChipRow(
-                    label = stringResource(R.string.rtd_seat_heat_threshold),
-                    options = heatOptions,
-                    selected = bridge.autoSeatHeatMaxC,
-                    onSelect = { c -> updateLocal { it.copy(autoSeatHeatMaxC = c) } },
-                )
-            }
-            StudioDivider()
-            StudioSwitchRow(
-                title = stringResource(R.string.rtd_steer_heat_title),
-                checked = bridge.autoSteerHeatEnabled,
-                subtitle = stringResource(R.string.rtd_steer_heat_sub),
-                onCheckedChange = { on -> updateLocal { it.copy(autoSteerHeatEnabled = on) } },
-            )
-            StudioDivider()
-            StudioSwitchRow(
-                title = stringResource(R.string.rtd_driver_massage_title),
-                checked = bridge.autoDriverMassageEnabled,
-                subtitle = stringResource(R.string.rtd_driver_massage_sub),
-                onCheckedChange = { on -> updateLocal { it.copy(autoDriverMassageEnabled = on) } },
-            )
-            if (bridge.autoDriverMassageEnabled) {
-                PresetChipRow(
-                    label = stringResource(R.string.rtd_massage_delay_label),
-                    options = massageOptions,
-                    selected = bridge.autoMassageDelayMin,
-                    onSelect = { m -> updateLocal { it.copy(autoMassageDelayMin = m) } },
-                )
-            }
+            SmartSeatRulesContent()
         }
     } else {
         @Composable
@@ -399,61 +683,78 @@ internal fun SmartReadyToDriveSection(
                     checked = bridge.keepRecircOnAcOff,
                     onChange = { on -> updateLocal { it.copy(keepRecircOnAcOff = on) } },
                 )
-                ClassicToggle(
-                    title = stringResource(R.string.rtd_seat_vent_title),
-                    subtitle = stringResource(R.string.rtd_seat_vent_sub),
-                    checked = bridge.autoSeatVentEnabled,
-                    onChange = { on -> updateLocal { it.copy(autoSeatVentEnabled = on) } },
+                SmartSeatRulesContent()
+            }
+        }
+    }
+}
+
+/**
+ * Reusable inline collapsible header + animated drawer for secondary tuning controls (sliders,
+ * presets, offsets) so cards stay clean at a glance while keeping live values visible.
+ */
+@Composable
+internal fun CollapsibleTuningDrawer(
+    title: String,
+    summary: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val chevronDeg by animateFloatAsState(targetValue = if (expanded) 180f else 0f, label = "tuning_chevron")
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Brand.surface2)
+                .border(1.dp, if (expanded) Brand.accent.copy(alpha = 0.45f) else Brand.cardBorder, RoundedCornerShape(12.dp))
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = title,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Brand.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                if (bridge.autoSeatVentEnabled) {
-                    PresetChipRow(
-                        label = stringResource(R.string.rtd_seat_vent_threshold),
-                        options = ventOptions,
-                        selected = bridge.autoSeatVentMinC,
-                        onSelect = { c -> updateLocal { it.copy(autoSeatVentMinC = c) } },
-                    )
-                }
-                ClassicToggle(
-                    title = stringResource(R.string.rtd_seat_heat_title),
-                    subtitle = stringResource(R.string.rtd_seat_heat_sub),
-                    checked = bridge.autoSeatHeatEnabled,
-                    onChange = { on -> updateLocal { it.copy(autoSeatHeatEnabled = on) } },
+                Text(
+                    text = summary,
+                    fontSize = 11.5.sp,
+                    color = Brand.accent,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                if (bridge.autoSeatHeatEnabled || bridge.autoSteerHeatEnabled) {
-                    PresetChipRow(
-                        label = stringResource(R.string.rtd_seat_heat_threshold),
-                        options = heatOptions,
-                        selected = bridge.autoSeatHeatMaxC,
-                        onSelect = { c -> updateLocal { it.copy(autoSeatHeatMaxC = c) } },
-                    )
-                }
-                ClassicToggle(
-                    title = stringResource(R.string.rtd_steer_heat_title),
-                    subtitle = stringResource(R.string.rtd_steer_heat_sub),
-                    checked = bridge.autoSteerHeatEnabled,
-                    onChange = { on -> updateLocal { it.copy(autoSteerHeatEnabled = on) } },
-                )
-                ClassicToggle(
-                    title = stringResource(R.string.rtd_driver_massage_title),
-                    subtitle = stringResource(R.string.rtd_driver_massage_sub),
-                    checked = bridge.autoDriverMassageEnabled,
-                    onChange = { on -> updateLocal { it.copy(autoDriverMassageEnabled = on) } },
-                )
-                if (bridge.autoDriverMassageEnabled) {
-                    PresetChipRow(
-                        label = stringResource(R.string.rtd_massage_delay_label),
-                        options = massageOptions,
-                        selected = bridge.autoMassageDelayMin,
-                        onSelect = { m -> updateLocal { it.copy(autoMassageDelayMin = m) } },
-                    )
-                }
+            }
+            Icon(
+                imageVector = Icons.Filled.ExpandMore,
+                contentDescription = null,
+                tint = if (expanded) Brand.accent else Brand.muted,
+                modifier = Modifier
+                    .size(20.dp)
+                    .rotate(chevronDeg),
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                content()
             }
         }
     }
 }
 
 @Composable
-private fun StudioChoiceChip(
+private fun ChoiceChipBox(
     text: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -479,18 +780,9 @@ private fun StudioChoiceChip(
             color = fg,
             maxLines = 1,
             softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
-}
-
-@Composable
-private fun ClassicChoiceChip(
-    text: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    StudioChoiceChip(text = text, selected = selected, onClick = onClick, modifier = modifier)
 }
 
 @Composable

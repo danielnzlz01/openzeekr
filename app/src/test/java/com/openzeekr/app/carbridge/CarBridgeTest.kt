@@ -770,4 +770,62 @@ class CarBridgeTest {
         assertTrue(usbPhoto.isUsbPhotoReply)
         assertTrue(usbPhoto.isSilentControlReply)
     }
+
+    @Test
+    fun granularSeatComfort_sanitizesFingerprintsAndSerializes() {
+        val allowedFront = CarBridgeStore.SEAT_DRIVER or CarBridgeStore.SEAT_PASSENGER
+        // toggleSeatBit adds/removes cleanly, but refuses to clear the last remaining seat
+        assertEquals(CarBridgeStore.SEAT_DRIVER, CarBridgeStore.toggleSeatBit(CarBridgeStore.SEAT_DRIVER, CarBridgeStore.SEAT_DRIVER, allowedFront))
+        assertEquals(allowedFront, CarBridgeStore.toggleSeatBit(CarBridgeStore.SEAT_DRIVER, CarBridgeStore.SEAT_PASSENGER, allowedFront))
+        assertEquals(CarBridgeStore.SEAT_PASSENGER, CarBridgeStore.toggleSeatBit(allowedFront, CarBridgeStore.SEAT_DRIVER, allowedFront))
+
+        val baseCfg = CarBridgeConfig()
+        val custom = baseCfg.copy(
+            autoSeatVentEnabled = true,
+            autoSeatVentSeats = CarBridgeStore.SEAT_DRIVER,
+            autoSeatVentLevel = 1,
+            autoSeatHeatEnabled = true,
+            autoSeatHeatSeats = CarBridgeStore.SEAT_DRIVER or CarBridgeStore.SEAT_REAR,
+            autoSeatHeatLevel = 3,
+            autoSteerHeatEnabled = true,
+            autoSteerHeatLevel = 2,
+            autoDriverMassageEnabled = true,
+            autoMassageSeats = CarBridgeStore.SEAT_DRIVER or CarBridgeStore.SEAT_PASSENGER,
+            autoMassageLevel = 3,
+        )
+        val payload = CarBridgeStore.buildCarConfigPayloadJson(
+            reqId = "r_gran",
+            cfgVersion = 42L,
+            nowSec = 1_700_000_000L,
+            sunriseOffsetMin = 0,
+            sunsetOffsetMin = 0,
+            bridge = custom,
+            valetActive = false,
+            valetExpiresAtSec = 0L,
+        )
+        val rtd = Json.parseToJsonElement(payload).jsonObject["readyToDrive"]!!.jsonObject
+        assertEquals(CarBridgeStore.SEAT_DRIVER, rtd["autoSeatVentSeats"]!!.jsonPrimitive.int)
+        assertEquals(1, rtd["autoSeatVentLevel"]!!.jsonPrimitive.int)
+        assertEquals(CarBridgeStore.SEAT_DRIVER or CarBridgeStore.SEAT_REAR, rtd["autoSeatHeatSeats"]!!.jsonPrimitive.int)
+        assertEquals(3, rtd["autoSeatHeatLevel"]!!.jsonPrimitive.int)
+        assertEquals(2, rtd["autoSteerHeatLevel"]!!.jsonPrimitive.int)
+        assertEquals(CarBridgeStore.SEAT_DRIVER or CarBridgeStore.SEAT_PASSENGER, rtd["autoMassageSeats"]!!.jsonPrimitive.int)
+        assertEquals(3, rtd["autoMassageLevel"]!!.jsonPrimitive.int)
+
+        val fpBase = CarBridgeStore.computeConfigFingerprint(true, 0, 0, baseCfg)
+        val fpCustom = CarBridgeStore.computeConfigFingerprint(true, 0, 0, custom)
+        assertTrue(fpBase.readyToDrive != fpCustom.readyToDrive)
+
+        // Clamping checks
+        val clamped = CarBridgeStore.sanitize(
+            baseCfg.copy(
+                autoSeatVentSeats = 0,
+                autoSeatVentLevel = 99,
+                autoMassageLevel = 0,
+            ),
+        )
+        assertEquals(CarBridgeStore.DEFAULT_SEAT_VENT_SEATS, clamped.autoSeatVentSeats)
+        assertEquals(3, clamped.autoSeatVentLevel)
+        assertEquals(1, clamped.autoMassageLevel)
+    }
 }

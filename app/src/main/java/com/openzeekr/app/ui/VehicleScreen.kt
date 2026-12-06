@@ -401,6 +401,7 @@ fun VehicleScreen(
             onOpenTelemetry = onOpenTelemetry,
             onSecureAll = ::runSecureAll,
             onFindLights = ::runFindLights,
+            onQuickActionResult = snackbar,
         )
         if (Brand.isStudio) {
             // The Studio look: same data, same commands, same sheets; only the layout is different.

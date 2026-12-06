@@ -287,12 +287,31 @@
     <string name="rtd_seat_heat_threshold">Activar debajo de</string>
     <string name="rtd_steer_heat_title">Calefacción automática de volante</string>
     <string name="rtd_steer_heat_sub">Calienta el volante una vez al subir cuando la cabina está bajo el umbral frío.</string>
-    <string name="rtd_driver_massage_title">Masaje automático del conductor</string>
-    <string name="rtd_driver_massage_sub">Inicia el masaje del conductor una vez por viaje tras el tiempo de conducción elegido.</string>
+    <string name="rtd_driver_massage_title">Masaje automático de asientos</string>
+    <string name="rtd_driver_massage_sub">Inicia el masaje una vez por viaje tras el tiempo de conducción elegido.</string>
     <string name="rtd_massage_delay_label">Iniciar tras</string>
     <string name="rtd_massage_immediate">Al iniciar</string>
     <string name="rtd_massage_min_chip">%1$d min</string>
     <string name="rtd_temp_c_chip">%1$d°C</string>
+    <string name="rtd_seats_label">Asientos</string>
+    <string name="rtd_seat_driver">Conductor</string>
+    <string name="rtd_seat_passenger">Copiloto*</string>
+    <string name="rtd_seat_rear">Traseros*</string>
+    <string name="rtd_seat_driver_short">Conductor</string>
+    <string name="rtd_seat_passenger_short">Copiloto</string>
+    <string name="rtd_seat_rear_short">Traseros</string>
+    <string name="rtd_seat_occupancy_note">*Copiloto y traseros solo se activan si están ocupados.</string>
+    <string name="rtd_level_label">Intensidad</string>
+    <string name="rtd_level_auto">Auto</string>
+    <string name="rtd_level_auto_summary">Auto (N2/N3)</string>
+    <string name="rtd_level_chip">N%1$d</string>
+    <string name="rtd_summary_vent_fmt">%1$s · ≥ %2$d°C · %3$s</string>
+    <string name="rtd_summary_heat_fmt">%1$s · ≤ %2$d°C · %3$s</string>
+    <string name="rtd_summary_steer_fmt">≤ %1$d°C · %2$s</string>
+    <string name="rtd_summary_massage_fmt">%1$s · N%2$d · %3$s</string>
+    <string name="overheat_tuning_drawer_title">Umbrales y mínimo de batería</string>
+    <string name="sunshade_offsets_drawer_title">Ajustes de amanecer y atardecer</string>
+    <string name="sunshade_cloudy_drawer_title">Umbral de nubes y cielo en vivo</string>
 
     <!-- Fase 2: Acciones rápidas del coche + Explorador USB del coche -->
     <string name="car_quick_actions_pill">Acciones</string>

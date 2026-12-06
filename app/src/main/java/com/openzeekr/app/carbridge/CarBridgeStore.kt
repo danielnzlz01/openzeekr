@@ -181,11 +181,21 @@ data class CarBridgeConfig(
     val keepRecircOnAcOff: Boolean = false,
     val autoSeatVentEnabled: Boolean = false,
     val autoSeatVentMinC: Int = CarBridgeStore.DEFAULT_SEAT_VENT_MIN_C,
+    val autoSeatVentSeats: Int = CarBridgeStore.DEFAULT_SEAT_VENT_SEATS,
+    /** `0` = Auto (L2 at threshold, L3 at threshold + 4°C), `1..3` = fixed level. */
+    val autoSeatVentLevel: Int = CarBridgeStore.DEFAULT_SEAT_VENT_LEVEL,
     val autoSeatHeatEnabled: Boolean = false,
     val autoSeatHeatMaxC: Int = CarBridgeStore.DEFAULT_SEAT_HEAT_MAX_C,
+    val autoSeatHeatSeats: Int = CarBridgeStore.DEFAULT_SEAT_HEAT_SEATS,
+    /** `0` = Auto (L2 at threshold, L3 at threshold - 4°C), `1..3` = fixed level. */
+    val autoSeatHeatLevel: Int = CarBridgeStore.DEFAULT_SEAT_HEAT_LEVEL,
     val autoSteerHeatEnabled: Boolean = false,
+    /** `0` = Auto (L2 at threshold, L3 at threshold - 4°C), `1..3` = fixed level. */
+    val autoSteerHeatLevel: Int = CarBridgeStore.DEFAULT_STEER_HEAT_LEVEL,
     val autoDriverMassageEnabled: Boolean = false,
     val autoMassageDelayMin: Int = CarBridgeStore.DEFAULT_MASSAGE_DELAY_MIN,
+    val autoMassageSeats: Int = CarBridgeStore.DEFAULT_MASSAGE_SEATS,
+    val autoMassageLevel: Int = CarBridgeStore.DEFAULT_MASSAGE_LEVEL,
 
     // Sentry Auto-Deterrence (legacy mirrors + independent per-tier profiles)
     val autoDeterOnAlarm: Boolean = true,
@@ -608,11 +618,18 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 keepRecircOnAcOff = prefs.getBoolean(K_KEEP_RECIRC_AC_OFF, false),
                 autoSeatVentEnabled = prefs.getBoolean(K_AUTO_SEAT_VENT, false),
                 autoSeatVentMinC = prefs.getInt(K_AUTO_SEAT_VENT_MIN_C, DEFAULT_SEAT_VENT_MIN_C),
+                autoSeatVentSeats = prefs.getInt(K_AUTO_SEAT_VENT_SEATS, DEFAULT_SEAT_VENT_SEATS),
+                autoSeatVentLevel = prefs.getInt(K_AUTO_SEAT_VENT_LEVEL, DEFAULT_SEAT_VENT_LEVEL),
                 autoSeatHeatEnabled = prefs.getBoolean(K_AUTO_SEAT_HEAT, false),
                 autoSeatHeatMaxC = prefs.getInt(K_AUTO_SEAT_HEAT_MAX_C, DEFAULT_SEAT_HEAT_MAX_C),
+                autoSeatHeatSeats = prefs.getInt(K_AUTO_SEAT_HEAT_SEATS, DEFAULT_SEAT_HEAT_SEATS),
+                autoSeatHeatLevel = prefs.getInt(K_AUTO_SEAT_HEAT_LEVEL, DEFAULT_SEAT_HEAT_LEVEL),
                 autoSteerHeatEnabled = prefs.getBoolean(K_AUTO_STEER_HEAT, false),
+                autoSteerHeatLevel = prefs.getInt(K_AUTO_STEER_HEAT_LEVEL, DEFAULT_STEER_HEAT_LEVEL),
                 autoDriverMassageEnabled = prefs.getBoolean(K_AUTO_DRIVER_MASSAGE, false),
                 autoMassageDelayMin = prefs.getInt(K_AUTO_MASSAGE_DELAY_MIN, DEFAULT_MASSAGE_DELAY_MIN),
+                autoMassageSeats = prefs.getInt(K_AUTO_MASSAGE_SEATS, DEFAULT_MASSAGE_SEATS),
+                autoMassageLevel = prefs.getInt(K_AUTO_MASSAGE_LEVEL, DEFAULT_MASSAGE_LEVEL),
                 autoDeterOnAlarm = tier4.enabled,
                 autoDeterOnAlert = tier3.enabled,
                 deterVoiceEnabled = tier4.voice != "none",
@@ -654,11 +671,18 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             putBoolean(K_KEEP_RECIRC_AC_OFF, c.keepRecircOnAcOff)
             putBoolean(K_AUTO_SEAT_VENT, c.autoSeatVentEnabled)
             putInt(K_AUTO_SEAT_VENT_MIN_C, c.autoSeatVentMinC)
+            putInt(K_AUTO_SEAT_VENT_SEATS, c.autoSeatVentSeats)
+            putInt(K_AUTO_SEAT_VENT_LEVEL, c.autoSeatVentLevel)
             putBoolean(K_AUTO_SEAT_HEAT, c.autoSeatHeatEnabled)
             putInt(K_AUTO_SEAT_HEAT_MAX_C, c.autoSeatHeatMaxC)
+            putInt(K_AUTO_SEAT_HEAT_SEATS, c.autoSeatHeatSeats)
+            putInt(K_AUTO_SEAT_HEAT_LEVEL, c.autoSeatHeatLevel)
             putBoolean(K_AUTO_STEER_HEAT, c.autoSteerHeatEnabled)
+            putInt(K_AUTO_STEER_HEAT_LEVEL, c.autoSteerHeatLevel)
             putBoolean(K_AUTO_DRIVER_MASSAGE, c.autoDriverMassageEnabled)
             putInt(K_AUTO_MASSAGE_DELAY_MIN, c.autoMassageDelayMin)
+            putInt(K_AUTO_MASSAGE_SEATS, c.autoMassageSeats)
+            putInt(K_AUTO_MASSAGE_LEVEL, c.autoMassageLevel)
             putBoolean(K_DETER_ALARM, c.tier4Deter.enabled)
             putBoolean(K_DETER_ALERT, c.tier3Deter.enabled)
             putBoolean(K_DETER_VOICE, c.tier4Deter.voice != "none")
@@ -694,15 +718,27 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         const val DEFAULT_VALET_IDLE_LOCK_MIN = 5
         const val DEFAULT_VALET_GEOFENCE_M = 300
         const val DEFAULT_VOICE_LANG = "es"
+        const val SEAT_DRIVER = 1
+        const val SEAT_PASSENGER = 2
+        const val SEAT_REAR = 4
         const val DEFAULT_SEAT_VENT_MIN_C = 25
+        const val DEFAULT_SEAT_VENT_SEATS = SEAT_DRIVER or SEAT_PASSENGER
+        const val DEFAULT_SEAT_VENT_LEVEL = 0
         const val DEFAULT_SEAT_HEAT_MAX_C = 14
+        const val DEFAULT_SEAT_HEAT_SEATS = SEAT_DRIVER or SEAT_PASSENGER or SEAT_REAR
+        const val DEFAULT_SEAT_HEAT_LEVEL = 0
+        const val DEFAULT_STEER_HEAT_LEVEL = 0
         const val DEFAULT_MASSAGE_DELAY_MIN = 20
+        const val DEFAULT_MASSAGE_SEATS = SEAT_DRIVER
+        const val DEFAULT_MASSAGE_LEVEL = 2
         val VALET_SPEED_PRESETS_KMH = listOf(20, 30, 40, 50)
         val VALET_IDLE_PRESETS_MIN = listOf(3, 5, 10, 15)
         /** `0` = Off; otherwise meters from Valet handover anchor. */
         val VALET_GEOFENCE_PRESETS_M = listOf(0, 150, 300, 500, 1000)
         val SEAT_VENT_PRESETS_C = listOf(22, 24, 25, 27, 30)
         val SEAT_HEAT_PRESETS_C = listOf(8, 12, 14, 16, 18)
+        val SEAT_LEVEL_PRESETS_AUTO = listOf(0, 1, 2, 3)
+        val MASSAGE_LEVEL_PRESETS = listOf(1, 2, 3)
         val MASSAGE_DELAY_PRESETS_MIN = listOf(0, 15, 20, 30)
 
         const val SEC_SUNSHADE = "sunshade"
@@ -735,11 +771,18 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         private const val K_KEEP_RECIRC_AC_OFF = "rtd_keep_recirc_ac_off"
         private const val K_AUTO_SEAT_VENT = "rtd_auto_seat_vent"
         private const val K_AUTO_SEAT_VENT_MIN_C = "rtd_auto_seat_vent_min_c"
+        private const val K_AUTO_SEAT_VENT_SEATS = "rtd_auto_seat_vent_seats"
+        private const val K_AUTO_SEAT_VENT_LEVEL = "rtd_auto_seat_vent_level"
         private const val K_AUTO_SEAT_HEAT = "rtd_auto_seat_heat"
         private const val K_AUTO_SEAT_HEAT_MAX_C = "rtd_auto_seat_heat_max_c"
+        private const val K_AUTO_SEAT_HEAT_SEATS = "rtd_auto_seat_heat_seats"
+        private const val K_AUTO_SEAT_HEAT_LEVEL = "rtd_auto_seat_heat_level"
         private const val K_AUTO_STEER_HEAT = "rtd_auto_steer_heat"
+        private const val K_AUTO_STEER_HEAT_LEVEL = "rtd_auto_steer_heat_level"
         private const val K_AUTO_DRIVER_MASSAGE = "rtd_auto_driver_massage"
         private const val K_AUTO_MASSAGE_DELAY_MIN = "rtd_auto_massage_delay_min"
+        private const val K_AUTO_MASSAGE_SEATS = "rtd_auto_massage_seats"
+        private const val K_AUTO_MASSAGE_LEVEL = "rtd_auto_massage_level"
         private const val K_DETER_ALARM = "deter_alarm"
         private const val K_DETER_ALERT = "deter_alert"
         private const val K_DETER_VOICE = "deter_voice"
@@ -808,6 +851,17 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             voice = sanitizeDeterVoice(p.voice),
         )
 
+        fun sanitizeSeatMask(raw: Int, allowedBits: Int, fallback: Int): Int {
+            val masked = raw and allowedBits
+            return if (masked != 0) masked else fallback
+        }
+
+        /** Toggles [bit] inside [currentMask], refusing to clear the last remaining selected seat. */
+        fun toggleSeatBit(currentMask: Int, bit: Int, allowedBits: Int): Int {
+            val next = (currentMask xor bit) and allowedBits
+            return if (next != 0) next else (currentMask and allowedBits)
+        }
+
         fun sanitize(c: CarBridgeConfig): CarBridgeConfig {
             val t3 = sanitizeTierProfile(c.tier3Deter)
             val t4 = sanitizeTierProfile(c.tier4Deter)
@@ -815,8 +869,15 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 localCfgVersion = c.localCfgVersion.coerceAtLeast(0L),
                 syncedCfgVersion = c.syncedCfgVersion.coerceAtLeast(0L),
                 autoSeatVentMinC = c.autoSeatVentMinC.coerceIn(18, 35),
+                autoSeatVentSeats = sanitizeSeatMask(c.autoSeatVentSeats, SEAT_DRIVER or SEAT_PASSENGER, DEFAULT_SEAT_VENT_SEATS),
+                autoSeatVentLevel = c.autoSeatVentLevel.coerceIn(0, 3),
                 autoSeatHeatMaxC = c.autoSeatHeatMaxC.coerceIn(0, 22),
+                autoSeatHeatSeats = sanitizeSeatMask(c.autoSeatHeatSeats, SEAT_DRIVER or SEAT_PASSENGER or SEAT_REAR, DEFAULT_SEAT_HEAT_SEATS),
+                autoSeatHeatLevel = c.autoSeatHeatLevel.coerceIn(0, 3),
+                autoSteerHeatLevel = c.autoSteerHeatLevel.coerceIn(0, 3),
                 autoMassageDelayMin = c.autoMassageDelayMin.coerceIn(0, 60),
+                autoMassageSeats = sanitizeSeatMask(c.autoMassageSeats, SEAT_DRIVER or SEAT_PASSENGER, DEFAULT_MASSAGE_SEATS),
+                autoMassageLevel = c.autoMassageLevel.coerceIn(1, 3),
                 voiceLang = if (c.voiceLang.equals("en", ignoreCase = true)) "en" else "es",
                 tier3Deter = t3,
                 tier4Deter = t4,
@@ -847,9 +908,11 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             val s = sanitize(bridge)
             val sunRaw = "sun:$sunshadeEnabled:${sunriseOffsetMin.coerceIn(-120, 120)}:${sunsetOffsetMin.coerceIn(-120, 120)}:$sunshadeSkipCoveredZones"
             val rtdRaw = "rtd:${s.defaultComfortOnConnect}:${s.preserveSmartClimateHandoff}" +
-                ":${s.keepRecircOnAcOff}:${s.autoSeatVentEnabled}:${s.autoSeatVentMinC}" +
-                ":${s.autoSeatHeatEnabled}:${s.autoSeatHeatMaxC}:${s.autoSteerHeatEnabled}" +
-                ":${s.autoDriverMassageEnabled}:${s.autoMassageDelayMin}"
+                ":${s.keepRecircOnAcOff}" +
+                ":${s.autoSeatVentEnabled}:${s.autoSeatVentMinC}:${s.autoSeatVentSeats}:${s.autoSeatVentLevel}" +
+                ":${s.autoSeatHeatEnabled}:${s.autoSeatHeatMaxC}:${s.autoSeatHeatSeats}:${s.autoSeatHeatLevel}" +
+                ":${s.autoSteerHeatEnabled}:${s.autoSteerHeatLevel}" +
+                ":${s.autoDriverMassageEnabled}:${s.autoMassageDelayMin}:${s.autoMassageSeats}:${s.autoMassageLevel}"
             val t3 = s.tier3Deter
             val t4 = s.tier4Deter
             val detRaw = "det:${s.voiceLang}" +
@@ -991,11 +1054,18 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 put("keepRecircOnAcOff", s.keepRecircOnAcOff)
                 put("autoSeatVentEnabled", s.autoSeatVentEnabled)
                 put("autoSeatVentMinC", s.autoSeatVentMinC)
+                put("autoSeatVentSeats", s.autoSeatVentSeats)
+                put("autoSeatVentLevel", s.autoSeatVentLevel)
                 put("autoSeatHeatEnabled", s.autoSeatHeatEnabled)
                 put("autoSeatHeatMaxC", s.autoSeatHeatMaxC)
+                put("autoSeatHeatSeats", s.autoSeatHeatSeats)
+                put("autoSeatHeatLevel", s.autoSeatHeatLevel)
                 put("autoSteerHeatEnabled", s.autoSteerHeatEnabled)
+                put("autoSteerHeatLevel", s.autoSteerHeatLevel)
                 put("autoDriverMassageEnabled", s.autoDriverMassageEnabled)
                 put("autoMassageDelayMin", s.autoMassageDelayMin)
+                put("autoMassageSeats", s.autoMassageSeats)
+                put("autoMassageLevel", s.autoMassageLevel)
             }
             putJsonObject("deterrence") {
                 val t3 = s.tier3Deter
