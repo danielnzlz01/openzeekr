@@ -8,19 +8,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.openzeekr.app.Deps
 import com.openzeekr.app.R
+import com.openzeekr.app.carlogs.ChargingTrackerSection
+import com.openzeekr.app.carlogs.TripLogSection
 import com.openzeekr.app.parkeddrain.ParkedDrainSection
 import com.openzeekr.app.ui.theme.Brand
 
 /**
- * Dedicated **Trackers** tab for battery drain telemetry and future charging/efficiency trackers.
+ * Dedicated **Trackers** tab combining:
+ *  - Passive Parked Drain Tracker
+ *  - Offline Charging & Cost Tracker (BT-first + ntfy fallback, Home/Public tariffs & receipts)
+ *  - Offline Trip & Efficiency Log (distance, Wh/km, regen %, routes)
  */
 @Composable
 fun TrackersScreen(
@@ -28,21 +31,27 @@ fun TrackersScreen(
     snackbar: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val gridSpacing = if (Brand.isStudio) 12.dp else 16.dp
+    val balancedContent: @Composable () -> Unit = {
+        com.openzeekr.app.foldable.AdaptiveTwoColumns(
+            left = listOf(
+                { ChargingTrackerSection(snackbar = snackbar) },
+                { ParkedDrainSection(deps, snackbar) },
+            ),
+            right = listOf(
+                { TripLogSection() },
+            ),
+            spacing = gridSpacing,
+        )
+    }
+
     if (Brand.isStudio) {
         StudioPage(modifier) {
             StudioPageHeader(
                 stringResource(R.string.nav_tab_trackers),
                 stringResource(R.string.trackers_subtitle),
             )
-            ParkedDrainSection(deps, snackbar)
-            StudioCard {
-                StudioCardTitle(
-                    stringResource(R.string.trackers_charging_title),
-                    stringResource(R.string.trackers_charging_sub),
-                ) {
-                    StudioPill(stringResource(R.string.trackers_coming_soon), Brand.muted)
-                }
-            }
+            balancedContent()
         }
     } else {
         Column(
@@ -52,12 +61,7 @@ fun TrackersScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            ParkedDrainSection(deps, snackbar)
-            SectionHeader(stringResource(R.string.trackers_charging_title))
-            CockpitCard {
-                Text(stringResource(R.string.trackers_charging_sub), fontSize = 12.sp, color = Brand.muted)
-                Text(stringResource(R.string.trackers_coming_soon), fontSize = 11.5.sp, color = Brand.faint)
-            }
+            balancedContent()
             Spacer(Modifier.size(8.dp))
         }
     }

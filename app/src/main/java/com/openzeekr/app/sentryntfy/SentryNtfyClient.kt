@@ -101,10 +101,14 @@ object SentryNtfyClient {
             get() = tags.any { it.equals("usb", ignoreCase = true) } &&
                 tags.any { it.equals("photo", ignoreCase = true) }
 
+        val isLogsSyncReply: Boolean
+            get() = tags.any { it.equals("logs", ignoreCase = true) } &&
+                tags.any { it.equals("sync", ignoreCase = true) }
+
         /** Control/telemetry replies that should never pollute the Sentry camera alert list. */
         val isSilentControlReply: Boolean
             get() = isSunshadeAck || isCfgAck || isStatusReply || isSecureAck || isFindAck ||
-                isWarnAck || isActionAck || isUsbListReply || isUsbPhotoReply
+                isWarnAck || isActionAck || isUsbListReply || isUsbPhotoReply || isLogsSyncReply
 
         val isAckOk: Boolean
             get() = tags.any { it.equals("ok", ignoreCase = true) }
@@ -906,6 +910,40 @@ object SentryNtfyClient {
             check(valid) { "Invalid JPEG/PNG" }
             bytes
         }
+    }
+
+    /** Requests incremental Trip & Charging logs over `ntfy` (`cmd: "sync_logs"`) as away-from-car fallback. */
+    suspend fun requestSyncLogs(
+        serverUrl: String,
+        topic: String,
+        sinceTripId: Long,
+        sinceChargeId: Long,
+        limit: Int = 25,
+        maxWaitMs: Long = 14_000L,
+    ): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        if (base.isEmpty() || cmdTopic.isEmpty()) return@withContext null
+        val reqId = newRequestId()
+        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: return@withContext null
+        val payload = buildJsonObject {
+            put("cmd", "sync_logs")
+            put("sinceTripId", sinceTripId.coerceAtLeast(0L))
+            put("sinceChargeId", sinceChargeId.coerceAtLeast(0L))
+            put("limit", limit.coerceIn(1, 40))
+            put("reqId", reqId)
+            put("ts", System.currentTimeMillis() / 1000L)
+        }.toString()
+        val pubOk = runCatching {
+            val req = Request.Builder().url(url).post(payload.toRequestBody(jsonMediaType)).build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+        if (!pubOk) return@withContext null
+        val reply = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "1m") {
+            it.isLogsSyncReply && it.requestIdTag == reqId
+        } ?: return@withContext null
+        if (!reply.isAckOk || reply.message.isBlank()) return@withContext null
+        reply.message
     }
 
     /** Fetch cached messages since [sinceCursorOrDuration] (`poll=1` closes immediately, 0 idle stream). */

@@ -1,0 +1,543 @@
+package com.openzeekr.app.carlogs
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+data class TripLogEntry(
+    val id: Long,
+    val startSec: Long,
+    val endSec: Long,
+    val distKm: Double,
+    val startSoc: Int,
+    val endSoc: Int,
+    val startRangeKm: Int,
+    val endRangeKm: Int,
+    val avgSpeedKmh: Double,
+    val maxSpeedKmh: Int,
+    val regenPct: Int,
+    val avgOutC: Double? = null,
+    val startZone: String = "",
+    val endZone: String = "",
+) {
+    val durationMin: Int get() = (((endSec - startSec).coerceAtLeast(0L) + 30L) / 60L).toInt()
+    val socUsedPct: Int get() = if (startSoc in 0..100 && endSoc in 0..100) (startSoc - endSoc).coerceAtLeast(0) else 0
+
+    fun estimatedKwh(batteryCapacityKwh: Double): Double =
+        (socUsedPct / 100.0) * batteryCapacityKwh.coerceIn(40.0, 150.0)
+
+    fun whPerKm(batteryCapacityKwh: Double): Int? {
+        if (distKm < 0.5 || socUsedPct <= 0) return null
+        val wh = estimatedKwh(batteryCapacityKwh) * 1000.0
+        val v = (wh / distKm).toInt()
+        return v.takeIf { it in 50..600 }
+    }
+}
+
+data class ChargeLogEntry(
+    val id: Long,
+    val startSec: Long,
+    val endSec: Long,
+    val startSoc: Int,
+    val endSoc: Int,
+    val startRangeKm: Int,
+    val endRangeKm: Int,
+    val startBattC: Double? = null,
+    val peakBattC: Double? = null,
+    val zoneName: String = "",
+    // User-editable receipt overrides (preserved across re-syncs)
+    val paidCost: Double? = null,
+    val exactKwh: Double? = null,
+    val chargerName: String = "",
+    val note: String = "",
+) {
+    val durationMin: Int get() = (((endSec - startSec).coerceAtLeast(0L) + 30L) / 60L).toInt()
+    val socGainPct: Int get() = if (startSoc in 0..100 && endSoc in 0..100) (endSoc - startSoc).coerceAtLeast(0) else 0
+
+    fun isHomeCharge(homeZoneHint: String): Boolean {
+        val z = zoneName.trim()
+        if (z.isEmpty()) return false
+        val hint = homeZoneHint.trim()
+        if (hint.isNotEmpty() && z.equals(hint, ignoreCase = true)) return true
+        return z.equals("Home", ignoreCase = true) || z.equals("Casa", ignoreCase = true)
+    }
+
+    fun effectiveKwh(batteryCapacityKwh: Double): Double {
+        exactKwh?.takeIf { it > 0.0 }?.let { return it }
+        return (socGainPct / 100.0) * batteryCapacityKwh.coerceIn(40.0, 150.0)
+    }
+
+    fun effectiveCost(tariffs: TariffConfig): Double {
+        paidCost?.takeIf { it >= 0.0 }?.let { return it }
+        val kwh = effectiveKwh(tariffs.batteryCapacityKwh)
+        val rate = if (isHomeCharge(tariffs.homeZoneName)) tariffs.homeRatePerKwh else tariffs.publicRatePerKwh
+        return kwh * rate.coerceAtLeast(0.0)
+    }
+
+    val isReceiptEdited: Boolean get() = paidCost != null || exactKwh != null || chargerName.isNotBlank()
+
+    fun avgPowerKw(batteryCapacityKwh: Double): Double? {
+        val durHours = (endSec - startSec).coerceAtLeast(0L) / 3600.0
+        if (durHours < (2.0 / 60.0)) return null
+        val kw = effectiveKwh(batteryCapacityKwh) / durHours
+        return kw.takeIf { it in 0.5..500.0 }
+    }
+}
+
+data class TariffConfig(
+    val currency: String = "MXN",
+    val batteryCapacityKwh: Double = 100.0,
+    val homeRatePerKwh: Double = 3.50,
+    val publicRatePerKwh: Double = 8.50,
+    val homeZoneName: String = "Home",
+) {
+    fun symbol(): String = when (currency.uppercase(Locale.ROOT)) {
+        "EUR" -> "€"
+        "USD" -> "US$"
+        else -> "$"
+    }
+
+    fun formatMoney(amount: Double): String =
+        String.format(Locale.US, "%s%.2f", symbol(), amount.coerceAtLeast(0.0))
+}
+
+data class MonthlyLogsSummary(
+    val totalChargedKwh: Double,
+    val totalChargeCost: Double,
+    val homeSessions: Int,
+    val publicSessions: Int,
+    val totalTripKm: Double,
+    val tripCount: Int,
+    val avgWhPerKm: Int?,
+    val avgRegenPct: Int?,
+)
+
+data class CarLogsState(
+    val trips: List<TripLogEntry> = emptyList(),
+    val charges: List<ChargeLogEntry> = emptyList(),
+    val lastTripId: Long = 0L,
+    val lastChargeId: Long = 0L,
+    val lastSyncedAtMs: Long = 0L,
+    val lastTransport: String = "",
+    val tariffs: TariffConfig = TariffConfig(),
+) {
+    fun monthlySummary(nowMs: Long = System.currentTimeMillis()): MonthlyLogsSummary {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH)
+        fun inCurrentMonth(epochSec: Long): Boolean {
+            if (epochSec <= 0L) return false
+            val c = Calendar.getInstance().apply { timeInMillis = epochSec * 1000L }
+            return c.get(Calendar.YEAR) == year && c.get(Calendar.MONTH) == month
+        }
+
+        val monthCharges = charges.filter { inCurrentMonth(it.startSec) }
+        val totalKwh = monthCharges.sumOf { it.effectiveKwh(tariffs.batteryCapacityKwh) }
+        val totalCost = monthCharges.sumOf { it.effectiveCost(tariffs) }
+        val homeCount = monthCharges.count { it.isHomeCharge(tariffs.homeZoneName) }
+        val pubCount = monthCharges.size - homeCount
+
+        val monthTrips = trips.filter { inCurrentMonth(it.startSec) }
+        val totalKm = monthTrips.sumOf { it.distKm }
+        val effList = monthTrips.mapNotNull { it.whPerKm(tariffs.batteryCapacityKwh) }
+        val avgWh = if (effList.isNotEmpty()) effList.average().toInt() else null
+        val regenList = monthTrips.filter { it.distKm >= 0.5 }.map { it.regenPct }
+        val avgRegen = if (regenList.isNotEmpty()) regenList.average().toInt() else null
+
+        return MonthlyLogsSummary(
+            totalChargedKwh = totalKwh,
+            totalChargeCost = totalCost,
+            homeSessions = homeCount,
+            publicSessions = pubCount,
+            totalTripKm = totalKm,
+            tripCount = monthTrips.size,
+            avgWhPerKm = avgWh,
+            avgRegenPct = avgRegen,
+        )
+    }
+}
+
+data class ParsedLogsDelta(
+    val trips: List<TripLogEntry>,
+    val charges: List<ChargeLogEntry>,
+    val latestTripId: Long,
+    val latestChargeId: Long,
+)
+
+/**
+ * Isolated store for synced offline Trip & Charging Logs + configurable Home/Public tariffs
+ * and per-session receipt overrides.
+ */
+class CarLogsStore private constructor(private val prefs: SharedPreferences) {
+
+    private val lock = Any()
+    private val _state = MutableStateFlow(read())
+    val state: StateFlow<CarLogsState> = _state.asStateFlow()
+
+    fun current(): CarLogsState = _state.value
+
+    fun updateTariffs(transform: (TariffConfig) -> TariffConfig): CarLogsState = synchronized(lock) {
+        val prev = _state.value
+        val t = sanitizeTariffs(transform(prev.tariffs))
+        val next = prev.copy(tariffs = t)
+        write(next)
+        _state.value = next
+        next
+    }
+
+    fun updateChargeReceipt(
+        chargeId: Long,
+        paidCost: Double?,
+        exactKwh: Double?,
+        chargerName: String,
+        note: String,
+    ): CarLogsState = synchronized(lock) {
+        val prev = _state.value
+        val updated = prev.charges.map { c ->
+            if (c.id == chargeId) {
+                c.copy(
+                    paidCost = paidCost?.takeIf { it.isFinite() && it >= 0.0 },
+                    exactKwh = exactKwh?.takeIf { it.isFinite() && it > 0.0 },
+                    chargerName = chargerName.trim().take(48),
+                    note = note.trim().take(120),
+                )
+            } else {
+                c
+            }
+        }
+        val next = prev.copy(charges = updated)
+        write(next)
+        _state.value = next
+        next
+    }
+
+    fun mergeSyncDelta(
+        delta: ParsedLogsDelta,
+        transport: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Pair<Int, Int> = synchronized(lock) {
+        val prev = _state.value
+        val (mergedTrips, addedTrips) = mergeTrips(prev.trips, delta.trips)
+        val (mergedCharges, addedCharges) = mergeCharges(prev.charges, delta.charges)
+        val nextTripId = maxOf(prev.lastTripId, delta.latestTripId, mergedTrips.maxOfOrNull { it.id } ?: 0L)
+        val nextChargeId = maxOf(prev.lastChargeId, delta.latestChargeId, mergedCharges.maxOfOrNull { it.id } ?: 0L)
+        val next = prev.copy(
+            trips = mergedTrips,
+            charges = mergedCharges,
+            lastTripId = nextTripId,
+            lastChargeId = nextChargeId,
+            lastSyncedAtMs = nowMs,
+            lastTransport = transport,
+        )
+        write(next)
+        _state.value = next
+        addedTrips to addedCharges
+    }
+
+    fun exportCsv(): String = buildCsv(_state.value)
+
+    private fun read(): CarLogsState {
+        val trips = parseTripsArray(prefs.getString(K_TRIPS_JSON, "").orEmpty())
+        val charges = parseChargesArray(prefs.getString(K_CHARGES_JSON, "").orEmpty())
+        val tariffs = sanitizeTariffs(
+            TariffConfig(
+                currency = prefs.getString(K_CURRENCY, "MXN").orEmpty(),
+                batteryCapacityKwh = prefs.getFloat(K_BATT_KWH, 100.0f).toDouble(),
+                homeRatePerKwh = prefs.getFloat(K_HOME_RATE, 3.50f).toDouble(),
+                publicRatePerKwh = prefs.getFloat(K_PUBLIC_RATE, 8.50f).toDouble(),
+                homeZoneName = prefs.getString(K_HOME_ZONE, "Home").orEmpty(),
+            ),
+        )
+        return CarLogsState(
+            trips = trips,
+            charges = charges,
+            lastTripId = prefs.getLong(K_LAST_TRIP_ID, trips.maxOfOrNull { it.id } ?: 0L),
+            lastChargeId = prefs.getLong(K_LAST_CHARGE_ID, charges.maxOfOrNull { it.id } ?: 0L),
+            lastSyncedAtMs = prefs.getLong(K_LAST_SYNCED_MS, 0L),
+            lastTransport = prefs.getString(K_LAST_TRANSPORT, "").orEmpty(),
+            tariffs = tariffs,
+        )
+    }
+
+    private fun write(s: CarLogsState) {
+        prefs.edit()
+            .putString(K_TRIPS_JSON, serializeTrips(s.trips))
+            .putString(K_CHARGES_JSON, serializeCharges(s.charges))
+            .putLong(K_LAST_TRIP_ID, s.lastTripId)
+            .putLong(K_LAST_CHARGE_ID, s.lastChargeId)
+            .putLong(K_LAST_SYNCED_MS, s.lastSyncedAtMs)
+            .putString(K_LAST_TRANSPORT, s.lastTransport)
+            .putString(K_CURRENCY, s.tariffs.currency)
+            .putFloat(K_BATT_KWH, s.tariffs.batteryCapacityKwh.toFloat())
+            .putFloat(K_HOME_RATE, s.tariffs.homeRatePerKwh.toFloat())
+            .putFloat(K_PUBLIC_RATE, s.tariffs.publicRatePerKwh.toFloat())
+            .putString(K_HOME_ZONE, s.tariffs.homeZoneName)
+            .apply()
+    }
+
+    companion object {
+        const val MAX_STORED = 200
+        val CURRENCIES = listOf("MXN", "USD", "EUR")
+
+        private const val PREFS_NAME = "oz_car_logs"
+        private const val K_TRIPS_JSON = "trips_json"
+        private const val K_CHARGES_JSON = "charges_json"
+        private const val K_LAST_TRIP_ID = "last_trip_id"
+        private const val K_LAST_CHARGE_ID = "last_charge_id"
+        private const val K_LAST_SYNCED_MS = "last_synced_ms"
+        private const val K_LAST_TRANSPORT = "last_transport"
+        private const val K_CURRENCY = "tariff_currency"
+        private const val K_BATT_KWH = "tariff_batt_kwh"
+        private const val K_HOME_RATE = "tariff_home_rate"
+        private const val K_PUBLIC_RATE = "tariff_public_rate"
+        private const val K_HOME_ZONE = "tariff_home_zone"
+
+        private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+        @Volatile
+        private var instance: CarLogsStore? = null
+
+        fun get(context: Context): CarLogsStore {
+            instance?.let { return it }
+            return synchronized(this) {
+                instance ?: CarLogsStore(
+                    context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+                ).also { instance = it }
+            }
+        }
+
+        fun sanitizeTariffs(t: TariffConfig): TariffConfig = t.copy(
+            currency = t.currency.trim().uppercase(Locale.ROOT).takeIf { it in CURRENCIES } ?: "MXN",
+            batteryCapacityKwh = t.batteryCapacityKwh.takeIf { it.isFinite() }?.coerceIn(40.0, 150.0) ?: 100.0,
+            homeRatePerKwh = t.homeRatePerKwh.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0) ?: 3.50,
+            publicRatePerKwh = t.publicRatePerKwh.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0) ?: 8.50,
+            homeZoneName = t.homeZoneName.trim().ifBlank { "Home" }.take(32),
+        )
+
+        /** Pure parser for `cmd: "sync_logs"` JSON returned by `zeekr-shortcut-car`. */
+        fun parseSyncPayloadJson(rawJson: String): ParsedLogsDelta? {
+            val trimmed = rawJson.trim()
+            if (trimmed.isEmpty() || !trimmed.startsWith("{")) return null
+            val root = runCatching { json.parseToJsonElement(trimmed).jsonObject }.getOrNull() ?: return null
+            val trips = (root["trips"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.let(::tripFromJson) }.orEmpty()
+            val charges = (root["charges"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.let(::chargeFromJson) }.orEmpty()
+            val latestTrip = root.longOf("latestTripId") ?: (trips.maxOfOrNull { it.id } ?: 0L)
+            val latestCharge = root.longOf("latestChargeId") ?: (charges.maxOfOrNull { it.id } ?: 0L)
+            return ParsedLogsDelta(trips = trips, charges = charges, latestTripId = latestTrip, latestChargeId = latestCharge)
+        }
+
+        /** Pure merge preserving newest-first order and deduplicating by ID. */
+        fun mergeTrips(existing: List<TripLogEntry>, incoming: List<TripLogEntry>): Pair<List<TripLogEntry>, Int> {
+            val map = LinkedHashMap<Long, TripLogEntry>()
+            existing.forEach { map[it.id] = it }
+            var added = 0
+            incoming.forEach { t ->
+                if (!map.containsKey(t.id)) added++
+                map[t.id] = t
+            }
+            val sorted = map.values.sortedByDescending { it.startSec }.take(MAX_STORED)
+            return sorted to added
+        }
+
+        /** Pure merge preserving user receipt overrides on existing charge IDs. */
+        fun mergeCharges(existing: List<ChargeLogEntry>, incoming: List<ChargeLogEntry>): Pair<List<ChargeLogEntry>, Int> {
+            val map = LinkedHashMap<Long, ChargeLogEntry>()
+            existing.forEach { map[it.id] = it }
+            var added = 0
+            incoming.forEach { c ->
+                val prev = map[c.id]
+                if (prev == null) {
+                    added++
+                    map[c.id] = c
+                } else {
+                    map[c.id] = c.copy(
+                        paidCost = prev.paidCost,
+                        exactKwh = prev.exactKwh,
+                        chargerName = prev.chargerName,
+                        note = prev.note,
+                    )
+                }
+            }
+            val sorted = map.values.sortedByDescending { it.startSec }.take(MAX_STORED)
+            return sorted to added
+        }
+
+        fun buildCsv(state: CarLogsState): String {
+            val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+            val sb = StringBuilder()
+            sb.appendLine("# CHARGING SESSIONS (${state.tariffs.currency})")
+            sb.appendLine("id,start,end,duration_min,start_soc,end_soc,gain_pct,kwh,cost,zone,charger,note")
+            state.charges.forEach { c ->
+                val kwh = String.format(Locale.US, "%.2f", c.effectiveKwh(state.tariffs.batteryCapacityKwh))
+                val cost = String.format(Locale.US, "%.2f", c.effectiveCost(state.tariffs))
+                sb.appendLine(
+                    listOf(
+                        c.id,
+                        fmt.format(Date(c.startSec * 1000L)),
+                        fmt.format(Date(c.endSec * 1000L)),
+                        c.durationMin,
+                        c.startSoc,
+                        c.endSoc,
+                        c.socGainPct,
+                        kwh,
+                        cost,
+                        csvEsc(c.zoneName),
+                        csvEsc(c.chargerName),
+                        csvEsc(c.note),
+                    ).joinToString(","),
+                )
+            }
+            sb.appendLine()
+            sb.appendLine("# TRIPS")
+            sb.appendLine("id,start,end,duration_min,dist_km,start_soc,end_soc,wh_per_km,avg_kmh,max_kmh,regen_pct,from_zone,to_zone")
+            state.trips.forEach { t ->
+                val wh = t.whPerKm(state.tariffs.batteryCapacityKwh)?.toString() ?: ""
+                sb.appendLine(
+                    listOf(
+                        t.id,
+                        fmt.format(Date(t.startSec * 1000L)),
+                        fmt.format(Date(t.endSec * 1000L)),
+                        t.durationMin,
+                        String.format(Locale.US, "%.1f", t.distKm),
+                        t.startSoc,
+                        t.endSoc,
+                        wh,
+                        String.format(Locale.US, "%.1f", t.avgSpeedKmh),
+                        t.maxSpeedKmh,
+                        t.regenPct,
+                        csvEsc(t.startZone),
+                        csvEsc(t.endZone),
+                    ).joinToString(","),
+                )
+            }
+            return sb.toString()
+        }
+
+        private fun csvEsc(raw: String): String {
+            val clean = raw.replace("\"", "\"\"")
+            return if (',' in clean || '"' in clean || '\n' in clean) "\"$clean\"" else clean
+        }
+
+        private fun serializeTrips(list: List<TripLogEntry>): String = buildJsonArray {
+            list.forEach { t ->
+                add(
+                    buildJsonObject {
+                        put("id", t.id)
+                        put("startSec", t.startSec)
+                        put("endSec", t.endSec)
+                        put("distKm", t.distKm)
+                        put("startSoc", t.startSoc)
+                        put("endSoc", t.endSoc)
+                        put("startRangeKm", t.startRangeKm)
+                        put("endRangeKm", t.endRangeKm)
+                        put("avgSpeedKmh", t.avgSpeedKmh)
+                        put("maxSpeedKmh", t.maxSpeedKmh)
+                        put("regenPct", t.regenPct)
+                        t.avgOutC?.let { put("avgOutC", it) }
+                        if (t.startZone.isNotEmpty()) put("startZone", t.startZone)
+                        if (t.endZone.isNotEmpty()) put("endZone", t.endZone)
+                    },
+                )
+            }
+        }.toString()
+
+        private fun serializeCharges(list: List<ChargeLogEntry>): String = buildJsonArray {
+            list.forEach { c ->
+                add(
+                    buildJsonObject {
+                        put("id", c.id)
+                        put("startSec", c.startSec)
+                        put("endSec", c.endSec)
+                        put("startSoc", c.startSoc)
+                        put("endSoc", c.endSoc)
+                        put("startRangeKm", c.startRangeKm)
+                        put("endRangeKm", c.endRangeKm)
+                        c.startBattC?.let { put("startBattC", it) }
+                        c.peakBattC?.let { put("peakBattC", it) }
+                        if (c.zoneName.isNotEmpty()) put("zoneName", c.zoneName)
+                        c.paidCost?.let { put("paidCost", it) }
+                        c.exactKwh?.let { put("exactKwh", it) }
+                        if (c.chargerName.isNotEmpty()) put("chargerName", c.chargerName)
+                        if (c.note.isNotEmpty()) put("note", c.note)
+                    },
+                )
+            }
+        }.toString()
+
+        private fun parseTripsArray(raw: String): List<TripLogEntry> {
+            if (raw.isBlank()) return emptyList()
+            val arr = runCatching { json.parseToJsonElement(raw).jsonArray }.getOrNull() ?: return emptyList()
+            return arr.mapNotNull { (it as? JsonObject)?.let(::tripFromJson) }
+        }
+
+        private fun parseChargesArray(raw: String): List<ChargeLogEntry> {
+            if (raw.isBlank()) return emptyList()
+            val arr = runCatching { json.parseToJsonElement(raw).jsonArray }.getOrNull() ?: return emptyList()
+            return arr.mapNotNull { (it as? JsonObject)?.let(::chargeFromJson) }
+        }
+
+        private fun tripFromJson(o: JsonObject): TripLogEntry? {
+            val id = o.longOf("id") ?: return null
+            return TripLogEntry(
+                id = id,
+                startSec = o.longOf("startSec") ?: 0L,
+                endSec = o.longOf("endSec") ?: 0L,
+                distKm = o.doubleOf("distKm") ?: 0.0,
+                startSoc = o.intOf("startSoc") ?: -1,
+                endSoc = o.intOf("endSoc") ?: -1,
+                startRangeKm = o.intOf("startRangeKm") ?: -1,
+                endRangeKm = o.intOf("endRangeKm") ?: -1,
+                avgSpeedKmh = o.doubleOf("avgSpeedKmh") ?: 0.0,
+                maxSpeedKmh = o.intOf("maxSpeedKmh") ?: 0,
+                regenPct = o.intOf("regenPct") ?: 0,
+                avgOutC = o.doubleOf("avgOutC"),
+                startZone = o.strOf("startZone").orEmpty(),
+                endZone = o.strOf("endZone").orEmpty(),
+            )
+        }
+
+        private fun chargeFromJson(o: JsonObject): ChargeLogEntry? {
+            val id = o.longOf("id") ?: return null
+            return ChargeLogEntry(
+                id = id,
+                startSec = o.longOf("startSec") ?: 0L,
+                endSec = o.longOf("endSec") ?: 0L,
+                startSoc = o.intOf("startSoc") ?: -1,
+                endSoc = o.intOf("endSoc") ?: -1,
+                startRangeKm = o.intOf("startRangeKm") ?: -1,
+                endRangeKm = o.intOf("endRangeKm") ?: -1,
+                startBattC = o.doubleOf("startBattC"),
+                peakBattC = o.doubleOf("peakBattC"),
+                zoneName = o.strOf("zoneName").orEmpty(),
+                paidCost = o.doubleOf("paidCost"),
+                exactKwh = o.doubleOf("exactKwh"),
+                chargerName = o.strOf("chargerName").orEmpty(),
+                note = o.strOf("note").orEmpty(),
+            )
+        }
+
+        private fun JsonObject.strOf(k: String): String? = (this[k] as? JsonPrimitive)?.contentOrNull
+        private fun JsonObject.intOf(k: String): Int? = (this[k] as? JsonPrimitive)?.intOrNull
+        private fun JsonObject.longOf(k: String): Long? = (this[k] as? JsonPrimitive)?.longOrNull
+        private fun JsonObject.doubleOf(k: String): Double? = (this[k] as? JsonPrimitive)?.doubleOrNull
+    }
+}
