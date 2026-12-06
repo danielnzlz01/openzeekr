@@ -417,3 +417,50 @@ fun FoldableReadableContainer(
         }
     }
 }
+
+/**
+ * Unfolded `62% / 38%` layout for single-column upstream utility tabs (`Schedule`, `Key`,
+ * `Updates`, `Android Auto`, `Settings`): keeps upstream buttons & cards at their natural ~400 dp
+ * phone design width on the left while displaying a live [FoldableCarGlancePane] sidebar on the
+ * right (zero edits to upstream screens).
+ */
+@Composable
+fun FoldableUtilityWithGlance(
+    mainContent: @Composable (Modifier) -> Unit,
+    glanceContent: @Composable (Modifier) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        if (maxWidth.value.toInt() < FoldableMetrics.DUAL_PANE_CONTENT_DP) {
+            mainContent(Modifier.fillMaxSize())
+            return@BoxWithConstraints
+        }
+        val studio = Brand.isStudio
+        Row(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .weight(0.62f)
+                    .fillMaxHeight(),
+            ) {
+                mainContent(Modifier.fillMaxSize())
+            }
+            if (!studio) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .width(1.dp)
+                        .background(Brand.line),
+                )
+            } else {
+                Spacer(Modifier.width(2.dp))
+            }
+            Box(
+                Modifier
+                    .weight(0.38f)
+                    .fillMaxHeight(),
+            ) {
+                glanceContent(Modifier.fillMaxSize())
+            }
+        }
+    }
+}

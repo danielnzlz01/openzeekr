@@ -275,6 +275,43 @@ fun AdaptiveSideBySidePair(
 }
 
 /**
+ * Places two independent cards side-by-side (`Row` of `weight(1f)`) when wide (`>= 540 dp`),
+ * or stacks them vertically when narrow — ideal for height-matched card pairs on `Automations`
+ * without forcing `IntrinsicSize.Min` or adding a divider between rounded cards.
+ */
+@Composable
+fun AdaptivePairedRow(
+    first: @Composable () -> Unit,
+    second: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    spacing: Dp = 12.dp,
+) {
+    val ctx = LocalContext.current
+    val cfg by remember(ctx) { FoldableUiStore.get(ctx).state }.collectAsState()
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val twoCol = FoldableMetrics.shouldUseTwoColumns(maxWidth.value.toInt(), cfg.enabled)
+        if (!twoCol) {
+            Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(spacing),
+            ) {
+                first()
+                second()
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(spacing),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Box(Modifier.weight(1f)) { first() }
+                Box(Modifier.weight(1f)) { second() }
+            }
+        }
+    }
+}
+
+/**
  * Compact Appearance toggle allowing the user to enable/disable the unfolded dual-pane +
  * navigation rail layout anytime (works in both Studio and Classic Settings).
  */

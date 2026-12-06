@@ -204,24 +204,48 @@ fun ParkedDrainSection(
             )
 
             if (cfg.enabled) {
-                if (active != null) {
-                    ActiveParkBox(active = active, nowMs = nowMs)
+                val refreshText = if (checking) {
+                    stringResource(R.string.drain_checking)
+                } else if (active != null) {
+                    stringResource(R.string.drain_refresh_now)
+                } else {
+                    stringResource(R.string.drain_start_or_check_now)
                 }
-
-                StudioButton(
-                    text = if (checking) {
-                        stringResource(R.string.drain_checking)
-                    } else if (active != null) {
-                        stringResource(R.string.drain_refresh_now)
+                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val wide = maxWidth.value.toInt() >= com.openzeekr.app.foldable.FoldableMetrics.TWO_COLUMN_PANE_DP
+                    if (wide && active != null) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
+                                ActiveParkBox(active = active, nowMs = nowMs)
+                            }
+                            StudioButton(
+                                text = stringResource(R.string.foldable_refresh_short),
+                                style = StudioButtonStyle.Tonal,
+                                busy = checking,
+                                enabled = !checking,
+                                onClick = ::runRefresh,
+                            )
+                        }
                     } else {
-                        stringResource(R.string.drain_start_or_check_now)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    style = StudioButtonStyle.Tonal,
-                    busy = checking,
-                    enabled = !checking,
-                    onClick = ::runRefresh,
-                )
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (active != null) {
+                                ActiveParkBox(active = active, nowMs = nowMs)
+                            }
+                            StudioButton(
+                                text = refreshText,
+                                modifier = Modifier.fillMaxWidth(),
+                                style = StudioButtonStyle.Tonal,
+                                busy = checking,
+                                enabled = !checking,
+                                onClick = ::runRefresh,
+                            )
+                        }
+                    }
+                }
 
                 StudioDivider()
                 SentryComparisonBlock(stats = stats)
@@ -236,18 +260,21 @@ fun ParkedDrainSection(
                 if (cfg.history.isEmpty()) {
                     StudioNote(stringResource(R.string.drain_empty_note), icon = Icons.Outlined.BatteryAlert)
                 } else {
-                    val visible = if (showAllHistory) cfg.history else cfg.history.take(5)
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        visible.forEach { session ->
-                            DrainSessionRow(
-                                session = session,
-                                batteryCapacityKwh = cfg.batteryCapacityKwh,
-                                distanceUnit = appCfg.distanceUnit,
-                                context = ctx,
-                            )
-                        }
-                    }
-                    if (cfg.history.size > 5) {
+                    val visible = if (showAllHistory) cfg.history else cfg.history.take(6)
+                    com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(
+                        items = visible.map { session ->
+                            {
+                                DrainSessionRow(
+                                    session = session,
+                                    batteryCapacityKwh = cfg.batteryCapacityKwh,
+                                    distanceUnit = appCfg.distanceUnit,
+                                    context = ctx,
+                                )
+                            }
+                        },
+                        spacing = 8.dp,
+                    )
+                    if (cfg.history.size > 6) {
                         TextButton(onClick = { showAllHistory = !showAllHistory }) {
                             Text(
                                 text = if (showAllHistory) {
@@ -364,16 +391,21 @@ fun ParkedDrainSection(
                     if (cfg.history.isEmpty()) {
                         Text(stringResource(R.string.drain_empty_note), fontSize = 11.5.sp, color = Brand.muted)
                     } else {
-                        val visible = if (showAllHistory) cfg.history else cfg.history.take(5)
-                        visible.forEach { session ->
-                            DrainSessionRow(
-                                session = session,
-                                batteryCapacityKwh = cfg.batteryCapacityKwh,
-                                distanceUnit = appCfg.distanceUnit,
-                                context = ctx,
-                            )
-                        }
-                        if (cfg.history.size > 5) {
+                        val visible = if (showAllHistory) cfg.history else cfg.history.take(6)
+                        com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(
+                            items = visible.map { session ->
+                                {
+                                    DrainSessionRow(
+                                        session = session,
+                                        batteryCapacityKwh = cfg.batteryCapacityKwh,
+                                        distanceUnit = appCfg.distanceUnit,
+                                        context = ctx,
+                                    )
+                                }
+                            },
+                            spacing = 8.dp,
+                        )
+                        if (cfg.history.size > 6) {
                             TextButton(onClick = { showAllHistory = !showAllHistory }) {
                                 Text(
                                     if (showAllHistory) {

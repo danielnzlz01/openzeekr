@@ -11,4 +11,12 @@
     <string name="foldable_rail_automations_short">Auto</string>
     <string name="foldable_rail_aa_short">AA</string>
     <string name="foldable_refresh_short">Refresh</string>
+    <string name="foldable_glance_title">Car at a glance</string>
+    <string name="foldable_glance_charging">Charging</string>
+    <string name="foldable_glance_driving">Driving</string>
+    <string name="foldable_glance_parked">Parked</string>
+    <string name="foldable_glance_doors_all_closed">All Closed</string>
+    <string name="foldable_glance_doors_open">Open</string>
+    <string name="foldable_glance_doors_lbl">Doors</string>
+    <string name="foldable_glance_quick_nav">Quick jump</string>
 </resources>
