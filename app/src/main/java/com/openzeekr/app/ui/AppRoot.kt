@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -584,6 +585,39 @@ fun AppRoot(deps: Deps) {
                                         AutomationsScreen(deps, snackbar, cMod, showPageHeader = false)
                                 }
                             },
+                        )
+                    } else if (selectedTab == Tab.SECURITY && foldable.useDualPaneVehicle) {
+                        com.openzeekr.app.foldable.FoldableTwoPaneSplit(
+                            leftWeight = 0.48f,
+                            rightWeight = 0.52f,
+                            leftContent = { leftMod ->
+                                SecurityScreen(
+                                    deps = deps,
+                                    snackbar = snackbar,
+                                    modifier = leftMod,
+                                    includeCameraAndDeterrence = false,
+                                )
+                            },
+                            rightContent = { rightMod ->
+                                if (Brand.isStudio) {
+                                    StudioPage(rightMod) {
+                                        com.openzeekr.app.sentryntfy.SentryNtfySection(deps, snackbar)
+                                        com.openzeekr.app.carbridge.SentryDeterrenceSection(snackbar)
+                                    }
+                                } else {
+                                    Column(
+                                        rightMod
+                                            .fillMaxWidth()
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                                    ) {
+                                        com.openzeekr.app.sentryntfy.SentryNtfySection(deps, snackbar)
+                                        com.openzeekr.app.carbridge.SentryDeterrenceSection(snackbar)
+                                    }
+                                }
+                            },
+                            fallbackSinglePane = { paneMod -> SecurityScreen(deps, snackbar, paneMod) },
                         )
                     } else if (com.openzeekr.app.foldable.FoldableMetrics.usesFullWidthPane(selectedTab.name)) {
                         renderTab(selectedTab, Modifier.fillMaxSize())

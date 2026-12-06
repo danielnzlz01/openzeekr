@@ -464,3 +464,52 @@ fun FoldableUtilityWithGlance(
         }
     }
 }
+
+/**
+ * Clean weighted two-pane split for full-width tabs that split cleanly into independent scrollable
+ * left/right panes (e.g. Security: Sentry Guard & Exclusion Zones on left, Camera Snapshots &
+ * Exterior Deterrence immediately visible on right).
+ */
+@Composable
+fun FoldableTwoPaneSplit(
+    leftWeight: Float,
+    rightWeight: Float,
+    leftContent: @Composable (Modifier) -> Unit,
+    rightContent: @Composable (Modifier) -> Unit,
+    fallbackSinglePane: @Composable (Modifier) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        if (maxWidth.value.toInt() < FoldableMetrics.DUAL_PANE_CONTENT_DP) {
+            fallbackSinglePane(Modifier.fillMaxSize())
+            return@BoxWithConstraints
+        }
+        val studio = Brand.isStudio
+        Row(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .weight(leftWeight)
+                    .fillMaxHeight(),
+            ) {
+                leftContent(Modifier.fillMaxSize())
+            }
+            if (!studio) {
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .width(1.dp)
+                        .background(Brand.line),
+                )
+            } else {
+                Spacer(Modifier.width(2.dp))
+            }
+            Box(
+                Modifier
+                    .weight(rightWeight)
+                    .fillMaxHeight(),
+            ) {
+                rightContent(Modifier.fillMaxSize())
+            }
+        }
+    }
+}

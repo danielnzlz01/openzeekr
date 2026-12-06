@@ -55,16 +55,17 @@ fun AutomationsScreen(
 ) {
     val gridSpacing = if (Brand.isStudio) 12.dp else 16.dp
     val balancedCards: @Composable () -> Unit = {
-        // Pair short cards together on top and tall cards (Auto Sunshade + Valet) side-by-side
-        // underneath so neither column ever ends early leaving a large blank void when scrolled.
-        com.openzeekr.app.foldable.AdaptivePairedRow(
-            first = { SmartReadyToDriveSection(snackbar = snackbar) },
-            second = { CabinOverheatSection(deps, snackbar) },
-            spacing = gridSpacing,
-        )
-        com.openzeekr.app.foldable.AdaptivePairedRow(
-            first = { AutoSunshadeSection(deps, snackbar) },
-            second = { ValetModeSection(deps, snackbar) },
+        // Independent masonry columns matched by combined height (~1030 dp left vs ~1050 dp right)
+        // so expanding Cabin Overheat or Auto Sunshade never creates a blank gap in the other column.
+        com.openzeekr.app.foldable.AdaptiveTwoColumns(
+            left = listOf(
+                { SmartReadyToDriveSection(snackbar = snackbar) },
+                { AutoSunshadeSection(deps, snackbar) },
+            ),
+            right = listOf(
+                { CabinOverheatSection(deps, snackbar) },
+                { ValetModeSection(deps, snackbar) },
+            ),
             spacing = gridSpacing,
         )
     }

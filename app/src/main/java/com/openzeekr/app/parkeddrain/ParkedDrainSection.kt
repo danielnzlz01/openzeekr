@@ -188,7 +188,7 @@ fun ParkedDrainSection(
     }
 
     if (Brand.isStudio) {
-        StudioCard(modifier) {
+        val overviewBody: @Composable () -> Unit = {
             StudioCardTitle(
                 stringResource(R.string.drain_title),
                 stringResource(R.string.drain_sub),
@@ -211,143 +211,155 @@ fun ParkedDrainSection(
                 } else {
                     stringResource(R.string.drain_start_or_check_now)
                 }
-                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val wide = maxWidth.value.toInt() >= com.openzeekr.app.foldable.FoldableMetrics.TWO_COLUMN_PANE_DP
-                    if (wide && active != null) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
-                                ActiveParkBox(active = active, nowMs = nowMs)
-                            }
-                            StudioButton(
-                                text = stringResource(R.string.foldable_refresh_short),
-                                style = StudioButtonStyle.Tonal,
-                                busy = checking,
-                                enabled = !checking,
-                                onClick = ::runRefresh,
-                            )
-                        }
-                    } else {
-                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            if (active != null) {
-                                ActiveParkBox(active = active, nowMs = nowMs)
-                            }
-                            StudioButton(
-                                text = refreshText,
-                                modifier = Modifier.fillMaxWidth(),
-                                style = StudioButtonStyle.Tonal,
-                                busy = checking,
-                                enabled = !checking,
-                                onClick = ::runRefresh,
-                            )
-                        }
-                    }
+                if (active != null) {
+                    ActiveParkBox(active = active, nowMs = nowMs)
                 }
+                StudioButton(
+                    text = refreshText,
+                    modifier = Modifier.fillMaxWidth(),
+                    style = StudioButtonStyle.Tonal,
+                    busy = checking,
+                    enabled = !checking,
+                    onClick = ::runRefresh,
+                )
 
                 StudioDivider()
                 SentryComparisonBlock(stats = stats)
+            }
+        }
 
-                StudioDivider()
-                Text(
-                    stringResource(R.string.drain_recent_title),
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Brand.text,
-                )
-                if (cfg.history.isEmpty()) {
-                    StudioNote(stringResource(R.string.drain_empty_note), icon = Icons.Outlined.BatteryAlert)
-                } else {
-                    val visible = if (showAllHistory) cfg.history else cfg.history.take(6)
-                    com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(
-                        items = visible.map { session ->
-                            {
-                                DrainSessionRow(
-                                    session = session,
-                                    batteryCapacityKwh = cfg.batteryCapacityKwh,
-                                    distanceUnit = appCfg.distanceUnit,
-                                    context = ctx,
-                                )
-                            }
-                        },
-                        spacing = 8.dp,
-                    )
-                    if (cfg.history.size > 6) {
-                        TextButton(onClick = { showAllHistory = !showAllHistory }) {
-                            Text(
-                                text = if (showAllHistory) {
-                                    stringResource(R.string.drain_show_less)
-                                } else {
-                                    stringResource(R.string.drain_show_all, cfg.history.size)
-                                },
-                                fontSize = 12.sp,
-                                color = Brand.accent,
-                            )
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StudioButton(
-                            text = stringResource(R.string.drain_export_csv),
-                            modifier = Modifier.weight(1f),
-                            style = StudioButtonStyle.Tonal,
-                            icon = Icons.Filled.IosShare,
-                            onClick = ::exportCsv,
-                        )
-                        StudioButton(
-                            text = stringResource(R.string.drain_clear),
-                            modifier = Modifier.weight(0.6f),
-                            style = StudioButtonStyle.Outline,
-                            onClick = { showClearConfirm = true },
-                        )
-                    }
-                }
-
-                StudioDivider()
-                StudioSwitchRow(
-                    title = stringResource(R.string.drain_alert_toggle),
-                    checked = cfg.highDrainAlertEnabled,
-                    subtitle = stringResource(R.string.drain_alert_sub),
-                    onCheckedChange = { on -> store.update { it.copy(highDrainAlertEnabled = on) } },
-                )
-                if (cfg.highDrainAlertEnabled) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(stringResource(R.string.drain_alert_thresh_label), fontSize = 12.5.sp, color = Brand.muted)
-                            Text(
-                                String.format(Locale.US, "%.1f%%/h", cfg.highDrainPctPerHour),
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Brand.text,
-                            )
-                        }
-                        StudioSlider(
-                            value = cfg.highDrainPctPerHour.toFloat(),
-                            onValueChange = { v ->
-                                val snapped = ((v * 2f).roundToInt() / 2.0)
-                                store.update { it.copy(highDrainPctPerHour = snapped) }
-                            },
-                            valueRange = ParkedDrainStore.MIN_ALERT_PCT_PER_HR.toFloat()..ParkedDrainStore.MAX_ALERT_PCT_PER_HR.toFloat(),
-                            steps = 8,
-                        )
-                    }
-                }
-
+        val settingsBody: @Composable () -> Unit = {
+            StudioSwitchRow(
+                title = stringResource(R.string.drain_alert_toggle),
+                checked = cfg.highDrainAlertEnabled,
+                subtitle = stringResource(R.string.drain_alert_sub),
+                onCheckedChange = { on -> store.update { it.copy(highDrainAlertEnabled = on) } },
+            )
+            if (cfg.highDrainAlertEnabled) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(stringResource(R.string.drain_battery_size_label), fontSize = 12.5.sp, color = Brand.muted)
-                        Text("${cfg.batteryCapacityKwh} kWh", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
+                        Text(stringResource(R.string.drain_alert_thresh_label), fontSize = 12.5.sp, color = Brand.muted)
+                        Text(
+                            String.format(Locale.US, "%.1f%%/h", cfg.highDrainPctPerHour),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Brand.text,
+                        )
                     }
                     StudioSlider(
-                        value = cfg.batteryCapacityKwh.toFloat(),
+                        value = cfg.highDrainPctPerHour.toFloat(),
                         onValueChange = { v ->
-                            val snapped = (v / 5f).roundToInt() * 5
-                            store.update { it.copy(batteryCapacityKwh = snapped) }
+                            val snapped = ((v * 2f).roundToInt() / 2.0)
+                            store.update { it.copy(highDrainPctPerHour = snapped) }
                         },
-                        valueRange = ParkedDrainStore.MIN_BATTERY_KWH.toFloat()..ParkedDrainStore.MAX_BATTERY_KWH.toFloat(),
-                        steps = 12,
+                        valueRange = ParkedDrainStore.MIN_ALERT_PCT_PER_HR.toFloat()..ParkedDrainStore.MAX_ALERT_PCT_PER_HR.toFloat(),
+                        steps = 8,
                     )
+                }
+            }
+
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(stringResource(R.string.drain_battery_size_label), fontSize = 12.5.sp, color = Brand.muted)
+                    Text("${cfg.batteryCapacityKwh} kWh", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
+                }
+                StudioSlider(
+                    value = cfg.batteryCapacityKwh.toFloat(),
+                    onValueChange = { v ->
+                        val snapped = (v / 5f).roundToInt() * 5
+                        store.update { it.copy(batteryCapacityKwh = snapped) }
+                    },
+                    valueRange = ParkedDrainStore.MIN_BATTERY_KWH.toFloat()..ParkedDrainStore.MAX_BATTERY_KWH.toFloat(),
+                    steps = 12,
+                )
+            }
+        }
+
+        val historyBody: @Composable (Int) -> Unit = { defaultCount ->
+            if (cfg.history.isEmpty()) {
+                StudioNote(stringResource(R.string.drain_empty_note), icon = Icons.Outlined.BatteryAlert)
+            } else {
+                val visible = if (showAllHistory) cfg.history else cfg.history.take(defaultCount)
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    visible.forEach { session ->
+                        DrainSessionRow(
+                            session = session,
+                            batteryCapacityKwh = cfg.batteryCapacityKwh,
+                            distanceUnit = appCfg.distanceUnit,
+                            context = ctx,
+                        )
+                    }
+                }
+                if (cfg.history.size > defaultCount) {
+                    TextButton(onClick = { showAllHistory = !showAllHistory }) {
+                        Text(
+                            text = if (showAllHistory) {
+                                stringResource(R.string.drain_show_less)
+                            } else {
+                                stringResource(R.string.drain_show_all, cfg.history.size)
+                            },
+                            fontSize = 12.sp,
+                            color = Brand.accent,
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioButton(
+                        text = stringResource(R.string.drain_export_csv),
+                        modifier = Modifier.weight(1f),
+                        style = StudioButtonStyle.Tonal,
+                        icon = Icons.Filled.IosShare,
+                        onClick = ::exportCsv,
+                    )
+                    StudioButton(
+                        text = stringResource(R.string.drain_clear),
+                        modifier = Modifier.weight(0.6f),
+                        style = StudioButtonStyle.Outline,
+                        onClick = { showClearConfirm = true },
+                    )
+                }
+            }
+        }
+
+        val foldableCfg by remember(ctx) { com.openzeekr.app.foldable.FoldableUiStore.get(ctx).state }.collectAsState()
+        androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth()) {
+            val splitWide = cfg.enabled &&
+                com.openzeekr.app.foldable.FoldableMetrics.shouldUseTwoColumns(maxWidth.value.toInt(), foldableCfg.enabled)
+            if (splitWide) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    StudioCard(Modifier.weight(0.48f)) {
+                        overviewBody()
+                        StudioDivider()
+                        settingsBody()
+                    }
+                    StudioCard(Modifier.weight(0.52f)) {
+                        StudioCardTitle(stringResource(R.string.drain_recent_title)) {
+                            if (cfg.history.isNotEmpty()) {
+                                StudioPill("${cfg.history.size}", Brand.muted)
+                            }
+                        }
+                        historyBody(8)
+                    }
+                }
+            } else {
+                StudioCard {
+                    overviewBody()
+                    if (cfg.enabled) {
+                        StudioDivider()
+                        Text(
+                            stringResource(R.string.drain_recent_title),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Brand.text,
+                        )
+                        historyBody(5)
+                        StudioDivider()
+                        settingsBody()
+                    }
                 }
             }
         }
@@ -647,18 +659,27 @@ private fun DrainSessionRow(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 "$startStr (${ParkedDrainStore.formatDuration(session.durationMs)})",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Brand.text,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
             Text(
                 "${session.startSocPct.roundToInt()}% → ${session.endSocPct.roundToInt()}% (−${session.drainSocPct.roundToInt()}%)",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (session.drainPctPerHour >= 1.5) Brand.energy else Brand.text,
+                maxLines = 1,
+                softWrap = false,
             )
         }
         val details = buildList {
