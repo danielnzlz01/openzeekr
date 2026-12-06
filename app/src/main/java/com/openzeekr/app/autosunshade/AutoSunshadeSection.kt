@@ -93,6 +93,8 @@ fun AutoSunshadeSection(
     var liveSky by remember { mutableStateOf<CloudySkyClient.SkySnapshot?>(null) }
     var liveSkyError by remember { mutableStateOf<String?>(null) }
     var exactAlarmAllowed by remember(ctx) { mutableStateOf(AutoSunshadeScheduler.canScheduleExactAlarms(ctx)) }
+    var cloudyExpanded by remember { mutableStateOf(false) }
+    var offsetsExpanded by remember { mutableStateOf(false) }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner, ctx) {
@@ -289,6 +291,8 @@ fun AutoSunshadeSection(
     val timeFmt = remember { DateTimeFormatter.ofPattern("HH:mm") }
     val riseStr = solar.today.sunrise.format(timeFmt)
     val setStr = solar.today.sunset.format(timeFmt)
+    val offsetsSummary = "${formatOffset(cfg.sunriseOffsetMin)} ($riseStr) · ${formatOffset(cfg.sunsetOffsetMin)} ($setStr)"
+    val cloudySummary = "≥ ${cfg.cloudyMinCoverPct}%" + if (cfg.cloudySkipHotCabin) " · ≤ ${cfg.cloudyMaxCabinTempC}°C" else ""
     val nextActionStr = stringResource(
         if (solar.nextEvent.action == SolarCalculator.SunshadeAction.OPEN) {
             R.string.auto_sunshade_next_open
@@ -392,49 +396,59 @@ fun AutoSunshadeSection(
                     title = stringResource(R.string.auto_sunshade_cloudy_title),
                     checked = cfg.cloudyDayOpenEnabled,
                     subtitle = stringResource(R.string.auto_sunshade_cloudy_sub),
-                    onCheckedChange = { on -> store.update { it.copy(cloudyDayOpenEnabled = on) } },
+                    onCheckedChange = { on ->
+                        store.update { it.copy(cloudyDayOpenEnabled = on) }
+                        if (on) cloudyExpanded = true
+                    },
                 )
                 if (cfg.cloudyDayOpenEnabled) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(
-                                stringResource(R.string.auto_sunshade_cloudy_thresh_label, cfg.cloudyMinCoverPct),
-                                fontSize = 12.5.sp,
-                                color = Brand.muted,
-                            )
-                            Text(
-                                "${cfg.cloudyMinCoverPct}%",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Brand.accent,
+                    com.openzeekr.app.ui.CollapsibleTuningDrawer(
+                        title = stringResource(R.string.sunshade_cloudy_drawer_title),
+                        summary = cloudySummary,
+                        expanded = cloudyExpanded,
+                        onToggle = { cloudyExpanded = !cloudyExpanded },
+                    ) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    stringResource(R.string.auto_sunshade_cloudy_thresh_label, cfg.cloudyMinCoverPct),
+                                    fontSize = 12.5.sp,
+                                    color = Brand.muted,
+                                )
+                                Text(
+                                    "${cfg.cloudyMinCoverPct}%",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Brand.accent,
+                                )
+                            }
+                            StudioSlider(
+                                value = cfg.cloudyMinCoverPct.toFloat(),
+                                onValueChange = { v ->
+                                    val snapped = ((v / 5f).roundToInt() * 5)
+                                        .coerceIn(AutoSunshadeStore.MIN_CLOUDY_PCT, AutoSunshadeStore.MAX_CLOUDY_PCT)
+                                    store.update { it.copy(cloudyMinCoverPct = snapped) }
+                                },
+                                valueRange = AutoSunshadeStore.MIN_CLOUDY_PCT.toFloat()..AutoSunshadeStore.MAX_CLOUDY_PCT.toFloat(),
+                                steps = 5,
                             )
                         }
-                        StudioSlider(
-                            value = cfg.cloudyMinCoverPct.toFloat(),
-                            onValueChange = { v ->
-                                val snapped = ((v / 5f).roundToInt() * 5)
-                                    .coerceIn(AutoSunshadeStore.MIN_CLOUDY_PCT, AutoSunshadeStore.MAX_CLOUDY_PCT)
-                                store.update { it.copy(cloudyMinCoverPct = snapped) }
-                            },
-                            valueRange = AutoSunshadeStore.MIN_CLOUDY_PCT.toFloat()..AutoSunshadeStore.MAX_CLOUDY_PCT.toFloat(),
-                            steps = 5,
+                        SkyCalibrationBlock(
+                            liveSky = liveSky,
+                            liveSkyError = liveSkyError,
+                            checkingSky = checkingSky,
+                            currentThresholdPct = cfg.cloudyMinCoverPct,
+                            isStudio = true,
+                            onCheckNow = ::checkSkyNow,
+                            onSnapThreshold = { pct -> store.update { it.copy(cloudyMinCoverPct = pct) } },
+                        )
+                        StudioSwitchRow(
+                            title = stringResource(R.string.auto_sunshade_cloudy_hot_title, cfg.cloudyMaxCabinTempC),
+                            checked = cfg.cloudySkipHotCabin,
+                            subtitle = stringResource(R.string.auto_sunshade_cloudy_hot_sub),
+                            onCheckedChange = { on -> store.update { it.copy(cloudySkipHotCabin = on) } },
                         )
                     }
-                    SkyCalibrationBlock(
-                        liveSky = liveSky,
-                        liveSkyError = liveSkyError,
-                        checkingSky = checkingSky,
-                        currentThresholdPct = cfg.cloudyMinCoverPct,
-                        isStudio = true,
-                        onCheckNow = ::checkSkyNow,
-                        onSnapThreshold = { pct -> store.update { it.copy(cloudyMinCoverPct = pct) } },
-                    )
-                    StudioSwitchRow(
-                        title = stringResource(R.string.auto_sunshade_cloudy_hot_title, cfg.cloudyMaxCabinTempC),
-                        checked = cfg.cloudySkipHotCabin,
-                        subtitle = stringResource(R.string.auto_sunshade_cloudy_hot_sub),
-                        onCheckedChange = { on -> store.update { it.copy(cloudySkipHotCabin = on) } },
-                    )
                 }
                 StudioDivider()
                 StudioSwitchRow(
@@ -457,71 +471,78 @@ fun AutoSunshadeSection(
                     )
                 }
                 StudioDivider()
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(
-                            stringResource(R.string.auto_sunshade_sunrise_offset_label, formatOffset(cfg.sunriseOffsetMin)),
-                            fontSize = 12.5.sp,
-                            color = Brand.muted,
+                com.openzeekr.app.ui.CollapsibleTuningDrawer(
+                    title = stringResource(R.string.sunshade_offsets_drawer_title),
+                    summary = offsetsSummary,
+                    expanded = offsetsExpanded,
+                    onToggle = { offsetsExpanded = !offsetsExpanded },
+                ) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(
+                                stringResource(R.string.auto_sunshade_sunrise_offset_label, formatOffset(cfg.sunriseOffsetMin)),
+                                fontSize = 12.5.sp,
+                                color = Brand.muted,
+                            )
+                            Text(riseStr, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
+                        }
+                        StudioSlider(
+                            value = cfg.sunriseOffsetMin.toFloat(),
+                            onValueChange = { v ->
+                                val snapped = (v / 5f).roundToInt() * 5
+                                val next = store.update { it.copy(sunriseOffsetMin = snapped) }
+                                syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
+                            },
+                            onValueChangeFinished = {
+                                AutoSunshadeScheduler.syncSchedule(ctx)
+                                val cur = store.current()
+                                syncOffsetsToCar(cur.sunriseOffsetMin, cur.sunsetOffsetMin)
+                            },
+                            valueRange = AutoSunshadeStore.MIN_OFFSET_MIN.toFloat()..AutoSunshadeStore.MAX_OFFSET_MIN.toFloat(),
+                            steps = 47,
                         )
-                        Text(riseStr, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
-                    }
-                    StudioSlider(
-                        value = cfg.sunriseOffsetMin.toFloat(),
-                        onValueChange = { v ->
-                            val snapped = (v / 5f).roundToInt() * 5
-                            val next = store.update { it.copy(sunriseOffsetMin = snapped) }
-                            syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
-                        },
-                        onValueChangeFinished = {
-                            AutoSunshadeScheduler.syncSchedule(ctx)
-                            val cur = store.current()
-                            syncOffsetsToCar(cur.sunriseOffsetMin, cur.sunsetOffsetMin)
-                        },
-                        valueRange = AutoSunshadeStore.MIN_OFFSET_MIN.toFloat()..AutoSunshadeStore.MAX_OFFSET_MIN.toFloat(),
-                        steps = 47,
-                    )
-                    OffsetPresetChipsRow(
-                        selectedMin = cfg.sunriseOffsetMin,
-                        onSelect = { min ->
-                            val next = store.update { it.copy(sunriseOffsetMin = min) }
-                            AutoSunshadeScheduler.syncSchedule(ctx)
-                            syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
-                        },
-                    )
-                }
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(
-                            stringResource(R.string.auto_sunshade_sunset_offset_label, formatOffset(cfg.sunsetOffsetMin)),
-                            fontSize = 12.5.sp,
-                            color = Brand.muted,
+                        OffsetPresetChipsRow(
+                            selectedMin = cfg.sunriseOffsetMin,
+                            onSelect = { min ->
+                                val next = store.update { it.copy(sunriseOffsetMin = min) }
+                                AutoSunshadeScheduler.syncSchedule(ctx)
+                                syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
+                            },
                         )
-                        Text(setStr, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
                     }
-                    StudioSlider(
-                        value = cfg.sunsetOffsetMin.toFloat(),
-                        onValueChange = { v ->
-                            val snapped = (v / 5f).roundToInt() * 5
-                            val next = store.update { it.copy(sunsetOffsetMin = snapped) }
-                            syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
-                        },
-                        onValueChangeFinished = {
-                            AutoSunshadeScheduler.syncSchedule(ctx)
-                            val cur = store.current()
-                            syncOffsetsToCar(cur.sunriseOffsetMin, cur.sunsetOffsetMin)
-                        },
-                        valueRange = AutoSunshadeStore.MIN_OFFSET_MIN.toFloat()..AutoSunshadeStore.MAX_OFFSET_MIN.toFloat(),
-                        steps = 47,
-                    )
-                    OffsetPresetChipsRow(
-                        selectedMin = cfg.sunsetOffsetMin,
-                        onSelect = { min ->
-                            val next = store.update { it.copy(sunsetOffsetMin = min) }
-                            AutoSunshadeScheduler.syncSchedule(ctx)
-                            syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
-                        },
-                    )
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(
+                                stringResource(R.string.auto_sunshade_sunset_offset_label, formatOffset(cfg.sunsetOffsetMin)),
+                                fontSize = 12.5.sp,
+                                color = Brand.muted,
+                            )
+                            Text(setStr, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
+                        }
+                        StudioSlider(
+                            value = cfg.sunsetOffsetMin.toFloat(),
+                            onValueChange = { v ->
+                                val snapped = (v / 5f).roundToInt() * 5
+                                val next = store.update { it.copy(sunsetOffsetMin = snapped) }
+                                syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
+                            },
+                            onValueChangeFinished = {
+                                AutoSunshadeScheduler.syncSchedule(ctx)
+                                val cur = store.current()
+                                syncOffsetsToCar(cur.sunriseOffsetMin, cur.sunsetOffsetMin)
+                            },
+                            valueRange = AutoSunshadeStore.MIN_OFFSET_MIN.toFloat()..AutoSunshadeStore.MAX_OFFSET_MIN.toFloat(),
+                            steps = 47,
+                        )
+                        OffsetPresetChipsRow(
+                            selectedMin = cfg.sunsetOffsetMin,
+                            onSelect = { min ->
+                                val next = store.update { it.copy(sunsetOffsetMin = min) }
+                                AutoSunshadeScheduler.syncSchedule(ctx)
+                                syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
+                            },
+                        )
+                    }
                 }
 
                 if (ntfyCfg.isConfigured) {
@@ -674,49 +695,59 @@ fun AutoSunshadeSection(
                         }
                         Switch(
                             checked = cfg.cloudyDayOpenEnabled,
-                            onCheckedChange = { on -> store.update { it.copy(cloudyDayOpenEnabled = on) } },
+                            onCheckedChange = { on ->
+                                store.update { it.copy(cloudyDayOpenEnabled = on) }
+                                if (on) cloudyExpanded = true
+                            },
                             colors = brandSwitchColors(),
                         )
                     }
                     if (cfg.cloudyDayOpenEnabled) {
-                        Text(
-                            stringResource(R.string.auto_sunshade_cloudy_thresh_label, cfg.cloudyMinCoverPct),
-                            fontSize = 12.sp,
-                            color = Brand.muted,
-                        )
-                        Slider(
-                            value = cfg.cloudyMinCoverPct.toFloat(),
-                            onValueChange = { v ->
-                                val snapped = ((v / 5f).roundToInt() * 5)
-                                    .coerceIn(AutoSunshadeStore.MIN_CLOUDY_PCT, AutoSunshadeStore.MAX_CLOUDY_PCT)
-                                store.update { it.copy(cloudyMinCoverPct = snapped) }
-                            },
-                            valueRange = AutoSunshadeStore.MIN_CLOUDY_PCT.toFloat()..AutoSunshadeStore.MAX_CLOUDY_PCT.toFloat(),
-                            steps = 5,
-                        )
-                        SkyCalibrationBlock(
-                            liveSky = liveSky,
-                            liveSkyError = liveSkyError,
-                            checkingSky = checkingSky,
-                            currentThresholdPct = cfg.cloudyMinCoverPct,
-                            isStudio = false,
-                            onCheckNow = ::checkSkyNow,
-                            onSnapThreshold = { pct -> store.update { it.copy(cloudyMinCoverPct = pct) } },
-                        )
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    stringResource(R.string.auto_sunshade_cloudy_hot_title, cfg.cloudyMaxCabinTempC),
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                Text(stringResource(R.string.auto_sunshade_cloudy_hot_sub), color = Brand.muted, fontSize = 11.sp)
-                            }
-                            Switch(
-                                checked = cfg.cloudySkipHotCabin,
-                                onCheckedChange = { on -> store.update { it.copy(cloudySkipHotCabin = on) } },
-                                colors = brandSwitchColors(),
+                        com.openzeekr.app.ui.CollapsibleTuningDrawer(
+                            title = stringResource(R.string.sunshade_cloudy_drawer_title),
+                            summary = cloudySummary,
+                            expanded = cloudyExpanded,
+                            onToggle = { cloudyExpanded = !cloudyExpanded },
+                        ) {
+                            Text(
+                                stringResource(R.string.auto_sunshade_cloudy_thresh_label, cfg.cloudyMinCoverPct),
+                                fontSize = 12.sp,
+                                color = Brand.muted,
                             )
+                            Slider(
+                                value = cfg.cloudyMinCoverPct.toFloat(),
+                                onValueChange = { v ->
+                                    val snapped = ((v / 5f).roundToInt() * 5)
+                                        .coerceIn(AutoSunshadeStore.MIN_CLOUDY_PCT, AutoSunshadeStore.MAX_CLOUDY_PCT)
+                                    store.update { it.copy(cloudyMinCoverPct = snapped) }
+                                },
+                                valueRange = AutoSunshadeStore.MIN_CLOUDY_PCT.toFloat()..AutoSunshadeStore.MAX_CLOUDY_PCT.toFloat(),
+                                steps = 5,
+                            )
+                            SkyCalibrationBlock(
+                                liveSky = liveSky,
+                                liveSkyError = liveSkyError,
+                                checkingSky = checkingSky,
+                                currentThresholdPct = cfg.cloudyMinCoverPct,
+                                isStudio = false,
+                                onCheckNow = ::checkSkyNow,
+                                onSnapThreshold = { pct -> store.update { it.copy(cloudyMinCoverPct = pct) } },
+                            )
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        stringResource(R.string.auto_sunshade_cloudy_hot_title, cfg.cloudyMaxCabinTempC),
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Text(stringResource(R.string.auto_sunshade_cloudy_hot_sub), color = Brand.muted, fontSize = 11.sp)
+                                }
+                                Switch(
+                                    checked = cfg.cloudySkipHotCabin,
+                                    onCheckedChange = { on -> store.update { it.copy(cloudySkipHotCabin = on) } },
+                                    colors = brandSwitchColors(),
+                                )
+                            }
                         }
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -743,62 +774,69 @@ fun AutoSunshadeSection(
                             },
                         )
                     }
-                    Text(
-                        stringResource(R.string.auto_sunshade_sunrise_offset_label, formatOffset(cfg.sunriseOffsetMin)),
-                        fontSize = 12.sp,
-                        color = Brand.muted,
-                    )
-                    Slider(
-                        value = cfg.sunriseOffsetMin.toFloat(),
-                        onValueChange = { v ->
-                            val snapped = (v / 5f).roundToInt() * 5
-                            val next = store.update { it.copy(sunriseOffsetMin = snapped) }
-                            syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
-                        },
-                        onValueChangeFinished = {
-                            AutoSunshadeScheduler.syncSchedule(ctx)
-                            val cur = store.current()
-                            syncOffsetsToCar(cur.sunriseOffsetMin, cur.sunsetOffsetMin)
-                        },
-                        valueRange = AutoSunshadeStore.MIN_OFFSET_MIN.toFloat()..AutoSunshadeStore.MAX_OFFSET_MIN.toFloat(),
-                        steps = 47,
-                    )
-                    OffsetPresetChipsRow(
-                        selectedMin = cfg.sunriseOffsetMin,
-                        onSelect = { min ->
-                            val next = store.update { it.copy(sunriseOffsetMin = min) }
-                            AutoSunshadeScheduler.syncSchedule(ctx)
-                            syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
-                        },
-                    )
-                    Text(
-                        stringResource(R.string.auto_sunshade_sunset_offset_label, formatOffset(cfg.sunsetOffsetMin)),
-                        fontSize = 12.sp,
-                        color = Brand.muted,
-                    )
-                    Slider(
-                        value = cfg.sunsetOffsetMin.toFloat(),
-                        onValueChange = { v ->
-                            val snapped = (v / 5f).roundToInt() * 5
-                            val next = store.update { it.copy(sunsetOffsetMin = snapped) }
-                            syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
-                        },
-                        onValueChangeFinished = {
-                            AutoSunshadeScheduler.syncSchedule(ctx)
-                            val cur = store.current()
-                            syncOffsetsToCar(cur.sunriseOffsetMin, cur.sunsetOffsetMin)
-                        },
-                        valueRange = AutoSunshadeStore.MIN_OFFSET_MIN.toFloat()..AutoSunshadeStore.MAX_OFFSET_MIN.toFloat(),
-                        steps = 47,
-                    )
-                    OffsetPresetChipsRow(
-                        selectedMin = cfg.sunsetOffsetMin,
-                        onSelect = { min ->
-                            val next = store.update { it.copy(sunsetOffsetMin = min) }
-                            AutoSunshadeScheduler.syncSchedule(ctx)
-                            syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
-                        },
-                    )
+                    com.openzeekr.app.ui.CollapsibleTuningDrawer(
+                        title = stringResource(R.string.sunshade_offsets_drawer_title),
+                        summary = offsetsSummary,
+                        expanded = offsetsExpanded,
+                        onToggle = { offsetsExpanded = !offsetsExpanded },
+                    ) {
+                        Text(
+                            stringResource(R.string.auto_sunshade_sunrise_offset_label, formatOffset(cfg.sunriseOffsetMin)),
+                            fontSize = 12.sp,
+                            color = Brand.muted,
+                        )
+                        Slider(
+                            value = cfg.sunriseOffsetMin.toFloat(),
+                            onValueChange = { v ->
+                                val snapped = (v / 5f).roundToInt() * 5
+                                val next = store.update { it.copy(sunriseOffsetMin = snapped) }
+                                syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
+                            },
+                            onValueChangeFinished = {
+                                AutoSunshadeScheduler.syncSchedule(ctx)
+                                val cur = store.current()
+                                syncOffsetsToCar(cur.sunriseOffsetMin, cur.sunsetOffsetMin)
+                            },
+                            valueRange = AutoSunshadeStore.MIN_OFFSET_MIN.toFloat()..AutoSunshadeStore.MAX_OFFSET_MIN.toFloat(),
+                            steps = 47,
+                        )
+                        OffsetPresetChipsRow(
+                            selectedMin = cfg.sunriseOffsetMin,
+                            onSelect = { min ->
+                                val next = store.update { it.copy(sunriseOffsetMin = min) }
+                                AutoSunshadeScheduler.syncSchedule(ctx)
+                                syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
+                            },
+                        )
+                        Text(
+                            stringResource(R.string.auto_sunshade_sunset_offset_label, formatOffset(cfg.sunsetOffsetMin)),
+                            fontSize = 12.sp,
+                            color = Brand.muted,
+                        )
+                        Slider(
+                            value = cfg.sunsetOffsetMin.toFloat(),
+                            onValueChange = { v ->
+                                val snapped = (v / 5f).roundToInt() * 5
+                                val next = store.update { it.copy(sunsetOffsetMin = snapped) }
+                                syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
+                            },
+                            onValueChangeFinished = {
+                                AutoSunshadeScheduler.syncSchedule(ctx)
+                                val cur = store.current()
+                                syncOffsetsToCar(cur.sunriseOffsetMin, cur.sunsetOffsetMin)
+                            },
+                            valueRange = AutoSunshadeStore.MIN_OFFSET_MIN.toFloat()..AutoSunshadeStore.MAX_OFFSET_MIN.toFloat(),
+                            steps = 47,
+                        )
+                        OffsetPresetChipsRow(
+                            selectedMin = cfg.sunsetOffsetMin,
+                            onSelect = { min ->
+                                val next = store.update { it.copy(sunsetOffsetMin = min) }
+                                AutoSunshadeScheduler.syncSchedule(ctx)
+                                syncOffsetsToCar(next.sunriseOffsetMin, next.sunsetOffsetMin)
+                            },
+                        )
+                    }
                     if (ntfyCfg.isConfigured) {
                         val syncColor = when {
                             bridgeCfg.syncingNow -> Brand.accent

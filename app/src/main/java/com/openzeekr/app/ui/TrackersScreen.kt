@@ -35,10 +35,10 @@ fun TrackersScreen(
     val balancedContent: @Composable () -> Unit = {
         com.openzeekr.app.foldable.AdaptiveTwoColumns(
             left = listOf(
-                { ChargingTrackerSection(snackbar = snackbar) },
                 { ParkedDrainSection(deps, snackbar) },
             ),
             right = listOf(
+                { ChargingTrackerSection(snackbar = snackbar) },
                 { TripLogSection() },
             ),
             spacing = gridSpacing,

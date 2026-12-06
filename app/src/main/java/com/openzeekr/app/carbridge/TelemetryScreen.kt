@@ -381,18 +381,6 @@ private fun TelemetryHeaderCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        text = stringResource(R.string.car_quick_actions_pill),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Brand.good,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Brand.good.copy(alpha = 0.13f))
-                            .border(1.dp, Brand.good.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                            .clickable(role = Role.Button, onClick = onOpenQuickActions)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                    )
                     actionPill()
                 }
                 if (showSyncStrip && syncDetail.isNotBlank()) {

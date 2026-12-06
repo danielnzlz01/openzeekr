@@ -45,6 +45,7 @@ fun LiveTelemetryBar(
     onOpenTelemetry: () -> Unit,
     onSecureAll: () -> Unit,
     onFindLights: () -> Unit,
+    onQuickActionResult: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val inDualPane = com.openzeekr.app.foldable.LocalInDualPaneCockpit.current
@@ -57,64 +58,76 @@ fun LiveTelemetryBar(
     } else {
         stringResource(R.string.live_dash_pill_telemetry)
     }
+    val pillTextSize = if (inDualPane) 11.sp else 11.5.sp
+    val pillPadH = if (inDualPane) 8.dp else 10.dp
+    val barPadH = if (inDualPane) 10.dp else 14.dp
+    val gap = if (inDualPane) 5.dp else 6.dp
 
     FlowRow(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = barPadH, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(gap),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (ntfyConfigured && !inDualPane) {
             Text(
                 text = pillLabel,
-                fontSize = 11.5.sp,
+                fontSize = pillTextSize,
                 fontWeight = FontWeight.SemiBold,
                 color = pillColor,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(pillColor.copy(alpha = 0.14f))
                     .border(1.dp, pillColor.copy(alpha = 0.45f), CircleShape)
                     .clickable(onClick = onOpenTelemetry)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .padding(horizontal = pillPadH, vertical = 4.dp),
             )
         }
         Text(
             text = if (securingAll) "…" else stringResource(R.string.car_action_secure_all_btn),
-            fontSize = 11.5.sp,
+            fontSize = pillTextSize,
             fontWeight = FontWeight.SemiBold,
             color = Brand.accent,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier
                 .clip(CircleShape)
                 .background(Brand.accent.copy(alpha = 0.12f))
                 .border(1.dp, Brand.accent.copy(alpha = 0.4f), CircleShape)
                 .clickable(enabled = !securingAll, onClick = onSecureAll)
-                .padding(horizontal = 10.dp, vertical = 4.dp),
+                .padding(horizontal = pillPadH, vertical = 4.dp),
         )
         Text(
             text = if (findingLights) "…" else stringResource(R.string.car_action_find_lights_btn),
-            fontSize = 11.5.sp,
+            fontSize = pillTextSize,
             fontWeight = FontWeight.SemiBold,
             color = Brand.energy,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier
                 .clip(CircleShape)
                 .background(Brand.energy.copy(alpha = 0.12f))
                 .border(1.dp, Brand.energy.copy(alpha = 0.4f), CircleShape)
                 .clickable(enabled = !findingLights, onClick = onFindLights)
-                .padding(horizontal = 10.dp, vertical = 4.dp),
+                .padding(horizontal = pillPadH, vertical = 4.dp),
         )
         if (ntfyConfigured) {
             Text(
                 text = stringResource(R.string.car_quick_actions_pill),
-                fontSize = 11.5.sp,
+                fontSize = pillTextSize,
                 fontWeight = FontWeight.SemiBold,
                 color = Brand.good,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(Brand.good.copy(alpha = 0.12f))
                     .border(1.dp, Brand.good.copy(alpha = 0.4f), CircleShape)
                     .clickable { showQuickActions = true }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .padding(horizontal = pillPadH, vertical = 4.dp),
             )
         }
     }
@@ -122,7 +135,7 @@ fun LiveTelemetryBar(
     if (showQuickActions) {
         CarQuickActionsSheet(
             onDismiss = { showQuickActions = false },
-            onResult = {},
+            onResult = onQuickActionResult,
         )
     }
 }

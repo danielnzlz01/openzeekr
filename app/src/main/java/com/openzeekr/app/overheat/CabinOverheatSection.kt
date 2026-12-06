@@ -71,6 +71,14 @@ fun CabinOverheatSection(
     val sunshadeCfg by remember(ctx) { AutoSunshadeStore.get(ctx) }.state.collectAsState()
     val vehicleStatus by deps.vehicleState.state.collectAsState()
     var checking by remember { mutableStateOf(false) }
+    var tuningExpanded by remember { mutableStateOf(false) }
+    val tuningSummary = remember(cfg.safeZoneVentEnabled, cfg.ventThresholdC, cfg.acThresholdC, cfg.minSocPct) {
+        if (cfg.safeZoneVentEnabled) {
+            "${cfg.ventThresholdC}°C · ${cfg.acThresholdC}°C · ${cfg.minSocPct}%"
+        } else {
+            "${cfg.acThresholdC}°C · ${cfg.minSocPct}%"
+        }
+    }
 
     fun runManualCheck() {
         if (checking) return
@@ -180,59 +188,64 @@ fun CabinOverheatSection(
                     StudioNote(stringResource(R.string.overheat_no_safe_zones_note), icon = Icons.Outlined.Shield)
                 }
 
-                if (cfg.safeZoneVentEnabled) {
-                    StudioDivider()
+                com.openzeekr.app.ui.CollapsibleTuningDrawer(
+                    title = stringResource(R.string.overheat_tuning_drawer_title),
+                    summary = tuningSummary,
+                    expanded = tuningExpanded,
+                    onToggle = { tuningExpanded = !tuningExpanded },
+                ) {
+                    if (cfg.safeZoneVentEnabled) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    stringResource(R.string.overheat_vent_thresh_label),
+                                    fontSize = 12.5.sp,
+                                    color = Brand.muted,
+                                )
+                                Text("${cfg.ventThresholdC} °C", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
+                            }
+                            StudioSlider(
+                                value = cfg.ventThresholdC.toFloat(),
+                                onValueChange = { v -> store.update { it.copy(ventThresholdC = v.roundToInt()) } },
+                                valueRange = CabinOverheatStore.MIN_VENT_C.toFloat()..CabinOverheatStore.MAX_VENT_C.toFloat(),
+                                steps = 9,
+                            )
+                        }
+                    }
+
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(
-                                stringResource(R.string.overheat_vent_thresh_label),
+                                stringResource(R.string.overheat_ac_thresh_label),
                                 fontSize = 12.5.sp,
                                 color = Brand.muted,
                             )
-                            Text("${cfg.ventThresholdC} °C", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
+                            Text("${cfg.acThresholdC} °C", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.accent)
                         }
                         StudioSlider(
-                            value = cfg.ventThresholdC.toFloat(),
-                            onValueChange = { v -> store.update { it.copy(ventThresholdC = v.roundToInt()) } },
-                            valueRange = CabinOverheatStore.MIN_VENT_C.toFloat()..CabinOverheatStore.MAX_VENT_C.toFloat(),
+                            value = cfg.acThresholdC.toFloat(),
+                            onValueChange = { v -> store.update { it.copy(acThresholdC = v.roundToInt()) } },
+                            valueRange = CabinOverheatStore.MIN_AC_C.toFloat()..CabinOverheatStore.MAX_AC_C.toFloat(),
                             steps = 9,
                         )
                     }
-                }
 
-                StudioDivider()
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(
-                            stringResource(R.string.overheat_ac_thresh_label),
-                            fontSize = 12.5.sp,
-                            color = Brand.muted,
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(
+                                stringResource(R.string.overheat_soc_floor_label),
+                                fontSize = 12.5.sp,
+                                color = Brand.muted,
+                            )
+                            Text("${cfg.minSocPct}%", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
+                        }
+                        StudioSlider(
+                            value = cfg.minSocPct.toFloat(),
+                            onValueChange = { v -> store.update { it.copy(minSocPct = (v / 5f).roundToInt() * 5) } },
+                            valueRange = CabinOverheatStore.MIN_SOC_FLOOR.toFloat()..CabinOverheatStore.MAX_SOC_FLOOR.toFloat(),
+                            steps = 4,
                         )
-                        Text("${cfg.acThresholdC} °C", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.accent)
                     }
-                    StudioSlider(
-                        value = cfg.acThresholdC.toFloat(),
-                        onValueChange = { v -> store.update { it.copy(acThresholdC = v.roundToInt()) } },
-                        valueRange = CabinOverheatStore.MIN_AC_C.toFloat()..CabinOverheatStore.MAX_AC_C.toFloat(),
-                        steps = 9,
-                    )
-                }
-
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(
-                            stringResource(R.string.overheat_soc_floor_label),
-                            fontSize = 12.5.sp,
-                            color = Brand.muted,
-                        )
-                        Text("${cfg.minSocPct}%", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
-                    }
-                    StudioSlider(
-                        value = cfg.minSocPct.toFloat(),
-                        onValueChange = { v -> store.update { it.copy(minSocPct = (v / 5f).roundToInt() * 5) } },
-                        valueRange = CabinOverheatStore.MIN_SOC_FLOOR.toFloat()..CabinOverheatStore.MAX_SOC_FLOOR.toFloat(),
-                        steps = 4,
-                    )
                 }
 
                 StudioButton(
@@ -284,29 +297,36 @@ fun CabinOverheatSection(
                             color = Brand.energy,
                         )
                     }
-                    if (cfg.safeZoneVentEnabled) {
-                        Text("${stringResource(R.string.overheat_vent_thresh_label)}: ${cfg.ventThresholdC} °C", fontSize = 12.sp, color = Brand.muted)
+                    com.openzeekr.app.ui.CollapsibleTuningDrawer(
+                        title = stringResource(R.string.overheat_tuning_drawer_title),
+                        summary = tuningSummary,
+                        expanded = tuningExpanded,
+                        onToggle = { tuningExpanded = !tuningExpanded },
+                    ) {
+                        if (cfg.safeZoneVentEnabled) {
+                            Text("${stringResource(R.string.overheat_vent_thresh_label)}: ${cfg.ventThresholdC} °C", fontSize = 12.sp, color = Brand.muted)
+                            Slider(
+                                value = cfg.ventThresholdC.toFloat(),
+                                onValueChange = { v -> store.update { it.copy(ventThresholdC = v.roundToInt()) } },
+                                valueRange = CabinOverheatStore.MIN_VENT_C.toFloat()..CabinOverheatStore.MAX_VENT_C.toFloat(),
+                                steps = 9,
+                            )
+                        }
+                        Text("${stringResource(R.string.overheat_ac_thresh_label)}: ${cfg.acThresholdC} °C", fontSize = 12.sp, color = Brand.muted)
                         Slider(
-                            value = cfg.ventThresholdC.toFloat(),
-                            onValueChange = { v -> store.update { it.copy(ventThresholdC = v.roundToInt()) } },
-                            valueRange = CabinOverheatStore.MIN_VENT_C.toFloat()..CabinOverheatStore.MAX_VENT_C.toFloat(),
+                            value = cfg.acThresholdC.toFloat(),
+                            onValueChange = { v -> store.update { it.copy(acThresholdC = v.roundToInt()) } },
+                            valueRange = CabinOverheatStore.MIN_AC_C.toFloat()..CabinOverheatStore.MAX_AC_C.toFloat(),
                             steps = 9,
                         )
+                        Text("${stringResource(R.string.overheat_soc_floor_label)}: ${cfg.minSocPct}%", fontSize = 12.sp, color = Brand.muted)
+                        Slider(
+                            value = cfg.minSocPct.toFloat(),
+                            onValueChange = { v -> store.update { it.copy(minSocPct = (v / 5f).roundToInt() * 5) } },
+                            valueRange = CabinOverheatStore.MIN_SOC_FLOOR.toFloat()..CabinOverheatStore.MAX_SOC_FLOOR.toFloat(),
+                            steps = 4,
+                        )
                     }
-                    Text("${stringResource(R.string.overheat_ac_thresh_label)}: ${cfg.acThresholdC} °C", fontSize = 12.sp, color = Brand.muted)
-                    Slider(
-                        value = cfg.acThresholdC.toFloat(),
-                        onValueChange = { v -> store.update { it.copy(acThresholdC = v.roundToInt()) } },
-                        valueRange = CabinOverheatStore.MIN_AC_C.toFloat()..CabinOverheatStore.MAX_AC_C.toFloat(),
-                        steps = 9,
-                    )
-                    Text("${stringResource(R.string.overheat_soc_floor_label)}: ${cfg.minSocPct}%", fontSize = 12.sp, color = Brand.muted)
-                    Slider(
-                        value = cfg.minSocPct.toFloat(),
-                        onValueChange = { v -> store.update { it.copy(minSocPct = (v / 5f).roundToInt() * 5) } },
-                        valueRange = CabinOverheatStore.MIN_SOC_FLOOR.toFloat()..CabinOverheatStore.MAX_SOC_FLOOR.toFloat(),
-                        steps = 4,
-                    )
                     GhostButton(
                         stringResource(if (checking) R.string.overheat_checking_toast else R.string.overheat_check_now),
                         Modifier.fillMaxWidth(),
