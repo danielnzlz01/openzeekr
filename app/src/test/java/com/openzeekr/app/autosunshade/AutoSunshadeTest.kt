@@ -386,6 +386,91 @@ class AutoSunshadeTest {
         )
     }
 
+    @Test fun parkedNtfyBridgeRunsOnlyWhenParkedConfiguredAndClosing() {
+        // Parked + ntfy configured + CLOSE -> try ntfy first before Zeekr Cloud!
+        assertTrue(
+            AutoSunshadeWorker.shouldTryParkedNtfyBridge(
+                carBtConnected = false,
+                ntfyConfigured = true,
+                effectiveAction = SolarCalculator.SunshadeAction.CLOSE,
+            ),
+        )
+        // Never used when BT connected (handled by canBridgeInCar BT RFCOMM -> ntfy path)
+        assertFalse(
+            AutoSunshadeWorker.shouldTryParkedNtfyBridge(
+                carBtConnected = true,
+                ntfyConfigured = true,
+                effectiveAction = SolarCalculator.SunshadeAction.CLOSE,
+            ),
+        )
+        // Never used for OPEN while parked
+        assertFalse(
+            AutoSunshadeWorker.shouldTryParkedNtfyBridge(
+                carBtConnected = false,
+                ntfyConfigured = true,
+                effectiveAction = SolarCalculator.SunshadeAction.OPEN,
+            ),
+        )
+        // Never used when ntfy is not configured
+        assertFalse(
+            AutoSunshadeWorker.shouldTryParkedNtfyBridge(
+                carBtConnected = false,
+                ntfyConfigured = false,
+                effectiveAction = SolarCalculator.SunshadeAction.CLOSE,
+            ),
+        )
+    }
+
+    @Test fun carConfigSyncsCoveredTrustedAreasAndMarksFingerprintDirty() {
+        val zones = listOf(
+            com.openzeekr.app.config.GeoZone("Home", 19.4326, -99.1332, 150.0),
+            com.openzeekr.app.config.GeoZone("Work", 19.4500, -99.1500, 150.0),
+        )
+        val bridge = com.openzeekr.app.carbridge.CarBridgeConfig()
+        val fpUncovered = com.openzeekr.app.carbridge.CarBridgeStore.computeConfigFingerprint(
+            sunshadeEnabled = true,
+            sunriseOffsetMin = 30,
+            sunsetOffsetMin = -30,
+            bridge = bridge,
+            autoSentryEnabled = true,
+            trustedZones = zones,
+            sunshadeSkipCoveredZones = false,
+            coveredZoneNames = emptySet(),
+        )
+        val fpCovered = com.openzeekr.app.carbridge.CarBridgeStore.computeConfigFingerprint(
+            sunshadeEnabled = true,
+            sunriseOffsetMin = 30,
+            sunsetOffsetMin = -30,
+            bridge = bridge,
+            autoSentryEnabled = true,
+            trustedZones = zones,
+            sunshadeSkipCoveredZones = true,
+            coveredZoneNames = setOf("Home"),
+        )
+        assertFalse(fpUncovered.overall == fpCovered.overall)
+        assertFalse(fpUncovered.sunshade == fpCovered.sunshade)
+        assertFalse(fpUncovered.autoSentry == fpCovered.autoSentry)
+
+        val json = com.openzeekr.app.carbridge.CarBridgeStore.buildCarConfigPayloadJson(
+            reqId = "r1",
+            cfgVersion = 10L,
+            nowSec = 1_796_150_000L,
+            sunriseOffsetMin = 30,
+            sunsetOffsetMin = -30,
+            bridge = bridge,
+            valetActive = false,
+            valetExpiresAtSec = 0L,
+            sunshadeEnabled = true,
+            autoSentryEnabled = true,
+            trustedZones = zones,
+            sunshadeSkipCoveredZones = true,
+            coveredZoneNames = setOf("Home"),
+        )
+        assertTrue(json.contains("\"skipCoveredZones\":true"))
+        assertTrue(json.contains("\"name\":\"Home\""))
+        assertTrue(json.contains("\"covered\":true"))
+    }
+
     private fun assertTimeNear(actual: LocalTime, expected: LocalTime, toleranceMin: Int) {
         val diff = kotlin.math.abs(actual.toSecondOfDay() - expected.toSecondOfDay())
         assertTrue(

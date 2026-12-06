@@ -78,6 +78,8 @@ class CarBridgeSyncWorker(
             bridge = cur,
             autoSentryEnabled = autoSentryEnabled,
             trustedZones = trustedZones,
+            sunshadeSkipCoveredZones = sunSnap.skipTrustedAreas,
+            coveredZoneNames = sunSnap.coveredZoneNames,
         )
         val reqId = SentryNtfyClient.newRequestId(nowSec)
         val payload = CarBridgeStore.buildCarConfigPayloadJson(
@@ -96,6 +98,8 @@ class CarBridgeSyncWorker(
             valetAnchorLon = valetSnap?.anchorLon,
             autoSentryEnabled = autoSentryEnabled,
             trustedZones = trustedZones,
+            sunshadeSkipCoveredZones = sunSnap.skipTrustedAreas,
+            coveredZoneNames = sunSnap.coveredZoneNames,
         )
 
         bridgeStore.setSyncing(true)

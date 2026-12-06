@@ -159,6 +159,24 @@ class AutoSunshadeInternalReceiver : BroadcastReceiver() {
                 AutoSunshadeWorker.enqueueSolarAlarm(appCtx, expectedPeriod)
             }
 
+            AutoSunshadeScheduler.ACTION_SOLAR_RETRY -> {
+                if (!cfg.enabled) return
+                val triggerName = intent.getStringExtra(AutoSunshadeReceiver.EXTRA_TRIGGER).orEmpty()
+                val deviceLabel = intent.getStringExtra(AutoSunshadeReceiver.EXTRA_DEVICE_NAME).orEmpty()
+                val expectedPeriod = intent.getStringExtra(AutoSunshadeScheduler.EXTRA_PERIOD_KEY).orEmpty()
+                val retryAttempt = intent.getIntExtra(AutoSunshadeScheduler.EXTRA_RETRY_ATTEMPT, 1).coerceAtLeast(1)
+                val trigger = runCatching { TriggerSource.valueOf(triggerName) }
+                    .getOrDefault(TriggerSource.SOLAR_ALARM)
+                Logx.d("sunshade", "retry #$retryAttempt alarm fired ($trigger) -> enqueuing expedited worker")
+                AutoSunshadeWorker.enqueueRetryNow(
+                    context = appCtx,
+                    trigger = trigger,
+                    expectedPeriodKey = expectedPeriod,
+                    deviceName = deviceLabel,
+                    retryAttempt = retryAttempt,
+                )
+            }
+
             AutoSunshadeReceiver.ACTION_RETRY_NOW -> {
                 if (!cfg.enabled) return
                 val triggerName = intent.getStringExtra(AutoSunshadeReceiver.EXTRA_TRIGGER).orEmpty()

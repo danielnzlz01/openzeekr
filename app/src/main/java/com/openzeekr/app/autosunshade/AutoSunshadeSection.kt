@@ -375,13 +375,19 @@ fun AutoSunshadeSection(
                     title = stringResource(R.string.auto_sunshade_trusted_title),
                     checked = cfg.skipTrustedAreas,
                     subtitle = stringResource(R.string.auto_sunshade_trusted_sub),
-                    onCheckedChange = { on -> store.update { it.copy(skipTrustedAreas = on) } },
+                    onCheckedChange = { on ->
+                        store.update { it.copy(skipTrustedAreas = on) }
+                        if (ntfyCfg.isConfigured) bridgeStore.recomputeDirtyState(ctx)
+                    },
                 )
                 if (cfg.skipTrustedAreas && appCfg.sentryExclusionZones.isNotEmpty()) {
                     CoveredZonesSummaryRow(
                         zones = appCfg.sentryExclusionZones,
                         coveredZoneNames = cfg.coveredZoneNames,
-                        onToggle = store::toggleCoveredZone,
+                        onToggle = { zoneName ->
+                            store.toggleCoveredZone(zoneName)
+                            if (ntfyCfg.isConfigured) bridgeStore.recomputeDirtyState(ctx)
+                        },
                     )
                 }
                 StudioDivider()
@@ -624,7 +630,10 @@ fun AutoSunshadeSection(
                         }
                         Switch(
                             checked = cfg.skipTrustedAreas,
-                            onCheckedChange = { on -> store.update { it.copy(skipTrustedAreas = on) } },
+                            onCheckedChange = { on ->
+                                store.update { it.copy(skipTrustedAreas = on) }
+                                if (ntfyCfg.isConfigured) bridgeStore.recomputeDirtyState(ctx)
+                            },
                             colors = brandSwitchColors(),
                         )
                     }
@@ -632,7 +641,10 @@ fun AutoSunshadeSection(
                         CoveredZonesSummaryRow(
                             zones = appCfg.sentryExclusionZones,
                             coveredZoneNames = cfg.coveredZoneNames,
-                            onToggle = store::toggleCoveredZone,
+                            onToggle = { zoneName ->
+                                store.toggleCoveredZone(zoneName)
+                                if (ntfyCfg.isConfigured) bridgeStore.recomputeDirtyState(ctx)
+                            },
                         )
                     }
                     Text(
@@ -998,20 +1010,23 @@ internal suspend fun tryLocalSunshadeBridge(
     }
     val store = AutoSunshadeStore.get(ctx)
     val ntfyCfg = com.openzeekr.app.sentryntfy.SentryNtfyStore.get(ctx).current()
-    if (!ntfyCfg.isConfigured || !store.isCarBtCurrentlyConnected(ctx)) {
+    if (!ntfyCfg.isConfigured) {
         return LocalSunshadeBridgeOutcome.FALLBACK_TO_CLOUD
     }
+    val btConnected = store.isCarBtCurrentlyConnected(ctx)
     onAttempting?.invoke()
     val actionWire = if (cmd == Command.SUNSHADE_OPEN) "open" else "close"
     val reqId = com.openzeekr.app.sentryntfy.SentryNtfyClient.newRequestId()
-    val btReply = com.openzeekr.app.carbridge.CarBtBridgeClient.sendSunshade(
-        context = ctx,
-        topic = ntfyCfg.topic,
-        action = actionWire,
-        reqId = reqId,
-    )
-    if (btReply != null && btReply.ok) {
-        return LocalSunshadeBridgeOutcome.CONFIRMED
+    if (btConnected) {
+        val btReply = com.openzeekr.app.carbridge.CarBtBridgeClient.sendSunshade(
+            context = ctx,
+            topic = ntfyCfg.topic,
+            action = actionWire,
+            reqId = reqId,
+        )
+        if (btReply != null && btReply.ok) {
+            return LocalSunshadeBridgeOutcome.CONFIRMED
+        }
     }
     val ack = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val pub = com.openzeekr.app.sentryntfy.SentryNtfyClient.publishSunshadeCommand(
@@ -1025,12 +1040,12 @@ internal suspend fun tryLocalSunshadeBridge(
             serverUrl = ntfyCfg.serverUrl,
             topic = ntfyCfg.topic,
             reqId = reqId,
-            maxWaitMs = 6_000L,
+            maxWaitMs = if (btConnected) 6_000L else 5_000L,
         )
     }
     return when {
         ack == true -> LocalSunshadeBridgeOutcome.CONFIRMED
-        ack == null && store.current().managedInCarByShortcut -> LocalSunshadeBridgeOutcome.QUEUED_IN_CAR
+        btConnected && ack == null && store.current().managedInCarByShortcut -> LocalSunshadeBridgeOutcome.QUEUED_IN_CAR
         else -> LocalSunshadeBridgeOutcome.FALLBACK_TO_CLOUD
     }
 }

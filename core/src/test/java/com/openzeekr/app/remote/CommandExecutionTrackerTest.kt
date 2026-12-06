@@ -245,4 +245,48 @@ class CommandExecutionTrackerTest {
         val diag = CommandExecutionTracker.diagnoseTimeoutFailure(emptyBefore, drivingAfter)
         assertEquals("Car was moving (72 km/h)", diag.reason)
     }
+
+    @Test
+    fun `undated inbox messages never false-confirm via keyword fallback but exact operationId still matches`() {
+        val sentAt = 1_733_000_000_000L
+        val undatedClose = InboxMessage(
+            id = "old_undated",
+            title = "Registro de operaciones",
+            body = "Se cerró el parasol",
+            category = "VEHICLE",
+            redirectUrl = null,
+            imageUrl = null,
+            timeMs = null,
+            read = true,
+        )
+        assertFalse(
+            CommandExecutionTracker.matchesOperationRecord(
+                group = CommandExecutionTracker.TargetGroup.SUNSHADE,
+                polarity = CommandExecutionTracker.ActionPolarity.CLOSE_OR_OFF,
+                expectedOpId = null,
+                sentAtMs = sentAt,
+                msg = undatedClose,
+            ),
+        )
+        assertFalse(
+            CommandExecutionTracker.matchesOperationRecord(
+                group = CommandExecutionTracker.TargetGroup.SUNSHADE,
+                polarity = CommandExecutionTracker.ActionPolarity.CLOSE_OR_OFF,
+                expectedOpId = null,
+                sentAtMs = sentAt,
+                msg = undatedClose.copy(timeMs = 0L),
+            ),
+        )
+        // Exact operationId match remains valid even without a timestamp
+        assertTrue(
+            CommandExecutionTracker.matchesOperationRecord(
+                group = CommandExecutionTracker.TargetGroup.SUNSHADE,
+                polarity = CommandExecutionTracker.ActionPolarity.CLOSE_OR_OFF,
+                expectedOpId = "op_exact_1",
+                sentAtMs = sentAt,
+                msg = undatedClose,
+                rawData = mapOf("operationId" to "op_exact_1", "status" to "SUCCESS"),
+            ),
+        )
+    }
 }

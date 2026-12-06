@@ -689,7 +689,13 @@ class CommandExecutionTracker(
                 }
             }
 
-            // 2. Normalize title + body + hints (strip accents for reliable Spanish matching: abrió -> abrio)
+            // 2. Fallback keyword matching requires a valid timestamp >= sentAtMs - CLOCK_SKEW_GRACE_MS
+            // so an undated or unparseable historical inbox entry can never false-confirm a command.
+            if (msgTime == null || msgTime <= 0L) {
+                return false
+            }
+
+            // Normalize title + body + hints (strip accents for reliable Spanish matching: abrió -> abrio)
             val rawCombined = buildString {
                 append(msg.title.orEmpty()).append(' ')
                 append(msg.body.orEmpty()).append(' ')

@@ -353,6 +353,8 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             bridge = bridge,
             autoSentryEnabled = autoSentryEnabled,
             trustedZones = trustedZones,
+            sunshadeSkipCoveredZones = sun.skipTrustedAreas,
+            coveredZoneNames = sun.coveredZoneNames,
         )
     }
 
@@ -502,6 +504,8 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             valetAnchorLon = valetSession?.anchorLon,
             autoSentryEnabled = autoSentryEnabled,
             trustedZones = trustedZones,
+            sunshadeSkipCoveredZones = sun.skipTrustedAreas,
+            coveredZoneNames = sun.coveredZoneNames,
         )
     }
 
@@ -795,9 +799,11 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             bridge: CarBridgeConfig,
             autoSentryEnabled: Boolean = false,
             trustedZones: List<com.openzeekr.app.config.GeoZone> = emptyList(),
+            sunshadeSkipCoveredZones: Boolean = false,
+            coveredZoneNames: Set<String> = emptySet(),
         ): ConfigFingerprint {
             val s = sanitize(bridge)
-            val sunRaw = "sun:$sunshadeEnabled:${sunriseOffsetMin.coerceIn(-120, 120)}:${sunsetOffsetMin.coerceIn(-120, 120)}"
+            val sunRaw = "sun:$sunshadeEnabled:${sunriseOffsetMin.coerceIn(-120, 120)}:${sunsetOffsetMin.coerceIn(-120, 120)}:$sunshadeSkipCoveredZones"
             val rtdRaw = "rtd:${s.defaultComfortOnConnect}:${s.preserveSmartClimateHandoff}"
             val t3 = s.tier3Deter
             val t4 = s.tier4Deter
@@ -808,13 +814,15 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             val zonesCanonical = trustedZones
                 .take(20)
                 .map { z ->
+                    val cov = AutoSunshadeStore.isZoneCovered(z.name, coveredZoneNames)
                     String.format(
                         java.util.Locale.US,
-                        "%s@%.5f,%.5f:%d",
+                        "%s@%.5f,%.5f:%d:%b",
                         z.name.trim(),
                         z.lat,
                         z.lng,
                         z.radiusMeters.toInt().coerceIn(50, 5000),
+                        cov,
                     )
                 }
                 .sorted()
@@ -910,6 +918,8 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             valetAnchorLon: Double? = null,
             autoSentryEnabled: Boolean? = null,
             trustedZones: List<com.openzeekr.app.config.GeoZone> = emptyList(),
+            sunshadeSkipCoveredZones: Boolean = false,
+            coveredZoneNames: Set<String> = emptySet(),
         ): String {
             val s = sanitize(bridge)
             return buildJsonObject {
@@ -921,6 +931,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 if (sunshadeEnabled != null) put("enabled", sunshadeEnabled)
                 put("riseOffsetMin", sunriseOffsetMin.coerceIn(-120, 120))
                 put("setOffsetMin", sunsetOffsetMin.coerceIn(-120, 120))
+                put("skipCoveredZones", sunshadeSkipCoveredZones)
                 if (sunshadeLat != null && sunshadeLon != null &&
                     sunshadeLat.isFinite() && sunshadeLon.isFinite() &&
                     sunshadeLat in -90.0..90.0 && sunshadeLon in -180.0..180.0
@@ -993,6 +1004,9 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                                             put("lat", z.lat)
                                             put("lon", z.lng)
                                             put("radiusM", z.radiusMeters.toInt().coerceIn(50, 5000))
+                                            if (AutoSunshadeStore.isZoneCovered(z.name, coveredZoneNames)) {
+                                                put("covered", true)
+                                            }
                                         },
                                     )
                                 }
