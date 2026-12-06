@@ -53,12 +53,21 @@ fun AutomationsScreen(
     modifier: Modifier = Modifier,
     showPageHeader: Boolean = true,
 ) {
-    val cards = listOf<@Composable () -> Unit>(
-        { SmartReadyToDriveSection(snackbar = snackbar) },
-        { AutoSunshadeSection(deps, snackbar) },
-        { CabinOverheatSection(deps, snackbar) },
-        { ValetModeSection(deps, snackbar) },
-    )
+    val gridSpacing = if (Brand.isStudio) 12.dp else 16.dp
+    val balancedCards: @Composable () -> Unit = {
+        // Pair short cards together on top and tall cards (Auto Sunshade + Valet) side-by-side
+        // underneath so neither column ever ends early leaving a large blank void when scrolled.
+        com.openzeekr.app.foldable.AdaptivePairedRow(
+            first = { SmartReadyToDriveSection(snackbar = snackbar) },
+            second = { CabinOverheatSection(deps, snackbar) },
+            spacing = gridSpacing,
+        )
+        com.openzeekr.app.foldable.AdaptivePairedRow(
+            first = { AutoSunshadeSection(deps, snackbar) },
+            second = { ValetModeSection(deps, snackbar) },
+            spacing = gridSpacing,
+        )
+    }
     if (Brand.isStudio) {
         StudioPage(modifier) {
             if (showPageHeader) {
@@ -68,7 +77,7 @@ fun AutomationsScreen(
                 )
             }
             CarBridgeSyncCard(snackbar = snackbar)
-            com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(items = cards, spacing = 12.dp)
+            balancedCards()
         }
     } else {
         Column(
@@ -79,7 +88,7 @@ fun AutomationsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             CarBridgeSyncCard(snackbar = snackbar)
-            com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(items = cards, spacing = 16.dp)
+            balancedCards()
             Spacer(Modifier.size(8.dp))
         }
     }

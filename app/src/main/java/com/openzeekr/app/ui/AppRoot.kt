@@ -585,12 +585,22 @@ fun AppRoot(deps: Deps) {
                                 }
                             },
                         )
+                    } else if (com.openzeekr.app.foldable.FoldableMetrics.usesFullWidthPane(selectedTab.name)) {
+                        renderTab(selectedTab, Modifier.fillMaxSize())
                     } else {
-                        com.openzeekr.app.foldable.FoldableReadableContainer(
-                            fullWidth = com.openzeekr.app.foldable.FoldableMetrics.usesFullWidthPane(selectedTab.name),
-                        ) { paneMod ->
-                            renderTab(selectedTab, paneMod)
-                        }
+                        com.openzeekr.app.foldable.FoldableUtilityWithGlance(
+                            mainContent = { paneMod -> renderTab(selectedTab, paneMod) },
+                            glanceContent = { glanceMod ->
+                                com.openzeekr.app.foldable.FoldableCarGlancePane(
+                                    deps = deps,
+                                    snackbar = snackbar,
+                                    onOpenVehicle = { selectTab(Tab.VEHICLE) },
+                                    onOpenTelemetry = { selectTab(Tab.TELEMETRY) },
+                                    onOpenParking = { selectTab(Tab.PARKING) },
+                                    modifier = glanceMod,
+                                )
+                            },
+                        )
                     }
                 }
             }
