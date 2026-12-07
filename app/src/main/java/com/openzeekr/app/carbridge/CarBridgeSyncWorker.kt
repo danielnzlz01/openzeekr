@@ -198,6 +198,18 @@ class CarBridgeSyncWorker(
             bridgeStore.updateLiveStatus(reply.status, reply.rawJson)
             Logx.d("carbridge", "post-sync telemetry refreshed via ${reply.status.transport}")
         }
+        val logsOutcome = runCatching {
+            com.openzeekr.app.carlogs.CarLogsSyncWorker.syncNow(
+                context = applicationContext,
+                allowNtfyFallback = true,
+            )
+        }.getOrNull()
+        if (logsOutcome != null && logsOutcome.ok) {
+            Logx.d(
+                "carbridge",
+                "post-sync logs refreshed via ${logsOutcome.transport}: +${logsOutcome.addedTrips} trips, +${logsOutcome.addedCharges} charges",
+            )
+        }
     }
 
     private fun scheduleBtFollowUpIfNeeded(isBtCatchUp: Boolean, attempt: Int) {

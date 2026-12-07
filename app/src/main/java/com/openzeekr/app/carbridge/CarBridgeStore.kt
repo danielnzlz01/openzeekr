@@ -126,9 +126,10 @@ data class DeterTierProfile(
     val hazard: Boolean,
     val rearFog: Boolean,
     val highBeam: Boolean = false,
+    val positionLights: Boolean = true,
 ) {
     val hasAudio: Boolean get() = sound != "none" || voice != "none"
-    val hasAnyLight: Boolean get() = hazard || rearFog || highBeam
+    val hasAnyLight: Boolean get() = hazard || rearFog || highBeam || positionLights
 
     companion object {
         val DEFAULT_TIER3 = DeterTierProfile(
@@ -138,6 +139,7 @@ data class DeterTierProfile(
             hazard = true,
             rearFog = false,
             highBeam = false,
+            positionLights = true,
         )
         val DEFAULT_TIER4 = DeterTierProfile(
             enabled = true,
@@ -146,6 +148,7 @@ data class DeterTierProfile(
             hazard = true,
             rearFog = true,
             highBeam = false,
+            positionLights = true,
         )
     }
 }
@@ -564,6 +567,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 hazard = prefs.getBoolean(K_T3_HAZARD, true),
                 rearFog = prefs.getBoolean(K_T3_REAR_FOG, false),
                 highBeam = prefs.getBoolean(K_T3_HIGH_BEAM, false),
+                positionLights = prefs.getBoolean(K_T3_POSITION, true),
             )
         } else {
             DeterTierProfile(
@@ -573,6 +577,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 hazard = if (legacyAlert) legacyLights else true,
                 rearFog = if (legacyAlert) legacyLights else false,
                 highBeam = false,
+                positionLights = if (legacyAlert) legacyLights else true,
             )
         }
 
@@ -584,6 +589,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 hazard = prefs.getBoolean(K_T4_HAZARD, true),
                 rearFog = prefs.getBoolean(K_T4_REAR_FOG, true),
                 highBeam = prefs.getBoolean(K_T4_HIGH_BEAM, false),
+                positionLights = prefs.getBoolean(K_T4_POSITION, true),
             )
         } else {
             DeterTierProfile(
@@ -593,6 +599,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 hazard = legacyLights,
                 rearFog = legacyLights,
                 highBeam = false,
+                positionLights = legacyLights,
             )
         }
 
@@ -693,6 +700,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             putBoolean(K_T3_ENABLED, c.tier3Deter.enabled)
             putString(K_T3_SOUND, c.tier3Deter.sound)
             putString(K_T3_VOICE, c.tier3Deter.voice)
+            putBoolean(K_T3_POSITION, c.tier3Deter.positionLights)
             putBoolean(K_T3_HAZARD, c.tier3Deter.hazard)
             putBoolean(K_T3_REAR_FOG, c.tier3Deter.rearFog)
             putBoolean(K_T3_HIGH_BEAM, c.tier3Deter.highBeam)
@@ -701,6 +709,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             putBoolean(K_T4_ENABLED, c.tier4Deter.enabled)
             putString(K_T4_SOUND, c.tier4Deter.sound)
             putString(K_T4_VOICE, c.tier4Deter.voice)
+            putBoolean(K_T4_POSITION, c.tier4Deter.positionLights)
             putBoolean(K_T4_HAZARD, c.tier4Deter.hazard)
             putBoolean(K_T4_REAR_FOG, c.tier4Deter.rearFog)
             putBoolean(K_T4_HIGH_BEAM, c.tier4Deter.highBeam)
@@ -793,6 +802,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         private const val K_T3_ENABLED = "deter_t3_enabled"
         private const val K_T3_SOUND = "deter_t3_sound"
         private const val K_T3_VOICE = "deter_t3_voice"
+        private const val K_T3_POSITION = "deter_t3_position"
         private const val K_T3_HAZARD = "deter_t3_hazard"
         private const val K_T3_REAR_FOG = "deter_t3_rear_fog"
         private const val K_T3_HIGH_BEAM = "deter_t3_high_beam"
@@ -801,6 +811,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         private const val K_T4_ENABLED = "deter_t4_enabled"
         private const val K_T4_SOUND = "deter_t4_sound"
         private const val K_T4_VOICE = "deter_t4_voice"
+        private const val K_T4_POSITION = "deter_t4_position"
         private const val K_T4_HAZARD = "deter_t4_hazard"
         private const val K_T4_REAR_FOG = "deter_t4_rear_fog"
         private const val K_T4_HIGH_BEAM = "deter_t4_high_beam"
@@ -916,8 +927,8 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             val t3 = s.tier3Deter
             val t4 = s.tier4Deter
             val detRaw = "det:${s.voiceLang}" +
-                "|t3:${t3.enabled}:${t3.sound}:${t3.voice}:${t3.hazard}:${t3.rearFog}:${t3.highBeam}" +
-                "|t4:${t4.enabled}:${t4.sound}:${t4.voice}:${t4.hazard}:${t4.rearFog}:${t4.highBeam}"
+                "|t3:${t3.enabled}:${t3.sound}:${t3.voice}:${t3.positionLights}:${t3.hazard}:${t3.rearFog}:${t3.highBeam}" +
+                "|t4:${t4.enabled}:${t4.sound}:${t4.voice}:${t4.positionLights}:${t4.hazard}:${t4.rearFog}:${t4.highBeam}"
             val valRaw = "val:${s.valetMaxSpeedKmh}:${s.valetAutoLockIdleMin}:${s.valetEnforceComfort}:${s.valetCabinWarnings}:${s.valetGeofenceRadiusM}"
             val zonesCanonical = trustedZones
                 .take(20)
@@ -1080,6 +1091,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                     put("enabled", t3.enabled)
                     put("sound", t3.sound)
                     put("voice", t3.voice)
+                    put("positionLights", t3.positionLights)
                     put("hazard", t3.hazard)
                     put("rearFog", t3.rearFog)
                     put("highBeam", t3.highBeam)
@@ -1088,6 +1100,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                     put("enabled", t4.enabled)
                     put("sound", t4.sound)
                     put("voice", t4.voice)
+                    put("positionLights", t4.positionLights)
                     put("hazard", t4.hazard)
                     put("rearFog", t4.rearFog)
                     put("highBeam", t4.highBeam)

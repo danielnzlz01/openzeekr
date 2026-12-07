@@ -77,6 +77,7 @@ fun SentryDeterrenceSection(
     var showWarnDialog by remember { mutableStateOf(false) }
     var customAudioDialogSlot by remember { mutableStateOf<String?>(null) }
     var testingTier by remember { mutableStateOf<String?>(null) }
+    var tierTestResults by remember { mutableStateOf<Map<String, Pair<Boolean, String>>>(emptyMap()) }
 
     fun updateAndSync(transform: (CarBridgeConfig) -> CarBridgeConfig) {
         bridgeStore.updateCarSetting(transform = transform)
@@ -100,11 +101,10 @@ fun SentryDeterrenceSection(
             )
             if (btReply != null) {
                 testingTier = null
-                if (btReply.ok) {
-                    snackbar(ctx.getString(R.string.deter_test_ok))
-                } else {
-                    snackbar(ctx.getString(R.string.deter_warn_failed, btReply.message))
-                }
+                val detail = btReply.message.trim()
+                val display = detail.ifBlank { ctx.getString(R.string.deter_test_ok) }
+                tierTestResults = tierTestResults + (tier to (btReply.ok to display))
+                snackbar(if (btReply.ok) display else ctx.getString(R.string.deter_warn_failed, display))
                 return@launch
             }
             val pub = withContext(Dispatchers.IO) {
@@ -119,17 +119,31 @@ fun SentryDeterrenceSection(
             }
             if (pub.isFailure) {
                 testingTier = null
-                snackbar(ctx.getString(R.string.deter_warn_failed, pub.exceptionOrNull()?.message ?: "network"))
+                val err = pub.exceptionOrNull()?.message ?: "network"
+                tierTestResults = tierTestResults + (tier to (false to err))
+                snackbar(ctx.getString(R.string.deter_warn_failed, err))
                 return@launch
             }
             val ack = withContext(Dispatchers.IO) {
-                SentryNtfyClient.awaitWarnAck(ntfyCfg.serverUrl, ntfyCfg.topic, reqId, maxWaitMs = 12_000L)
+                SentryNtfyClient.awaitWarnAck(ntfyCfg.serverUrl, ntfyCfg.topic, reqId, maxWaitMs = 18_000L)
             }
             testingTier = null
             when {
-                ack == null -> snackbar(ctx.getString(R.string.deter_warn_queued))
-                ack.ok -> snackbar(ctx.getString(R.string.deter_test_ok))
-                else -> snackbar(ctx.getString(R.string.deter_warn_failed, ack.message))
+                ack == null -> {
+                    val queued = ctx.getString(R.string.deter_warn_queued)
+                    tierTestResults = tierTestResults + (tier to (false to queued))
+                    snackbar(queued)
+                }
+                ack.ok -> {
+                    val display = ack.message.trim().ifBlank { ctx.getString(R.string.deter_test_ok) }
+                    tierTestResults = tierTestResults + (tier to (true to display))
+                    snackbar(display)
+                }
+                else -> {
+                    val display = ack.message.trim().ifBlank { "error" }
+                    tierTestResults = tierTestResults + (tier to (false to display))
+                    snackbar(ctx.getString(R.string.deter_warn_failed, display))
+                }
             }
         }
     }
@@ -173,6 +187,7 @@ fun SentryDeterrenceSection(
                         customLabel = bridge.tier4CustomAudioLabel,
                         testing = testingTier == "tier4",
                         anyTesting = testingTier != null,
+                        testResult = tierTestResults["tier4"],
                         onProfileChange = { updated -> updateAndSync { it.copy(tier4Deter = updated) } },
                         onManageCustomAudio = { customAudioDialogSlot = "tier4" },
                         onTestTier = { testTierOnCar("tier4", bridge.tier4Deter) },
@@ -187,6 +202,7 @@ fun SentryDeterrenceSection(
                         customLabel = bridge.tier3CustomAudioLabel,
                         testing = testingTier == "tier3",
                         anyTesting = testingTier != null,
+                        testResult = tierTestResults["tier3"],
                         onProfileChange = { updated -> updateAndSync { it.copy(tier3Deter = updated) } },
                         onManageCustomAudio = { customAudioDialogSlot = "tier3" },
                         onTestTier = { testTierOnCar("tier3", bridge.tier3Deter) },
@@ -232,6 +248,7 @@ fun SentryDeterrenceSection(
                             customLabel = bridge.tier4CustomAudioLabel,
                             testing = testingTier == "tier4",
                             anyTesting = testingTier != null,
+                            testResult = tierTestResults["tier4"],
                             onProfileChange = { updated -> updateAndSync { it.copy(tier4Deter = updated) } },
                             onManageCustomAudio = { customAudioDialogSlot = "tier4" },
                             onTestTier = { testTierOnCar("tier4", bridge.tier4Deter) },
@@ -246,6 +263,7 @@ fun SentryDeterrenceSection(
                             customLabel = bridge.tier3CustomAudioLabel,
                             testing = testingTier == "tier3",
                             anyTesting = testingTier != null,
+                            testResult = tierTestResults["tier3"],
                             onProfileChange = { updated -> updateAndSync { it.copy(tier3Deter = updated) } },
                             onManageCustomAudio = { customAudioDialogSlot = "tier3" },
                             onTestTier = { testTierOnCar("tier3", bridge.tier3Deter) },
@@ -300,6 +318,7 @@ private fun DeterTierConfigBlock(
     customLabel: String,
     testing: Boolean,
     anyTesting: Boolean,
+    testResult: Pair<Boolean, String>?,
     onProfileChange: (DeterTierProfile) -> Unit,
     onManageCustomAudio: () -> Unit,
     onTestTier: () -> Unit,
@@ -421,6 +440,11 @@ private fun DeterTierConfigBlock(
                     color = Brand.muted,
                 )
                 DeterCheckboxRow(
+                    label = stringResource(R.string.deter_light_position),
+                    checked = profile.positionLights,
+                    onCheckedChange = { on -> onProfileChange(profile.copy(positionLights = on)) },
+                )
+                DeterCheckboxRow(
                     label = stringResource(R.string.deter_light_hazard),
                     checked = profile.hazard,
                     onCheckedChange = { on -> onProfileChange(profile.copy(hazard = on)) },
@@ -456,6 +480,15 @@ private fun DeterTierConfigBlock(
                 ) {
                     Text(stringResource(R.string.deter_test_tier_btn), fontSize = 12.sp)
                 }
+            }
+            if (testResult != null) {
+                Text(
+                    text = testResult.second,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (testResult.first) Brand.good else Brand.energy,
+                )
             }
         }
     }
