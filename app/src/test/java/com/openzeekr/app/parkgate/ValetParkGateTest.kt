@@ -241,4 +241,65 @@ class ValetParkGateTest {
         assertEquals(600, ValetModeStore.securedPollDelaySec(7))
         assertEquals(900, ValetModeStore.securedPollDelaySec(12))
     }
+
+    @Test fun alreadyArmedBanner_confirmsCarSideArmingOutsideTrustedZones() {
+        // Car armed offline outside Trusted Area -> confirm on phone as soon as signal returns
+        assertTrue(
+            ParkGateWorker.shouldPostAlreadyArmedBanner(
+                alreadyArmed = true,
+                postArmedBanner = true,
+                forceArmSentry = false,
+                autoSentryEnabled = true,
+                insideTrustedZone = false,
+            ),
+        )
+        // Inside Trusted Area -> stay quiet (no home spam)
+        assertFalse(
+            ParkGateWorker.shouldPostAlreadyArmedBanner(
+                alreadyArmed = true,
+                postArmedBanner = true,
+                forceArmSentry = false,
+                autoSentryEnabled = true,
+                insideTrustedZone = true,
+            ),
+        )
+        // Auto-Sentry disabled -> stay quiet unless forced by explicit Lock+Sentry button
+        assertFalse(
+            ParkGateWorker.shouldPostAlreadyArmedBanner(
+                alreadyArmed = true,
+                postArmedBanner = true,
+                forceArmSentry = false,
+                autoSentryEnabled = false,
+                insideTrustedZone = false,
+            ),
+        )
+        assertTrue(
+            ParkGateWorker.shouldPostAlreadyArmedBanner(
+                alreadyArmed = true,
+                postArmedBanner = true,
+                forceArmSentry = true,
+                autoSentryEnabled = false,
+                insideTrustedZone = true,
+            ),
+        )
+        // Valet mode (postArmedBanner=false) or not armed -> no banner
+        assertFalse(
+            ParkGateWorker.shouldPostAlreadyArmedBanner(
+                alreadyArmed = true,
+                postArmedBanner = false,
+                forceArmSentry = true,
+                autoSentryEnabled = true,
+                insideTrustedZone = false,
+            ),
+        )
+        assertFalse(
+            ParkGateWorker.shouldPostAlreadyArmedBanner(
+                alreadyArmed = false,
+                postArmedBanner = true,
+                forceArmSentry = true,
+                autoSentryEnabled = true,
+                insideTrustedZone = false,
+            ),
+        )
+    }
 }
