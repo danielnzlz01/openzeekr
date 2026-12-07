@@ -385,4 +385,5 @@
     <string name="car_logs_month_eff">Avg efficiency</string>
     <string name="car_logs_month_regen">Avg regen</string>
     <string name="car_logs_trips_empty">No trips synced yet. Completed drives record locally on the head unit and sync automatically over Bluetooth.</string>
+    <string name="bt_sentry_notif_armed_car_body">Confirmed active on %1$s (armed locally by car).</string>
 </resources>

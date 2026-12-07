@@ -616,6 +616,7 @@ class ParkGateWorker(
             is CallResult.Err -> Unit
         }
 
+        val insideTrustedZone = zoneVerdict is BtAutoSentryLocation.ZoneVerdict.InsideZone
         val shouldArmSentry = !sentryArmed && (forceArmSentry || (btCfg.enabled && outsideZones))
         if (shouldArmSentry) {
             when (val res = com.openzeekr.app.resilience.CloudCommandChain.sendCommand(deps.control, Command.SENTINEL_ON)) {
@@ -663,6 +664,23 @@ class ParkGateWorker(
                     }
                 }
             }
+        } else if (shouldPostAlreadyArmedBanner(
+                alreadyArmed = sentryArmed,
+                postArmedBanner = postArmedBanner,
+                forceArmSentry = forceArmSentry,
+                autoSentryEnabled = btCfg.enabled,
+                insideTrustedZone = insideTrustedZone,
+            )
+        ) {
+            Logx.d("parkgate", "Sentry already confirmed armed on car -> posting confirmation banner")
+            AutomationStatusNotifier.postCompleted(
+                context = applicationContext,
+                notificationId = NOTIF_ID_ALERT,
+                category = CarNotificationCategory.SECURITY,
+                title = applicationContext.getString(R.string.bt_sentry_notif_armed_title),
+                body = applicationContext.getString(R.string.bt_sentry_notif_armed_car_body, deviceLabel),
+                silent = false,
+            )
         } else if (!sentryArmed && !forceArmSentry && btCfg.enabled && postArmedBanner &&
             zoneVerdict is BtAutoSentryLocation.ZoneVerdict.LocationUnavailable
         ) {
@@ -1001,6 +1019,19 @@ class ParkGateWorker(
         private val NET_CONSTRAINTS = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
+
+        /**
+         * Pure decision for confirming Sentry via notification when `controlState()` reports it is
+         * already armed (e.g., armed locally by `OfflineAutoSentry` on the car while the phone had
+         * no signal or before the phone's settle timer elapsed).
+         */
+        internal fun shouldPostAlreadyArmedBanner(
+            alreadyArmed: Boolean,
+            postArmedBanner: Boolean,
+            forceArmSentry: Boolean,
+            autoSentryEnabled: Boolean,
+            insideTrustedZone: Boolean,
+        ): Boolean = alreadyArmed && postArmedBanner && (forceArmSentry || (autoSentryEnabled && !insideTrustedZone))
 
         /**
          * Posts (or refreshes) the silent ongoing **"Valet Mode active"** status notification
