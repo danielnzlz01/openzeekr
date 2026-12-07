@@ -740,6 +740,7 @@ object SentryNtfyClient {
             put("hazard", profile.hazard)
             put("rearFog", profile.rearFog)
             put("highBeam", profile.highBeam)
+            put("positionLights", profile.positionLights)
             put("ts", nowSec)
         }.toString()
         val req = Request.Builder().url(url).post(payload.toRequestBody(jsonMediaType)).build()

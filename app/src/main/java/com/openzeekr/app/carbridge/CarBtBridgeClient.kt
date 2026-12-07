@@ -469,9 +469,10 @@ object CarBtBridgeClient {
             put("hazard", profile.hazard)
             put("rearFog", profile.rearFog)
             put("highBeam", profile.highBeam)
+            put("positionLights", profile.positionLights)
             put("ts", nowSec)
         }.toString()
-        return sendCommand(context, topic, payload, readTimeoutMs = 18_000L)
+        return sendCommand(context, topic, payload, readTimeoutMs = 20_000L)
     }
 
     internal fun buildClimateHandoffJson(

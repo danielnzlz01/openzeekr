@@ -95,6 +95,7 @@
     <string name="deter_voice_label">Mensaje de voz</string>
     <string name="deter_voice_none">Ninguno</string>
     <string name="deter_lights_label">Luces exteriores</string>
+    <string name="deter_light_position">Destellar luces diurnas y de posición (recomendado)</string>
     <string name="deter_light_hazard">Destellar intermitentes</string>
     <string name="deter_light_rear_fog">Destellar luz antiniebla trasera</string>
     <string name="deter_light_high_beam">Destellar luces altas (experimental)</string>

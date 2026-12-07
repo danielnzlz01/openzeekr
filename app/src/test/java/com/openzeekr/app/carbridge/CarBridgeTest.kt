@@ -29,6 +29,7 @@ class CarBridgeTest {
             deterLightsEnabled = false,
             tier4Deter = DeterTierProfile.DEFAULT_TIER4.copy(
                 enabled = true,
+                positionLights = false,
                 hazard = false,
                 rearFog = false,
                 highBeam = false,
@@ -827,5 +828,59 @@ class CarBridgeTest {
         assertEquals(CarBridgeStore.DEFAULT_SEAT_VENT_SEATS, clamped.autoSeatVentSeats)
         assertEquals(3, clamped.autoSeatVentLevel)
         assertEquals(1, clamped.autoMassageLevel)
+    }
+
+    @Test
+    fun positionLights_defaultEnabledSerializesAndAffectsFingerprint() {
+        val base = CarBridgeConfig()
+        assertTrue(base.tier3Deter.positionLights)
+        assertTrue(base.tier4Deter.positionLights)
+        assertTrue(base.tier3Deter.hasAnyLight)
+        assertTrue(base.tier4Deter.hasAnyLight)
+
+        val noPos = base.copy(
+            tier3Deter = base.tier3Deter.copy(positionLights = false),
+            tier4Deter = base.tier4Deter.copy(positionLights = false),
+        )
+        val rawBase = CarBridgeStore.buildCarConfigPayloadJson(
+            reqId = "r_pos1",
+            cfgVersion = 50L,
+            nowSec = 1_700_000_000L,
+            sunriseOffsetMin = 0,
+            sunsetOffsetMin = 0,
+            bridge = base,
+            valetActive = false,
+            valetExpiresAtSec = 0L,
+        )
+        val detBase = Json.parseToJsonElement(rawBase).jsonObject["deterrence"]!!.jsonObject
+        assertTrue(detBase["tier3"]!!.jsonObject["positionLights"]!!.jsonPrimitive.boolean)
+        assertTrue(detBase["tier4"]!!.jsonObject["positionLights"]!!.jsonPrimitive.boolean)
+
+        val rawOff = CarBridgeStore.buildCarConfigPayloadJson(
+            reqId = "r_pos2",
+            cfgVersion = 51L,
+            nowSec = 1_700_000_000L,
+            sunriseOffsetMin = 0,
+            sunsetOffsetMin = 0,
+            bridge = noPos,
+            valetActive = false,
+            valetExpiresAtSec = 0L,
+        )
+        val detOff = Json.parseToJsonElement(rawOff).jsonObject["deterrence"]!!.jsonObject
+        assertFalse(detOff["tier3"]!!.jsonObject["positionLights"]!!.jsonPrimitive.boolean)
+        assertFalse(detOff["tier4"]!!.jsonObject["positionLights"]!!.jsonPrimitive.boolean)
+
+        val fpBase = CarBridgeStore.computeConfigFingerprint(true, 0, 0, base)
+        val fpOff = CarBridgeStore.computeConfigFingerprint(true, 0, 0, noPos)
+        assertTrue(fpBase.deterrence != fpOff.deterrence)
+        assertTrue(fpBase.overall != fpOff.overall)
+    }
+
+    @Test
+    fun carLogsSyncWorker_retriesBtAutoSyncOnceOnFirstMissOnly() {
+        assertTrue(com.openzeekr.app.carlogs.CarLogsSyncWorker.shouldScheduleBtRetry(btOnly = true, attempt = 0, ok = false))
+        assertFalse(com.openzeekr.app.carlogs.CarLogsSyncWorker.shouldScheduleBtRetry(btOnly = true, attempt = 0, ok = true))
+        assertFalse(com.openzeekr.app.carlogs.CarLogsSyncWorker.shouldScheduleBtRetry(btOnly = true, attempt = 1, ok = false))
+        assertFalse(com.openzeekr.app.carlogs.CarLogsSyncWorker.shouldScheduleBtRetry(btOnly = false, attempt = 0, ok = false))
     }
 }

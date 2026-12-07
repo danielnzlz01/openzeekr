@@ -95,6 +95,7 @@
     <string name="deter_voice_label">Spoken voice clip</string>
     <string name="deter_voice_none">None</string>
     <string name="deter_lights_label">Exterior lights</string>
+    <string name="deter_light_position">Flash DRL &amp; position lamps (recommended)</string>
     <string name="deter_light_hazard">Flash hazard lights</string>
     <string name="deter_light_rear_fog">Flash rear fog lamp</string>
     <string name="deter_light_high_beam">Flash high beams (experimental)</string>

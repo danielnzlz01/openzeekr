@@ -73,7 +73,11 @@ class BtAutoSentryReceiver : BroadcastReceiver() {
         }
         val drainEnabled = com.openzeekr.app.parkeddrain.ParkedDrainStore.get(appCtx).current().enabled
         val overheatEnabled = com.openzeekr.app.overheat.CabinOverheatStore.get(appCtx).current().enabled
-        val ntfyEnabled = com.openzeekr.app.sentryntfy.SentryNtfyStore.get(appCtx).current().let { it.enabled && it.isConfigured }
+        val ntfyCfg = com.openzeekr.app.sentryntfy.SentryNtfyStore.get(appCtx).current()
+        val ntfyEnabled = ntfyCfg.enabled && ntfyCfg.isConfigured
+        if (ntfyCfg.isConfigured) {
+            com.openzeekr.app.carlogs.CarLogsSyncWorker.enqueuePostDriveSync(appCtx)
+        }
         if (!valetActive && !cfg.enabled && !drainEnabled && !overheatEnabled && !ntfyEnabled) {
             Logx.d("btsentry", "ACL_DISCONNECTED ignored: all ParkGate features are disabled")
             return
