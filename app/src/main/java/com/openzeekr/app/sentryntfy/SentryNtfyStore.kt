@@ -9,9 +9,18 @@ import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 import java.io.File
 import java.net.URI
 import java.time.LocalDate
@@ -54,7 +63,6 @@ enum class SnapshotQuality(val wire: String) {
     }
 }
 
-@Serializable
 data class SentryNtfyEvent(
     val id: String,
     val timeSec: Long,
@@ -123,6 +131,8 @@ data class SentryNtfyConfig(
     val lastSyncSummary: String = "",
     /** Auto-export downloaded Sentry alerts & snapshots into public DCIM/Sentry gallery folder. */
     val saveToGallery: Boolean = true,
+    /** Auto-prune public DCIM/Sentry exports older than N days (0 = Off, default 30). */
+    val autoPruneGalleryDays: Int = SentryNtfyStore.DEFAULT_AUTO_PRUNE_GALLERY_DAYS,
 ) {
     val isConfigured: Boolean
         get() = SentryNtfyStore.normalizeServer(serverUrl).isNotEmpty() &&
@@ -140,14 +150,15 @@ data class SentryNtfyConfig(
 
 /**
  * Encrypted, isolated store for the `zeekr-shortcut-car` -> `ntfy` Sentry photo & snapshot bridge.
- * Never logs the secret topic name or full subscription URL.
+ * Secrets (`serverUrl`, `topic`) stay in [EncryptedSharedPreferences], while non-secret event
+ * history uses R8-safe manual DOM JSON in its own plain SharedPreferences file so snapshots survive
+ * APK upgrades and Keystore fallbacks cleanly. Never logs the secret topic name or full URL.
  */
 class SentryNtfyStore private constructor(
     private val prefs: SharedPreferences,
+    private val eventsPrefs: SharedPreferences,
     private val photoDir: File,
 ) {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-
     private val _state = MutableStateFlow(read())
     val state: StateFlow<SentryNtfyConfig> = _state.asStateFlow()
 
@@ -165,7 +176,9 @@ class SentryNtfyStore private constructor(
     @Synchronized
     fun update(transform: (SentryNtfyConfig) -> SentryNtfyConfig): SentryNtfyConfig {
         val next = sanitize(transform(_state.value))
-        pruneOrphanPhotos(next.events)
+        if (next.events.isNotEmpty()) {
+            pruneOrphanPhotos(next.events)
+        }
         write(next)
         _state.value = next
         return next
@@ -249,8 +262,18 @@ class SentryNtfyStore private constructor(
         // Plan v3 retired legacy download mode selectors (ON_DEMAND_ONLY, WIFI_ONLY, FIRST_IN_BURST)
         // in favour of configurable daily MB caps -> migrate all legacy modes so nobody is trapped!
         val effectiveMode = PhotoDownloadMode.ALWAYS_WITHIN_CAP
-        val rawEvents = prefs.getString(K_EVENTS_JSON, "[]").orEmpty()
-        val parsedEvents = runCatching { json.decodeFromString<List<SentryNtfyEvent>>(rawEvents) }.getOrDefault(emptyList())
+        val v2Raw = eventsPrefs.getString(K_EVENTS_JSON_V2, null)
+        val parsedEvents = if (v2Raw != null) {
+            decodeEventsDom(v2Raw)
+        } else {
+            // One-time migration from legacy EncryptedSharedPreferences key (using R8-safe DOM parser).
+            val legacyRaw = prefs.getString(K_EVENTS_JSON, null).orEmpty()
+            val migrated = decodeEventsDom(legacyRaw)
+            if (migrated.isNotEmpty()) {
+                eventsPrefs.edit().putString(K_EVENTS_JSON_V2, encodeEventsDom(migrated)).apply()
+            }
+            migrated
+        }
         return sanitize(
             SentryNtfyConfig(
                 enabled = prefs.getBoolean(K_ENABLED, false),
@@ -270,11 +293,14 @@ class SentryNtfyStore private constructor(
                 events = parsedEvents,
                 lastSyncSummary = prefs.getString(K_LAST_SUMMARY, "").orEmpty(),
                 saveToGallery = prefs.getBoolean(K_SAVE_TO_GALLERY, true),
+                autoPruneGalleryDays = prefs.getInt(K_AUTO_PRUNE_DAYS, DEFAULT_AUTO_PRUNE_GALLERY_DAYS),
             ),
         )
     }
 
     private fun write(c: SentryNtfyConfig) {
+        val encodedEvents = encodeEventsDom(c.events)
+        eventsPrefs.edit().putString(K_EVENTS_JSON_V2, encodedEvents).apply()
         prefs.edit()
             .putBoolean(K_ENABLED, c.enabled)
             .putString(K_SERVER, c.serverUrl)
@@ -290,9 +316,9 @@ class SentryNtfyStore private constructor(
             .putString(K_SEL_QUALITY, c.selectedQuality.wire)
             .putLong(K_LAST_CAPTURE_SEC, c.lastCarCaptureAtSec)
             .putString(K_LAST_CURSOR, c.lastCursorId)
-            .putString(K_EVENTS_JSON, runCatching { json.encodeToString(c.events) }.getOrDefault("[]"))
             .putString(K_LAST_SUMMARY, c.lastSyncSummary)
             .putBoolean(K_SAVE_TO_GALLERY, c.saveToGallery)
+            .putInt(K_AUTO_PRUNE_DAYS, c.autoPruneGalleryDays)
             .apply()
     }
 
@@ -303,6 +329,8 @@ class SentryNtfyStore private constructor(
         const val DEFAULT_BURST_COOLDOWN_MIN = 10
         const val DEFAULT_DAILY_CAP_MB = 25
         val DAILY_CAP_OPTIONS_MB = listOf(5, 10, 25, 50, 100, 0) // 0 = Unlimited
+        const val DEFAULT_AUTO_PRUNE_GALLERY_DAYS = 30
+        val AUTO_PRUNE_OPTIONS_DAYS = listOf(0, 14, 30, 60) // 0 = Off
         const val MAX_EVENTS = 30
         const val ENHANCE_WINDOW_SEC = 15 * 60L
         const val BURST_ACTION_WINDOW_SEC = 30 * 60L
@@ -323,8 +351,55 @@ class SentryNtfyStore private constructor(
             }
         }
 
+        internal fun encodeEventsDom(events: List<SentryNtfyEvent>): String = buildJsonArray {
+            for (ev in events) {
+                add(
+                    buildJsonObject {
+                        put("id", ev.id)
+                        put("timeSec", ev.timeSec)
+                        put("title", ev.title)
+                        put("message", ev.message)
+                        ev.attachmentUrl?.let { put("attachmentUrl", it) }
+                        ev.attachmentBytes?.let { put("attachmentBytes", it) }
+                        ev.localFileName?.let { put("localFileName", it) }
+                        put("isAlarm", ev.isAlarm)
+                        put("isManualSnapshot", ev.isManualSnapshot)
+                        put("viewWire", ev.viewWire)
+                        put("qualityWire", ev.qualityWire)
+                    },
+                )
+            }
+        }.toString()
+
+        internal fun decodeEventsDom(raw: String): List<SentryNtfyEvent> {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed == "[]") return emptyList()
+            return runCatching {
+                val arr = Json.parseToJsonElement(trimmed) as? JsonArray ?: return emptyList()
+                arr.mapNotNull { el ->
+                    val o = el as? JsonObject ?: return@mapNotNull null
+                    val id = o["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                        ?: return@mapNotNull null
+                    SentryNtfyEvent(
+                        id = id,
+                        timeSec = o["timeSec"]?.jsonPrimitive?.longOrNull ?: 0L,
+                        title = o["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        message = o["message"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        attachmentUrl = o["attachmentUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                        attachmentBytes = o["attachmentBytes"]?.jsonPrimitive?.longOrNull,
+                        localFileName = o["localFileName"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                        isAlarm = o["isAlarm"]?.jsonPrimitive?.booleanOrNull ?: false,
+                        isManualSnapshot = o["isManualSnapshot"]?.jsonPrimitive?.booleanOrNull ?: false,
+                        viewWire = o["viewWire"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "all",
+                        qualityWire = o["qualityWire"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "standard",
+                    )
+                }
+            }.getOrDefault(emptyList())
+        }
+
         private const val PREFS_NAME = "openzeekr_sentry_ntfy.enc"
         private const val FALLBACK_PREFS_NAME = "openzeekr_sentry_ntfy.fallback"
+        private const val EVENTS_PREFS_NAME = "openzeekr_sentry_events.prefs"
         private const val PHOTO_DIR_NAME = "sentry_ntfy_photos"
 
         private const val K_ENABLED = "enabled"
@@ -342,8 +417,10 @@ class SentryNtfyStore private constructor(
         private const val K_LAST_CAPTURE_SEC = "last_car_capture_sec"
         private const val K_LAST_CURSOR = "last_cursor_id"
         private const val K_EVENTS_JSON = "events_json"
+        private const val K_EVENTS_JSON_V2 = "events_json_v2"
         private const val K_LAST_SUMMARY = "last_sync_summary"
         private const val K_SAVE_TO_GALLERY = "save_to_gallery"
+        private const val K_AUTO_PRUNE_DAYS = "auto_prune_gallery_days"
 
         private val TOPIC_REGEX = Regex("^[A-Za-z0-9_-]{3,128}$")
 
@@ -365,13 +442,15 @@ class SentryNtfyStore private constructor(
                     }.getOrElse {
                         appCtx.getSharedPreferences(FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
                     }
-                    SentryNtfyStore(prefs, File(appCtx.filesDir, PHOTO_DIR_NAME)).also { INSTANCE = it }
+                    val eventsPrefs = appCtx.getSharedPreferences(EVENTS_PREFS_NAME, Context.MODE_PRIVATE)
+                    SentryNtfyStore(prefs, eventsPrefs, File(appCtx.filesDir, PHOTO_DIR_NAME)).also { INSTANCE = it }
                 }
             }
 
         internal fun sanitize(c: SentryNtfyConfig): SentryNtfyConfig {
             val normServer = normalizeServer(c.serverUrl).ifEmpty { DEFAULT_SERVER }
             val validCap = if (c.dailyCapMb in DAILY_CAP_OPTIONS_MB) c.dailyCapMb else DEFAULT_DAILY_CAP_MB
+            val validPrune = if (c.autoPruneGalleryDays in AUTO_PRUNE_OPTIONS_DAYS) c.autoPruneGalleryDays else DEFAULT_AUTO_PRUNE_GALLERY_DAYS
             val today = LocalDate.now().toString()
             val normBytes = if (c.usageDayKey == today) c.todayDownloadedBytes.coerceAtLeast(0L) else 0L
             return c.copy(
@@ -379,6 +458,7 @@ class SentryNtfyStore private constructor(
                 topic = c.topic.trim(),
                 burstCooldownMin = c.burstCooldownMin.coerceIn(MIN_BURST_COOLDOWN_MIN, MAX_BURST_COOLDOWN_MIN),
                 dailyCapMb = validCap,
+                autoPruneGalleryDays = validPrune,
                 usageDayKey = today,
                 todayDownloadedBytes = normBytes,
                 events = c.events.sortedByDescending { it.timeSec }.distinctBy { it.id }.take(MAX_EVENTS),

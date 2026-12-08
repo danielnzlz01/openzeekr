@@ -84,9 +84,108 @@ object SentryGalleryExporter {
                 .remove(K_EXPORTED_KEYS)
                 .apply()
             Logx.d("sentryntfy", "exported snapshot to DCIM/Sentry/$displayName")
+            pruneIfDue(appCtx)
         }
         return saved
     }
+
+    /**
+     * Runs [pruneOlderThanDays] at most once per 24 hours according to
+     * [SentryNtfyConfig.autoPruneGalleryDays] (default 30 days; 0 = disabled).
+     */
+    fun pruneIfDue(context: Context, nowMs: Long = System.currentTimeMillis()): Int {
+        val appCtx = context.applicationContext
+        val days = SentryNtfyStore.get(appCtx).current().autoPruneGalleryDays
+        if (days <= 0) return 0
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastMs = prefs.getLong(K_LAST_PRUNE_MS, 0L)
+        if (lastMs > 0L && (nowMs - lastMs) in 0 until PRUNE_INTERVAL_MS) return 0
+        prefs.edit().putLong(K_LAST_PRUNE_MS, nowMs).apply()
+        return pruneOlderThanDays(appCtx, days, nowMs)
+    }
+
+    /**
+     * Deletes expired Sentry photos exported by OpenZeekr inside `DCIM/Sentry` older than [maxAgeDays].
+     * On Android 10+, MediaStore automatically scopes deletes to items created by our own package,
+     * so no extra storage permissions are required.
+     */
+    @Synchronized
+    fun pruneOlderThanDays(
+        context: Context,
+        maxAgeDays: Int,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Int {
+        if (maxAgeDays <= 0) return 0
+        val cutoffMs = computePruneCutoffMs(nowMs, maxAgeDays)
+        val cutoffSec = cutoffMs / 1000L
+        val appCtx = context.applicationContext
+        var deleted = 0
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = appCtx.contentResolver
+                val projection = arrayOf(
+                    MediaStore.Images.Media._ID,
+                    MediaStore.Images.Media.DATE_ADDED,
+                    MediaStore.Images.Media.DATE_TAKEN,
+                )
+                val selection = "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?"
+                val args = arrayOf("${Environment.DIRECTORY_DCIM}/Sentry%")
+                val toDelete = mutableListOf<Long>()
+                resolver.query(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    projection,
+                    selection,
+                    args,
+                    null,
+                )?.use { c ->
+                    val idCol = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                    val addedCol = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
+                    val takenCol = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
+                    while (c.moveToNext()) {
+                        val id = c.getLong(idCol)
+                        val addedSec = c.getLong(addedCol)
+                        val takenMs = c.getLong(takenCol)
+                        val expired = if (takenMs > 0L) {
+                            takenMs < cutoffMs
+                        } else {
+                            addedSec in 1 until cutoffSec
+                        }
+                        if (expired) toDelete.add(id)
+                    }
+                }
+                for (id in toDelete) {
+                    val uri = android.content.ContentUris.withAppendedId(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        id,
+                    )
+                    val rows = runCatching { resolver.delete(uri, null, null) }.getOrDefault(0)
+                    deleted += rows
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "Sentry")
+                if (dir.isDirectory) {
+                    dir.listFiles()?.forEach { f ->
+                        if (f.isFile && f.lastModified() in 1 until cutoffMs && runCatching { f.delete() }.getOrDefault(false)) {
+                            deleted++
+                        }
+                    }
+                }
+            }
+            if (deleted > 0) {
+                Logx.d("sentryntfy", "pruned $deleted expired DCIM/Sentry photo(s) older than ${maxAgeDays}d")
+            }
+        }.onFailure { err ->
+            Logx.w("sentryntfy", "DCIM/Sentry auto-prune failed: ${err.message}")
+        }
+        return deleted
+    }
+
+    internal fun computePruneCutoffMs(nowMs: Long, maxAgeDays: Int): Long =
+        nowMs - maxAgeDays.coerceAtLeast(1) * 24L * 3600L * 1000L
+
+    private const val K_LAST_PRUNE_MS = "last_prune_ms"
+    private const val PRUNE_INTERVAL_MS = 24L * 3600L * 1000L
 
     /** Explicitly saves a user-selected USB/Sentry JPEG into `DCIM/Sentry` regardless of auto-export toggle. */
     @Synchronized

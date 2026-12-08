@@ -45,6 +45,13 @@ public final class EnergyModelTranslator {
                 //return in;
             }
 
+            // 1b) D1/D6: Passively observe Waze/nav status frames for live Arrival Battery % & Cluster HUD
+            int navCh = io.aawireless.wirelessaamanipulator.hud.ClusterInfo.getNavServiceId();
+            if (navCh > 0 && (in.getChannel() & 0xFF) == (navCh & 0xFF)) {
+                observeNavigationMessage(in);
+                return in;
+            }
+
             // Nothing to do until we know the sensor channel
             if (sensorChannel == null) return in;
 
@@ -84,6 +91,58 @@ public final class EnergyModelTranslator {
         }
     }
 
+    /** D1/D6: Read-only tap on NavigationStatusService frames (Waze / Maps) for Arrival SoC % & ETA. */
+    private void observeNavigationMessage(AAMessage in) {
+        if (!io.aawireless.wirelessaamanipulator.hud.AaHacksConfig.isWazeArrivalSocEnabled(context)) {
+            io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.setNavActive(false);
+            return;
+        }
+        try {
+            int msgId = in.getMessageID();
+            if (msgId == NavigationStatusMessageId.INSTRUMENT_CLUSTER_NAVIGATION_STATUS_VALUE) {
+                NavigationStatus st = NavigationStatus.parseFrom(in.getData());
+                boolean active = st.getStatus() == NavigationStatus.NavigationStatusEnum.ACTIVE
+                        || st.getStatus() == NavigationStatus.NavigationStatusEnum.REROUTING;
+                io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.setNavActive(active);
+            } else if (msgId == NavigationStatusMessageId.INSTRUMENT_CLUSTER_NAVIGATION_CURRENT_POSITION_VALUE) {
+                NavigationCurrentPosition pos = NavigationCurrentPosition.parseFrom(in.getData());
+                if (pos.getDestinationDistancesCount() > 0) {
+                    NavigationDestinationDistance dd = pos.getDestinationDistances(0);
+                    int meters = dd.hasDistance() && dd.getDistance().hasMeters() ? dd.getDistance().getMeters() : -1;
+                    long tta = dd.hasTimeToArrivalSeconds() ? dd.getTimeToArrivalSeconds() : -1L;
+                    String eta = dd.hasEstimatedTimeAtArrival() ? dd.getEstimatedTimeAtArrival() : "";
+                    io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateDestinationProgress(meters, tta, eta);
+                }
+                if (pos.hasStepDistance() && pos.getStepDistance().hasDistance()
+                        && pos.getStepDistance().getDistance().hasMeters()) {
+                    io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateNextTurn(
+                            pos.hasCurrentRoad() ? pos.getCurrentRoad().getName() : null,
+                            pos.getStepDistance().getDistance().getMeters());
+                }
+            } else if (msgId == NavigationStatusMessageId.INSTRUMENT_CLUSTER_NAVIGATION_STATE_VALUE) {
+                NavigationState state = NavigationState.parseFrom(in.getData());
+                if (state.getStepsCount() > 0) {
+                    NavigationStep step = state.getSteps(0);
+                    if (step.hasRoad() && step.getRoad().hasName()) {
+                        io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateNextTurn(step.getRoad().getName(), -1);
+                    }
+                }
+            } else if (msgId == NavigationStatusMessageId.INSTRUMENT_CLUSTER_NAVIGATION_TURN_EVENT_VALUE) {
+                NavigationNextTurnEvent ev = NavigationNextTurnEvent.parseFrom(in.getData());
+                if (ev.hasRoad()) {
+                    io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateNextTurn(ev.getRoad(), -1);
+                }
+            } else if (msgId == NavigationStatusMessageId.INSTRUMENT_CLUSTER_NAVIGATION_DISTANCE_EVENT_VALUE) {
+                NavigationNextTurnDistanceEvent d = NavigationNextTurnDistanceEvent.parseFrom(in.getData());
+                if (d.hasDistanceMeters()) {
+                    io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateNextTurn(null, d.getDistanceMeters());
+                }
+            }
+        } catch (Throwable ignored) {
+            // Never disrupt AA navigation forwarding.
+        }
+    }
+
     // ----------------------------
     // ServiceDiscoveryResponse patch
     // ----------------------------
@@ -102,6 +161,12 @@ public final class EnergyModelTranslator {
         // decide what to strip / which channel is the sensor channel.
         sensorChannel = null;
         io.aawireless.wirelessaamanipulator.hud.ClusterInfo.reset();
+        io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.resetSession();
+        io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateVehicleTelemetry(
+                null,
+                null,
+                io.aawireless.wirelessaamanipulator.hud.AaHacksConfig.getBatteryKwh(context),
+                io.aawireless.wirelessaamanipulator.hud.AaHacksConfig.getWhPerKm(context));
 
         // Learn the car's instrument-cluster + display capabilities. This decides
         // whether the police-HUD compass can be pushed as a bitmap (IMAGE) or needs
@@ -111,6 +176,9 @@ public final class EnergyModelTranslator {
         } catch (Throwable t) {
             Log.w("EnergyModelTranslator", "captureClusterInfo failed (non-fatal)", t);
         }
+
+        // D3: Apply optional main-display DPI override (like AAWireless DPI scaling).
+        applyDpiOverride(sdrB, context);
 
         sensorIdx = -1;
 
@@ -373,19 +441,44 @@ public final class EnergyModelTranslator {
         return msg;
     }
 
+    /** D3: Override VideoConfiguration.density (and real_density) on the main head-unit display. */
+    private void applyDpiOverride(ServiceDiscoveryResponse.Builder sdrB, Context ctx) {
+        int dpi = io.aawireless.wirelessaamanipulator.hud.AaHacksConfig.getDpiOverride(ctx);
+        if (dpi <= 0) return;
+        int patched = 0;
+        for (int i = 0; i < sdrB.getServicesCount(); i++) {
+            Service svc = sdrB.getServices(i);
+            if (!svc.hasMediaSinkService()) continue;
+            MediaSinkService sink = svc.getMediaSinkService();
+            if (sink.getVideoConfigsCount() == 0) continue;
+            boolean isMain = !sink.hasDisplayType() || sink.getDisplayType() == DisplayType.DISPLAY_TYPE_MAIN;
+            if (!isMain) continue;
+            MediaSinkService.Builder sinkB = sink.toBuilder();
+            for (int c = 0; c < sinkB.getVideoConfigsCount(); c++) {
+                VideoConfiguration.Builder vcB = sinkB.getVideoConfigs(c).toBuilder();
+                vcB.setDensity(dpi);
+                if (vcB.hasRealDensity()) vcB.setRealDensity(dpi);
+                sinkB.setVideoConfigs(c, vcB.build());
+                patched++;
+            }
+            sdrB.setServices(i, svc.toBuilder().setMediaSinkService(sinkB.build()).build());
+        }
+        if (patched > 0) {
+            Log.d("EnergyModelTranslator", "Patched main-screen DPI override=" + dpi + " on " + patched + " video config(s)");
+        }
+    }
+
     // ----------------------------
-    // SensorResponse: Fuel -> EnergyModel
+    // SensorResponse: Fuel -> EnergyModel + Speed + D4 Driving Status Unlock
     // ----------------------------
 
     private AAMessage handleSensorResponse(AAMessage msg) throws Exception {
         SensorBatch resp = SensorBatch.parseFrom(msg.getData());
+        SensorBatch.Builder batchB = null;
 
-
-
-
-        if (resp.getLocationDataCount() >0 ){
+        if (resp.getLocationDataCount() > 0) {
             LocationData loc = resp.getLocationData(0);
-            OutsideTempService.updateLocation(loc.getLatitudeE7()/1e7,loc.getLongitudeE7()/1e7);
+            OutsideTempService.updateLocation(loc.getLatitudeE7() / 1e7, loc.getLongitudeE7() / 1e7);
 
             // Feed the HUD location store from the car's own GPS stream so we never
             // have to wake the phone's FusedLocationProvider (battery/heat).
@@ -394,42 +487,36 @@ public final class EnergyModelTranslator {
                     loc.getBearingE6(), loc.getSpeedE3(),
                     loc.hasBearingE6(), loc.hasSpeedE3());
         }
-        if (resp.getFuelDataCount() == 0) {
-            return msg;
+
+        if (resp.getSpeedDataCount() > 0) {
+            SpeedData spd = resp.getSpeedData(0);
+            io.aawireless.wirelessaamanipulator.hud.CarLocationStore.updateSpeedMps(spd.getSpeedE3() / 1000.0);
         }
 
-
-
-        // Extract fuel % (this is the only schema-dependent part)
-        // Pick the one that matches your generated proto:
-
-        Integer percent = resp.getFuelData(0).getFuelLevel();
-
-        // Pattern A: response has fuel_level field (int)
-        // if (resp.hasFuelLevel()) percent = resp.getFuelLevel();
-
-        // Pattern B: response has FuelData inside
-        // if (resp.hasFuelData() && resp.getFuelData().hasFuelLevel()) percent = resp.getFuelData().getFuelLevel();
-
-        // Pattern C: response has repeated FuelData
-        // if (resp.getFuelDataCount() > 0 && resp.getFuelData(0).hasFuelLevel()) percent = resp.getFuelData(0).getFuelLevel();
-
-        if (percent == null) {
-            //return msg; // can't translate without percentage
-            percent=90; //set dummy car battery level....
+        // D4: Opt-in unlock of driving restrictions (passenger typing + full list scrolling).
+        if (resp.getDrivingStatusDataCount() > 0
+                && io.aawireless.wirelessaamanipulator.hud.AaHacksConfig.isUnlockDrivingEnabled(context)) {
+            batchB = resp.toBuilder();
+            for (int i = 0; i < batchB.getDrivingStatusDataCount(); i++) {
+                batchB.setDrivingStatusData(i,
+                        batchB.getDrivingStatusData(i).toBuilder().setStatus(0).build());
+            }
         }
 
-        // Build EnergyModel using your builder
-        Ev.EnergyModel model = EnergyModelFromJson.create(percent);
+        if (resp.getFuelDataCount() > 0) {
+            FuelData fuel = resp.getFuelData(0);
+            int percent = fuel.hasFuelLevel() ? fuel.getFuelLevel() : 90;
+            int rangeKm = fuel.hasRange() ? fuel.getRange() : -1;
+            io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateAaFuel(percent, rangeKm);
 
+            Ev.EnergyModel model = EnergyModelFromJson.create(percent);
+            if (batchB == null) batchB = resp.toBuilder();
+            batchB.addEnergyModel(model);
+        }
 
-
-        // Now rewrite response: type -> ENERGY_MODEL, and attach model
-        // This is schema-dependent too. Common patterns:
-        SensorBatch mod = resp.toBuilder().addEnergyModel(model).build();
-
-        msg.setData(mod.toByteArray());
-
+        if (batchB != null) {
+            msg.setData(batchB.build().toByteArray());
+        }
         return msg;
     }
 

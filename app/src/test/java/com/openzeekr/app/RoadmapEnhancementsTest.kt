@@ -1,0 +1,225 @@
+package com.openzeekr.app
+
+import com.openzeekr.app.aahacks.MarkedCameraEntry
+import com.openzeekr.app.backup.BackupSerializer
+import com.openzeekr.app.carlogs.CarLogsState
+import com.openzeekr.app.carlogs.ChargeLogEntry
+import com.openzeekr.app.carlogs.TariffConfig
+import com.openzeekr.app.carlogs.TripLogEntry
+import com.openzeekr.app.carlogs.YearMonthKey
+import com.openzeekr.app.sentryntfy.SentryGalleryExporter
+import com.openzeekr.app.sentryntfy.SentryNtfyEvent
+import com.openzeekr.app.sentryntfy.SentryNtfyStore
+import com.openzeekr.app.sentryntfy.stripLeadingEventTimestamp
+import io.aawireless.wirelessaamanipulator.hud.AaNavHudStore
+import io.aawireless.wirelessaamanipulator.hud.CameraStore
+import io.aawireless.wirelessaamanipulator.hud.GatsoUpdater
+import io.aawireless.wirelessaamanipulator.hud.HudMarker
+import io.aawireless.wirelessaamanipulator.hud.HudState
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Calendar
+
+class RoadmapEnhancementsTest {
+
+    // -------- Phase A: R8-safe Sentry event DOM JSON, card timestamp stripping & 30d prune --------
+
+    @Test
+    fun sentryEventsDomJsonRoundTripPreservesAllFields() {
+        val events = listOf(
+            SentryNtfyEvent(
+                id = "ev_1",
+                timeSec = 1_765_000_000L,
+                title = "Live snapshot · ALL",
+                message = "2026-12-08 14:20:00 · 142 KB [standard]",
+                attachmentUrl = "https://ntfy.sh/file/abc.jpg",
+                attachmentBytes = 145_408L,
+                localFileName = "ev_1.jpg",
+                isAlarm = false,
+                isManualSnapshot = true,
+                viewWire = "all",
+                qualityWire = "standard",
+            ),
+            SentryNtfyEvent(
+                id = "ev_2",
+                timeSec = 1_765_000_120L,
+                title = "Sentry Alarm",
+                message = "Motion detected",
+                isAlarm = true,
+            ),
+        )
+        val encoded = SentryNtfyStore.encodeEventsDom(events)
+        val decoded = SentryNtfyStore.decodeEventsDom(encoded)
+        assertEquals(events, decoded)
+        assertEquals(emptyList<SentryNtfyEvent>(), SentryNtfyStore.decodeEventsDom("not json"))
+    }
+
+    @Test
+    fun stripLeadingEventTimestampCleansDuplicatePrefix() {
+        assertEquals("142 KB [standard]", stripLeadingEventTimestamp("2026-12-08 14:20:00 · 142 KB [standard]"))
+        assertEquals("Motion detected", stripLeadingEventTimestamp("Motion detected"))
+        assertEquals("", stripLeadingEventTimestamp("2026-12-08 14:20:00"))
+    }
+
+    @Test
+    fun galleryPruneCutoffComputesExact30DayWindow() {
+        val nowMs = 1_765_000_000_000L
+        val cutoff = SentryGalleryExporter.computePruneCutoffMs(nowMs, 30)
+        assertEquals(30L * 24L * 3600L * 1000L, nowMs - cutoff)
+    }
+
+    // -------- Phase B: Month Switcher, Cost per km / 100 km, Home vs Public breakdown --------
+
+    @Test
+    fun monthlySummaryComputesHomePublicSplitAndCostPerKm() {
+        val decStart = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 5, 10, 0, 0)
+        }.timeInMillis / 1000L
+        val novStart = Calendar.getInstance().apply {
+            set(2026, Calendar.NOVEMBER, 20, 10, 0, 0)
+        }.timeInMillis / 1000L
+
+        val state = CarLogsState(
+            tariffs = TariffConfig(
+                currency = "MXN",
+                batteryCapacityKwh = 100.0,
+                homeRatePerKwh = 3.50,
+                publicRatePerKwh = 8.50,
+                homeZoneName = "Casa",
+            ),
+            charges = listOf(
+                ChargeLogEntry(1, decStart, decStart + 3600, 40, 80, 200, 400, zoneName = "Casa"), // 40 kWh * 3.50 = 140
+                ChargeLogEntry(2, decStart + 7200, decStart + 9000, 20, 40, 100, 200, zoneName = "Mall"), // 20 kWh * 8.50 = 170
+                ChargeLogEntry(3, novStart, novStart + 3600, 30, 60, 150, 300, zoneName = "Casa"),
+            ),
+            trips = listOf(
+                TripLogEntry(10, decStart, decStart + 1800, 100.0, 80, 60, 400, 300, 50.0, 90, 25),
+                TripLogEntry(11, novStart, novStart + 1800, 50.0, 60, 50, 300, 250, 40.0, 80, 20),
+            ),
+        )
+
+        val months = state.availableMonths(decStart * 1000L)
+        assertEquals(2, months.size)
+        assertEquals(YearMonthKey(2026, Calendar.DECEMBER), months[0])
+        assertEquals(YearMonthKey(2026, Calendar.NOVEMBER), months[1])
+
+        val dec = state.monthlySummary(YearMonthKey(2026, Calendar.DECEMBER))
+        assertEquals(1, dec.homeSessions)
+        assertEquals(1, dec.publicSessions)
+        assertEquals(40.0, dec.homeKwh, 0.01)
+        assertEquals(140.0, dec.homeCost, 0.01)
+        assertEquals(20.0, dec.publicKwh, 0.01)
+        assertEquals(170.0, dec.publicCost, 0.01)
+        assertEquals(310.0, dec.totalChargeCost, 0.01)
+        assertEquals(3.10, dec.costPerKm!!, 0.01)
+        assertEquals(310.0, dec.costPer100Km!!, 0.01)
+    }
+
+    // -------- Phase C: Google Drive SAF Backup Serializer (allowlist & ntfy included) --------
+
+    @Test
+    fun backupSerializerRoundTripsTypedPrefsAndEnforcesAllowlist() {
+        val raw = BackupSerializer.encodePayload(
+            prefMaps = mapOf(
+                "oz_car_logs" to mapOf(
+                    "tariff_currency" to "MXN",
+                    "last_trip_id" to 42L,
+                    "tariff_home_rate" to 3.5f,
+                    "enabled_flag" to true,
+                    "count" to 7,
+                    "tags" to setOf("a", "b"),
+                ),
+                // Must NEVER be exported or imported (secrets/unknown prefs rejected)
+                "zeekr_secrets_enc" to mapOf("password" to "supersecret"),
+            ),
+            ntfySection = buildJsonObject {
+                put("enabled", true)
+                put("serverUrl", "https://ntfy.sh")
+                put("topic", "my_safe_topic_123")
+            },
+            exportedAtMs = 1_765_000_000_000L,
+        )
+        assertFalse(raw.contains("zeekr_secrets_enc"))
+        assertFalse(raw.contains("supersecret"))
+
+        val decoded = BackupSerializer.decodePayload(raw)
+        assertNotNull(decoded)
+        assertEquals(1, decoded!!.formatVersion)
+        assertEquals("MXN", decoded.prefs["oz_car_logs"]?.get("tariff_currency"))
+        assertEquals(42L, decoded.prefs["oz_car_logs"]?.get("last_trip_id"))
+        assertEquals(true, decoded.prefs["oz_car_logs"]?.get("enabled_flag"))
+        assertEquals(7, decoded.prefs["oz_car_logs"]?.get("count"))
+        assertEquals(setOf("a", "b"), decoded.prefs["oz_car_logs"]?.get("tags"))
+        assertNotNull(decoded.sentryNtfy)
+    }
+
+    // -------- Phase D: Waze Arrival SoC, Mexico Cameras, Smart Corridor & Overspeed Chime --------
+
+    @Test
+    fun wazeArrivalSocEstimatorCalculatesRemainingBatteryAccurately() {
+        // 80% SoC, 100 km remaining, 100 kWh pack, 200 Wh/km => 20 kWh => 20% used => 60% arrival!
+        assertEquals(60, AaNavHudStore.estimateArrivalSocPct(80, 100_000, 100.0, 200, 400))
+        // Long trip exceeding range => negative projected arrival (charge needed!)
+        assertEquals(-10, AaNavHudStore.estimateArrivalSocPct(10, 100_000, 100.0, 200, 50))
+        // Missing SoC or 0 meters => null
+        assertNull(AaNavHudStore.estimateArrivalSocPct(-1, 10_000, 100.0, 200, 400))
+        assertNull(AaNavHudStore.estimateArrivalSocPct(80, 0, 100.0, 200, 400))
+    }
+
+    @Test
+    fun mexicoCameraRepoInDefaultsAndCameraSubtypesClassified() {
+        assertTrue(GatsoUpdater.DEFAULT_SOURCES.contains("danielnzlz01/mexico-open-streetcameras"))
+        assertEquals(
+            HudMarker.Kind.CAMERA_REDLIGHT,
+            CameraStore.classifyCameraRow("\"stop @50\",\"MX Radar redlight\""),
+        )
+        assertEquals(
+            HudMarker.Kind.CAMERA,
+            CameraStore.classifyCameraRow("\"max @80\",\"MX Radar fixed_speed\""),
+        )
+        assertEquals(
+            HudMarker.Kind.CAMERA_AVERAGE,
+            CameraStore.classifyCameraRow("\"average @110\",\"UK Section\""),
+        )
+    }
+
+    @Test
+    fun smartCorridorAndOverspeedOnlyChimeEliminateCdmxSpam() {
+        val speedCam80 = HudMarker("c1", HudMarker.Kind.CAMERA, 19.4, -99.1, -1, 0, 80)
+        val redLight50 = HudMarker("c2", HudMarker.Kind.CAMERA_REDLIGHT, 19.4, -99.1, -1, 0, 50)
+        val police = HudMarker("p1", HudMarker.Kind.POLICE, 19.4, -99.1, 3, 0, 0)
+
+        // Far parallel street (1200 m or 60 deg off-axis) -> silent under smart corridor (500m / ±30°)
+        assertFalse(HudState.shouldChimeForMarker(speedCam80, 1200.0, 5.0, 95.0, true, 500, true))
+        assertFalse(HudState.shouldChimeForMarker(speedCam80, 300.0, 55.0, 95.0, true, 500, true))
+
+        // Inside 500m / ±30°, cruising safely at 65 km/h in 80 zone -> silent!
+        assertFalse(HudState.shouldChimeForMarker(speedCam80, 300.0, 10.0, 65.0, true, 500, true))
+
+        // Inside 500m / ±30°, going 82 km/h in 80 zone -> CHIME!
+        assertTrue(HudState.shouldChimeForMarker(speedCam80, 300.0, 10.0, 82.0, true, 500, true))
+
+        // Red-light camera & Police -> ALWAYS chime inside corridor even at low speed!
+        assertTrue(HudState.shouldChimeForMarker(redLight50, 250.0, 5.0, 30.0, true, 500, true))
+        assertTrue(HudState.shouldChimeForMarker(police, 400.0, 15.0, 40.0, true, 500, true))
+    }
+
+    @Test
+    fun markedCameraEntryFormatsValidManualMxCsvRow() {
+        val row = MarkedCameraEntry(
+            lat = 19.432608,
+            lon = -99.133209,
+            type = "redlight",
+            maxspeed = 50,
+            timestampSec = 1_765_000_000L,
+            notes = "Reforma, test",
+        ).toManualMxCsvRow()
+        assertTrue(row.startsWith("19.432608,-99.133209,redlight,50,,1,openzeekr,Reforma  test"))
+    }
+}

@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <!-- Phase A: DCIM/Sentry Auto-Prune -->
+    <string name="sentry_ntfy_auto_prune_title">Auto-delete old DCIM/Sentry gallery photos</string>
+    <string name="sentry_ntfy_auto_prune_off">Off</string>
+    <string name="sentry_ntfy_auto_prune_days_fmt">%1$dd</string>
+
+    <!-- Phase B: Trackers Cost Insights, Month Switcher & Delete -->
+    <string name="car_logs_cost_per_100km">Cost / 100 km</string>
+    <string name="car_logs_cost_per_km_fmt">%1$s/km</string>
+    <string name="car_logs_home_breakdown_fmt">Home (%1$d): %2$s kWh · %3$s</string>
+    <string name="car_logs_public_breakdown_fmt">Public (%1$d): %2$s kWh · %3$s</string>
+    <string name="car_logs_show_fewer">Show fewer</string>
+    <string name="car_logs_show_all_fmt">Show all (%1$d)</string>
+    <string name="car_logs_entry_deleted">Entry removed</string>
+
+    <!-- Phase C: Automatic Daily Google Drive SAF Backup -->
+    <string name="backup_title">Google Drive Backup</string>
+    <string name="backup_desc">Saves Trusted Areas, automations, Sentry &amp; ntfy config, Parked Drain, Trip &amp; Charging logs (plus receipts), and AA tweaks to a JSON file in your Google Drive. Excludes Zeekr account passwords, tokens, and Digital Key keys.</string>
+    <string name="backup_file_fmt">File: %1$s</string>
+    <string name="backup_auto_daily_title">Automatic daily backup</string>
+    <string name="backup_auto_daily_sub">Silently updates your Google Drive backup once every 24 h when online.</string>
+    <string name="backup_choose_file_btn">Choose Google Drive backup file</string>
+    <string name="backup_now_btn">Back up now</string>
+    <string name="backup_change_file_btn">Change file</string>
+    <string name="backup_restore_btn">Restore from backup file…</string>
+    <string name="backup_pill_working">Backing up…</string>
+    <string name="backup_pill_ok_fmt">✓ %1$s</string>
+    <string name="backup_pill_error">Failed</string>
+    <string name="backup_pill_ready">Ready</string>
+    <string name="backup_pill_not_set">Not set</string>
+    <string name="backup_saved_ok_fmt">Backed up %1$s (%2$d KB)</string>
+    <string name="backup_failed_fmt">Backup failed: %1$s</string>
+    <string name="backup_restore_ok_fmt">Restored %1$d sections — restart OpenZeekr to apply all settings</string>
+    <string name="backup_restore_failed_fmt">Restore failed: %1$s</string>
+
+    <!-- Phase D: Android Auto MITM Pro Tweaks & Waze EV HUD -->
+    <string name="aa_low_arrival_notif_title">Low arrival battery: %1$d%%</string>
+    <string name="aa_low_arrival_notif_body_eta">%1$s left (ETA %2$s) — tap to search EV chargers in Waze</string>
+    <string name="aa_low_arrival_notif_body">%1$s left — tap to search EV chargers in Waze</string>
+    <string name="aa_hacks_header">Pro Tweaks &amp; Waze EV HUD</string>
+    <string name="aa_hacks_header_sub">MITM enhancements for Waze, Mexico Fotocívicas, and display scaling. Reconnect AA after changing DPI.</string>
+    <string name="aa_hacks_waze_arrival_title" formatted="false">Waze Arrival Battery % &amp; ETA on Cluster</string>
+    <string name="aa_hacks_waze_arrival_sub" formatted="false">Reads Waze remaining distance over AA and shows live Arr %, ETA, and low-SoC charge alerts on the cluster HUD.</string>
+    <string name="aa_hacks_low_arrival_label">Low-arrival charge warning threshold</string>
+    <string name="aa_hacks_corridor_title">Smart forward camera corridor (±30°)</string>
+    <string name="aa_hacks_corridor_sub">Only chimes for cameras directly ahead within the selected distance instead of a noisy 5 km / 180° arc.</string>
+    <string name="aa_hacks_overspeed_title">Overspeed-only speed-camera chimes</string>
+    <string name="aa_hacks_overspeed_sub">Stays quiet below posted speed limits; always chimes for red-light cameras and Waze police.</string>
+    <string name="aa_hacks_dpi_title">Screen scaling (DPI override)</string>
+    <string name="aa_hacks_dpi_sub">Lower DPI shows more Waze map &amp; cleaner Coolwalk split-screen on the Zeekr 7X center screen.</string>
+    <string name="aa_hacks_dpi_default">Car</string>
+    <string name="aa_hacks_unlock_driving_title">Unlock passenger typing &amp; full list scroll</string>
+    <string name="aa_hacks_unlock_driving_sub">Opt-in: removes AA\'s 6-tap scroll lockout and keyboard lock while moving. Passenger use only.</string>
+    <string name="aa_hacks_mark_cam_title">Mark camera GPS (manual_mx.csv)</string>
+    <string name="aa_hacks_mark_cam_sub">%1$d marked · exports ready-to-PR rows for danielnzlz01/mexico-open-streetcameras.</string>
+    <string name="aa_hacks_cam_type_speed">Speed cam</string>
+    <string name="aa_hacks_cam_type_redlight">Red-light</string>
+    <string name="aa_hacks_mark_cam_btn">Mark car GPS</string>
+    <string name="aa_hacks_share_cameras_btn">Share CSV</string>
+    <string name="aa_hacks_mark_cam_ok">Saved camera pin (@%1$d km/h)</string>
+    <string name="aa_hacks_mark_cam_no_gps">Waiting for live AA GPS fix from car</string>
+</resources>

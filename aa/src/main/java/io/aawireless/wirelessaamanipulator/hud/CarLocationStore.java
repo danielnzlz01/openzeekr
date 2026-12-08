@@ -31,6 +31,13 @@ public final class CarLocationStore {
         updatedAtMillis = System.currentTimeMillis();
     }
 
+    /** Fed from AA {@code SpeedData} (wheel/vehicle speed in m/s), supplementing GPS speed. */
+    public static void updateSpeedMps(double mps) {
+        if (!Double.isNaN(mps) && mps >= 0.0 && mps < 120.0) {
+            speedMps = mps;
+        }
+    }
+
     public static boolean hasFix() {
         return updatedAtMillis != 0L;
     }
@@ -41,6 +48,13 @@ public final class CarLocationStore {
     /** Heading in degrees, or NaN if the car hasn't reported one yet. */
     public static double getBearingDeg() { return bearingDeg; }
     public static double getSpeedMps() { return speedMps; }
+
+    /** Ground/vehicle speed in km/h, or NaN if unknown. */
+    public static double getSpeedKmh() {
+        double mps = speedMps;
+        return Double.isNaN(mps) ? Double.NaN : mps * 3.6;
+    }
+
     public static long getUpdatedAtMillis() { return updatedAtMillis; }
 
     /** Age of the current fix in millis (Long.MAX_VALUE if we never got one). */

@@ -3,7 +3,7 @@ package io.aawireless.wirelessaamanipulator.hud;
 /** A unified point of interest for the HUD: a Waze report or a fixed GATSO camera. */
 public final class HudMarker {
 
-    public enum Kind { POLICE, SPEED_TRAP, CAMERA }
+    public enum Kind { POLICE, SPEED_TRAP, CAMERA, CAMERA_REDLIGHT, CAMERA_AVERAGE }
 
     public final String id;
     public final Kind kind;
@@ -24,7 +24,18 @@ public final class HudMarker {
     }
 
     public boolean cameraLike() {
-        return kind == Kind.CAMERA || kind == Kind.SPEED_TRAP;
+        return kind == Kind.CAMERA
+                || kind == Kind.CAMERA_REDLIGHT
+                || kind == Kind.CAMERA_AVERAGE
+                || kind == Kind.SPEED_TRAP;
+    }
+
+    public boolean isRedLight() {
+        return kind == Kind.CAMERA_REDLIGHT;
+    }
+
+    public boolean isAverageSpeed() {
+        return kind == Kind.CAMERA_AVERAGE;
     }
 
     public static HudMarker fromWaze(io.aawireless.wirelessaamanipulator.hud.waze.PoliceAlert a) {

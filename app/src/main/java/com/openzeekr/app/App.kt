@@ -58,10 +58,18 @@ class App : Application(), DepsHolder {
         // in the "Copy (encrypted)" log - the :aa module otherwise only writes to logcat.
         AaCertMaintenance.installLogBridge()
         com.openzeekr.app.autosunshade.AutoSunshadeScheduler.syncSchedule(this)
+        com.openzeekr.app.backup.BackupWorker.syncSchedule(this)
+        com.openzeekr.app.aahacks.AaHacksBridge.init(this)
         deps.appScope.launch {
             deps.vehicleState.state.collect { status ->
                 if (status != null) {
                     com.openzeekr.app.parkeddrain.ParkedDrainWorker.onLiveStatus(this@App, status)
+                    val elec = status.additionalVehicleStatus?.electricVehicleStatus
+                    com.openzeekr.app.aahacks.AaHacksBridge.syncCarParams(
+                        this@App,
+                        cloudSocPct = elec?.chargeLevel?.trim()?.toDoubleOrNull()?.toInt(),
+                        cloudRangeKm = elec?.distanceToEmptyOnBatteryOnly?.trim()?.toDoubleOrNull()?.toInt(),
+                    )
                 }
             }
         }

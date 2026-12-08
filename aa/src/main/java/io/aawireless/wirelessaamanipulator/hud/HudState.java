@@ -74,25 +74,65 @@ public final class HudState {
             markers = merged;
 
             if (CarLocationStore.hasFix()) detectRadarEntries(merged);
+            if (AaHacksConfig.isWazeArrivalSocEnabled(ctx)) {
+                int thresh = AaHacksConfig.getLowArrivalPct(ctx);
+                if (AaNavHudStore.checkAndNotifyLowArrival(thresh, System.currentTimeMillis())) {
+                    WarningSound.play(ctx);
+                }
+            }
         } catch (Exception e) {
             Log.w(TAG, "tick failed", e);
         }
     }
 
-    /** Fire the warning when a marker first appears inside the forward radar. */
+    /**
+     * Pure decision helper for whether a marker should trigger a chime (unit-tested).
+     * When {@code smartCorridor} is enabled, requires the marker to sit within a tight +/-30 deg
+     * forward cone and {@code alertDistM} meters (avoiding parallel-street spam in dense cities like CDMX).
+     * When {@code overspeedOnly} is enabled, fixed/average speed cameras stay quiet if current vehicle
+     * speed is safely below the posted limit, while red-light and police alerts always chime.
+     */
+    public static boolean shouldChimeForMarker(
+            HudMarker m,
+            double distM,
+            double relBearingDeg,
+            double carSpeedKmh,
+            boolean smartCorridor,
+            int alertDistM,
+            boolean overspeedOnly
+    ) {
+        double maxDist = smartCorridor ? Math.max(150.0, alertDistM) : RADAR_RANGE_M;
+        double maxAngle = smartCorridor ? 30.0 : 90.0;
+        if (distM > maxDist) return false;
+        if (Math.abs(relBearingDeg) > maxAngle) return false;
+
+        boolean isSpeedCam = m.kind == HudMarker.Kind.CAMERA || m.kind == HudMarker.Kind.CAMERA_AVERAGE;
+        if (overspeedOnly && isSpeedCam && m.speed > 0 && !Double.isNaN(carSpeedKmh)) {
+            return carSpeedKmh >= (m.speed - 2.0);
+        }
+        return true;
+    }
+
+    /** Fire the warning when a marker first enters the active forward alert corridor. */
     private void detectRadarEntries(List<HudMarker> current) {
         double lat = CarLocationStore.getLatitude();
         double lon = CarLocationStore.getLongitude();
         double heading = CarLocationStore.getBearingDeg();
         if (Double.isNaN(heading)) heading = 0;
+        double speedKmh = CarLocationStore.getSpeedKmh();
+
+        boolean smartCorridor = AaHacksConfig.isSmartCorridorEnabled(ctx);
+        int alertDistM = AaHacksConfig.getAlertDistanceMeters(ctx);
+        boolean overspeedOnly = AaHacksConfig.isOverspeedChimeOnly(ctx);
 
         Set<String> nowInRadar = new HashSet<>();
         boolean newEntry = false;
         for (HudMarker m : current) {
             double dist = Geo.distanceMeters(lat, lon, m.lat, m.lon);
-            if (dist > RADAR_RANGE_M) continue;
             double rel = Geo.relativeBearing(heading, Geo.bearingDegrees(lat, lon, m.lat, m.lon));
-            if (rel < -90 || rel > 90) continue;              // behind us
+            if (!shouldChimeForMarker(m, dist, rel, speedKmh, smartCorridor, alertDistM, overspeedOnly)) {
+                continue;
+            }
             nowInRadar.add(m.id);
             if (!inRadar.contains(m.id)) {
                 newEntry = true;

@@ -120,15 +120,49 @@ data class TariffConfig(
         String.format(Locale.US, "%s%.2f", symbol(), amount.coerceAtLeast(0.0))
 }
 
+data class YearMonthKey(
+    val year: Int,
+    /** 0-based Calendar month (`Calendar.JANUARY` = 0 .. `Calendar.DECEMBER` = 11). */
+    val monthZeroBased: Int,
+) : Comparable<YearMonthKey> {
+    override fun compareTo(other: YearMonthKey): Int {
+        val y = year.compareTo(other.year)
+        return if (y != 0) y else monthZeroBased.compareTo(other.monthZeroBased)
+    }
+
+    fun formatLabel(locale: Locale = Locale.getDefault()): String {
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, monthZeroBased)
+        }
+        return SimpleDateFormat("MMM yyyy", locale).format(cal.time)
+    }
+
+    companion object {
+        fun fromEpochMillis(ms: Long): YearMonthKey {
+            val cal = Calendar.getInstance().apply { timeInMillis = ms }
+            return YearMonthKey(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH))
+        }
+    }
+}
+
 data class MonthlyLogsSummary(
     val totalChargedKwh: Double,
     val totalChargeCost: Double,
     val homeSessions: Int,
     val publicSessions: Int,
+    val homeKwh: Double = 0.0,
+    val homeCost: Double = 0.0,
+    val publicKwh: Double = 0.0,
+    val publicCost: Double = 0.0,
     val totalTripKm: Double,
     val tripCount: Int,
     val avgWhPerKm: Int?,
     val avgRegenPct: Int?,
+    val costPerKm: Double? = null,
+    val costPer100Km: Double? = null,
+    val blendedRatePerKwh: Double = 0.0,
 )
 
 data class CarLogsState(
@@ -139,39 +173,84 @@ data class CarLogsState(
     val lastSyncedAtMs: Long = 0L,
     val lastTransport: String = "",
     val tariffs: TariffConfig = TariffConfig(),
+    val deletedTripIds: Set<Long> = emptySet(),
+    val deletedChargeIds: Set<Long> = emptySet(),
 ) {
-    fun monthlySummary(nowMs: Long = System.currentTimeMillis()): MonthlyLogsSummary {
-        val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
-        val year = cal.get(Calendar.YEAR)
-        val month = cal.get(Calendar.MONTH)
-        fun inCurrentMonth(epochSec: Long): Boolean {
-            if (epochSec <= 0L) return false
-            val c = Calendar.getInstance().apply { timeInMillis = epochSec * 1000L }
-            return c.get(Calendar.YEAR) == year && c.get(Calendar.MONTH) == month
+    fun availableMonths(nowMs: Long = System.currentTimeMillis()): List<YearMonthKey> {
+        val set = LinkedHashSet<YearMonthKey>()
+        set.add(YearMonthKey.fromEpochMillis(nowMs))
+        charges.forEach { if (it.startSec > 0L) set.add(YearMonthKey.fromEpochMillis(it.startSec * 1000L)) }
+        trips.forEach { if (it.startSec > 0L) set.add(YearMonthKey.fromEpochMillis(it.startSec * 1000L)) }
+        return set.sortedDescending()
+    }
+
+    fun chargesForMonth(ym: YearMonthKey): List<ChargeLogEntry> =
+        charges.filter { it.startSec > 0L && YearMonthKey.fromEpochMillis(it.startSec * 1000L) == ym }
+
+    fun tripsForMonth(ym: YearMonthKey): List<TripLogEntry> =
+        trips.filter { it.startSec > 0L && YearMonthKey.fromEpochMillis(it.startSec * 1000L) == ym }
+
+    fun monthlySummary(nowMs: Long = System.currentTimeMillis()): MonthlyLogsSummary =
+        monthlySummary(YearMonthKey.fromEpochMillis(nowMs))
+
+    fun monthlySummary(ym: YearMonthKey): MonthlyLogsSummary {
+        val monthCharges = chargesForMonth(ym)
+        var homeKwh = 0.0
+        var homeCost = 0.0
+        var pubKwh = 0.0
+        var pubCost = 0.0
+        var homeCount = 0
+        var pubCount = 0
+        for (c in monthCharges) {
+            val kwh = c.effectiveKwh(tariffs.batteryCapacityKwh)
+            val cost = c.effectiveCost(tariffs)
+            if (c.isHomeCharge(tariffs.homeZoneName)) {
+                homeCount++
+                homeKwh += kwh
+                homeCost += cost
+            } else {
+                pubCount++
+                pubKwh += kwh
+                pubCost += cost
+            }
         }
+        val totalKwh = homeKwh + pubKwh
+        val totalCost = homeCost + pubCost
 
-        val monthCharges = charges.filter { inCurrentMonth(it.startSec) }
-        val totalKwh = monthCharges.sumOf { it.effectiveKwh(tariffs.batteryCapacityKwh) }
-        val totalCost = monthCharges.sumOf { it.effectiveCost(tariffs) }
-        val homeCount = monthCharges.count { it.isHomeCharge(tariffs.homeZoneName) }
-        val pubCount = monthCharges.size - homeCount
-
-        val monthTrips = trips.filter { inCurrentMonth(it.startSec) }
+        val monthTrips = tripsForMonth(ym)
         val totalKm = monthTrips.sumOf { it.distKm }
         val effList = monthTrips.mapNotNull { it.whPerKm(tariffs.batteryCapacityKwh) }
         val avgWh = if (effList.isNotEmpty()) effList.average().toInt() else null
         val regenList = monthTrips.filter { it.distKm >= 0.5 }.map { it.regenPct }
         val avgRegen = if (regenList.isNotEmpty()) regenList.average().toInt() else null
 
+        val blendedRate = if (totalKwh > 0.1) {
+            totalCost / totalKwh
+        } else {
+            tariffs.publicRatePerKwh
+        }
+        val costPerKm = when {
+            totalKm >= 1.0 && totalCost > 0.0 -> totalCost / totalKm
+            avgWh != null && blendedRate > 0.0 -> (avgWh / 1000.0) * blendedRate
+            else -> null
+        }
+
         return MonthlyLogsSummary(
             totalChargedKwh = totalKwh,
             totalChargeCost = totalCost,
             homeSessions = homeCount,
             publicSessions = pubCount,
+            homeKwh = homeKwh,
+            homeCost = homeCost,
+            publicKwh = pubKwh,
+            publicCost = pubCost,
             totalTripKm = totalKm,
             tripCount = monthTrips.size,
             avgWhPerKm = avgWh,
             avgRegenPct = avgRegen,
+            costPerKm = costPerKm,
+            costPer100Km = costPerKm?.let { it * 100.0 },
+            blendedRatePerKwh = blendedRate,
         )
     }
 }
@@ -230,14 +309,42 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
         next
     }
 
+    /** Removes a single trip while preserving sync cursors & tombstone so it won't re-import. */
+    fun deleteTrip(tripId: Long): CarLogsState = synchronized(lock) {
+        val prev = _state.value
+        val next = prev.copy(
+            trips = prev.trips.filterNot { it.id == tripId },
+            lastTripId = maxOf(prev.lastTripId, tripId),
+            deletedTripIds = (prev.deletedTripIds + tripId).toList().takeLast(MAX_STORED).toSet(),
+        )
+        write(next)
+        _state.value = next
+        next
+    }
+
+    /** Removes a single charge session while preserving sync cursors & tombstone so it won't re-import. */
+    fun deleteCharge(chargeId: Long): CarLogsState = synchronized(lock) {
+        val prev = _state.value
+        val next = prev.copy(
+            charges = prev.charges.filterNot { it.id == chargeId },
+            lastChargeId = maxOf(prev.lastChargeId, chargeId),
+            deletedChargeIds = (prev.deletedChargeIds + chargeId).toList().takeLast(MAX_STORED).toSet(),
+        )
+        write(next)
+        _state.value = next
+        next
+    }
+
     fun mergeSyncDelta(
         delta: ParsedLogsDelta,
         transport: String,
         nowMs: Long = System.currentTimeMillis(),
     ): Pair<Int, Int> = synchronized(lock) {
         val prev = _state.value
-        val (mergedTrips, addedTrips) = mergeTrips(prev.trips, delta.trips)
-        val (mergedCharges, addedCharges) = mergeCharges(prev.charges, delta.charges)
+        val incomingTrips = delta.trips.filterNot { it.id in prev.deletedTripIds }
+        val incomingCharges = delta.charges.filterNot { it.id in prev.deletedChargeIds }
+        val (mergedTrips, addedTrips) = mergeTrips(prev.trips, incomingTrips)
+        val (mergedCharges, addedCharges) = mergeCharges(prev.charges, incomingCharges)
         val nextTripId = maxOf(prev.lastTripId, delta.latestTripId, mergedTrips.maxOfOrNull { it.id } ?: 0L)
         val nextChargeId = maxOf(prev.lastChargeId, delta.latestChargeId, mergedCharges.maxOfOrNull { it.id } ?: 0L)
         val next = prev.copy(
@@ -253,6 +360,27 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
         addedTrips to addedCharges
     }
 
+    /** Merges restored backup data into the store without losing newer local sessions. */
+    fun restoreFromBackup(
+        tariffs: TariffConfig?,
+        trips: List<TripLogEntry>,
+        charges: List<ChargeLogEntry>,
+    ): CarLogsState = synchronized(lock) {
+        val prev = _state.value
+        val (mergedTrips, _) = mergeTrips(prev.trips, trips)
+        val (mergedCharges, _) = mergeCharges(prev.charges, charges)
+        val next = prev.copy(
+            tariffs = tariffs?.let(::sanitizeTariffs) ?: prev.tariffs,
+            trips = mergedTrips,
+            charges = mergedCharges,
+            lastTripId = maxOf(prev.lastTripId, mergedTrips.maxOfOrNull { it.id } ?: 0L),
+            lastChargeId = maxOf(prev.lastChargeId, mergedCharges.maxOfOrNull { it.id } ?: 0L),
+        )
+        write(next)
+        _state.value = next
+        next
+    }
+
     fun exportCsv(): String = buildCsv(_state.value)
 
     private fun read(): CarLogsState {
@@ -266,6 +394,8 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
             trips = cleaned
         }
         val charges = parseChargesArray(prefs.getString(K_CHARGES_JSON, "").orEmpty())
+        val deletedTrips = parseIdSet(prefs.getString(K_DELETED_TRIP_IDS, "").orEmpty())
+        val deletedCharges = parseIdSet(prefs.getString(K_DELETED_CHARGE_IDS, "").orEmpty())
         val tariffs = sanitizeTariffs(
             TariffConfig(
                 currency = prefs.getString(K_CURRENCY, "MXN").orEmpty(),
@@ -283,6 +413,8 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
             lastSyncedAtMs = prefs.getLong(K_LAST_SYNCED_MS, 0L),
             lastTransport = prefs.getString(K_LAST_TRANSPORT, "").orEmpty(),
             tariffs = tariffs,
+            deletedTripIds = deletedTrips,
+            deletedChargeIds = deletedCharges,
         )
     }
 
@@ -299,6 +431,8 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
             .putFloat(K_HOME_RATE, s.tariffs.homeRatePerKwh.toFloat())
             .putFloat(K_PUBLIC_RATE, s.tariffs.publicRatePerKwh.toFloat())
             .putString(K_HOME_ZONE, s.tariffs.homeZoneName)
+            .putString(K_DELETED_TRIP_IDS, s.deletedTripIds.joinToString(","))
+            .putString(K_DELETED_CHARGE_IDS, s.deletedChargeIds.joinToString(","))
             .apply()
     }
 
@@ -319,6 +453,8 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
         private const val K_PUBLIC_RATE = "tariff_public_rate"
         private const val K_HOME_ZONE = "tariff_home_zone"
         private const val K_MIGRATED_SAME_ZONE_V1 = "migrated_same_zone_v1"
+        private const val K_DELETED_TRIP_IDS = "deleted_trip_ids"
+        private const val K_DELETED_CHARGE_IDS = "deleted_charge_ids"
 
         private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -333,6 +469,9 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
                 ).also { instance = it }
             }
         }
+
+        private fun parseIdSet(raw: String): Set<Long> =
+            raw.split(',').mapNotNull { it.trim().toLongOrNull() }.toSet()
 
         /**
          * One-time cleanup for historical trips affected by the sticky-zone bug where `startZone`
