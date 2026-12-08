@@ -309,27 +309,6 @@ object CarRemoteActions {
         }
         try {
             val appCtx = context.applicationContext
-            val ntfy = SentryNtfyStore.get(appCtx).current()
-            if (ntfy.isConfigured) {
-                val reqId = SentryNtfyClient.newRequestId()
-                val btReply = CarBtBridgeClient.sendFindLights(appCtx, ntfy.topic, reqId)
-                if (btReply != null && btReply.ok) {
-                    Logx.d("carbridge", "find_lights confirmed by car head unit via BT")
-                    return ActionOutcome(true, appCtx.getString(R.string.car_action_find_lights_ok))
-                }
-                val pub = withContext(Dispatchers.IO) {
-                    SentryNtfyClient.publishFindLights(ntfy.serverUrl, ntfy.topic, reqId)
-                }
-                if (pub.isSuccess) {
-                    val ack = withContext(Dispatchers.IO) {
-                        SentryNtfyClient.awaitFindAck(ntfy.serverUrl, ntfy.topic, reqId, maxWaitMs = 5_000L)
-                    }
-                    if (ack != null && ack.ok) {
-                        Logx.d("carbridge", "find_lights confirmed by car head unit")
-                        return ActionOutcome(true, appCtx.getString(R.string.car_action_find_lights_ok))
-                    }
-                }
-            }
             return when (val r = CloudCommandChain.sendSerialized("FIND_FLASH") { deps.vehicleControl.send(Command.FLASH) }) {
                 is CallResult.Ok -> ActionOutcome(true, appCtx.getString(R.string.car_action_find_lights_ok))
                 is CallResult.Err -> ActionOutcome(false, appCtx.getString(R.string.car_action_find_lights_err, r.message))

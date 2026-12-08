@@ -94,7 +94,11 @@
     <string name="deter_sound_custom">Custom</string>
     <string name="deter_voice_label">Spoken voice clip</string>
     <string name="deter_voice_none">None</string>
-    <string name="deter_lights_label">Exterior lights</string>
+    <string name="deter_lights_label">Exterior lights &amp; horn</string>
+    <string name="deter_cloud_light_off">Off</string>
+    <string name="deter_cloud_light_flash">Flash lights</string>
+    <string name="deter_cloud_light_flash_horn">Flash + horn</string>
+    <string name="deter_cloud_light_hint">Triggered via Zeekr Cloud so real exterior lights work even when locked in Sentry mode; speaker &amp; voice run locally on the car.</string>
     <string name="deter_light_position">Flash DRL &amp; position lamps (recommended)</string>
     <string name="deter_light_hazard">Flash hazard lights</string>
     <string name="deter_light_rear_fog">Flash rear fog lamp</string>
@@ -102,6 +106,12 @@
     <string name="deter_test_tier_btn">Test on car</string>
     <string name="deter_test_sending">Testing deterrence on car…</string>
     <string name="deter_test_ok">✓ Deterrence test fired on car</string>
+    <string name="deter_test_speaker_ok">Speaker ✓</string>
+    <string name="deter_test_speaker_err">Speaker ✗ (%1$s)</string>
+    <string name="deter_test_lights_ok">Lights flashed ✓</string>
+    <string name="deter_test_lights_horn_ok">Lights + horn ✓</string>
+    <string name="deter_test_lights_err">Lights ✗ (%1$s)</string>
+    <string name="deter_test_cloud_unavailable">Cloud not ready</string>
     <string name="deter_custom_slot_loaded">✓ On car: %1$s</string>
     <string name="deter_custom_slot_empty">No custom sound uploaded to car yet (falls back to Chime)</string>
     <string name="deter_custom_manage_btn">Set / Upload custom sound</string>
@@ -386,5 +396,7 @@
     <string name="car_logs_month_eff">Avg efficiency</string>
     <string name="car_logs_month_regen">Avg regen</string>
     <string name="car_logs_trips_empty">No trips synced yet. Completed drives record locally on the head unit and sync automatically over Bluetooth.</string>
+    <string name="car_logs_trip_from_fmt">From %1$s</string>
+    <string name="car_logs_trip_to_fmt">To %1$s</string>
     <string name="bt_sentry_notif_armed_car_body">Confirmed active on %1$s (armed locally by car).</string>
 </resources>

@@ -33,6 +33,7 @@ class CarBridgeTest {
                 hazard = false,
                 rearFog = false,
                 highBeam = false,
+                cloudLights = "none",
             ),
             voiceLang = "es",
             valetMaxSpeedKmh = 30,
@@ -831,49 +832,49 @@ class CarBridgeTest {
     }
 
     @Test
-    fun positionLights_defaultEnabledSerializesAndAffectsFingerprint() {
+    fun hybridCloudLights_defaultsAndAutoTriggerRules() {
         val base = CarBridgeConfig()
-        assertTrue(base.tier3Deter.positionLights)
-        assertTrue(base.tier4Deter.positionLights)
-        assertTrue(base.tier3Deter.hasAnyLight)
-        assertTrue(base.tier4Deter.hasAnyLight)
+        assertEquals("flash", base.tier3Deter.cloudLights)
+        assertEquals("flash_horn", base.tier4Deter.cloudLights)
+        assertFalse(base.tier3Deter.hasLocalLight)
+        assertFalse(base.tier4Deter.hasLocalLight)
+        assertTrue(base.tier3Deter.hasCloudLights)
+        assertTrue(base.tier4Deter.hasCloudLights)
 
-        val noPos = base.copy(
-            tier3Deter = base.tier3Deter.copy(positionLights = false),
-            tier4Deter = base.tier4Deter.copy(positionLights = false),
+        val t3On = base.tier3Deter.copy(enabled = true)
+        val t4On = base.tier4Deter.copy(enabled = true)
+        // Fresh Tier 3 alert -> FLASH (lights only)
+        assertEquals(
+            com.openzeekr.app.remote.Command.FLASH,
+            com.openzeekr.app.sentryntfy.SentryNtfyWorker.resolveAutoCloudLightCommand(
+                isAlarm = false, tier3 = t3On, tier4 = t4On, eventAgeSec = 10L, sinceLastFlashSec = 120L,
+            ),
         )
-        val rawBase = CarBridgeStore.buildCarConfigPayloadJson(
-            reqId = "r_pos1",
-            cfgVersion = 50L,
-            nowSec = 1_700_000_000L,
-            sunriseOffsetMin = 0,
-            sunsetOffsetMin = 0,
-            bridge = base,
-            valetActive = false,
-            valetExpiresAtSec = 0L,
+        // Fresh Tier 4 alarm -> FLASH_HORN (lights + horn)
+        assertEquals(
+            com.openzeekr.app.remote.Command.FLASH_HORN,
+            com.openzeekr.app.sentryntfy.SentryNtfyWorker.resolveAutoCloudLightCommand(
+                isAlarm = true, tier3 = t3On, tier4 = t4On, eventAgeSec = 15L, sinceLastFlashSec = 120L,
+            ),
         )
-        val detBase = Json.parseToJsonElement(rawBase).jsonObject["deterrence"]!!.jsonObject
-        assertTrue(detBase["tier3"]!!.jsonObject["positionLights"]!!.jsonPrimitive.boolean)
-        assertTrue(detBase["tier4"]!!.jsonObject["positionLights"]!!.jsonPrimitive.boolean)
-
-        val rawOff = CarBridgeStore.buildCarConfigPayloadJson(
-            reqId = "r_pos2",
-            cfgVersion = 51L,
-            nowSec = 1_700_000_000L,
-            sunriseOffsetMin = 0,
-            sunsetOffsetMin = 0,
-            bridge = noPos,
-            valetActive = false,
-            valetExpiresAtSec = 0L,
+        // Stale event (> 90 s old) -> never flashes!
+        assertNull(
+            com.openzeekr.app.sentryntfy.SentryNtfyWorker.resolveAutoCloudLightCommand(
+                isAlarm = true, tier3 = t3On, tier4 = t4On, eventAgeSec = 180L, sinceLastFlashSec = 120L,
+            ),
         )
-        val detOff = Json.parseToJsonElement(rawOff).jsonObject["deterrence"]!!.jsonObject
-        assertFalse(detOff["tier3"]!!.jsonObject["positionLights"]!!.jsonPrimitive.boolean)
-        assertFalse(detOff["tier4"]!!.jsonObject["positionLights"]!!.jsonPrimitive.boolean)
-
-        val fpBase = CarBridgeStore.computeConfigFingerprint(true, 0, 0, base)
-        val fpOff = CarBridgeStore.computeConfigFingerprint(true, 0, 0, noPos)
-        assertTrue(fpBase.deterrence != fpOff.deterrence)
-        assertTrue(fpBase.overall != fpOff.overall)
+        // Cooldown (< 60 s since last flash) -> suppressed!
+        assertNull(
+            com.openzeekr.app.sentryntfy.SentryNtfyWorker.resolveAutoCloudLightCommand(
+                isAlarm = true, tier3 = t3On, tier4 = t4On, eventAgeSec = 5L, sinceLastFlashSec = 25L,
+            ),
+        )
+        // Tier disabled -> suppressed!
+        assertNull(
+            com.openzeekr.app.sentryntfy.SentryNtfyWorker.resolveAutoCloudLightCommand(
+                isAlarm = false, tier3 = base.tier3Deter.copy(enabled = false), tier4 = t4On, eventAgeSec = 5L, sinceLastFlashSec = 120L,
+            ),
+        )
     }
 
     @Test

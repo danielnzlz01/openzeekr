@@ -94,7 +94,11 @@
     <string name="deter_sound_custom">Personalizado</string>
     <string name="deter_voice_label">Mensaje de voz</string>
     <string name="deter_voice_none">Ninguno</string>
-    <string name="deter_lights_label">Luces exteriores</string>
+    <string name="deter_lights_label">Luces exteriores y claxon</string>
+    <string name="deter_cloud_light_off">Apagado</string>
+    <string name="deter_cloud_light_flash">Destellar luces</string>
+    <string name="deter_cloud_light_flash_horn">Luces + claxon</string>
+    <string name="deter_cloud_light_hint">Se envía por Zeekr Cloud para activar las luces reales aunque el coche esté cerrado en modo Centinela; el altavoz y voz corren localmente en el coche.</string>
     <string name="deter_light_position">Destellar luces diurnas y de posición (recomendado)</string>
     <string name="deter_light_hazard">Destellar intermitentes</string>
     <string name="deter_light_rear_fog">Destellar luz antiniebla trasera</string>
@@ -102,6 +106,12 @@
     <string name="deter_test_tier_btn">Probar en el coche</string>
     <string name="deter_test_sending">Probando disuasión en el coche…</string>
     <string name="deter_test_ok">✓ Prueba de disuasión ejecutada en el coche</string>
+    <string name="deter_test_speaker_ok">Altavoz ✓</string>
+    <string name="deter_test_speaker_err">Altavoz ✗ (%1$s)</string>
+    <string name="deter_test_lights_ok">Luces destelladas ✓</string>
+    <string name="deter_test_lights_horn_ok">Luces + claxon ✓</string>
+    <string name="deter_test_lights_err">Luces ✗ (%1$s)</string>
+    <string name="deter_test_cloud_unavailable">Nube no disponible</string>
     <string name="deter_custom_slot_loaded">✓ En el coche: %1$s</string>
     <string name="deter_custom_slot_empty">Aún no hay sonido guardado en el coche (usa Tono por defecto)</string>
     <string name="deter_custom_manage_btn">Configurar / Subir sonido</string>
@@ -386,5 +396,7 @@
     <string name="car_logs_month_eff">Eficiencia prom.</string>
     <string name="car_logs_month_regen">Regen prom.</string>
     <string name="car_logs_trips_empty">Aún no hay viajes sincronizados. Los recorridos se guardan localmente en el coche y sincronizan automático por Bluetooth.</string>
+    <string name="car_logs_trip_from_fmt">Desde %1$s</string>
+    <string name="car_logs_trip_to_fmt">Hacia %1$s</string>
     <string name="bt_sentry_notif_armed_car_body">Confirmado activo en %1$s (activado localmente por el coche).</string>
 </resources>

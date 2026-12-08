@@ -38,12 +38,36 @@ data class ActiveParkSession(
     val lastOdometerKm: Int? = startOdometerKm,
     val zoneLabel: String = "",
     val sentryArmed: Boolean = false,
+    val sentryCurrentlyArmed: Boolean = sentryArmed,
+    val sentryStateSinceMs: Long = startTimeMs,
+    val sentryArmedDurationMs: Long = 0L,
     val overheatTriggered: Boolean = false,
     val wasCharged: Boolean = false,
     val highDrainAlerted: Boolean = false,
     val pendingEndAtMs: Long = 0L,
 ) {
     fun elapsedMs(nowMs: Long): Long = (nowMs - startTimeMs).coerceAtLeast(0L)
+
+    fun totalSentryArmedMs(nowMs: Long): Long {
+        val tail = if (sentryCurrentlyArmed) (nowMs - sentryStateSinceMs).coerceAtLeast(0L) else 0L
+        return (sentryArmedDurationMs + tail).coerceAtMost(elapsedMs(nowMs))
+    }
+
+    /** Records an exact ON/OFF transition, accruing elapsed Sentry ON milliseconds cleanly. */
+    fun withSentryState(armed: Boolean, nowMs: Long): ActiveParkSession {
+        val clampedNow = nowMs.coerceAtLeast(sentryStateSinceMs)
+        val accrued = if (sentryCurrentlyArmed) {
+            sentryArmedDurationMs + (clampedNow - sentryStateSinceMs).coerceAtLeast(0L)
+        } else {
+            sentryArmedDurationMs
+        }
+        return copy(
+            sentryArmed = armed,
+            sentryCurrentlyArmed = armed,
+            sentryStateSinceMs = clampedNow,
+            sentryArmedDurationMs = accrued,
+        )
+    }
 
     fun currentDrainSocPct(): Double? {
         val s = startSocPct ?: return null
@@ -70,8 +94,14 @@ data class ParkedDrainSession(
     val avgExteriorTempC: Double? = null,
     val zoneLabel: String = "",
     val sentryArmed: Boolean = false,
+    /** `"on"` (>= 80% Sentry ON), `"off"` (<= 10% or < 5 min), or `"mixed"` (excluded from pure averages). */
+    val sentryMode: String = if (sentryArmed) SENTRY_MODE_ON else SENTRY_MODE_OFF,
+    val sentryArmedDurationMs: Long = if (sentryArmed) (endTimeMs - startTimeMs).coerceAtLeast(0L) else 0L,
     val overheatTriggered: Boolean = false,
 ) {
+    val isPureSentryOn: Boolean get() = sentryMode == SENTRY_MODE_ON
+    val isPureSentryOff: Boolean get() = sentryMode == SENTRY_MODE_OFF
+    val isMixedSentry: Boolean get() = sentryMode == SENTRY_MODE_MIXED
     val durationMs: Long get() = (endTimeMs - startTimeMs).coerceAtLeast(0L)
     val durationHours: Double get() = durationMs / 3_600_000.0
     val drainSocPct: Double get() = (startSocPct - endSocPct).coerceAtLeast(0.0)
@@ -85,6 +115,12 @@ data class ParkedDrainSession(
         }
 
     fun estimatedKwh(batteryCapacityKwh: Int): Double = (drainSocPct / 100.0) * batteryCapacityKwh
+
+    companion object {
+        const val SENTRY_MODE_ON = "on"
+        const val SENTRY_MODE_OFF = "off"
+        const val SENTRY_MODE_MIXED = "mixed"
+    }
 }
 
 data class DrainComparisonStats(
@@ -145,11 +181,19 @@ class ParkedDrainStore private constructor(private val prefs: SharedPreferences)
         return next
     }
 
-    fun markSentryArmed() {
+    fun markSentryArmed() = recordSentryState(armed = true)
+
+    /** Records an exact Sentry ON or OFF transition on the currently active parked session. */
+    fun recordSentryState(armed: Boolean, nowMs: Long = System.currentTimeMillis()) {
         update { cfg ->
             val active = cfg.activeSession ?: return@update cfg
-            if (active.sentryArmed) cfg else cfg.copy(activeSession = active.copy(sentryArmed = true))
+            if (active.sentryCurrentlyArmed == armed) return@update cfg
+            cfg.copy(activeSession = active.withSentryState(armed, nowMs))
         }
+    }
+
+    fun removeSession(sessionId: Long) {
+        update { cfg -> cfg.copy(history = cfg.history.filterNot { it.id == sessionId }) }
     }
 
     fun markOverheatTriggered() {
@@ -166,6 +210,15 @@ class ParkedDrainStore private constructor(private val prefs: SharedPreferences)
     private fun read(): ParkedDrainConfig {
         val activeRaw = prefs.getString(K_ACTIVE_JSON, "").orEmpty()
         val historyRaw = prefs.getString(K_HISTORY_JSON, "").orEmpty()
+        var history = decodeHistory(historyRaw)
+        if (!prefs.getBoolean(K_MIGRATED_SENTRY_ZERO_V1, false)) {
+            val cleaned = migrateLegacyZeroDrainSentryOn(history)
+            prefs.edit()
+                .putString(K_HISTORY_JSON, encodeHistory(cleaned))
+                .putBoolean(K_MIGRATED_SENTRY_ZERO_V1, true)
+                .apply()
+            history = cleaned
+        }
         return sanitize(
             ParkedDrainConfig(
                 enabled = prefs.getBoolean(K_ENABLED, true),
@@ -173,7 +226,7 @@ class ParkedDrainStore private constructor(private val prefs: SharedPreferences)
                 highDrainAlertEnabled = prefs.getBoolean(K_ALERT_ENABLED, true),
                 highDrainPctPerHour = prefs.getFloat(K_ALERT_THRESHOLD, DEFAULT_HIGH_DRAIN_PCT_PER_HR.toFloat()).toDouble(),
                 activeSession = decodeActive(activeRaw),
-                history = decodeHistory(historyRaw),
+                history = history,
                 lastSummary = prefs.getString(K_SUMMARY, "").orEmpty(),
             ),
         )
@@ -207,6 +260,10 @@ class ParkedDrainStore private constructor(private val prefs: SharedPreferences)
         const val MIN_ALERT_DROP_PCT = 2.0
         /** Minimum park duration included in Sentry ON vs OFF hourly rate averages. */
         const val MIN_STATS_DURATION_MS = 30 * 60_000L
+        /** Brief Sentry toggles (< 5 min or <= 10% of park) still count as Sentry OFF; >= 80% counts as Sentry ON. */
+        const val BRIEF_SENTRY_TOGGLE_MS = 5 * 60_000L
+        const val PURE_SENTRY_ON_RATIO = 0.80
+        const val PURE_SENTRY_OFF_RATIO = 0.10
         /** If odometer jumped > 2 km between start & end, a drive happened in between -> discard. */
         const val MAX_PARKED_ODOMETER_DRIFT_KM = 2
         const val MAX_HISTORY = 40
@@ -219,6 +276,7 @@ class ParkedDrainStore private constructor(private val prefs: SharedPreferences)
         private const val K_ACTIVE_JSON = "active_json"
         private const val K_HISTORY_JSON = "history_json"
         private const val K_SUMMARY = "last_summary"
+        private const val K_MIGRATED_SENTRY_ZERO_V1 = "migrated_sentry_zero_v1"
 
         private val CSV_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
 
@@ -236,6 +294,41 @@ class ParkedDrainStore private constructor(private val prefs: SharedPreferences)
             highDrainPctPerHour = c.highDrainPctPerHour.coerceIn(MIN_ALERT_PCT_PER_HR, MAX_ALERT_PCT_PER_HR),
             history = c.history.take(MAX_HISTORY),
         )
+
+        /**
+         * Classifies a completed parked session based on actual Sentry ON duration:
+         *  - `>= 80%` Sentry ON -> `"on"` (pure Sentry ON)
+         *  - `<= 10%` or `< 5 min` brief toggle -> `"off"` (pure Sentry OFF)
+         *  - otherwise -> `"mixed"` (excluded from pure ON/OFF averages so neither stat skews)
+         */
+        fun classifySentryMode(sentryArmedDurationMs: Long, totalDurationMs: Long): String {
+            val dur = totalDurationMs.coerceAtLeast(1L)
+            val armed = sentryArmedDurationMs.coerceIn(0L, dur)
+            val ratio = armed.toDouble() / dur.toDouble()
+            return when {
+                ratio >= PURE_SENTRY_ON_RATIO -> ParkedDrainSession.SENTRY_MODE_ON
+                ratio <= PURE_SENTRY_OFF_RATIO || armed < BRIEF_SENTRY_TOGGLE_MS -> ParkedDrainSession.SENTRY_MODE_OFF
+                else -> ParkedDrainSession.SENTRY_MODE_MIXED
+            }
+        }
+
+        /**
+         * One-time automatic cleanup for legacy sessions polluted by the old sticky Sentry ratchet:
+         * any historical `sentryArmed == true` session with `0%` drain is reclassified as `"mixed"`
+         * (removed from pure Sentry ON / OFF averages) while keeping the row visible in history.
+         */
+        fun migrateLegacyZeroDrainSentryOn(history: List<ParkedDrainSession>): List<ParkedDrainSession> =
+            history.map { s ->
+                if (s.isPureSentryOn && s.drainSocPct <= 0.0) {
+                    s.copy(
+                        sentryArmed = false,
+                        sentryMode = ParkedDrainSession.SENTRY_MODE_MIXED,
+                        sentryArmedDurationMs = 0L,
+                    )
+                } else {
+                    s
+                }
+            }
 
         /**
          * Pure park finalization policy. Excludes brief stops (< 15 min), charging sessions
@@ -268,6 +361,8 @@ class ParkedDrainStore private constructor(private val prefs: SharedPreferences)
             val midExt = active.lastExteriorTempC.takeIf { active.lastUpdateTimeMs > active.startTimeMs }
             val temps = listOfNotNull(active.startExteriorTempC, midExt, endExteriorTempC)
             val avgExt = if (temps.isNotEmpty()) temps.average() else null
+            val armedMs = active.totalSentryArmedMs(endTimeMs)
+            val sentryMode = classifySentryMode(armedMs, durationMs)
 
             return FinalizeParkOutcome.Recorded(
                 ParkedDrainSession(
@@ -280,7 +375,9 @@ class ParkedDrainStore private constructor(private val prefs: SharedPreferences)
                     endRangeKm = endRangeKm,
                     avgExteriorTempC = avgExt,
                     zoneLabel = active.zoneLabel,
-                    sentryArmed = active.sentryArmed,
+                    sentryArmed = sentryMode == ParkedDrainSession.SENTRY_MODE_ON,
+                    sentryMode = sentryMode,
+                    sentryArmedDurationMs = armedMs,
                     overheatTriggered = active.overheatTriggered,
                 ),
             )
@@ -288,15 +385,15 @@ class ParkedDrainStore private constructor(private val prefs: SharedPreferences)
 
         /**
          * Aggregates completed parked sessions (`>= 30 min`) into a duration-weighted comparison
-         * between **Sentry ON** and **Sentry OFF** parks.
+         * between pure **Sentry ON** and pure **Sentry OFF** parks (excluding mixed sessions).
          */
         fun computeStats(
             history: List<ParkedDrainSession>,
             batteryCapacityKwh: Int,
         ): DrainComparisonStats {
             val eligible = history.filter { it.durationMs >= MIN_STATS_DURATION_MS }
-            val sentryOn = eligible.filter { it.sentryArmed }
-            val sentryOff = eligible.filter { !it.sentryArmed }
+            val sentryOn = eligible.filter { it.isPureSentryOn }
+            val sentryOff = eligible.filter { it.isPureSentryOff }
 
             fun weightedRate(list: List<ParkedDrainSession>): Double? {
                 val totalHours = list.sumOf { it.durationHours }
@@ -386,7 +483,7 @@ class ParkedDrainStore private constructor(private val prefs: SharedPreferences)
                         String.format(Locale.US, "%.1f", s.drainPctPerDay),
                         kwh,
                         rangeLoss,
-                        s.sentryArmed.toString(),
+                        s.sentryMode,
                         s.overheatTriggered.toString(),
                         "\"$safeZone\"",
                         extTemp,
@@ -411,6 +508,9 @@ class ParkedDrainStore private constructor(private val prefs: SharedPreferences)
             put("lastOdometerKm", a.lastOdometerKm?.let(::JsonPrimitive) ?: JsonNull)
             put("zoneLabel", JsonPrimitive(a.zoneLabel))
             put("sentryArmed", JsonPrimitive(a.sentryArmed))
+            put("sentryCurrentlyArmed", JsonPrimitive(a.sentryCurrentlyArmed))
+            put("sentryStateSinceMs", JsonPrimitive(a.sentryStateSinceMs))
+            put("sentryArmedDurationMs", JsonPrimitive(a.sentryArmedDurationMs))
             put("overheatTriggered", JsonPrimitive(a.overheatTriggered))
             put("wasCharged", JsonPrimitive(a.wasCharged))
             put("highDrainAlerted", JsonPrimitive(a.highDrainAlerted))
@@ -422,6 +522,7 @@ class ParkedDrainStore private constructor(private val prefs: SharedPreferences)
             return runCatching {
                 val o = Json.parseToJsonElement(raw).jsonObject
                 val startMs = o.long("startTimeMs") ?: return null
+                val legacyArmed = o.bool("sentryArmed") ?: false
                 ActiveParkSession(
                     startTimeMs = startMs,
                     startSocPct = o.dbl("startSocPct"),
@@ -435,7 +536,10 @@ class ParkedDrainStore private constructor(private val prefs: SharedPreferences)
                     lastExteriorTempC = o.dbl("lastExteriorTempC"),
                     lastOdometerKm = o.int("lastOdometerKm"),
                     zoneLabel = o.str("zoneLabel").orEmpty(),
-                    sentryArmed = o.bool("sentryArmed") ?: false,
+                    sentryArmed = legacyArmed,
+                    sentryCurrentlyArmed = o.bool("sentryCurrentlyArmed") ?: legacyArmed,
+                    sentryStateSinceMs = o.long("sentryStateSinceMs") ?: startMs,
+                    sentryArmedDurationMs = o.long("sentryArmedDurationMs") ?: 0L,
                     overheatTriggered = o.bool("overheatTriggered") ?: false,
                     wasCharged = o.bool("wasCharged") ?: false,
                     highDrainAlerted = o.bool("highDrainAlerted") ?: false,
@@ -458,6 +562,8 @@ class ParkedDrainStore private constructor(private val prefs: SharedPreferences)
                         put("avgExteriorTempC", s.avgExteriorTempC?.let(::JsonPrimitive) ?: JsonNull)
                         put("zoneLabel", JsonPrimitive(s.zoneLabel))
                         put("sentryArmed", JsonPrimitive(s.sentryArmed))
+                        put("sentryMode", JsonPrimitive(s.sentryMode))
+                        put("sentryArmedDurationMs", JsonPrimitive(s.sentryArmedDurationMs))
                         put("overheatTriggered", JsonPrimitive(s.overheatTriggered))
                     },
                 )
@@ -474,6 +580,12 @@ class ParkedDrainStore private constructor(private val prefs: SharedPreferences)
                     val endMs = o.long("endTimeMs") ?: return@mapNotNull null
                     val startSoc = o.dbl("startSocPct") ?: return@mapNotNull null
                     val endSoc = o.dbl("endSocPct") ?: return@mapNotNull null
+                    val legacyArmed = o.bool("sentryArmed") ?: false
+                    val mode = o.str("sentryMode")?.takeIf {
+                        it == ParkedDrainSession.SENTRY_MODE_ON ||
+                            it == ParkedDrainSession.SENTRY_MODE_OFF ||
+                            it == ParkedDrainSession.SENTRY_MODE_MIXED
+                    } ?: if (legacyArmed) ParkedDrainSession.SENTRY_MODE_ON else ParkedDrainSession.SENTRY_MODE_OFF
                     ParkedDrainSession(
                         id = o.long("id") ?: startMs,
                         startTimeMs = startMs,
@@ -484,7 +596,10 @@ class ParkedDrainStore private constructor(private val prefs: SharedPreferences)
                         endRangeKm = o.dbl("endRangeKm"),
                         avgExteriorTempC = o.dbl("avgExteriorTempC"),
                         zoneLabel = o.str("zoneLabel").orEmpty(),
-                        sentryArmed = o.bool("sentryArmed") ?: false,
+                        sentryArmed = mode == ParkedDrainSession.SENTRY_MODE_ON,
+                        sentryMode = mode,
+                        sentryArmedDurationMs = o.long("sentryArmedDurationMs")
+                            ?: if (mode == ParkedDrainSession.SENTRY_MODE_ON) (endMs - startMs).coerceAtLeast(0L) else 0L,
                         overheatTriggered = o.bool("overheatTriggered") ?: false,
                     )
                 }.take(MAX_HISTORY)

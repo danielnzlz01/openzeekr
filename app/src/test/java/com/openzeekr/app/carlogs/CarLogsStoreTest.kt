@@ -76,4 +76,25 @@ class CarLogsStoreTest {
         assertTrue(msg.isLogsSyncReply)
         assertTrue(msg.isSilentControlReply)
     }
+
+    @Test
+    fun sanitizeStaleSameZoneTrips_clearsIdenticalStartEndZonesOnly() {
+        val polluted = TripLogEntry(
+            id = 1L, startSec = 1000L, endSec = 3900L, distKm = 48.0,
+            startSoc = 61, endSoc = 51, startRangeKm = 300, endRangeKm = 250,
+            avgSpeedKmh = 58.0, maxSpeedKmh = 154, regenPct = 41,
+            startZone = "Casa Suiza", endZone = "Casa Suiza",
+        )
+        val valid = TripLogEntry(
+            id = 2L, startSec = 5000L, endSec = 6000L, distKm = 10.0,
+            startSoc = 80, endSoc = 78, startRangeKm = 400, endRangeKm = 390,
+            avgSpeedKmh = 40.0, maxSpeedKmh = 70, regenPct = 35,
+            startZone = "Casa Suiza", endZone = "Work",
+        )
+        val cleaned = CarLogsStore.sanitizeStaleSameZoneTrips(listOf(polluted, valid))
+        assertEquals("", cleaned[0].startZone)
+        assertEquals("", cleaned[0].endZone)
+        assertEquals("Casa Suiza", cleaned[1].startZone)
+        assertEquals("Work", cleaned[1].endZone)
+    }
 }
