@@ -123,32 +123,38 @@ data class DeterTierProfile(
     val sound: String,
     /** `"none"` | `"sentry"` | `"step_back"` | `"owner_watching"`. */
     val voice: String,
-    val hazard: Boolean,
-    val rearFog: Boolean,
+    val hazard: Boolean = false,
+    val rearFog: Boolean = false,
     val highBeam: Boolean = false,
-    val positionLights: Boolean = true,
+    val positionLights: Boolean = false,
+    /** Zeekr Cloud exterior signaling (`"none"` | `"flash"` | `"flash_horn"`). */
+    val cloudLights: String = "flash",
 ) {
     val hasAudio: Boolean get() = sound != "none" || voice != "none"
-    val hasAnyLight: Boolean get() = hazard || rearFog || highBeam || positionLights
+    val hasLocalLight: Boolean get() = hazard || rearFog || highBeam || positionLights
+    val hasCloudLights: Boolean get() = cloudLights != "none"
+    val hasAnyLight: Boolean get() = hasCloudLights || hasLocalLight
 
     companion object {
         val DEFAULT_TIER3 = DeterTierProfile(
             enabled = false,
             sound = "chirp",
             voice = "none",
-            hazard = true,
+            hazard = false,
             rearFog = false,
             highBeam = false,
-            positionLights = true,
+            positionLights = false,
+            cloudLights = "flash",
         )
         val DEFAULT_TIER4 = DeterTierProfile(
             enabled = true,
             sound = "chime",
             voice = "sentry",
-            hazard = true,
-            rearFog = true,
+            hazard = false,
+            rearFog = false,
             highBeam = false,
-            positionLights = true,
+            positionLights = false,
+            cloudLights = "flash_horn",
         )
     }
 }
@@ -487,6 +493,37 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
     }
 
     /**
+     * Keeps the persisted Telemetry snapshot's Sentry chip accurate whenever OpenZeekr confirms
+     * Sentry ON/OFF via Zeekr Cloud (preventing stale `Sentry Alert` / `Sentry Armed` from staying
+     * on screen after turning Sentry OFF while parked and the head unit goes to sleep).
+     */
+    fun syncSentryStateFromCloud(armed: Boolean) {
+        val cur = _liveStatus.value ?: return
+        val nextSentry = when {
+            !armed -> if (cur.sentry != 0) 0 else return
+            cur.sentry == null || cur.sentry == 0 -> 2
+            else -> return
+        }
+        val updated = cur.copy(sentry = nextSentry)
+        _liveStatus.value = updated
+        val raw = prefs.getString(K_LAST_LIVE_JSON, null)
+        if (!raw.isNullOrBlank()) {
+            val patched = runCatching {
+                val obj = json.parseToJsonElement(raw).jsonObject
+                buildJsonObject {
+                    obj.forEach { (k, v) ->
+                        if (k != "sentry") put(k, v)
+                    }
+                    put("sentry", nextSentry)
+                }.toString()
+            }.getOrNull()
+            if (patched != null) {
+                prefs.edit().putString(K_LAST_LIVE_JSON, patched).apply()
+            }
+        }
+    }
+
+    /**
      * Builds the unified `cmd: "car_cfg"` JSON payload combining `CarBridgeStore`,
      * `AutoSunshadeStore`, `ValetModeStore`, and Auto-Sentry Trusted Areas.
      */
@@ -560,46 +597,60 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         val legacyLights = prefs.getBoolean(K_DETER_LIGHTS, true)
 
         val tier3 = if (prefs.getBoolean(K_T3_CFG, false)) {
+            val savedCloud = prefs.getString(K_T3_CLOUD_LIGHTS, null)
+            val legacyAny = prefs.getBoolean(K_T3_HAZARD, true) ||
+                prefs.getBoolean(K_T3_REAR_FOG, false) ||
+                prefs.getBoolean(K_T3_HIGH_BEAM, false) ||
+                prefs.getBoolean(K_T3_POSITION, true)
             DeterTierProfile(
                 enabled = prefs.getBoolean(K_T3_ENABLED, false),
                 sound = prefs.getString(K_T3_SOUND, "chirp").orEmpty(),
                 voice = prefs.getString(K_T3_VOICE, "none").orEmpty(),
-                hazard = prefs.getBoolean(K_T3_HAZARD, true),
-                rearFog = prefs.getBoolean(K_T3_REAR_FOG, false),
-                highBeam = prefs.getBoolean(K_T3_HIGH_BEAM, false),
-                positionLights = prefs.getBoolean(K_T3_POSITION, true),
+                hazard = false,
+                rearFog = false,
+                highBeam = false,
+                positionLights = false,
+                cloudLights = savedCloud ?: if (legacyAny) "flash" else "none",
             )
         } else {
             DeterTierProfile(
                 enabled = legacyAlert,
                 sound = if (legacyAlert) (if (legacyChime) "chime" else "none") else "chirp",
                 voice = if (legacyAlert) (if (legacyVoice) "sentry" else "none") else "none",
-                hazard = if (legacyAlert) legacyLights else true,
-                rearFog = if (legacyAlert) legacyLights else false,
+                hazard = false,
+                rearFog = false,
                 highBeam = false,
-                positionLights = if (legacyAlert) legacyLights else true,
+                positionLights = false,
+                cloudLights = if (!legacyAlert || legacyLights) "flash" else "none",
             )
         }
 
         val tier4 = if (prefs.getBoolean(K_T4_CFG, false)) {
+            val savedCloud = prefs.getString(K_T4_CLOUD_LIGHTS, null)
+            val legacyAny = prefs.getBoolean(K_T4_HAZARD, true) ||
+                prefs.getBoolean(K_T4_REAR_FOG, true) ||
+                prefs.getBoolean(K_T4_HIGH_BEAM, false) ||
+                prefs.getBoolean(K_T4_POSITION, true)
             DeterTierProfile(
                 enabled = prefs.getBoolean(K_T4_ENABLED, true),
                 sound = prefs.getString(K_T4_SOUND, "chime").orEmpty(),
                 voice = prefs.getString(K_T4_VOICE, "sentry").orEmpty(),
-                hazard = prefs.getBoolean(K_T4_HAZARD, true),
-                rearFog = prefs.getBoolean(K_T4_REAR_FOG, true),
-                highBeam = prefs.getBoolean(K_T4_HIGH_BEAM, false),
-                positionLights = prefs.getBoolean(K_T4_POSITION, true),
+                hazard = false,
+                rearFog = false,
+                highBeam = false,
+                positionLights = false,
+                cloudLights = savedCloud ?: if (legacyAny) "flash_horn" else "none",
             )
         } else {
             DeterTierProfile(
                 enabled = legacyAlarm,
                 sound = if (legacyChime) "chime" else "none",
                 voice = if (legacyVoice) "sentry" else "none",
-                hazard = legacyLights,
-                rearFog = legacyLights,
+                hazard = false,
+                rearFog = false,
                 highBeam = false,
-                positionLights = legacyLights,
+                positionLights = false,
+                cloudLights = if (legacyLights) "flash_horn" else "none",
             )
         }
 
@@ -700,6 +751,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             putBoolean(K_T3_ENABLED, c.tier3Deter.enabled)
             putString(K_T3_SOUND, c.tier3Deter.sound)
             putString(K_T3_VOICE, c.tier3Deter.voice)
+            putString(K_T3_CLOUD_LIGHTS, c.tier3Deter.cloudLights)
             putBoolean(K_T3_POSITION, c.tier3Deter.positionLights)
             putBoolean(K_T3_HAZARD, c.tier3Deter.hazard)
             putBoolean(K_T3_REAR_FOG, c.tier3Deter.rearFog)
@@ -709,6 +761,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             putBoolean(K_T4_ENABLED, c.tier4Deter.enabled)
             putString(K_T4_SOUND, c.tier4Deter.sound)
             putString(K_T4_VOICE, c.tier4Deter.voice)
+            putString(K_T4_CLOUD_LIGHTS, c.tier4Deter.cloudLights)
             putBoolean(K_T4_POSITION, c.tier4Deter.positionLights)
             putBoolean(K_T4_HAZARD, c.tier4Deter.hazard)
             putBoolean(K_T4_REAR_FOG, c.tier4Deter.rearFog)
@@ -802,6 +855,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         private const val K_T3_ENABLED = "deter_t3_enabled"
         private const val K_T3_SOUND = "deter_t3_sound"
         private const val K_T3_VOICE = "deter_t3_voice"
+        private const val K_T3_CLOUD_LIGHTS = "deter_t3_cloud_lights"
         private const val K_T3_POSITION = "deter_t3_position"
         private const val K_T3_HAZARD = "deter_t3_hazard"
         private const val K_T3_REAR_FOG = "deter_t3_rear_fog"
@@ -811,6 +865,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         private const val K_T4_ENABLED = "deter_t4_enabled"
         private const val K_T4_SOUND = "deter_t4_sound"
         private const val K_T4_VOICE = "deter_t4_voice"
+        private const val K_T4_CLOUD_LIGHTS = "deter_t4_cloud_lights"
         private const val K_T4_POSITION = "deter_t4_position"
         private const val K_T4_HAZARD = "deter_t4_hazard"
         private const val K_T4_REAR_FOG = "deter_t4_rear_fog"
@@ -857,9 +912,16 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             else -> "none"
         }
 
+        fun sanitizeCloudLights(raw: String): String = when (raw.trim().lowercase()) {
+            "flash" -> "flash"
+            "flash_horn", "flashhorn", "horn" -> "flash_horn"
+            else -> "none"
+        }
+
         fun sanitizeTierProfile(p: DeterTierProfile): DeterTierProfile = p.copy(
             sound = sanitizeDeterSound(p.sound),
             voice = sanitizeDeterVoice(p.voice),
+            cloudLights = sanitizeCloudLights(p.cloudLights),
         )
 
         fun sanitizeSeatMask(raw: Int, allowedBits: Int, fallback: Int): Int {

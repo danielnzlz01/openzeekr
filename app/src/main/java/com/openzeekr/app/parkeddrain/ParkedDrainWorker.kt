@@ -262,11 +262,11 @@ class ParkedDrainWorker(
             )
             val odometerJumped = active.startOdometerKm != null && odo != null &&
                 (odo - active.startOdometerKm) > ParkedDrainStore.MAX_PARKED_ODOMETER_DRIFT_KM
-            val resolvedSentry = sentryConfirmed ?: (SentryLockWidget.lastConfirmedArmed(appCtx) == true)
 
             // If we were waiting for an offline start snapshot, backfill startSocPct cleanly before anything else.
             if (active.startSocPct == null && soc != null && !isDriving) {
-                val updated = active.copy(
+                val withSentry = if (sentryConfirmed != null) active.withSentryState(sentryConfirmed, nowMs) else active
+                val updated = withSentry.copy(
                     startSocPct = soc,
                     startRangeKm = rangeKm,
                     startExteriorTempC = extTemp,
@@ -277,7 +277,6 @@ class ParkedDrainWorker(
                     lastRangeKm = rangeKm,
                     lastExteriorTempC = extTemp,
                     lastOdometerKm = odo,
-                    sentryArmed = active.sentryArmed || resolvedSentry,
                     wasCharged = active.wasCharged || isChargingNow,
                 )
                 store.update {
@@ -297,16 +296,17 @@ class ParkedDrainWorker(
 
             val startSoc = active.startSocPct
             val charged = active.wasCharged || isChargingNow || (startSoc != null && soc != null && soc > startSoc + 0.5)
-            val sentryOn = active.sentryArmed || resolvedSentry
+            val withSentry = if (sentryConfirmed != null) active.withSentryState(sentryConfirmed, nowMs) else active
+            val sentryOnNow = withSentry.sentryCurrentlyArmed
 
             val alert = if (cfg.highDrainAlertEnabled) {
                 ParkedDrainStore.evaluateHighDrainAlert(
                     startSocPct = startSoc,
                     currentSocPct = soc,
-                    durationMs = active.elapsedMs(nowMs),
+                    durationMs = withSentry.elapsedMs(nowMs),
                     wasCharged = charged,
-                    alreadyAlerted = active.highDrainAlerted,
-                    sentryArmed = sentryOn,
+                    alreadyAlerted = withSentry.highDrainAlerted,
+                    sentryArmed = sentryOnNow,
                     thresholdPctPerHour = cfg.highDrainPctPerHour,
                 )
             } else {
@@ -316,15 +316,14 @@ class ParkedDrainWorker(
                 postHighDrainNotification(appCtx, alert)
             }
 
-            val updated = active.copy(
+            val updated = withSentry.copy(
                 lastUpdateTimeMs = nowMs,
-                lastSocPct = soc ?: active.lastSocPct,
-                lastRangeKm = rangeKm ?: active.lastRangeKm,
-                lastExteriorTempC = extTemp ?: active.lastExteriorTempC,
-                lastOdometerKm = odo ?: active.lastOdometerKm,
-                sentryArmed = sentryOn,
+                lastSocPct = soc ?: withSentry.lastSocPct,
+                lastRangeKm = rangeKm ?: withSentry.lastRangeKm,
+                lastExteriorTempC = extTemp ?: withSentry.lastExteriorTempC,
+                lastOdometerKm = odo ?: withSentry.lastOdometerKm,
                 wasCharged = charged,
-                highDrainAlerted = active.highDrainAlerted || alert != null,
+                highDrainAlerted = withSentry.highDrainAlerted || alert != null,
                 pendingEndAtMs = 0L,
             )
             val summary = if (charged) {

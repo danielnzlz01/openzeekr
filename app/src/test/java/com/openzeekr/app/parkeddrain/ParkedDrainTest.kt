@@ -233,8 +233,81 @@ class ParkedDrainTest {
 
         val csv = ParkedDrainStore.buildCsv(history, batteryCapacityKwh = 75, zone = ZoneOffset.UTC)
         assertTrue(csv.contains("start_time,end_time,duration_min"))
-        assertTrue(csv.contains("240,82.0,79.0,3.0,0.75,18.0,2.25,15.0,true,true,\"Work, Lot A\",25.0"))
+        assertTrue(csv.contains("240,82.0,79.0,3.0,0.75,18.0,2.25,15.0,on,true,\"Work, Lot A\",25.0"))
         assertEquals("2h 15m", ParkedDrainStore.formatDuration((2 * 60 + 15) * 60_000L))
         assertEquals("1d 3h", ParkedDrainStore.formatDuration(27 * 3_600_000L))
+    }
+
+    @Test fun briefSentryToggleAndMixedSessionsDoNotPolluteSentryOnStats() {
+        val t0 = 1_700_000_000_000L
+        // Scenario 1: Parked 2h with Sentry OFF, turned ON for 4 min, then turned OFF -> MUST classify as Sentry OFF!
+        val brief = ActiveParkSession(
+            startTimeMs = t0,
+            startSocPct = 61.0,
+            sentryArmed = false,
+            sentryCurrentlyArmed = false,
+            sentryStateSinceMs = t0,
+        )
+            .withSentryState(true, t0 + 30 * 60_000L)
+            .withSentryState(false, t0 + 34 * 60_000L)
+        assertEquals(false, brief.sentryCurrentlyArmed)
+        val briefOut = ParkedDrainStore.finalizeSession(
+            active = brief,
+            endTimeMs = t0 + 120 * 60_000L,
+            endSocPct = 61.0,
+            endRangeKm = null,
+            endExteriorTempC = null,
+            endOdometerKm = null,
+        ) as FinalizeParkOutcome.Recorded
+        assertEquals(ParkedDrainSession.SENTRY_MODE_OFF, briefOut.session.sentryMode)
+        assertEquals(false, briefOut.session.sentryArmed)
+
+        // Scenario 2: Parked 100 min, Sentry ON for 30 min (30%) -> Mixed, excluded from BOTH averages!
+        val mixed = ActiveParkSession(
+            startTimeMs = t0,
+            startSocPct = 70.0,
+            sentryArmed = false,
+            sentryCurrentlyArmed = false,
+            sentryStateSinceMs = t0,
+        )
+            .withSentryState(true, t0 + 10 * 60_000L)
+            .withSentryState(false, t0 + 40 * 60_000L)
+        val mixedOut = ParkedDrainStore.finalizeSession(
+            active = mixed,
+            endTimeMs = t0 + 100 * 60_000L,
+            endSocPct = 69.0,
+            endRangeKm = null,
+            endExteriorTempC = null,
+            endOdometerKm = null,
+        ) as FinalizeParkOutcome.Recorded
+        assertEquals(ParkedDrainSession.SENTRY_MODE_MIXED, mixedOut.session.sentryMode)
+        assertEquals(30 * 60_000L, mixedOut.session.sentryArmedDurationMs)
+
+        // Scenario 3: Legacy 0% Sentry ON cleanup migration reclassifies polluted 0% row to mixed
+        val legacyZero = ParkedDrainSession(
+            id = 1L,
+            startTimeMs = t0,
+            endTimeMs = t0 + 102 * 60_000L,
+            startSocPct = 61.0,
+            endSocPct = 61.0,
+            sentryArmed = true,
+        )
+        val validSentry = ParkedDrainSession(
+            id = 2L,
+            startTimeMs = t0 + 200_000L,
+            endTimeMs = t0 + 200_000L + 120 * 60_000L,
+            startSocPct = 80.0,
+            endSocPct = 79.0,
+            sentryArmed = true,
+        )
+        val migrated = ParkedDrainStore.migrateLegacyZeroDrainSentryOn(listOf(legacyZero, validSentry))
+        assertEquals(ParkedDrainSession.SENTRY_MODE_MIXED, migrated[0].sentryMode)
+        assertEquals(ParkedDrainSession.SENTRY_MODE_ON, migrated[1].sentryMode)
+
+        val stats = ParkedDrainStore.computeStats(migrated + mixedOut.session + briefOut.session, batteryCapacityKwh = 75)
+        assertEquals(1, stats.sentryOnCount)
+        assertEquals(0.5, stats.sentryOnAvgPctPerHour!!, 0.001)
+        assertEquals(1, stats.sentryOffCount)
+        assertEquals(0.0, stats.sentryOffAvgPctPerHour!!, 0.001)
     }
 }

@@ -269,6 +269,29 @@ class SentryNtfyWorker(
             if (retryId != null && retryId == lead.id) {
                 enqueueDownloadOne(applicationContext, retryId, retryAttempt = 0, delaySec = 15)
             }
+
+            // Hybrid exterior light/horn deterrence via Zeekr Cloud (works while locked in Sentry mode)
+            val bridgeCfg = com.openzeekr.app.carbridge.CarBridgeStore.get(applicationContext).current()
+            val eventAgeSec = (nowSec - lead.timeSec).coerceAtLeast(0L)
+            val sinceLastFlashSec = (nowSec - lastAutoCloudLightAtSec).coerceAtLeast(0L)
+            val cloudCmd = resolveAutoCloudLightCommand(
+                isAlarm = lead.isAlarm,
+                tier3 = bridgeCfg.tier3Deter,
+                tier4 = bridgeCfg.tier4Deter,
+                eventAgeSec = eventAgeSec,
+                sinceLastFlashSec = sinceLastFlashSec,
+            )
+            if (cloudCmd != null) {
+                val deps = (applicationContext as? DepsHolder)?.deps
+                val secrets = deps?.config?.current()
+                if (deps != null && secrets != null && secrets.vin.isNotBlank() && secrets.cloudReady) {
+                    lastAutoCloudLightAtSec = nowSec
+                    when (val res = com.openzeekr.app.resilience.CloudCommandChain.sendCommand(deps.control, cloudCmd)) {
+                        is CallResult.Ok -> Logx.d("sentryntfy", "auto cloud light deterrence sent: ${cloudCmd.name} (alarm=${lead.isAlarm})")
+                        is CallResult.Err -> Logx.w("sentryntfy", "auto cloud light deterrence failed (${cloudCmd.name}): ${res.message}")
+                    }
+                }
+            }
         }
         Result.success()
     }
@@ -831,6 +854,33 @@ class SentryNtfyWorker(
         private const val NOTIF_ID_VALET_CAR = 42_721
 
         private const val MAX_NOTIF_BITMAP_DIM_PX = 1024
+        private const val AUTO_CLOUD_LIGHT_MAX_AGE_SEC = 90L
+        private const val AUTO_CLOUD_LIGHT_COOLDOWN_SEC = 60L
+
+        @Volatile
+        private var lastAutoCloudLightAtSec: Long = 0L
+
+        /**
+         * Pure decision rule for triggering Zeekr Cloud exterior lights (`Command.FLASH`) or
+         * lights + horn (`Command.FLASH_HORN`) when a fresh Sentry alert/alarm arrives.
+         */
+        internal fun resolveAutoCloudLightCommand(
+            isAlarm: Boolean,
+            tier3: com.openzeekr.app.carbridge.DeterTierProfile,
+            tier4: com.openzeekr.app.carbridge.DeterTierProfile,
+            eventAgeSec: Long,
+            sinceLastFlashSec: Long,
+        ): Command? {
+            if (eventAgeSec < 0L || eventAgeSec > AUTO_CLOUD_LIGHT_MAX_AGE_SEC) return null
+            if (sinceLastFlashSec < AUTO_CLOUD_LIGHT_COOLDOWN_SEC) return null
+            val profile = if (isAlarm) tier4 else tier3
+            if (!profile.enabled) return null
+            return when (profile.cloudLights) {
+                "flash" -> Command.FLASH
+                "flash_horn" -> Command.FLASH_HORN
+                else -> null
+            }
+        }
 
         private val NET_CONSTRAINTS = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)

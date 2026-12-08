@@ -390,8 +390,8 @@ fun TripLogSection(
                     val wh = t.whPerKm(state.tariffs.batteryCapacityKwh)
                     val route = when {
                         t.startZone.isNotBlank() && t.endZone.isNotBlank() -> "${t.startZone} → ${t.endZone}"
-                        t.startZone.isNotBlank() -> "${t.startZone} →"
-                        t.endZone.isNotBlank() -> "→ ${t.endZone}"
+                        t.startZone.isNotBlank() -> stringResource(R.string.car_logs_trip_from_fmt, t.startZone)
+                        t.endZone.isNotBlank() -> stringResource(R.string.car_logs_trip_to_fmt, t.endZone)
                         else -> fmtDate.format(Date(t.startSec * 1000L))
                     }
                     val shape = RoundedCornerShape(12.dp)

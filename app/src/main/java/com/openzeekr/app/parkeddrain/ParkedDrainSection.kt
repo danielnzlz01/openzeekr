@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -14,8 +15,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material3.AlertDialog
@@ -287,6 +290,7 @@ fun ParkedDrainSection(
                             batteryCapacityKwh = cfg.batteryCapacityKwh,
                             distanceUnit = appCfg.distanceUnit,
                             context = ctx,
+                            onRemove = { store.removeSession(session.id) },
                         )
                     }
                 }
@@ -412,6 +416,7 @@ fun ParkedDrainSection(
                                         batteryCapacityKwh = cfg.batteryCapacityKwh,
                                         distanceUnit = appCfg.distanceUnit,
                                         context = ctx,
+                                        onRemove = { store.removeSession(session.id) },
                                     )
                                 }
                             },
@@ -551,11 +556,18 @@ private fun ActiveParkBox(
                 )
             }
         }
+        val sentryArmedMs = active.totalSentryArmedMs(nowMs)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             MiniTag(
-                text = stringResource(if (active.sentryArmed) R.string.drain_tag_sentry_on else R.string.drain_tag_sentry_off),
-                color = if (active.sentryArmed) Brand.accent else Brand.muted,
+                text = stringResource(if (active.sentryCurrentlyArmed) R.string.drain_tag_sentry_on else R.string.drain_tag_sentry_off),
+                color = if (active.sentryCurrentlyArmed) Brand.accent else Brand.muted,
             )
+            if (!active.sentryCurrentlyArmed && sentryArmedMs >= 60_000L) {
+                MiniTag(
+                    text = stringResource(R.string.drain_tag_sentry_partial, ParkedDrainStore.formatDuration(sentryArmedMs)),
+                    color = Brand.energy,
+                )
+            }
             MiniTag(
                 text = active.zoneLabel.ifBlank { stringResource(R.string.drain_tag_public) },
                 color = Brand.muted,
@@ -640,6 +652,7 @@ private fun DrainSessionRow(
     batteryCapacityKwh: Int,
     distanceUnit: String,
     context: Context,
+    onRemove: () -> Unit,
 ) {
     val startStr = remember(session.startTimeMs) {
         DateTimeFormatter.ofPattern("MMM d · HH:mm", Locale.getDefault())
@@ -689,18 +702,47 @@ private fun DrainSessionRow(
             session.avgExteriorTempC?.let { add("${it.roundToInt()} °C") }
         }.joinToString(" · ")
         Text(details, fontSize = 11.sp, color = Brand.muted)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            MiniTag(
-                text = context.getString(if (session.sentryArmed) R.string.drain_tag_sentry_on else R.string.drain_tag_sentry_off),
-                color = if (session.sentryArmed) Brand.accent else Brand.muted,
-            )
-            MiniTag(
-                text = session.zoneLabel.ifBlank { context.getString(R.string.drain_tag_public) },
-                color = Brand.muted,
-            )
-            if (session.overheatTriggered) {
-                MiniTag(text = context.getString(R.string.drain_tag_overheat), color = Brand.energy)
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            FlowRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val (sentryText, sentryColor) = when {
+                    session.isPureSentryOn -> context.getString(R.string.drain_tag_sentry_on) to Brand.accent
+                    session.isMixedSentry -> {
+                        val txt = if (session.sentryArmedDurationMs >= 60_000L) {
+                            context.getString(R.string.drain_tag_sentry_mixed_dur, ParkedDrainStore.formatDuration(session.sentryArmedDurationMs))
+                        } else {
+                            context.getString(R.string.drain_tag_sentry_mixed)
+                        }
+                        txt to Brand.energy
+                    }
+                    else -> context.getString(R.string.drain_tag_sentry_off) to Brand.muted
+                }
+                MiniTag(text = sentryText, color = sentryColor)
+                MiniTag(
+                    text = session.zoneLabel.ifBlank { context.getString(R.string.drain_tag_public) },
+                    color = Brand.muted,
+                )
+                if (session.overheatTriggered) {
+                    MiniTag(text = context.getString(R.string.drain_tag_overheat), color = Brand.energy)
+                }
             }
+            androidx.compose.material3.Icon(
+                imageVector = androidx.compose.material.icons.Icons.Filled.Close,
+                contentDescription = stringResource(R.string.drain_remove_session_cd),
+                tint = Brand.muted,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onRemove)
+                    .padding(4.dp)
+                    .size(14.dp),
+            )
         }
     }
 }

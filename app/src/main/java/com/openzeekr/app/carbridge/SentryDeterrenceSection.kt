@@ -53,6 +53,7 @@ import com.openzeekr.app.ui.brandSwitchColors
 import com.openzeekr.app.ui.syncPillInfo
 import com.openzeekr.app.ui.theme.Brand
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -86,65 +87,104 @@ fun SentryDeterrenceSection(
 
     fun testTierOnCar(tier: String, profile: DeterTierProfile) {
         if (testingTier != null || !ntfyCfg.isConfigured) return
-        if (!profile.hasAudio && !profile.hasAnyLight) return
+        if (!profile.hasAudio && !profile.hasCloudLights) return
         testingTier = tier
         snackbar(ctx.getString(R.string.deter_test_sending))
         scope.launch {
-            val reqId = SentryNtfyClient.newRequestId()
-            val btReply = CarBtBridgeClient.sendTestDeter(
-                context = ctx,
-                topic = ntfyCfg.topic,
-                tier = tier,
-                profile = profile,
-                lang = bridge.voiceLang,
-                reqId = reqId,
-            )
-            if (btReply != null) {
-                testingTier = null
-                val detail = btReply.message.trim()
-                val display = detail.ifBlank { ctx.getString(R.string.deter_test_ok) }
-                tierTestResults = tierTestResults + (tier to (btReply.ok to display))
-                snackbar(if (btReply.ok) display else ctx.getString(R.string.deter_warn_failed, display))
-                return@launch
+            val parts = mutableListOf<String>()
+            var allOk = true
+
+            val audioDeferred = if (profile.hasAudio) {
+                async {
+                    val audioOnly = profile.copy(
+                        hazard = false,
+                        rearFog = false,
+                        highBeam = false,
+                        positionLights = false,
+                    )
+                    val reqId = SentryNtfyClient.newRequestId()
+                    val btReply = CarBtBridgeClient.sendTestDeter(
+                        context = ctx,
+                        topic = ntfyCfg.topic,
+                        tier = tier,
+                        profile = audioOnly,
+                        lang = bridge.voiceLang,
+                        reqId = reqId,
+                    )
+                    if (btReply != null) {
+                        val clean = btReply.message.trim().ifBlank { ctx.getString(R.string.deter_test_speaker_ok) }
+                        return@async btReply.ok to clean
+                    }
+                    val pub = withContext(Dispatchers.IO) {
+                        SentryNtfyClient.publishTestDeter(
+                            serverUrl = ntfyCfg.serverUrl,
+                            topic = ntfyCfg.topic,
+                            tier = tier,
+                            profile = audioOnly,
+                            lang = bridge.voiceLang,
+                            reqId = reqId,
+                        )
+                    }
+                    if (pub.isFailure) {
+                        val err = pub.exceptionOrNull()?.message ?: "network"
+                        return@async false to ctx.getString(R.string.deter_test_speaker_err, err)
+                    }
+                    val ack = withContext(Dispatchers.IO) {
+                        SentryNtfyClient.awaitWarnAck(ntfyCfg.serverUrl, ntfyCfg.topic, reqId, maxWaitMs = 18_000L)
+                    }
+                    when {
+                        ack == null -> false to ctx.getString(R.string.deter_warn_queued)
+                        ack.ok -> true to (ack.message.trim().ifBlank { ctx.getString(R.string.deter_test_speaker_ok) })
+                        else -> false to (ack.message.trim().ifBlank { ctx.getString(R.string.deter_test_speaker_err, "error") })
+                    }
+                }
+            } else {
+                null
             }
-            val pub = withContext(Dispatchers.IO) {
-                SentryNtfyClient.publishTestDeter(
-                    serverUrl = ntfyCfg.serverUrl,
-                    topic = ntfyCfg.topic,
-                    tier = tier,
-                    profile = profile,
-                    lang = bridge.voiceLang,
-                    reqId = reqId,
-                )
+
+            val cloudCmd = when (profile.cloudLights) {
+                "flash" -> com.openzeekr.app.remote.Command.FLASH
+                "flash_horn" -> com.openzeekr.app.remote.Command.FLASH_HORN
+                else -> null
             }
-            if (pub.isFailure) {
-                testingTier = null
-                val err = pub.exceptionOrNull()?.message ?: "network"
-                tierTestResults = tierTestResults + (tier to (false to err))
-                snackbar(ctx.getString(R.string.deter_warn_failed, err))
-                return@launch
+            val lightDeferred = if (cloudCmd != null) {
+                async {
+                    val deps = (ctx.applicationContext as? com.openzeekr.app.DepsHolder)?.deps
+                    if (deps == null || !deps.config.current().cloudReady) {
+                        return@async false to ctx.getString(R.string.deter_test_cloud_unavailable)
+                    }
+                    val res = com.openzeekr.app.resilience.CloudCommandChain.sendCommand(deps.control, cloudCmd)
+                    when (res) {
+                        is com.openzeekr.app.remote.CallResult.Ok -> {
+                            val label = if (cloudCmd == com.openzeekr.app.remote.Command.FLASH_HORN) {
+                                ctx.getString(R.string.deter_test_lights_horn_ok)
+                            } else {
+                                ctx.getString(R.string.deter_test_lights_ok)
+                            }
+                            true to label
+                        }
+                        is com.openzeekr.app.remote.CallResult.Err -> {
+                            false to ctx.getString(R.string.deter_test_lights_err, res.message)
+                        }
+                    }
+                }
+            } else {
+                null
             }
-            val ack = withContext(Dispatchers.IO) {
-                SentryNtfyClient.awaitWarnAck(ntfyCfg.serverUrl, ntfyCfg.topic, reqId, maxWaitMs = 18_000L)
+
+            audioDeferred?.await()?.let { (ok, msg) ->
+                if (!ok) allOk = false
+                parts += msg
             }
+            lightDeferred?.await()?.let { (ok, msg) ->
+                if (!ok) allOk = false
+                parts += msg
+            }
+
             testingTier = null
-            when {
-                ack == null -> {
-                    val queued = ctx.getString(R.string.deter_warn_queued)
-                    tierTestResults = tierTestResults + (tier to (false to queued))
-                    snackbar(queued)
-                }
-                ack.ok -> {
-                    val display = ack.message.trim().ifBlank { ctx.getString(R.string.deter_test_ok) }
-                    tierTestResults = tierTestResults + (tier to (true to display))
-                    snackbar(display)
-                }
-                else -> {
-                    val display = ack.message.trim().ifBlank { "error" }
-                    tierTestResults = tierTestResults + (tier to (false to display))
-                    snackbar(ctx.getString(R.string.deter_warn_failed, display))
-                }
-            }
+            val display = parts.joinToString(" · ").ifBlank { ctx.getString(R.string.deter_test_ok) }
+            tierTestResults = tierTestResults + (tier to (allOk to display))
+            snackbar(if (allOk) display else ctx.getString(R.string.deter_warn_failed, display))
         }
     }
 
@@ -431,38 +471,50 @@ private fun DeterTierConfigBlock(
                 }
             }
 
-            // Independent light checkboxes
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            // Exterior lights & horn (Zeekr Cloud signaling — works while locked in Sentry mode)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     stringResource(R.string.deter_lights_label),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Brand.muted,
                 )
-                DeterCheckboxRow(
-                    label = stringResource(R.string.deter_light_position),
-                    checked = profile.positionLights,
-                    onCheckedChange = { on -> onProfileChange(profile.copy(positionLights = on)) },
-                )
-                DeterCheckboxRow(
-                    label = stringResource(R.string.deter_light_hazard),
-                    checked = profile.hazard,
-                    onCheckedChange = { on -> onProfileChange(profile.copy(hazard = on)) },
-                )
-                DeterCheckboxRow(
-                    label = stringResource(R.string.deter_light_rear_fog),
-                    checked = profile.rearFog,
-                    onCheckedChange = { on -> onProfileChange(profile.copy(rearFog = on)) },
-                )
-                DeterCheckboxRow(
-                    label = stringResource(R.string.deter_light_high_beam),
-                    checked = profile.highBeam,
-                    onCheckedChange = { on -> onProfileChange(profile.copy(highBeam = on)) },
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf(
+                        "none" to R.string.deter_cloud_light_off,
+                        "flash" to R.string.deter_cloud_light_flash,
+                        "flash_horn" to R.string.deter_cloud_light_flash_horn,
+                    ).forEach { (wire, labelRes) ->
+                        FilterChip(
+                            selected = profile.cloudLights == wire,
+                            onClick = {
+                                onProfileChange(
+                                    profile.copy(
+                                        cloudLights = wire,
+                                        hazard = false,
+                                        rearFog = false,
+                                        highBeam = false,
+                                        positionLights = false,
+                                    ),
+                                )
+                            },
+                            label = { Text(stringResource(labelRes), fontSize = 11.5.sp) },
+                        )
+                    }
+                }
+                Text(
+                    stringResource(R.string.deter_cloud_light_hint),
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    color = Brand.muted,
                 )
             }
 
             // Per-tier live test button
-            val canTest = !anyTesting && (profile.hasAudio || profile.hasAnyLight)
+            val canTest = !anyTesting && (profile.hasAudio || profile.hasCloudLights)
             if (isStudio) {
                 StudioButton(
                     text = stringResource(R.string.deter_test_tier_btn),
@@ -491,24 +543,6 @@ private fun DeterTierConfigBlock(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun DeterCheckboxRow(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
-        Text(label, fontSize = 12.5.sp, color = Brand.text)
     }
 }
 

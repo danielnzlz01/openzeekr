@@ -12,6 +12,10 @@
     <string name="drain_active_charged">Charging detected · excluded from vampire drain</string>
     <string name="drain_tag_sentry_on">Sentry ON</string>
     <string name="drain_tag_sentry_off">Sentry OFF</string>
+    <string name="drain_tag_sentry_mixed">Mixed · excluded</string>
+    <string name="drain_tag_sentry_mixed_dur">Mixed · %1$s Sentry</string>
+    <string name="drain_tag_sentry_partial">%1$s Sentry</string>
+    <string name="drain_remove_session_cd">Remove session</string>
     <string name="drain_tag_overheat">Overheat</string>
     <string name="drain_tag_public">Public</string>
     <string name="drain_refresh_now">Refresh parked status</string>

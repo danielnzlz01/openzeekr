@@ -256,7 +256,15 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
     fun exportCsv(): String = buildCsv(_state.value)
 
     private fun read(): CarLogsState {
-        val trips = parseTripsArray(prefs.getString(K_TRIPS_JSON, "").orEmpty())
+        var trips = parseTripsArray(prefs.getString(K_TRIPS_JSON, "").orEmpty())
+        if (!prefs.getBoolean(K_MIGRATED_SAME_ZONE_V1, false)) {
+            val cleaned = sanitizeStaleSameZoneTrips(trips)
+            prefs.edit()
+                .putString(K_TRIPS_JSON, serializeTrips(cleaned))
+                .putBoolean(K_MIGRATED_SAME_ZONE_V1, true)
+                .apply()
+            trips = cleaned
+        }
         val charges = parseChargesArray(prefs.getString(K_CHARGES_JSON, "").orEmpty())
         val tariffs = sanitizeTariffs(
             TariffConfig(
@@ -310,6 +318,7 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
         private const val K_HOME_RATE = "tariff_home_rate"
         private const val K_PUBLIC_RATE = "tariff_public_rate"
         private const val K_HOME_ZONE = "tariff_home_zone"
+        private const val K_MIGRATED_SAME_ZONE_V1 = "migrated_same_zone_v1"
 
         private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -324,6 +333,19 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
                 ).also { instance = it }
             }
         }
+
+        /**
+         * One-time cleanup for historical trips affected by the sticky-zone bug where `startZone`
+         * and `endZone` were stamped identically (e.g. `Casa Suiza -> Casa Suiza`) on non-round trips.
+         */
+        fun sanitizeStaleSameZoneTrips(trips: List<TripLogEntry>): List<TripLogEntry> =
+            trips.map { t ->
+                if (t.startZone.isNotBlank() && t.startZone.equals(t.endZone, ignoreCase = true)) {
+                    t.copy(startZone = "", endZone = "")
+                } else {
+                    t
+                }
+            }
 
         fun sanitizeTariffs(t: TariffConfig): TariffConfig = t.copy(
             currency = t.currency.trim().uppercase(Locale.ROOT).takeIf { it in CURRENCIES } ?: "MXN",
