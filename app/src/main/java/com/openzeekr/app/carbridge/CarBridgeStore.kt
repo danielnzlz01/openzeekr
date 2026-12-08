@@ -494,18 +494,13 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
     }
 
     /**
-     * Keeps the persisted Telemetry snapshot's Sentry chip accurate whenever OpenZeekr confirms
-     * Sentry ON/OFF via Zeekr Cloud (preventing stale `Sentry Alert` / `Sentry Armed` from staying
-     * on screen after turning Sentry OFF while parked and the head unit goes to sleep).
+     * Keeps the persisted Telemetry snapshot's Sentry & Dashcam recording chips accurate whenever
+     * OpenZeekr confirms Sentry ON/OFF via Zeekr Cloud (preventing stale `Sentry Alert` or stuck
+     * `Dashcam: Recording` from staying on screen after turning Sentry OFF while parked & dark).
      */
     fun syncSentryStateFromCloud(armed: Boolean) {
         val cur = _liveStatus.value ?: return
-        val nextSentry = when {
-            !armed -> if (cur.sentry != 0) 0 else return
-            cur.sentry == null || cur.sentry == 0 -> 2
-            else -> return
-        }
-        val updated = cur.copy(sentry = nextSentry)
+        val updated = applyCloudSentryToLiveStatus(cur, armed) ?: return
         _liveStatus.value = updated
         val raw = prefs.getString(K_LAST_LIVE_JSON, null)
         if (!raw.isNullOrBlank()) {
@@ -513,9 +508,10 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 val obj = json.parseToJsonElement(raw).jsonObject
                 buildJsonObject {
                     obj.forEach { (k, v) ->
-                        if (k != "sentry") put(k, v)
+                        if (k != "sentry" && k != "recording") put(k, v)
                     }
-                    put("sentry", nextSentry)
+                    updated.sentry?.let { put("sentry", it) }
+                    updated.recording?.let { put("recording", it) }
                 }.toString()
             }.getOrNull()
             if (patched != null) {
@@ -1266,6 +1262,27 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 circ = obj.intOf("circ"),
                 btBridge = obj.strOf("btBridge"),
             )
+        }
+
+        /**
+         * Pure helper reconciling Cloud Sentry ON/OFF with the persisted Telemetry snapshot.
+         * When Sentry is OFF while parked & dark (`screenOn == false` and speed < 1), also clears
+         * stale `recording = true` so Dashcam never stays stuck on "Recording" after remote disarm.
+         */
+        internal fun applyCloudSentryToLiveStatus(cur: CarLiveStatus, armed: Boolean): CarLiveStatus? {
+            val nextSentry = when {
+                !armed -> 0
+                cur.sentry == null || cur.sentry == 0 -> 2
+                else -> cur.sentry
+            }
+            val parkedDark = cur.screenOn == false && (cur.speedKmh ?: 0) < 1
+            val nextRecording = if (!armed && parkedDark && cur.recording == true) {
+                false
+            } else {
+                cur.recording
+            }
+            if (nextSentry == cur.sentry && nextRecording == cur.recording) return null
+            return cur.copy(sentry = nextSentry, recording = nextRecording)
         }
 
         private fun JsonObject.strOf(key: String): String? =

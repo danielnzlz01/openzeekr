@@ -222,4 +222,24 @@ class RoadmapEnhancementsTest {
         ).toManualMxCsvRow()
         assertTrue(row.startsWith("19.432608,-99.133209,redlight,50,,1,openzeekr,Reforma  test"))
     }
+
+    @Test
+    fun cloudSentryOffClearsStaleDarkDashcamRecording() {
+        val stuckDark = com.openzeekr.app.carbridge.CarLiveStatus(
+            carTsSec = 1_765_000_000L,
+            receivedAtMs = 1_765_000_000_000L,
+            speedKmh = 0,
+            sentry = 0,
+            screenOn = false,
+            recording = true,
+        )
+        val healed = com.openzeekr.app.carbridge.CarBridgeStore.applyCloudSentryToLiveStatus(stuckDark, armed = false)
+        assertNotNull(healed)
+        assertEquals(0, healed!!.sentry)
+        assertEquals(false, healed.recording)
+
+        // While driving with screen ON, Sentry OFF must NOT clear dashcam recording!
+        val driving = stuckDark.copy(screenOn = true, speedKmh = 45, sentry = 0, recording = true)
+        assertNull(com.openzeekr.app.carbridge.CarBridgeStore.applyCloudSentryToLiveStatus(driving, armed = false))
+    }
 }
