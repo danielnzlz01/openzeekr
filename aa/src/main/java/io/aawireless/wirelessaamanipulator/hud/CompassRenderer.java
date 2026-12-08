@@ -30,7 +30,10 @@ public final class CompassRenderer {
     public enum WireFormat { PNG, RAW_RGB565, RAW_ARGB8888 }
 
     private static final int COL_POLICE = Color.argb(255, 60, 120, 230);   // blue badge
-    private static final int COL_CAMERA = Color.argb(255, 240, 190, 40);   // amber camera
+    private static final int COL_CAMERA = Color.argb(255, 240, 190, 40);   // amber fixed speed
+    private static final int COL_REDLIGHT = Color.argb(255, 235, 65, 65);  // crimson red-light camera
+    private static final int COL_AVERAGE = Color.argb(255, 45, 200, 220);  // cyan average-speed zone
+    private static final int COL_CRIT = Color.argb(255, 245, 70, 70);      // red warning
     private static final int COL_WHITE  = Color.WHITE;
     private static final int COL_DARK   = Color.argb(255, 25, 30, 40);
 
@@ -45,6 +48,7 @@ public final class CompassRenderer {
     private final Paint badgeText = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint title = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint status = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint navRight = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     public CompassRenderer() {
         arc.setStyle(Paint.Style.STROKE);
@@ -66,6 +70,8 @@ public final class CompassRenderer {
         title.setColor(Color.argb(210, 150, 190, 225));
         title.setTextAlign(Paint.Align.CENTER);
         status.setTextAlign(Paint.Align.LEFT);
+        navRight.setTextAlign(Paint.Align.RIGHT);
+        navRight.setFakeBoldText(true);
     }
 
     private static final int COL_OK   = Color.argb(255, 76, 215, 135);   // green
@@ -120,10 +126,11 @@ public final class CompassRenderer {
         car.close();
         canvas.drawPath(car, carPaint);
 
-        // Caption in the reserved strip below the arrow (kept inside the safe area).
+        // Caption in the reserved strip below the arrow (D6: shows live Waze ETA/distance/road when navigating).
         title.setTextSize(Math.min(captionH * 0.7f, radius * 0.11f));
         float capY = Math.min(cy + t + title.getTextSize(), sy1 - title.getTextSize() * 1.3f);
-        canvas.drawText("traffic / incident monitor", cx, capY, title);
+        String captionText = buildNavCaption();
+        canvas.drawText(captionText, cx, capY, title);
 
         // Waze poll status in the bottom-left of the safe area.
         status.setTextSize(Math.max(10f, radius * 0.07f));
@@ -149,8 +156,20 @@ public final class CompassRenderer {
         }
         canvas.drawText(statusText, sx0 + pad, sy1 - pad * 0.5f, status);
 
+        // D1/D6: Live Waze Arrival Battery % pill in the bottom-right of the safe area.
+        Integer arrSoc = AaNavHudStore.currentArrivalSocPct();
+        if (arrSoc != null) {
+            navRight.setTextSize(Math.max(11f, radius * 0.085f));
+            String arrLabel = arrSoc <= 15 ? ("Arr " + arrSoc + "% ⚡") : ("Arr " + arrSoc + "%");
+            if (arrSoc > 20) navRight.setColor(COL_OK);
+            else if (arrSoc > 10) navRight.setColor(COL_WARN);
+            else navRight.setColor(COL_CRIT);
+            canvas.drawText(arrLabel, sx1 - pad, sy1 - pad * 0.5f, navRight);
+        }
+
         if (markers == null) return bmp;
         long now = System.currentTimeMillis();
+        double carSpeedKmh = CarLocationStore.getSpeedKmh();
         float iconR = (float) Math.max(9.0, radius * 0.075);
         label.setTextSize(Math.max(11f, iconR * 0.95f));
         badgeText.setTextSize(Math.max(9f, iconR * 0.8f));
@@ -170,15 +189,48 @@ public final class CompassRenderer {
             float px = (float) (cx + radius * dNorm * Math.sin(th));
             float py = (float) (cy - radius * dNorm * Math.cos(th));
 
-            if (m.cameraLike()) {
-                drawCameraIcon(canvas, px, py, iconR);
+            boolean overspeed = m.speed > 0 && !Double.isNaN(carSpeedKmh) && carSpeedKmh >= (m.speed - 2.0);
+            if (overspeed) {
+                stroke.setColor(COL_CRIT);
+                stroke.setStrokeWidth(Math.max(2f, iconR * 0.22f));
+                canvas.drawCircle(px, py, iconR * 1.35f, stroke);
+            }
+
+            if (m.isRedLight()) {
+                drawRedLightIcon(canvas, px, py, iconR);
+            } else if (m.isAverageSpeed()) {
+                drawCameraIcon(canvas, px, py, iconR, COL_AVERAGE);
+            } else if (m.cameraLike()) {
+                drawCameraIcon(canvas, px, py, iconR, COL_CAMERA);
             } else {
                 drawPoliceIcon(canvas, px, py, iconR);
             }
             drawDistanceLabel(canvas, px, py + iconR, dist);
-            if (m.reports > 0) drawReportBadge(canvas, px + iconR, py - iconR, m.reports, iconR);
+            if (m.reports > 0) {
+                drawReportBadge(canvas, px + iconR, py - iconR, m.reports, iconR);
+            } else if (m.speed > 0) {
+                drawSpeedBadge(canvas, px + iconR, py - iconR, m.speed, iconR, overspeed);
+            }
         }
         return bmp;
+    }
+
+    private static String buildNavCaption() {
+        if (!AaNavHudStore.isNavActiveFresh()) return "traffic / incident monitor";
+        int remM = AaNavHudStore.getRemainingMeters();
+        String eta = AaNavHudStore.getEtaDisplay();
+        String road = AaNavHudStore.getNextRoad();
+        StringBuilder sb = new StringBuilder();
+        if (eta != null && !eta.isEmpty()) sb.append("ETA ").append(eta);
+        if (remM > 0) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append(formatDistance(remM));
+        }
+        if (road != null && !road.isEmpty() && sb.length() < 24) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append(road.length() > 18 ? road.substring(0, 17) + "…" : road);
+        }
+        return sb.length() > 0 ? sb.toString() : "traffic / incident monitor";
     }
 
     /** Blue rounded shield with a white star = police. */
@@ -199,16 +251,42 @@ public final class CompassRenderer {
         drawStar(c, x, y, r * 0.5f, COL_WHITE);
     }
 
-    /** Amber square with a dark camera body + lens = mobile speed trap. */
-    private void drawCameraIcon(Canvas c, float x, float y, float r) {
-        fill.setColor(COL_CAMERA);
+    /** Rounded square with a dark camera body + lens = fixed/average speed camera. */
+    private void drawCameraIcon(Canvas c, float x, float y, float r, int bodyColor) {
+        fill.setColor(bodyColor);
         c.drawRoundRect(x - r, y - r, x + r, y + r, r * 0.3f, r * 0.3f, fill);
         fill.setColor(COL_DARK);
         c.drawRoundRect(x - r * 0.65f, y - r * 0.3f, x + r * 0.65f, y + r * 0.55f, r * 0.2f, r * 0.2f, fill);
-        fill.setColor(COL_CAMERA);
+        fill.setColor(bodyColor);
         c.drawCircle(x, y + r * 0.12f, r * 0.28f, fill);
         fill.setColor(COL_DARK);
         c.drawRect(x + r * 0.15f, y - r * 0.55f, x + r * 0.55f, y - r * 0.3f, fill); // viewfinder bump
+    }
+
+    /** Crimson vertical traffic-light badge = red-light camera (Fotocívica stop). */
+    private void drawRedLightIcon(Canvas c, float x, float y, float r) {
+        fill.setColor(COL_DARK);
+        c.drawRoundRect(x - r * 0.65f, y - r, x + r * 0.65f, y + r, r * 0.35f, r * 0.35f, fill);
+        stroke.setColor(COL_REDLIGHT);
+        stroke.setStrokeWidth(Math.max(1.5f, r * 0.14f));
+        c.drawRoundRect(x - r * 0.65f, y - r, x + r * 0.65f, y + r, r * 0.35f, r * 0.35f, stroke);
+        float lr = r * 0.24f;
+        fill.setColor(COL_REDLIGHT);
+        c.drawCircle(x, y - r * 0.52f, lr, fill);
+        fill.setColor(Color.argb(130, 240, 190, 40));
+        c.drawCircle(x, y, lr, fill);
+        fill.setColor(Color.argb(110, 76, 215, 135));
+        c.drawCircle(x, y + r * 0.52f, lr, fill);
+    }
+
+    private void drawSpeedBadge(Canvas c, float x, float y, int speedKmh, float r, boolean overspeed) {
+        float br = r * 0.62f;
+        fill.setColor(overspeed ? COL_CRIT : COL_DARK);
+        c.drawCircle(x, y, br, fill);
+        stroke.setColor(overspeed ? COL_WHITE : COL_CAMERA);
+        stroke.setStrokeWidth(Math.max(1f, r * 0.12f));
+        c.drawCircle(x, y, br, stroke);
+        c.drawText(String.valueOf(speedKmh), x, y + badgeText.getTextSize() * 0.35f, badgeText);
     }
 
     private void drawStar(Canvas c, float cx, float cy, float r, int color) {

@@ -71,8 +71,14 @@ fun ChargingTrackerSection(
     var syncing by remember { mutableStateOf(false) }
     var showTariffDialog by remember { mutableStateOf(false) }
     var editingCharge by remember { mutableStateOf<ChargeLogEntry?>(null) }
+    var showAllCharges by remember { mutableStateOf(false) }
 
-    val summary = remember(state) { state.monthlySummary() }
+    val availableMonths = remember(state) { state.availableMonths() }
+    var selectedMonth by remember { mutableStateOf(YearMonthKey.fromEpochMillis(System.currentTimeMillis())) }
+    val activeMonth = if (selectedMonth in availableMonths) selectedMonth else availableMonths.first()
+    val monthIdx = availableMonths.indexOf(activeMonth)
+    val summary = remember(state, activeMonth) { state.monthlySummary(activeMonth) }
+    val monthCharges = remember(state, activeMonth) { state.chargesForMonth(activeMonth) }
     val fmtDate = remember { SimpleDateFormat("MMM d · HH:mm", Locale.getDefault()) }
 
     fun triggerSync() {
@@ -124,6 +130,17 @@ fun ChargingTrackerSection(
     }
 
     val content: @Composable () -> Unit = {
+        // Month switcher (< Dec 2026 >)
+        if (availableMonths.size > 1) {
+            MonthSwitcherBar(
+                label = activeMonth.formatLabel(),
+                canGoOlder = monthIdx < availableMonths.lastIndex,
+                canGoNewer = monthIdx > 0,
+                onOlder = { selectedMonth = availableMonths[(monthIdx + 1).coerceAtMost(availableMonths.lastIndex)] },
+                onNewer = { selectedMonth = availableMonths[(monthIdx - 1).coerceAtLeast(0)] },
+            )
+        }
+
         // Monthly KPI strip
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LogKpiBox(
@@ -139,10 +156,64 @@ fun ChargingTrackerSection(
                 modifier = Modifier.weight(1f),
             )
             LogKpiBox(
-                label = stringResource(R.string.car_logs_month_sessions),
-                value = "${summary.homeSessions}H / ${summary.publicSessions}P",
+                label = stringResource(R.string.car_logs_cost_per_100km),
+                value = summary.costPer100Km?.let { state.tariffs.formatMoney(it) } ?: "—",
                 tint = Brand.energy,
                 modifier = Modifier.weight(1f),
+            )
+        }
+
+        // Cost per km + Home vs Public breakdown pill row
+        val splitShape = RoundedCornerShape(10.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(splitShape)
+                .background(Brand.surface2)
+                .border(0.6.dp, Brand.cardBorder, splitShape)
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.car_logs_home_breakdown_fmt,
+                        summary.homeSessions,
+                        String.format(Locale.US, "%.1f", summary.homeKwh),
+                        state.tariffs.formatMoney(summary.homeCost),
+                    ),
+                    fontSize = 11.sp,
+                    color = Brand.good,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                summary.costPerKm?.let { cpk ->
+                    Text(
+                        text = stringResource(R.string.car_logs_cost_per_km_fmt, state.tariffs.formatMoney(cpk)),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Brand.accent,
+                    )
+                }
+            }
+            Text(
+                text = stringResource(
+                    R.string.car_logs_public_breakdown_fmt,
+                    summary.publicSessions,
+                    String.format(Locale.US, "%.1f", summary.publicKwh),
+                    state.tariffs.formatMoney(summary.publicCost),
+                ),
+                fontSize = 11.sp,
+                color = Brand.energy,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
 
@@ -202,7 +273,7 @@ fun ChargingTrackerSection(
             color = Brand.muted,
         )
 
-        if (state.charges.isEmpty()) {
+        if (monthCharges.isEmpty()) {
             Text(
                 text = stringResource(R.string.car_logs_charges_empty),
                 fontSize = 12.sp,
@@ -215,8 +286,9 @@ fun ChargingTrackerSection(
                 fontSize = 11.sp,
                 color = Brand.faint,
             )
+            val visibleCharges = if (showAllCharges) monthCharges else monthCharges.take(10)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                state.charges.take(10).forEach { c ->
+                visibleCharges.forEach { c ->
                     val isHome = c.isHomeCharge(state.tariffs.homeZoneName)
                     val kwh = c.effectiveKwh(state.tariffs.batteryCapacityKwh)
                     val cost = c.effectiveCost(state.tariffs)
@@ -243,13 +315,32 @@ fun ChargingTrackerSection(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Brand.text,
+                                modifier = Modifier.weight(1f),
                             )
-                            Text(
-                                text = state.tariffs.formatMoney(cost) + if (c.isReceiptEdited) " ✓" else "",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Brand.good,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = state.tariffs.formatMoney(cost) + if (c.isReceiptEdited) " ✓" else "",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Brand.good,
+                                )
+                                Text(
+                                    text = "×",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Brand.muted,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            store.deleteCharge(c.id)
+                                            snackbar(ctx.getString(R.string.car_logs_entry_deleted))
+                                        }
+                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                )
+                            }
                         }
                         Row(
                             Modifier.fillMaxWidth(),
@@ -284,6 +375,22 @@ fun ChargingTrackerSection(
                             Text(meta, fontSize = 11.sp, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                }
+                if (monthCharges.size > 10) {
+                    Text(
+                        text = if (showAllCharges) {
+                            stringResource(R.string.car_logs_show_fewer)
+                        } else {
+                            stringResource(R.string.car_logs_show_all_fmt, monthCharges.size)
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Brand.accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showAllCharges = !showAllCharges }
+                            .padding(vertical = 4.dp, horizontal = 2.dp),
+                    )
                 }
             }
         }
@@ -343,7 +450,8 @@ fun ChargingTrackerSection(
 
 /**
  * Trip & Efficiency Log section (Studio & Classic):
- * Displays monthly distance, average Wh/km efficiency, regen ratio, and recent car-recorded trips.
+ * Displays monthly distance, average Wh/km efficiency, regen ratio, cost insights,
+ * month switcher, show-all toggle, and 1-tap delete.
  */
 @Composable
 fun TripLogSection(
@@ -352,10 +460,27 @@ fun TripLogSection(
     val ctx = LocalContext.current
     val store = remember(ctx) { CarLogsStore.get(ctx) }
     val state by store.state.collectAsState()
-    val summary = remember(state) { state.monthlySummary() }
+    var showAllTrips by remember { mutableStateOf(false) }
+
+    val availableMonths = remember(state) { state.availableMonths() }
+    var selectedMonth by remember { mutableStateOf(YearMonthKey.fromEpochMillis(System.currentTimeMillis())) }
+    val activeMonth = if (selectedMonth in availableMonths) selectedMonth else availableMonths.first()
+    val monthIdx = availableMonths.indexOf(activeMonth)
+    val summary = remember(state, activeMonth) { state.monthlySummary(activeMonth) }
+    val monthTrips = remember(state, activeMonth) { state.tripsForMonth(activeMonth) }
     val fmtDate = remember { SimpleDateFormat("MMM d · HH:mm", Locale.getDefault()) }
 
     val content: @Composable () -> Unit = {
+        if (availableMonths.size > 1) {
+            MonthSwitcherBar(
+                label = activeMonth.formatLabel(),
+                canGoOlder = monthIdx < availableMonths.lastIndex,
+                canGoNewer = monthIdx > 0,
+                onOlder = { selectedMonth = availableMonths[(monthIdx + 1).coerceAtMost(availableMonths.lastIndex)] },
+                onNewer = { selectedMonth = availableMonths[(monthIdx - 1).coerceAtLeast(0)] },
+            )
+        }
+
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LogKpiBox(
                 label = stringResource(R.string.car_logs_month_dist),
@@ -377,7 +502,7 @@ fun TripLogSection(
             )
         }
 
-        if (state.trips.isEmpty()) {
+        if (monthTrips.isEmpty()) {
             Text(
                 text = stringResource(R.string.car_logs_trips_empty),
                 fontSize = 12.sp,
@@ -385,9 +510,13 @@ fun TripLogSection(
             )
         } else {
             if (Brand.isStudio) StudioDivider()
+            val visibleTrips = if (showAllTrips) monthTrips else monthTrips.take(12)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                state.trips.take(12).forEach { t ->
+                visibleTrips.forEach { t ->
                     val wh = t.whPerKm(state.tariffs.batteryCapacityKwh)
+                    val estTripCost = t.estimatedKwh(state.tariffs.batteryCapacityKwh)
+                        .takeIf { it > 0.05 && summary.blendedRatePerKwh > 0.0 }
+                        ?.let { it * summary.blendedRatePerKwh }
                     val route = when {
                         t.startZone.isNotBlank() && t.endZone.isNotBlank() -> "${t.startZone} → ${t.endZone}"
                         t.startZone.isNotBlank() -> stringResource(R.string.car_logs_trip_from_fmt, t.startZone)
@@ -418,12 +547,27 @@ fun TripLogSection(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            Text(
-                                text = String.format(Locale.US, "%.1f km", t.distKm),
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Brand.accent,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = String.format(Locale.US, "%.1f km", t.distKm),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Brand.accent,
+                                )
+                                Text(
+                                    text = "×",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Brand.muted,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { store.deleteTrip(t.id) }
+                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                )
+                            }
                         }
                         val line1 = buildList {
                             add(fmtDate.format(Date(t.startSec * 1000L)))
@@ -434,6 +578,7 @@ fun TripLogSection(
 
                         val line2 = buildList {
                             wh?.let { add("$it Wh/km") }
+                            estTripCost?.let { add("~" + state.tariffs.formatMoney(it)) }
                             if (t.regenPct > 0) add("Regen ${t.regenPct}%")
                             if (t.maxSpeedKmh > 0) add("Max ${t.maxSpeedKmh} km/h")
                             t.avgOutC?.let { add(String.format(Locale.US, "%.0f°C", it)) }
@@ -442,6 +587,22 @@ fun TripLogSection(
                             Text(line2, fontSize = 11.sp, color = Brand.good, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                }
+                if (monthTrips.size > 12) {
+                    Text(
+                        text = if (showAllTrips) {
+                            stringResource(R.string.car_logs_show_fewer)
+                        } else {
+                            stringResource(R.string.car_logs_show_all_fmt, monthTrips.size)
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Brand.accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showAllTrips = !showAllTrips }
+                            .padding(vertical = 4.dp, horizontal = 2.dp),
+                    )
                 }
             }
         }
@@ -471,6 +632,54 @@ fun TripLogSection(
                 content()
             }
         }
+    }
+}
+
+@Composable
+private fun MonthSwitcherBar(
+    label: String,
+    canGoOlder: Boolean,
+    canGoNewer: Boolean,
+    onOlder: () -> Unit,
+    onNewer: () -> Unit,
+) {
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Brand.surface2)
+            .border(0.6.dp, Brand.cardBorder, shape)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "‹",
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (canGoOlder) Brand.accent else Brand.faint,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = canGoOlder, onClick = onOlder)
+                .padding(horizontal = 10.dp, vertical = 2.dp),
+        )
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Brand.text,
+        )
+        Text(
+            text = "›",
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (canGoNewer) Brand.accent else Brand.faint,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = canGoNewer, onClick = onNewer)
+                .padding(horizontal = 10.dp, vertical = 2.dp),
+        )
     }
 }
 

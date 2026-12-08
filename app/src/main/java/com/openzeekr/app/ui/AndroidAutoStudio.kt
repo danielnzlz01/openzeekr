@@ -201,6 +201,8 @@ internal fun StudioAndroidAuto(s: StudioAaState, a: StudioAaActions, modifier: M
                     color = Brand.text)
                 StudioSlider(s.offset.toFloat(), a.onOffset, valueRange = -10f..10f, steps = 19, onValueChangeFinished = a.onOffsetFinished)
             }
+
+            com.openzeekr.app.aahacks.AaProTweaksSection()
         }
     }
 }

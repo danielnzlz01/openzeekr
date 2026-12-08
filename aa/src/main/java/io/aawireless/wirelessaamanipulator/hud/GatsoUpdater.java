@@ -45,8 +45,9 @@ public final class GatsoUpdater {
      * format, so the app pulls and merges them the same way.
      */
     public static final String[] DEFAULT_SOURCES = {
-            "1e1/Open-GATSO-POI",            // EU + Canada
-            "apgneto/br-open-speedcameras",  // Brazil
+            "danielnzlz01/mexico-open-streetcameras", // Mexico (CDMX Fotocívicas + OSM)
+            "1e1/Open-GATSO-POI",                     // EU + Canada
+            "apgneto/br-open-speedcameras",           // Brazil
     };
 
     /** A GitHub repo whose latest release ships csv_files.zip -> GATSO_ALL.csv in Garmin-POI format. */

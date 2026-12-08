@@ -84,6 +84,7 @@ class SentryNtfyWorker(
     }
 
     private suspend fun runPoll(notifyNew: Boolean): Result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        SentryGalleryExporter.pruneIfDue(applicationContext)
         val store = SentryNtfyStore.get(applicationContext)
         val cfg = store.current()
         if (!cfg.enabled || !cfg.isConfigured) return@withContext Result.success()

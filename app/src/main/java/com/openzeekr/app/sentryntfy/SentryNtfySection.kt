@@ -328,6 +328,12 @@ fun SentryNtfySection(
                     subtitle = stringResource(R.string.sentry_ntfy_save_gallery_sub),
                     onCheckedChange = { on -> store.update { it.copy(saveToGallery = on) } },
                 )
+                if (cfg.saveToGallery) {
+                    AutoPruneDaysChipsRow(
+                        selectedDays = cfg.autoPruneGalleryDays,
+                        onSelect = { days -> store.update { it.copy(autoPruneGalleryDays = days) } },
+                    )
+                }
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioButton(
@@ -529,6 +535,12 @@ fun SentryNtfySection(
                             checked = cfg.saveToGallery,
                             onCheckedChange = { on -> store.update { it.copy(saveToGallery = on) } },
                             colors = brandSwitchColors(),
+                        )
+                    }
+                    if (cfg.saveToGallery) {
+                        AutoPruneDaysChipsRow(
+                            selectedDays = cfg.autoPruneGalleryDays,
+                            onSelect = { days -> store.update { it.copy(autoPruneGalleryDays = days) } },
                         )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -919,8 +931,9 @@ private fun SentryEventTile(
             )
             Text(timeStr, fontSize = 11.sp, color = Brand.muted)
         }
-        if (event.message.isNotBlank()) {
-            Text(event.message, fontSize = 12.sp, color = Brand.muted)
+        val displayMessage = remember(event.message) { stripLeadingEventTimestamp(event.message) }
+        if (displayMessage.isNotBlank()) {
+            Text(displayMessage, fontSize = 12.sp, color = Brand.muted)
         }
         when {
             bmp != null -> {
@@ -955,6 +968,65 @@ private fun SentryEventTile(
                         }
                     },
                 )
+            }
+        }
+    }
+}
+
+private val LEADING_TS_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}\\s+\\d{2}:\\d{2}:\\d{2}\\s*(?:[·\\-|,]\\s*)?")
+
+/** Strips a redundant leading `YYYY-MM-DD HH:MM:SS · ` timestamp already shown in the card header. */
+internal fun stripLeadingEventTimestamp(raw: String): String {
+    val cleaned = LEADING_TS_REGEX.replaceFirst(raw.trim(), "").trim()
+    return cleaned
+}
+
+@Composable
+private fun AutoPruneDaysChipsRow(
+    selectedDays: Int,
+    onSelect: (Int) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = stringResource(R.string.sentry_ntfy_auto_prune_title),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = Brand.muted,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            SentryNtfyStore.AUTO_PRUNE_OPTIONS_DAYS.forEach { days ->
+                val active = selectedDays == days
+                val shape = RoundedCornerShape(10.dp)
+                val label = if (days <= 0) {
+                    stringResource(R.string.sentry_ntfy_auto_prune_off)
+                } else {
+                    stringResource(R.string.sentry_ntfy_auto_prune_days_fmt, days)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(shape)
+                        .background(if (active) Brand.tint(Brand.accent) else Brand.surface2)
+                        .border(
+                            width = if (active) 1.2.dp else 0.7.dp,
+                            color = if (active) Brand.accent else Brand.cardBorder,
+                            shape = shape,
+                        )
+                        .clickable { onSelect(days) }
+                        .padding(vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) Brand.accent else Brand.text,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

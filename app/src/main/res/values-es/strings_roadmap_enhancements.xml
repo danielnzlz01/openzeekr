@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Phase A: DCIM/Sentry Auto-Prune -->
+    <string name="sentry_ntfy_auto_prune_title">Auto-borrar fotos viejas de DCIM/Sentry</string>
+    <string name="sentry_ntfy_auto_prune_off">No</string>
+    <string name="sentry_ntfy_auto_prune_days_fmt">%1$dd</string>
+
+    <!-- Phase B: Trackers Cost Insights, Month Switcher & Delete -->
+    <string name="car_logs_cost_per_100km">Costo / 100 km</string>
+    <string name="car_logs_cost_per_km_fmt">%1$s/km</string>
+    <string name="car_logs_home_breakdown_fmt">Casa (%1$d): %2$s kWh · %3$s</string>
+    <string name="car_logs_public_breakdown_fmt">Público (%1$d): %2$s kWh · %3$s</string>
+    <string name="car_logs_show_fewer">Mostrar menos</string>
+    <string name="car_logs_show_all_fmt">Mostrar todos (%1$d)</string>
+    <string name="car_logs_entry_deleted">Registro eliminado</string>
+
+    <!-- Phase C: Automatic Daily Google Drive SAF Backup -->
+    <string name="backup_title">Respaldo en Google Drive</string>
+    <string name="backup_desc">Guarda Zonas de Confianza, automatizaciones, Centinela y ntfy, Consumo Estacionado, historial de Viajes y Cargas (con recibos) y ajustes AA en un archivo JSON en tu Google Drive. Excluye contraseñas, tokens y llaves digitales Zeekr.</string>
+    <string name="backup_file_fmt">Archivo: %1$s</string>
+    <string name="backup_auto_daily_title">Respaldo diario automático</string>
+    <string name="backup_auto_daily_sub">Actualiza silenciosamente tu respaldo en Google Drive cada 24 h al tener conexión.</string>
+    <string name="backup_choose_file_btn">Elegir archivo en Google Drive</string>
+    <string name="backup_now_btn">Respaldar ahora</string>
+    <string name="backup_change_file_btn">Cambiar archivo</string>
+    <string name="backup_restore_btn">Restaurar desde archivo…</string>
+    <string name="backup_pill_working">Respaldando…</string>
+    <string name="backup_pill_ok_fmt">✓ %1$s</string>
+    <string name="backup_pill_error">Error</string>
+    <string name="backup_pill_ready">Listo</string>
+    <string name="backup_pill_not_set">Sin configurar</string>
+    <string name="backup_saved_ok_fmt">Respaldado %1$s (%2$d KB)</string>
+    <string name="backup_failed_fmt">Error al respaldar: %1$s</string>
+    <string name="backup_restore_ok_fmt">Restauradas %1$d secciones — reinicia OpenZeekr para aplicar todo</string>
+    <string name="backup_restore_failed_fmt">Error al restaurar: %1$s</string>
+
+    <!-- Phase D: Android Auto MITM Pro Tweaks & Waze EV HUD -->
+    <string name="aa_low_arrival_notif_title">Batería baja al llegar: %1$d%%</string>
+    <string name="aa_low_arrival_notif_body_eta">Faltan %1$s (llegada %2$s) — toca para buscar cargadores EV en Waze</string>
+    <string name="aa_low_arrival_notif_body">Faltan %1$s — toca para buscar cargadores EV en Waze</string>
+    <string name="aa_hacks_header">Ajustes Pro y HUD EV para Waze</string>
+    <string name="aa_hacks_header_sub">Mejoras MITM para Waze, Fotocívicas de México y escala de pantalla. Reconecta AA al cambiar DPI.</string>
+    <string name="aa_hacks_waze_arrival_title">Batería de llegada y ETA de Waze en clúster</string>
+    <string name="aa_hacks_waze_arrival_sub" formatted="false">Lee la distancia restante de Waze por AA y muestra Arr %, ETA y avisos de carga baja en el clúster.</string>
+    <string name="aa_hacks_low_arrival_label">Umbral de aviso de batería baja al llegar</string>
+    <string name="aa_hacks_corridor_title">Corredor frontal inteligente (±30°)</string>
+    <string name="aa_hacks_corridor_sub">Solo suena para cámaras justo adelante en la distancia elegida en lugar de un arco de 5 km / 180°.</string>
+    <string name="aa_hacks_overspeed_title">Avisar radares solo con exceso de velocidad</string>
+    <string name="aa_hacks_overspeed_sub">Guarda silencio debajo del límite; siempre avisa cámaras de semáforo en rojo y policía Waze.</string>
+    <string name="aa_hacks_dpi_title">Escala de pantalla (DPI personalizado)</string>
+    <string name="aa_hacks_dpi_sub">Un DPI menor muestra más mapa en Waze y mejora Coolwalk en la pantalla del Zeekr 7X.</string>
+    <string name="aa_hacks_dpi_default">Auto</string>
+    <string name="aa_hacks_unlock_driving_title">Desbloquear teclado y listas en movimiento</string>
+    <string name="aa_hacks_unlock_driving_sub">Opcional: quita el límite de 6 toques y desbloquea el teclado de Waze. Solo para pasajero.</string>
+    <string name="aa_hacks_mark_cam_title">Marcar cámara GPS (manual_mx.csv)</string>
+    <string name="aa_hacks_mark_cam_sub">%1$d marcadas · exporta filas listas para danielnzlz01/mexico-open-streetcameras.</string>
+    <string name="aa_hacks_cam_type_speed">Velocidad</string>
+    <string name="aa_hacks_cam_type_redlight">Semáforo</string>
+    <string name="aa_hacks_mark_cam_btn">Marcar GPS actual</string>
+    <string name="aa_hacks_share_cameras_btn">Compartir CSV</string>
+    <string name="aa_hacks_mark_cam_ok">Cámara guardada (@%1$d km/h)</string>
+    <string name="aa_hacks_mark_cam_no_gps">Esperando señal GPS activa de AA del auto</string>
+</resources>
