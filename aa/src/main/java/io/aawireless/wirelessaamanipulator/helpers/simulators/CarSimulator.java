@@ -116,12 +116,10 @@ public class CarSimulator extends AASimulator{
         long deadline = System.currentTimeMillis() + HUS_CONNECT_TIMEOUT_MS;
         boolean advised = false;
         boolean advisedNoWifi = false;
+        boolean waitedCarTls = false;
         int attempt = 0;
         while (MainTaskService.running && !isInterrupted() && System.currentTimeMillis() < deadline) {
-            // GATE: do NOT connect to gearhead's DHU (5277) - which kicks a projection - until the car
-            // Wi-Fi is actually joined. getCarNetwork() is non-null only after a real join, so a
-            // spurious / out-of-range start never reaches 5277 (no car, no gearhead kick, and so no
-            // OOM on a dead bridge). Give up cleanly at the timeout.
+            // GATE 1: do NOT connect to gearhead's DHU (5277) until the car Wi-Fi is actually joined.
             if (other.getCarNetwork() == null) {
                 if (!advisedNoWifi) {
                     advisedNoWifi = true;
@@ -129,6 +127,17 @@ public class CarSimulator extends AASimulator{
                     io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Waiting for car Wi-Fi before connecting 127.0.0.1:5277");
                 }
                 try { Thread.sleep(HUS_RETRY_INTERVAL_MS); }
+                catch (InterruptedException ie) { Thread.currentThread().interrupt(); return null; }
+                continue;
+            }
+            // GATE 2: wait until PhoneSimulator completes Car Hello + Car TLS (~40ms) before
+            // touching 127.0.0.1:5277 so Gearhead's DHU never parks idle waiting for CarTCP.
+            if (!other.isPhoneready()) {
+                if (!waitedCarTls) {
+                    waitedCarTls = true;
+                    Log.d(TAG, "Waiting for CarTCP TLS ready before connecting 127.0.0.1:5277");
+                }
+                try { Thread.sleep(50); }
                 catch (InterruptedException ie) { Thread.currentThread().interrupt(); return null; }
                 continue;
             }
@@ -238,10 +247,25 @@ public class CarSimulator extends AASimulator{
             SSLEngine engine = sslEngineBuilder.Builder(other.getContext(),"keystore");
             Log.w(TAG, "Send Car hello: ");
             io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Sending Car Hello to Gearhead");
+            if (useHeadUnitServer) {
+                try { socket.setSoTimeout(6000); } catch (Exception ignored) {}
+            }
             inoutstream.write(new byte[]{0, 3, 0, 6, 0, 1, 0, 4, 0, 1}, 500);
             //00 03 00 06 00 01 00 04 00 01
 
-            byte[] data = inoutstream.readraw();
+            byte[] data;
+            try {
+                data = inoutstream.readraw();
+            } catch (java.net.SocketTimeoutException ste) {
+                if (useHeadUnitServer) {
+                    io.aawireless.wirelessaamanipulator.status.AppStatus.setAdvice(
+                            "Head unit server (5277) accepted TCP but did not reply — in Android Auto Developer settings tap Stop then Start head unit server (and set Android Auto battery to Unrestricted).");
+                }
+                throw ste;
+            }
+            if (useHeadUnitServer) {
+                try { socket.setSoTimeout(10000); } catch (Exception ignored) {}
+            }
             Log.w(TAG, "Read phone hello: "+ Util.bytesToHex(data));
             io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Read Phone Hello (" + (data != null ? data.length : 0) + "B) -> starting Gearhead TLS");
 
