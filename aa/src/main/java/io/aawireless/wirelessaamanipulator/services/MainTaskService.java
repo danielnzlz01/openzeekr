@@ -197,9 +197,18 @@ public class MainTaskService extends Service implements ServiceThreadPair {
                             running=true;
                             updateLocation();
 
-                            // Launch the car side + tell gearhead to connect EXACTLY once.
-                            // The car may re-send WifiInfoResponse (id=3); a second
-                            // CarSimulator would fight the first for port 6288.
+                            // AA > 17.3 (Head Unit Server on 127.0.0.1:5277): DEFER startCarSide()
+                            // until onTcpConnected() opens the real car projection socket. Connecting
+                            // to 5277 early in onWifiCredentials completes local TLS and parks idle
+                            // while waiting for the car AP + :9998, tripping Gearhead's handshake
+                            // timeout and wedging DeveloperHeadUnitNetworkService in CLOSE_WAIT.
+                            if (io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.needsHeadUnitServer(MainTaskService.this)) {
+                                Log.d(TAG, "AA >17.3 DHU mode -> deferring 5277 connect until car TCP is live");
+                                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "AA >17.3 -> deferring 5277 until CarTCP TLS ready");
+                                return;
+                            }
+
+                            // Legacy <= 17.3 (6288 broadcast): launch car side + broadcast once.
                             if (carLaunched) {
                                 Log.d(TAG, "Car side already launched - ignoring duplicate creds");
                                 return;
@@ -571,19 +580,20 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         // A fresh projection socket is up -> we are no longer idle-waiting.
         projectionDown.set(false);
 
-        // If the car side is currently torn down (a car-driven re-start where the re-handshake did
-        // NOT come through onWifiCredentials, e.g. the car re-sent only WifiStartRequest / id=1),
-        // rebuild it here so we have a whole fresh linked pair. On a normal cold start the car side
-        // was already built in the creds callback (id=3), so car != null and we only add the phone.
-        if (car == null) {
-            Log.d(TAG, "onTcpConnected with no car side -> rebuilding a fresh car+phone simulator pair");
+        boolean needCarSide = (car == null);
+        if (needCarSide) {
+            Log.d(TAG, "onTcpConnected with no car side -> building fresh car+phone simulator pair");
             this.t = new EnergyModelTranslator(this); // fresh shared link object for the new pair
-            startCarSide();                           // fresh CarSimulator (reconnects gearhead 5277 / binds 6288)
         }
 
         PhoneSimulator phoneSim = new PhoneSimulator(MainTaskService.this, socket, t);
         phone = phoneSim;
-        phoneSim.start(); // AASimulator no longer self-starts; start AFTER inoutstream is set
+        phoneSim.start(); // Start CarTCP Hello + TLS immediately so isPhoneready() flips in ~40ms
+
+        if (needCarSide) {
+            carLaunched = true;
+            if (!startCarSide()) carLaunched = false;
+        }
         startHud();
         //Temporary run a task every 20 seocnd.
         Log.d(TAG,"Dummy battery state is: "+getContext().getSharedPreferences("AA_SETTINGS", MODE_PRIVATE).getBoolean("dummy_battery",false));

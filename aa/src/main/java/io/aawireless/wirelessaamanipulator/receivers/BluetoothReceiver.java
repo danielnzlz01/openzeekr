@@ -77,6 +77,13 @@ public class BluetoothReceiver extends BroadcastReceiver {
         );
         if (device == null) return;
 
+        // Ignore unbonded or BLE-only devices (e.g. rotating-MAC Zeekr363 BLE Digital Key
+        // advertisements) — Wireless AA RFCOMM only runs over bonded Classic/Dual Bluetooth.
+        if (device.getBondState() != BluetoothDevice.BOND_BONDED
+                || device.getType() == BluetoothDevice.DEVICE_TYPE_LE) {
+            return;
+        }
+
         if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
             // THE ONLY start path. A live classic ACL means we are physically at the car.
             ACL_CONNECTED_ADDRS.add(device.getAddress());
