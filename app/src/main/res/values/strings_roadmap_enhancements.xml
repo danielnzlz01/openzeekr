@@ -60,4 +60,48 @@
     <string name="aa_hacks_share_cameras_btn">Share CSV</string>
     <string name="aa_hacks_mark_cam_ok">Saved camera pin (@%1$d km/h)</string>
     <string name="aa_hacks_mark_cam_no_gps">Waiting for live AA GPS fix from car</string>
+
+    <!-- Phase E: Windshield AR-HUD ("Dream Setup") -->
+    <string name="whud_header">Windshield AR-HUD (Waze Map)</string>
+    <string name="whud_header_sub">Streams Waze Always-Dark live map &amp; vector pills over 5 GHz AA Wi-Fi to Zeekr Shortcut on Display 3.</string>
+    <string name="whud_status_off">Off</string>
+    <string name="whud_status_no_token">Pair ntfy</string>
+    <string name="whud_status_waiting_aa">Waiting AA</string>
+    <string name="whud_status_connecting">Connecting…</string>
+    <string name="whud_status_streaming">Live</string>
+    <string name="whud_enable_title">Project Waze to Windshield HUD</string>
+    <string name="whud_enable_sub">Crops Waze map onto Display 3 with dark background turned invisible on glass. Changes apply live.</string>
+    <string name="whud_no_token_hint">Set your Sentry ntfy topic in Security first — OpenZeekr uses its SHA-256 hash to authenticate with Zeekr Shortcut.</string>
+    <string name="whud_crop_label">Waze map crop preset</string>
+    <string name="whud_crop_split_left">Split · Left rail</string>
+    <string name="whud_crop_split_bottom">Split · Bottom dock</string>
+    <string name="whud_crop_full_left">Full · Left rail</string>
+    <string name="whud_crop_full_bottom">Full · Bottom dock</string>
+    <string name="whud_position_label">HUD horizontal position</string>
+    <string name="whud_pos_left">Left</string>
+    <string name="whud_pos_center">Center</string>
+    <string name="whud_pos_right">Right</string>
+    <string name="whud_size_label">Mini-map size</string>
+    <string name="whud_size_compact">Compact</string>
+    <string name="whud_size_medium">Medium</string>
+    <string name="whud_size_large">Large</string>
+    <string name="whud_vertical_label">Vertical alignment</string>
+    <string name="whud_vert_top">Top</string>
+    <string name="whud_vert_middle">Middle</string>
+    <string name="whud_vert_low">Low</string>
+    <string name="whud_opacity_label">Day opacity</string>
+    <string name="whud_night_label">Night brightness</string>
+    <string name="whud_crush_label">Dark background transparency (Waze Dark)</string>
+    <string name="whud_crush_off">Off</string>
+    <string name="whud_crush_low">Low</string>
+    <string name="whud_crush_med">Med</string>
+    <string name="whud_crush_high">High</string>
+    <string name="whud_autofade_blindspot_title">Auto-fade during blind-spot camera</string>
+    <string name="whud_autofade_blindspot_sub">Temporarily hides the Waze HUD while turn-signal / blind-spot camera is active on Display 3.</string>
+    <string name="whud_only_nav_title">Only show while navigating</string>
+    <string name="whud_only_nav_sub">Keeps the windshield clear when cruising without an active Waze route.</string>
+    <string name="whud_show_arrival_title" formatted="false">Show Arrival SoC % &amp; ETA strip</string>
+    <string name="whud_show_arrival_sub" formatted="false">Displays color-coded Arr %, ETA, and remaining distance right under the mini-map.</string>
+    <string name="whud_show_cameras_title">Show Mexico Fotocívicas &amp; Police pill</string>
+    <string name="whud_show_cameras_sub">Adds high-contrast camera/police distance callouts (turns red if overspeed).</string>
 </resources>

@@ -92,6 +92,31 @@ public final class ClusterInfo {
     public static int getVideoClusterWidth() { return videoClusterWidth; }
     public static int getVideoClusterHeight() { return videoClusterHeight; }
 
+    // The main head-unit VIDEO sink (DISPLAY_TYPE_MAIN) — tapped passively for Windshield AR-HUD.
+    private static volatile int videoMainServiceId = -1;
+    private static volatile int videoMainWidth = 0;
+    private static volatile int videoMainHeight = 0;
+    private static volatile int[][] mainConfigs = new int[0][];
+
+    public static void setVideoMain(int serviceId, int width, int height, int[][] cfgs) {
+        videoMainServiceId = serviceId;
+        videoMainWidth = width;
+        videoMainHeight = height;
+        mainConfigs = cfgs != null ? cfgs : new int[0][];
+    }
+
+    public static boolean selectVideoMainConfig(int idx) {
+        int[][] c = mainConfigs;
+        if (idx < 0 || idx >= c.length) return false;
+        videoMainWidth = c[idx][0];
+        videoMainHeight = c[idx][1];
+        return true;
+    }
+
+    public static int getVideoMainServiceId() { return videoMainServiceId; }
+    public static int getVideoMainWidth() { return videoMainWidth; }
+    public static int getVideoMainHeight() { return videoMainHeight; }
+
     private ClusterInfo() {}
 
     /**
@@ -119,6 +144,10 @@ public final class ClusterInfo {
         insetLeft = insetTop = insetRight = insetBottom = 0;
         clusterConfigs = new int[0][];
         openTriggerChannelId = -1;
+        videoMainServiceId = -1;
+        videoMainWidth = 0;
+        videoMainHeight = 0;
+        mainConfigs = new int[0][];
     }
 
     public static void setNavStatus(int serviceId, boolean image, int minIntervalMs,
