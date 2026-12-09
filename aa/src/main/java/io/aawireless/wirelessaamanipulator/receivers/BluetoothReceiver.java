@@ -163,10 +163,16 @@ public class BluetoothReceiver extends BroadcastReceiver {
         Intent serviceIntent = new Intent(context, MainTaskService.class);
         serviceIntent.putExtra(EXTRA_DEVICE_ADDRESS, device.getAddress());
         serviceIntent.putExtra(EXTRA_DEVICE_NAME, device.getName());
-        // Plain started service, not a foreground service: OpenZeekr's single FGS
-        // (ProximityService in :core) owns the foreground. Delivering this broadcast puts the
-        // app on the temporary background-start allowlist, so startService() is permitted here.
-        context.startService(serviceIntent);
+        // Start as a connectedDevice Foreground Service so Android 16 permits WifiNetworkSpecifier
+        // even when the phone is locked in a pocket.
+        try {
+            androidx.core.content.ContextCompat.startForegroundService(context, serviceIntent);
+        } catch (Throwable t) {
+            Log.w(TAG, "startForegroundService failed -> falling back to startService: " + t.getMessage());
+            try {
+                context.startService(serviceIntent);
+            } catch (Throwable ignored) {}
+        }
         Log.d(TAG, "MainTaskService started for AA device: " + device.getName() + " / " + device.getAddress());
     }
 }

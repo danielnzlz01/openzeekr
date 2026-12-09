@@ -153,55 +153,8 @@ internal fun StudioAndroidAuto(s: StudioAaState, a: StudioAaActions, modifier: M
             LinkRow(stringResource(R.string.aa_setup_devmode_help), a.onDevModeHelp)
         }
 
-        // The feature's settings: only while it is on.
+        // The feature's settings: only while it is on (streamlined for Windshield AR-HUD Waze).
         if (s.enabled) {
-            StudioCard {
-                StudioCardTitle(stringResource(R.string.aa_energy_header), stringResource(R.string.aa_energy_desc))
-                StudioNavRow(s.energyName, icon = Icons.Filled.ElectricCar, onClick = a.onPickEnergy)
-            }
-
-            StudioCard {
-                StudioCardTitle(stringResource(R.string.aa_police_hud_header))
-                StudioSwitchRow(stringResource(R.string.aa_replace_maps), s.replaceMaps, subtitle = stringResource(R.string.aa_replace_maps_desc),
-                    onCheckedChange = a.onReplaceMaps)
-                StudioDivider()
-                StudioTextField(s.wazeKey, a.onWazeKey, stringResource(R.string.aa_waze_api_key_label))
-                Text(stringResource(R.string.aa_waze_api_help), fontSize = 12.5.sp, color = Brand.muted, modifier = Modifier.padding(horizontal = 4.dp))
-                LinkRow(stringResource(R.string.aa_get_api_key), a.onGetApiKey)
-                StudioTextField(s.wazeInterval, a.onWazeInterval, stringResource(R.string.aa_poll_interval_label),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                StudioButton(stringResource(if (s.wazeTesting) R.string.aa_testing_waze else R.string.aa_test_waze), Modifier.fillMaxWidth(),
-                    StudioButtonStyle.Tonal, busy = s.wazeTesting, onClick = a.onTestWaze)
-                s.wazeResult?.let {
-                    StudioNote(stringResource(if (s.wazeOk) R.string.aa_ok_prefix else R.string.aa_failed_prefix) + it,
-                        color = if (s.wazeOk) Brand.good else Brand.crit, icon = if (s.wazeOk) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline)
-                }
-            }
-
-            // The GitHub feeds the cluster's camera and red-light alerts come from.
-            StudioCard {
-                StudioCardTitle(stringResource(R.string.aa_camera_sources_header), stringResource(R.string.aa_camera_sources_desc))
-                s.cameraSources.forEach { repo ->
-                    StudioRow(repo) {
-                        StudioIconButton(Icons.Filled.Close, stringResource(R.string.aa_remove)) { a.onRemoveSource(repo) }
-                    }
-                }
-                StudioTextField(s.newSource, a.onNewSource, stringResource(R.string.aa_camera_sources_add_label), trailingIcon = {
-                    IconButton(onClick = a.onAddSource) {
-                        Icon(Icons.Filled.Add, stringResource(R.string.aa_add), tint = Brand.accent)
-                    }
-                })
-                StudioButton(stringResource(R.string.aa_camera_sources_reset), Modifier.fillMaxWidth(), StudioButtonStyle.Outline,
-                    icon = Icons.Filled.RestartAlt, onClick = a.onResetSources)
-            }
-
-            StudioCard {
-                StudioCardTitle(stringResource(R.string.aa_cluster_offset_header), stringResource(R.string.aa_range_tuning_desc))
-                Text(stringResource(R.string.aa_offset_fmt, s.offset), fontFamily = Brand.display, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                    color = Brand.text)
-                StudioSlider(s.offset.toFloat(), a.onOffset, valueRange = -10f..10f, steps = 19, onValueChangeFinished = a.onOffsetFinished)
-            }
-
             com.openzeekr.app.aahacks.AaProTweaksSection()
         }
     }

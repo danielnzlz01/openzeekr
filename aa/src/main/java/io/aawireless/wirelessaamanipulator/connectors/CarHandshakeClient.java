@@ -536,6 +536,10 @@ public class CarHandshakeClient extends Thread {
                         } catch (IOException e) {
                             Log.e(TAG, "TCP connect failed on WifiStartRequest", e);
                         }
+                    } else if (wifiNetwork == null && lastSsid != null && !lastSsid.isEmpty()) {
+                        Log.d(TAG, "WifiStartRequest arrived without active car Wi-Fi -> retrying join");
+                        io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("WiFi", "Retrying car Wi-Fi join on endpoint tick");
+                        startWifiJoinAsync();
                     }
                     return;
                 }

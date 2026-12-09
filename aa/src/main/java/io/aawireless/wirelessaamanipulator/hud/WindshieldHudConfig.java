@@ -22,6 +22,7 @@ public final class WindshieldHudConfig {
     public static final String KEY_POS_Y_PCT = "aa_whud_pos_y_pct";
     public static final String KEY_WIDTH_PCT = "aa_whud_width_pct";
     public static final String KEY_HEIGHT_PCT = "aa_whud_height_pct";
+    public static final String KEY_MAP_ZOOM_PCT = "aa_whud_map_zoom_pct";
     public static final String KEY_CROP_FOCUS_Y_PCT = "aa_whud_crop_focus_y_pct";
     public static final String KEY_OPACITY_PCT = "aa_whud_opacity_pct";
     public static final String KEY_NIGHT_PCT = "aa_whud_night_pct";
@@ -37,8 +38,9 @@ public final class WindshieldHudConfig {
 
     public static final int DEFAULT_POS_X_PCT = 50;
     public static final int DEFAULT_POS_Y_PCT = 50;
-    public static final int DEFAULT_WIDTH_PCT = 48;
-    public static final int DEFAULT_HEIGHT_PCT = 74;
+    public static final int DEFAULT_WIDTH_PCT = 54;
+    public static final int DEFAULT_HEIGHT_PCT = 76;
+    public static final int DEFAULT_MAP_ZOOM_PCT = 100;
     public static final int DEFAULT_CROP_FOCUS_Y_PCT = 68;
     public static final int DEFAULT_OPACITY_PCT = 85;
     public static final int DEFAULT_NIGHT_PCT = 60;
@@ -146,6 +148,10 @@ public final class WindshieldHudConfig {
         return DEFAULT_HEIGHT_PCT;
     }
 
+    public static int getMapZoomPct(Context ctx) {
+        return Math.max(100, Math.min(180, prefs(ctx).getInt(KEY_MAP_ZOOM_PCT, DEFAULT_MAP_ZOOM_PCT)));
+    }
+
     public static int getCropFocusYPct(Context ctx) {
         return Math.max(0, Math.min(100, prefs(ctx).getInt(KEY_CROP_FOCUS_Y_PCT, DEFAULT_CROP_FOCUS_Y_PCT)));
     }
@@ -171,19 +177,19 @@ public final class WindshieldHudConfig {
     }
 
     public static boolean isOnlyWhileNavigating(Context ctx) {
-        return prefs(ctx).getBoolean(KEY_ONLY_WHILE_NAV, false);
+        return false;
     }
 
     public static boolean isShowArrivalPill(Context ctx) {
-        return prefs(ctx).getBoolean(KEY_SHOW_ARRIVAL, true);
+        return false;
     }
 
     public static boolean isShowCameraAlerts(Context ctx) {
-        return prefs(ctx).getBoolean(KEY_SHOW_CAMERAS, true);
+        return false;
     }
 
     public static boolean isPreviewPills(Context ctx) {
-        return prefs(ctx).getBoolean(KEY_PREVIEW_PILLS, false);
+        return false;
     }
 
     public static String getAuthToken(Context ctx) {
@@ -203,6 +209,7 @@ public final class WindshieldHudConfig {
                 .putInt(KEY_POS_Y_PCT, DEFAULT_POS_Y_PCT)
                 .putInt(KEY_WIDTH_PCT, DEFAULT_WIDTH_PCT)
                 .putInt(KEY_HEIGHT_PCT, DEFAULT_HEIGHT_PCT)
+                .putInt(KEY_MAP_ZOOM_PCT, DEFAULT_MAP_ZOOM_PCT)
                 .putInt(KEY_CROP_FOCUS_Y_PCT, DEFAULT_CROP_FOCUS_Y_PCT)
                 .putInt(KEY_OPACITY_PCT, DEFAULT_OPACITY_PCT)
                 .putInt(KEY_NIGHT_PCT, DEFAULT_NIGHT_PCT)
@@ -237,6 +244,7 @@ public final class WindshieldHudConfig {
                 DEFAULT_POS_Y_PCT,
                 DEFAULT_WIDTH_PCT,
                 DEFAULT_HEIGHT_PCT,
+                DEFAULT_MAP_ZOOM_PCT,
                 DEFAULT_CROP_FOCUS_Y_PCT,
                 opacityPct,
                 nightBrightnessPct,
@@ -250,7 +258,7 @@ public final class WindshieldHudConfig {
         );
     }
 
-    /** Pure JSON builder matching Zeekr Shortcut Car's {@code HudNavConfig.fromJson}. */
+    /** 19-arg JSON builder overload kept for backward compatibility. */
     public static String buildConfigJson(
             boolean enabled,
             String cropPreset,
@@ -272,6 +280,53 @@ public final class WindshieldHudConfig {
             boolean showCameraAlerts,
             boolean previewPills
     ) {
+        return buildConfigJson(
+                enabled,
+                cropPreset,
+                position,
+                size,
+                vertical,
+                posXPct,
+                posYPct,
+                widthPct,
+                heightPct,
+                DEFAULT_MAP_ZOOM_PCT,
+                cropFocusYPct,
+                opacityPct,
+                nightBrightnessPct,
+                blackCrush,
+                edgeFadePct,
+                autoFadeOnBlindSpot,
+                onlyWhileNavigating,
+                showArrivalPill,
+                showCameraAlerts,
+                previewPills
+        );
+    }
+
+    /** Pure JSON builder matching Zeekr Shortcut Car's {@code HudNavConfig.fromJson}. */
+    public static String buildConfigJson(
+            boolean enabled,
+            String cropPreset,
+            String position,
+            String size,
+            String vertical,
+            int posXPct,
+            int posYPct,
+            int widthPct,
+            int heightPct,
+            int mapZoomPct,
+            int cropFocusYPct,
+            int opacityPct,
+            int nightBrightnessPct,
+            int blackCrush,
+            int edgeFadePct,
+            boolean autoFadeOnBlindSpot,
+            boolean onlyWhileNavigating,
+            boolean showArrivalPill,
+            boolean showCameraAlerts,
+            boolean previewPills
+    ) {
         return "{"
                 + "\"enabled\":" + enabled
                 + ",\"cropPreset\":\"" + escapeJson(cropPreset) + "\""
@@ -282,6 +337,7 @@ public final class WindshieldHudConfig {
                 + ",\"posYPct\":" + posYPct
                 + ",\"widthPct\":" + widthPct
                 + ",\"heightPct\":" + heightPct
+                + ",\"mapZoomPct\":" + mapZoomPct
                 + ",\"cropFocusYPct\":" + cropFocusYPct
                 + ",\"opacityPct\":" + opacityPct
                 + ",\"nightBrightnessPct\":" + nightBrightnessPct
@@ -306,16 +362,17 @@ public final class WindshieldHudConfig {
                 getPosYPct(ctx),
                 getWidthPct(ctx),
                 getHeightPct(ctx),
+                getMapZoomPct(ctx),
                 getCropFocusYPct(ctx),
                 getOpacityPct(ctx),
                 getNightBrightnessPct(ctx),
                 getBlackCrush(ctx),
                 getEdgeFadePct(ctx),
                 isAutoFadeOnBlindSpot(ctx),
-                isOnlyWhileNavigating(ctx),
-                isShowArrivalPill(ctx),
-                isShowCameraAlerts(ctx),
-                isPreviewPills(ctx)
+                false,
+                false,
+                false,
+                false
         );
     }
 

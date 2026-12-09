@@ -63,14 +63,14 @@
 
     <!-- Phase E: Windshield AR-HUD ("Dream Setup") -->
     <string name="whud_header">Windshield AR-HUD (Waze Map)</string>
-    <string name="whud_header_sub">Streams Waze Always-Dark live map &amp; vector pills over 5 GHz AA Wi-Fi to Zeekr Shortcut on Display 3.</string>
+    <string name="whud_header_sub">Streams clean Waze Always-Dark live map over 5 GHz AA Wi-Fi to Zeekr Shortcut on Display 3.</string>
     <string name="whud_status_off">Off</string>
     <string name="whud_status_no_token">Pair ntfy</string>
     <string name="whud_status_waiting_aa">Waiting AA</string>
     <string name="whud_status_connecting">Connecting…</string>
     <string name="whud_status_streaming">Live</string>
     <string name="whud_enable_title">Project Waze to Windshield HUD</string>
-    <string name="whud_enable_sub">Crops Waze map onto Display 3 with dark background turned invisible on glass. Changes apply live.</string>
+    <string name="whud_enable_sub">Projects Waze map onto Display 3 with dark background turned invisible on glass. Changes apply live.</string>
     <string name="whud_no_token_hint">Set your Sentry ntfy topic in Security first — OpenZeekr uses its SHA-256 hash to authenticate with Zeekr Shortcut.</string>
     <string name="whud_crop_label">Waze map crop preset</string>
     <string name="whud_crop_split_left">Split · Left rail</string>
@@ -91,9 +91,10 @@
     <string name="whud_vert_low">Low</string>
     <string name="whud_pos_x_label">Horizontal position (X)</string>
     <string name="whud_pos_y_label">Vertical position (Y)</string>
-    <string name="whud_width_label">Projection width</string>
+    <string name="whud_width_label">Projection width (1:1 panoramic)</string>
     <string name="whud_height_label">Projection height</string>
-    <string name="whud_crop_focus_label">Waze car-arrow focus (vertical crop)</string>
+    <string name="whud_zoom_label">Map zoom</string>
+    <string name="whud_crop_focus_label">Vertical map pan (car arrow)</string>
     <string name="whud_edge_fade_label">Edge feather fade</string>
     <string name="whud_opacity_label">Day opacity</string>
     <string name="whud_night_label">Night brightness</string>

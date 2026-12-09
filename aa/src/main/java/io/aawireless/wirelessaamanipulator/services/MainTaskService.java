@@ -122,17 +122,61 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         installCrashFileLogger();
     }
 
+    private static final String FGS_CHANNEL_ID = "openzeekr_aa_bridge";
+    private static final int FGS_NOTIF_ID = 43_210;
+    private volatile boolean inForeground = false;
+
+    private void promoteToForeground(String text) {
+        try {
+            android.app.NotificationManager nm = getSystemService(android.app.NotificationManager.class);
+            if (nm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (nm.getNotificationChannel(FGS_CHANNEL_ID) == null) {
+                    android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                            FGS_CHANNEL_ID,
+                            "Android Auto Bridge",
+                            android.app.NotificationManager.IMPORTANCE_LOW);
+                    ch.setShowBadge(false);
+                    ch.setSound(null, null);
+                    ch.enableVibration(false);
+                    nm.createNotificationChannel(ch);
+                }
+            }
+            android.app.Notification notif = new androidx.core.app.NotificationCompat.Builder(this, FGS_CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                    .setContentTitle("OpenZeekr · Android Auto")
+                    .setContentText(text != null ? text : "Connecting to car…")
+                    .setOngoing(true)
+                    .setSilent(true)
+                    .setPriority(androidx.core.app.NotificationCompat.PRIORITY_LOW)
+                    .setCategory(androidx.core.app.NotificationCompat.CATEGORY_SERVICE)
+                    .build();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(FGS_NOTIF_ID, notif,
+                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+            } else {
+                startForeground(FGS_NOTIF_ID, notif);
+            }
+            inForeground = true;
+        } catch (Throwable t) {
+            Log.w(TAG, "promoteToForeground failed: " + t.getMessage());
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("FGS", "startForeground failed: " + t.getMessage());
+        }
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        // Plain started service (no startForeground): OpenZeekr's single foreground service
-        // (ProximityService in :core) keeps the process alive. We are started via startService()
-        // from the BluetoothReceiver (broadcast temp-allowlist) or the Android Auto tab (app in
-        // the foreground), both of which permit a background service start.
+        // Must call startForeground immediately when started via startForegroundService() from
+        // BluetoothReceiver so Android 16 elevates our process to IMPORTANCE_FOREGROUND_SERVICE
+        // (125) and permits WifiNetworkSpecifier while the phone is locked in a pocket.
+        promoteToForeground("Connecting to car…");
         Log.d(TAG,"onStartCommand: "+intent);
         // START_NOT_STICKY: do NOT let the system re-deliver a null intent and auto-restart us in
         // the background. BluetoothReceiver restarts us on the next ACL_CONNECTED, and the Android
         // Auto tab can start us manually.
-        if (intent == null) return START_NOT_STICKY;
+        if (intent == null) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
 
         targetAddress = intent.getStringExtra(BluetoothReceiver.EXTRA_DEVICE_ADDRESS);
 
@@ -472,6 +516,17 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         catch (Exception e){}
         handshakeThread = null;
 
+        if (inForeground) {
+            inForeground = false;
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                } else {
+                    stopForeground(true);
+                }
+            } catch (Throwable ignored) {}
+        }
+
         super.onDestroy();
         // NO Process.killProcess / System.exit: MainTaskService shares the app process with
         // ProximityService (the digital-key / proximity keep-alive foreground service). Killing the
@@ -485,12 +540,28 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
 
     /**
-     * Report handshake / connection progress. With no foreground notification of our own, this
-     * just posts to the in-app status bus; the Android Auto tab (AppStatus listener) surfaces it
-     * as the "Connection" line. Safe to call from callbacks on any thread.
+     * Report handshake / connection progress to both the in-app status bus (AppStatus) and the
+     * silent connectedDevice foreground notification. Safe to call from callbacks on any thread.
      */
     private void updateNotification(String text) {
         io.aawireless.wirelessaamanipulator.status.AppStatus.setConnectionStage(text);
+        if (inForeground) {
+            try {
+                android.app.NotificationManager nm = getSystemService(android.app.NotificationManager.class);
+                if (nm != null) {
+                    android.app.Notification notif = new androidx.core.app.NotificationCompat.Builder(this, FGS_CHANNEL_ID)
+                            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                            .setContentTitle("OpenZeekr · Android Auto")
+                            .setContentText(text != null ? text : "Connected")
+                            .setOngoing(true)
+                            .setSilent(true)
+                            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_LOW)
+                            .setCategory(androidx.core.app.NotificationCompat.CATEGORY_SERVICE)
+                            .build();
+                    nm.notify(FGS_NOTIF_ID, notif);
+                }
+            } catch (Throwable ignored) {}
+        }
     }
 
     private void updateLocation() throws SecurityException{
@@ -688,61 +759,17 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         t.start();
     }
 
-    /** Start the Waze poller + cluster injector + windshield AR-HUD streamer once (idempotent). */
+    /** Start the Windshield AR-HUD streamer once (idempotent); keep cluster video owned by Gearhead. */
     private synchronized void startHud() {
-        android.content.SharedPreferences prefs = getSharedPreferences("AA_SETTINGS", MODE_PRIVATE);
-
-        // "Replace maps with traffic info" - only hijack the cluster video when enabled.
-        boolean replaceMaps = prefs.getBoolean("replace_maps", true);
-        boolean windshieldHud = io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.isEnabled(this);
-        io.aawireless.wirelessaamanipulator.hud.HudConfig.ownCluster = replaceMaps;
-
-        if (replaceMaps || windshieldHud) {
-            // Waze API key comes from settings; fall back to the build-time key if present.
-            String key = prefs.getString("waze_api_key", "");
-            if (key == null || key.trim().isEmpty()) {
-                key = io.aawireless.wirelessaamanipulator.BuildConfig.WAZE_API_KEY;
-            }
-            String trimmedKey = (key != null) ? key.trim() : "";
-            if (!trimmedKey.isEmpty()) {
-                long pollMs = prefs.getInt("waze_interval_sec", 300) * 1000L;
-                if (wazePoller == null) {
-                    wazePoller = new io.aawireless.wirelessaamanipulator.hud.waze.WazePoller(this, trimmedKey, pollMs);
-                    wazePoller.start();
-                }
-            } else {
-                Log.i(TAG, "No Waze API key set - starting HUD in speed-cameras-only mode");
-            }
-            if (hudState == null) {
-                hudState = new io.aawireless.wirelessaamanipulator.hud.HudState(this, wazePoller);
-                hudState.start();
-            }
-            // Cached cameras load immediately (fast, local file - no network).
-            Thread gatsoCache = new Thread(() ->
-                    io.aawireless.wirelessaamanipulator.hud.GatsoUpdater.loadCacheIfPresent(getApplicationContext()),
-                    "gatso-cache");
-            gatsoCache.setPriority(Thread.MIN_PRIORITY);
-            gatsoCache.setDaemon(true);
-            gatsoCache.start();
-        }
-
-        if (replaceMaps && clusterVideoSession == null) {
-            clusterVideoSession = new io.aawireless.wirelessaamanipulator.hud.ClusterVideoSession(this, hudState);
-            // The GATSO network update runs ONLY once video is streaming, off the video
-            // path (over cellular), so it can never interfere with projection bring-up.
-            clusterVideoSession.setOnStreaming(() ->
-                    io.aawireless.wirelessaamanipulator.hud.GatsoUpdater.update(getApplicationContext()));
-            clusterVideoSession.start();
-            Log.d(TAG, "Police HUD started");
-        } else if (!replaceMaps) {
-            Log.d(TAG, "Replace-maps disabled - cluster HUD off (native maps left intact)");
-        }
+        // Always leave svc#21 owned by Gearhead so Waze streams its clean UI-free 800x480 cluster
+        // map directly to our Windshield AR-HUD streamer (no cluster hijack, no Waze/GATSO polling).
+        io.aawireless.wirelessaamanipulator.hud.HudConfig.ownCluster = false;
 
         // Always attach the Windshield AR-HUD streamer while AA is live; it stays idle with zero
         // traffic when disabled and starts streaming immediately if toggled ON mid-drive.
         if (windshieldHudStreamer == null && carIp != null && !carIp.isEmpty()) {
             windshieldHudStreamer = new io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer(
-                    this, this, carIp, hudState);
+                    this, this, carIp, null);
             windshieldHudStreamer.start();
         }
     }

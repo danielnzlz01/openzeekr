@@ -125,8 +125,10 @@ class AutoSunshadeWorker(
                     sunsetOffsetMin = liveCfg.sunsetOffsetMin,
                 )
                 val skipTime = postWaitNow.format(TIME_FMT)
-                if (postWaitSolar.currentPeriodKey == liveCfg.lastCompletedPeriodKey) {
-                    Logx.d("sunshade", "SOLAR_ALARM skipped before cloud: period=${postWaitSolar.currentPeriodKey} already completed")
+                if (postWaitSolar.currentPeriodKey == liveCfg.lastCompletedPeriodKey ||
+                    postWaitSolar.currentPeriodKey == liveCfg.parkedSkippedSunriseKey
+                ) {
+                    Logx.d("sunshade", "SOLAR_ALARM skipped before cloud: period=${postWaitSolar.currentPeriodKey} already handled")
                     return Result.success()
                 }
                 if (postWaitSolar.desiredAction == SolarCalculator.SunshadeAction.OPEN && !carBtConnected) {
@@ -351,15 +353,28 @@ class AutoSunshadeWorker(
                 return Result.success()
             }
 
-            // Optional Covered Trusted Areas skip (applies to scheduled parked sunrise closes only,
-            // and ONLY when the matched zone is explicitly checked as Covered parking!).
-            if (trigger == TriggerSource.SOLAR_ALARM && liveCfg.skipTrustedAreas && secrets.sentryExclusionZones.isNotEmpty()) {
+            // Optional Covered Trusted Areas guard:
+            //  - SOLAR_ALARM (parked sunrise): skip and record parkedSkippedSunriseKey (leaving
+            //    daytime drive catch-up armed).
+            //  - BT_CONNECT (daytime CLOSE inside garage, e.g. moving car in garage to open trunk):
+            //    defer without closing or marking completed — Zeekr Shortcut closes automatically
+            //    once live GPS exits the covered zone.
+            val checkCoveredZone = liveCfg.skipTrustedAreas &&
+                secrets.sentryExclusionZones.isNotEmpty() &&
+                effectiveAction == SolarCalculator.SunshadeAction.CLOSE &&
+                (trigger == TriggerSource.SOLAR_ALARM || trigger == TriggerSource.BT_CONNECT)
+            if (checkCoveredZone) {
                 when (val zone = BtAutoSentryLocation.evaluateZones(applicationContext, status, secrets.sentryExclusionZones)) {
                     is BtAutoSentryLocation.ZoneVerdict.InsideZone -> {
                         if (AutoSunshadeStore.isZoneCovered(zone.zoneName, liveCfg.coveredZoneNames)) {
                             val msg = applicationContext.getString(R.string.auto_sunshade_status_skipped_zone, zone.zoneName)
-                            Logx.d("sunshade", "scheduled $effectiveAction skipped inside covered trusted area '${zone.zoneName}'")
-                            store.recordOutcome(summary = msg, completedPeriodKey = solar.currentPeriodKey)
+                            if (trigger == TriggerSource.SOLAR_ALARM) {
+                                Logx.d("sunshade", "scheduled $effectiveAction skipped inside covered trusted area '${zone.zoneName}' (daytime exit catch-up kept armed)")
+                                store.recordOutcome(summary = msg, parkedSkippedSunriseKey = solar.currentPeriodKey)
+                            } else {
+                                Logx.d("sunshade", "BT_CONNECT $effectiveAction deferred while still inside covered trusted area '${zone.zoneName}'")
+                                store.recordOutcome(summary = msg)
+                            }
                             return Result.success()
                         } else {
                             Logx.d("sunshade", "zone '${zone.zoneName}' is uncovered -> proceeding with $effectiveAction")
