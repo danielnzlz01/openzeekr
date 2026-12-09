@@ -274,6 +274,7 @@ fun AaProTweaksSection(
                 content()
             }
         }
+        AaDiagLogSection()
     }
 }
 

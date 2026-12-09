@@ -104,4 +104,16 @@
     <string name="whud_show_arrival_sub" formatted="false">Displays color-coded Arr %, ETA, and remaining distance right under the mini-map.</string>
     <string name="whud_show_cameras_title">Show Mexico Fotocívicas &amp; Police pill</string>
     <string name="whud_show_cameras_sub">Adds high-contrast camera/police distance callouts (turns red if overspeed).</string>
+
+    <!-- AA Diagnostic Log -->
+    <string name="aa_diag_header">Android Auto Diagnostic Log</string>
+    <string name="aa_diag_header_sub">Live trace of BT, car Wi-Fi, TCP, DHU 5277, TLS, SDR &amp; HUD (excludes Wi-Fi passwords &amp; tokens).</string>
+    <string name="aa_diag_env_fmt">AA %1$s · %2$s · Cert: %3$s</string>
+    <string name="aa_diag_empty">Waiting for Android Auto connection events…</string>
+    <string name="aa_diag_copy_btn">Copy</string>
+    <string name="aa_diag_share_btn">Share</string>
+    <string name="aa_diag_more_btn">All</string>
+    <string name="aa_diag_less_btn">Less</string>
+    <string name="aa_diag_clear_btn">Clear</string>
+    <string name="aa_diag_copied">AA diagnostic log copied to clipboard</string>
 </resources>

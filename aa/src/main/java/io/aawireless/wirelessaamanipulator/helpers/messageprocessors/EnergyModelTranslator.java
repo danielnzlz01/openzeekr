@@ -415,6 +415,10 @@ public final class EnergyModelTranslator {
         io.aawireless.wirelessaamanipulator.hud.ClusterInfo.setVideoDisplays(video.toString());
         Log.d("EnergyModelTranslator", "cluster openTriggerChannelId=" + trigger + "; "
                 + io.aawireless.wirelessaamanipulator.hud.ClusterInfo.summary());
+        io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("SDR",
+                "mainCh=" + io.aawireless.wirelessaamanipulator.hud.ClusterInfo.getVideoMainServiceId()
+                        + " clusterCh=" + sinkId + " | "
+                        + io.aawireless.wirelessaamanipulator.hud.ClusterInfo.summary());
     }
 
     /** Parse a VideoCodecResolutionType like VIDEO_800x480 into {width,height}. */

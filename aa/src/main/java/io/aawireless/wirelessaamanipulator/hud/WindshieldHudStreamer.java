@@ -258,9 +258,7 @@ public final class WindshieldHudStreamer {
             Socket s = null;
             try {
                 statusCode = STATUS_CONNECTING;
-                s = (carNetwork != null) ? carNetwork.getSocketFactory().createSocket() : new Socket();
-                s.setTcpNoDelay(true);
-                s.connect(new InetSocketAddress(carIp, PORT), 3000);
+                s = openSocketOverCarWifi(carIp, PORT);
                 socket = s;
 
                 DataOutputStream out = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 64 * 1024));
@@ -283,6 +281,7 @@ public final class WindshieldHudStreamer {
                 backoffMs = 1500L;
                 statusCode = STATUS_STREAMING;
                 Log.i(TAG, "Connected to Zeekr Shortcut HUD receiver on " + carIp + ":" + PORT);
+                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("HUD", "Connected to car Display 3 receiver " + carIp + ":" + PORT);
 
                 long lastTelemetryMs = 0L;
                 while (running && !Thread.currentThread().isInterrupted() && !s.isClosed()) {
@@ -301,6 +300,7 @@ public final class WindshieldHudStreamer {
                 connected = false;
                 if (running) {
                     Log.d(TAG, "HUD stream connect/write retry (" + e.getMessage() + ")");
+                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("HUD", "Stream retry", e);
                     statusCode = STATUS_CONNECTING;
                 }
             } catch (InterruptedException e) {
@@ -445,6 +445,34 @@ public final class WindshieldHudStreamer {
             }
         }
         return false;
+    }
+
+    /**
+     * Opens a TCP socket over the car's WifiNetworkSpecifier network using transient
+     * {@code bindProcessToNetwork} (matching {@code CarHandshakeClient.openTcpOverWifi}) so Android
+     * 13+ devices don't fail with EPERM on {@code Network.getSocketFactory().createSocket()}.
+     */
+    private Socket openSocketOverCarWifi(String host, int port) throws IOException {
+        android.net.ConnectivityManager cm =
+                (android.net.ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+        Network net = carNetwork;
+        Network prev = (cm != null && net != null) ? cm.getBoundNetworkForProcess() : null;
+        Socket s = new Socket();
+        try {
+            if (cm != null && net != null) {
+                cm.bindProcessToNetwork(net);
+            }
+            s.setTcpNoDelay(true);
+            s.connect(new InetSocketAddress(host, port), 3000);
+            return s;
+        } catch (IOException e) {
+            try { s.close(); } catch (Exception ignored) {}
+            throw e;
+        } finally {
+            if (cm != null && net != null) {
+                try { cm.bindProcessToNetwork(prev); } catch (Exception ignored) {}
+            }
+        }
     }
 
     private static void sleepQuietly(long ms) {

@@ -80,10 +80,10 @@ public class CarSimulator extends AASimulator{
         isDummyBattery=prefs.getBoolean("dummy_battery",false);
         this.useHeadUnitServer =
                 io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.needsHeadUnitServer(other.getContext());
-        Log.d(TAG, "gearhead versionName="
-                + io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.getVersionName(other.getContext())
-                + " -> " + (useHeadUnitServer ? "DHU head-unit-server (connect 127.0.0.1:5277)"
-                                              : "legacy broadcast (accept on 6288)"));
+        String ghVer = io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.getVersionName(other.getContext());
+        String modeDesc = useHeadUnitServer ? "DHU 5277" : "Legacy 6288";
+        Log.d(TAG, "gearhead versionName=" + ghVer + " -> " + modeDesc);
+        io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Gearhead " + ghVer + " -> " + modeDesc);
     }
 
     /**
@@ -126,6 +126,7 @@ public class CarSimulator extends AASimulator{
                 if (!advisedNoWifi) {
                     advisedNoWifi = true;
                     Log.d(TAG, "car Wi-Fi not joined yet - NOT connecting to 5277 (waiting for the join)");
+                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Waiting for car Wi-Fi before connecting 127.0.0.1:5277");
                 }
                 try { Thread.sleep(HUS_RETRY_INTERVAL_MS); }
                 catch (InterruptedException ie) { Thread.currentThread().interrupt(); return null; }
@@ -147,6 +148,7 @@ public class CarSimulator extends AASimulator{
                 s.connect(new InetSocketAddress("127.0.0.1", 5277), 2000);
                 s.setTcpNoDelay(true);
                 Log.d(TAG, "Connected to head unit server 127.0.0.1:5277 (attempt " + attempt + ")");
+                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Connected to 127.0.0.1:5277 (attempt " + attempt + ")");
                 io.aawireless.wirelessaamanipulator.status.AppStatus.clearAdvice();
                 return s;
             } catch (Exception e) {
@@ -154,6 +156,7 @@ public class CarSimulator extends AASimulator{
                 if (!advised) {
                     advised = true;
                     Log.w(TAG, "head unit server (5277) not up yet - asking user to start it");
+                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("CarSim", "127.0.0.1:5277 not reachable yet", e);
                     io.aawireless.wirelessaamanipulator.status.AppStatus.setAdvice(
                             io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.START_HEAD_UNIT_SERVER_ADVICE);
                 }
@@ -162,6 +165,7 @@ public class CarSimulator extends AASimulator{
             }
         }
         Log.e(TAG, "Gave up connecting to head unit server (5277) after " + attempt + " attempts");
+        io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Gave up connecting to 127.0.0.1:5277 after " + attempt + " attempts");
         return null;
     }
 
@@ -233,29 +237,37 @@ public class CarSimulator extends AASimulator{
 
             SSLEngine engine = sslEngineBuilder.Builder(other.getContext(),"keystore");
             Log.w(TAG, "Send Car hello: ");
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Sending Car Hello to Gearhead");
             inoutstream.write(new byte[]{0, 3, 0, 6, 0, 1, 0, 4, 0, 1}, 500);
             //00 03 00 06 00 01 00 04 00 01
 
             byte[] data = inoutstream.readraw();
             Log.w(TAG, "Read phone hello: "+ Util.bytesToHex(data));
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Read Phone Hello (" + (data != null ? data.length : 0) + "B) -> starting Gearhead TLS");
 
             Log.w(TAG, "Phone hello: ");
             ssl = new NioSSL(engine, inoutstream, true, TAG);
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Gearhead TLS handshake complete");
 
             other.setphoneSSL(ssl);
             linkSsl = ssl;   // enables a proper ByeBye to gearhead on shutdown
             //Auth complete should be sent by the car
             //inoutstream.write(new byte[]{0, 3, 0, 4, 0, 4, 8, 0}); // Auth Complete, must be sent in plaintext
             ready=true;
-
             while (!other.isPhoneready())
             {
                 Thread.sleep(50);
             }
             Log.d(TAG,"Phone connected to AA, starting reading data from AA");
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Both TLS ready -> relay loop started");
+            boolean loggedFirstPhoneMsg = false;
             while (MainTaskService.running  && !isInterrupted()) {
                 AAMessage message = new AAMessage(inoutstream.readraw(), ssl);
                 sessionLive = true;   // gearhead is talking encrypted -> a ByeBye will be understood
+                if (!loggedFirstPhoneMsg) {
+                    loggedFirstPhoneMsg = true;
+                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "First msg from Gearhead: ch=" + (message.channel & 0xFF) + " id=" + message.getMessageID());
+                }
                 if (consumeOwnByeByeResponse(message)) continue;   // answer to OUR ByeBye: don't relay
                 // Passive read-only tap for Windshield AR-HUD (non-blocking, never mutates message).
                 other.onPhoneVideoMessage(message);
@@ -314,6 +326,7 @@ public class CarSimulator extends AASimulator{
             }
 
         } catch (InterruptedException e) {
+            lastEndReason = "interrupted";
             Log.d(TAG, "CarSimulator interrupted, exiting cleanly");
             Thread.currentThread().interrupt();
         } catch (Exception e) {
@@ -321,7 +334,9 @@ public class CarSimulator extends AASimulator{
             // process. Log and let the thread end; the service/receiver decides
             // whether to restart. Previously this rethrew as RuntimeException and
             // became an uncaught FATAL exception.
+            lastEndReason = io.aawireless.wirelessaamanipulator.status.AaDiagLog.summarizeThrowable(e);
             Log.w(TAG, "CarSimulator terminating due to: " + e, e);
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("CarSim", "Ended", e);
         } finally {
             // Mark not-ready so the peer simulator's isCarready() spin-wait can't
             // latch onto a dead link.
