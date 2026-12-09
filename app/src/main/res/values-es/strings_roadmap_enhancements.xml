@@ -104,4 +104,16 @@
     <string name="whud_show_arrival_sub" formatted="false">Muestra Arr % por color, hora de llegada y distancia restante justo debajo del mini-mapa.</string>
     <string name="whud_show_cameras_title">Mostrar Fotocívicas de México y Policía</string>
     <string name="whud_show_cameras_sub">Añade avisos de alto contraste con distancia (en rojo si superas el límite).</string>
+
+    <!-- AA Diagnostic Log -->
+    <string name="aa_diag_header">Registro de diagnóstico Android Auto</string>
+    <string name="aa_diag_header_sub">Traza en vivo de BT, Wi-Fi del auto, TCP, DHU 5277, TLS, SDR y HUD (sin contraseñas ni tokens).</string>
+    <string name="aa_diag_env_fmt">AA %1$s · %2$s · Cert: %3$s</string>
+    <string name="aa_diag_empty">Esperando eventos de conexión de Android Auto…</string>
+    <string name="aa_diag_copy_btn">Copiar</string>
+    <string name="aa_diag_share_btn">Compartir</string>
+    <string name="aa_diag_more_btn">Todo</string>
+    <string name="aa_diag_less_btn">Menos</string>
+    <string name="aa_diag_clear_btn">Limpiar</string>
+    <string name="aa_diag_copied">Registro de diagnóstico AA copiado</string>
 </resources>

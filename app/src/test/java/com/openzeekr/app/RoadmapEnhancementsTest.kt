@@ -329,4 +329,23 @@ class RoadmapEnhancementsTest {
         assertTrue(telJson.contains("\"overspeed\":true"))
         assertTrue(telJson.contains("\"src\":\"main\""))
     }
+
+    @Test
+    fun aaDiagLogRingBufferCapsLinesAndFormatsErrors() {
+        io.aawireless.wirelessaamanipulator.status.AaDiagLog.clear()
+        for (i in 1..260) {
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("BT", "event $i")
+        }
+        val snap = io.aawireless.wirelessaamanipulator.status.AaDiagLog.snapshot()
+        assertEquals(io.aawireless.wirelessaamanipulator.status.AaDiagLog.MAX_LINES, snap.size)
+        assertTrue(snap.first().contains("event 11"))
+        assertTrue(snap.last().contains("event 260"))
+
+        val errSummary = io.aawireless.wirelessaamanipulator.status.AaDiagLog.summarizeThrowable(
+            java.io.IOException("handshake failed", java.net.SocketTimeoutException("read timed out")),
+        )
+        assertTrue(errSummary.contains("IOException: handshake failed"))
+        assertTrue(errSummary.contains("SocketTimeoutException: read timed out"))
+        io.aawireless.wirelessaamanipulator.status.AaDiagLog.clear()
+    }
 }

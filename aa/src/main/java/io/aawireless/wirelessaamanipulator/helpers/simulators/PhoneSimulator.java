@@ -109,6 +109,7 @@ public class PhoneSimulator extends AASimulator{
             int huMinor = ((data[8] & 0xFF) << 8) | (data[9] & 0xFF);
 
             Log.w(TAG, "Car AA version: " + huMajor + "." + huMinor);
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarTCP", "Car Hello AA v" + huMajor + "." + huMinor);
 
             /*
              * PHONE → HU VersionResponse (matches C++):
@@ -143,6 +144,7 @@ public class PhoneSimulator extends AASimulator{
             // The car rejects the static bundled keystore; it expects the genuine AA cert.
             // Falls back to res/raw/keystore.pkcs12 only if extraction is impossible.
             java.security.KeyStore aaKeyStore = CertProvider.getKeyStore(other.getContext());
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarTCP", "AA cert ready -> starting Car TLS");
             SSLEngine engine = sslEngineBuilder.Builder(other.getContext(), aaKeyStore);
             /*
              * Start TLS (PHONE is client) - matches the C++ "huSslEngine->doHandshake()"
@@ -153,6 +155,7 @@ public class PhoneSimulator extends AASimulator{
              */
             Log.w(TAG, "Init TLS (phone as client)");
             NioSSL ssl = new NioSSL(engine, inoutstream, false, TAG);
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarTCP", "Car TLS handshake complete");
             other.setcarSSL(ssl);
             linkSsl = ssl;   // enables a proper ByeBye to the car on shutdown
             /*
@@ -172,9 +175,15 @@ public class PhoneSimulator extends AASimulator{
             }
             other.handshakeready();
             Log.d(TAG,"Phone connected to CAR, starting reading data from car");
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarTCP", "Both TLS ready -> relay loop started");
+            boolean loggedFirstCarMsg = false;
             while (MainTaskService.running  && !isInterrupted()) {
                 AAMessage message = new AAMessage(inoutstream.readraw(), ssl);
                 sessionLive = true;   // the car is talking encrypted -> a ByeBye will be understood
+                if (!loggedFirstCarMsg) {
+                    loggedFirstCarMsg = true;
+                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarTCP", "First msg from car: ch=" + (message.channel & 0xFF) + " id=" + message.getMessageID());
+                }
                 if (consumeOwnByeByeResponse(message)) continue;   // answer to OUR ByeBye: don't relay
                /* if ( sensorChannel != null  && message.channel==sensorChannel)
                 {
@@ -190,12 +199,15 @@ public class PhoneSimulator extends AASimulator{
             }
 
         } catch (InterruptedException e) {
+            lastEndReason = "interrupted";
             Log.d(TAG, "PhoneSimulator interrupted, exiting cleanly");
             Thread.currentThread().interrupt();
         } catch (Exception e) {
             // A dropped socket must NEVER kill the process. Log and let the thread
             // end; previously this rethrew as RuntimeException -> uncaught FATAL.
+            lastEndReason = io.aawireless.wirelessaamanipulator.status.AaDiagLog.summarizeThrowable(e);
             Log.w(TAG, "PhoneSimulator terminating due to: " + e, e);
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("CarTCP", "Ended", e);
         } finally {
             ready = false;
             try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}

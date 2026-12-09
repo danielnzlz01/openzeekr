@@ -20,6 +20,12 @@ public class AASimulator extends Thread{
 
     protected EnergyModelTranslator translator;
     protected boolean ready=false;
+    /** Exact exception/EOF summary recorded right before onSimulatorEnded(). */
+    protected volatile String lastEndReason = "";
+
+    public String getLastEndReason() {
+        return lastEndReason != null ? lastEndReason : "";
+    }
 
 
     private final ExecutorService outThread = Executors.newSingleThreadExecutor();

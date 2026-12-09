@@ -259,6 +259,7 @@ public class CarHandshakeClient extends Thread {
                     }
                 }
                 Log.e(TAG, "RFCOMM/connect failed (retry in " + backoff + "ms)", e);
+                io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("BT", "RFCOMM failed (retry " + backoff + "ms)", e);
             }
 
             // Exponential backoff between attempts (BACKOFF_START_MS -> BACKOFF_MAX_MS).
@@ -697,6 +698,7 @@ public class CarHandshakeClient extends Thread {
             }
         } catch (Throwable t) {
             Log.e(TAG, "WiFi connect attempt failed", t);
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("WiFi", "Join failed", t);
             // Release the failed request's callback so the next attempt starts clean.
             releaseWifi();
         }
@@ -905,6 +907,8 @@ public class CarHandshakeClient extends Thread {
             if (s != null) break;
             Log.w(TAG, "openTcpOverWifi process-bind connect attempt " + attempt + "/" + maxAttempts
                     + " failed: " + (lastErr != null ? lastErr.getMessage() : "?"));
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("TCP",
+                    "Connect " + ip + ":" + port + " attempt " + attempt + "/" + maxAttempts + " failed", lastErr);
             if (attempt < maxAttempts) {
                 try { Thread.sleep(300L * attempt); }
                 catch (InterruptedException ie) {
@@ -925,6 +929,7 @@ public class CarHandshakeClient extends Thread {
         // BT reconnect - projection lives on this TCP socket now.
         projectionActive = true;
         Log.d(TAG, "TCP projection established -> stopped BT keepalive, RFCOMM now expendable");
+        io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("TCP", "Car projection TCP open -> " + ip + ":" + port);
 
         service.onTcpConnected(s);
         return s;

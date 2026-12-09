@@ -81,6 +81,7 @@ public class BluetoothReceiver extends BroadcastReceiver {
             // THE ONLY start path. A live classic ACL means we are physically at the car.
             ACL_CONNECTED_ADDRS.add(device.getAddress());
             Log.d(TAG, "ACL_CONNECTED: " + device.getName() + " / " + device.getAddress());
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("BT", "ACL_CONNECTED: " + device.getName());
             maybeStart(context, device);
             return;
         }
@@ -100,6 +101,7 @@ public class BluetoothReceiver extends BroadcastReceiver {
 
         if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) {
             Log.d(TAG, "ACL_DISCONNECTED: " + device.getName() + " / " + device.getAddress());
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("BT", "ACL_DISCONNECTED: " + device.getName());
             ACL_CONNECTED_ADDRS.remove(device.getAddress());
             if (ourDevice != null && device.getAddress().equals(ourDevice.getAddress())) {
                 Log.d(TAG, "It was our device, stopping service");
@@ -127,6 +129,7 @@ public class BluetoothReceiver extends BroadcastReceiver {
         // Must advertise the Android Auto BT profile UUID.
         if (hasAndroidAutoProfile(device)) {
             Log.d(TAG, "AA device at the car -> starting: " + device.getName() + " / " + device.getAddress());
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("BT", "AA profile matched -> starting MainTaskService (" + device.getName() + ")");
             startMainService(context, device);
             ourDevice = device;
             return;
@@ -134,6 +137,7 @@ public class BluetoothReceiver extends BroadcastReceiver {
         // UUID not cached yet: fetch it. ACTION_UUID re-enters maybeStart (still ACL-gated).
         boolean requested = device.fetchUuidsWithSdp();
         Log.d(TAG, "No AA UUID yet for " + device.getAddress() + " - fetchUuidsWithSdp=" + requested);
+        io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("BT", "No cached AA UUID for " + device.getName() + " -> fetchUuidsWithSdp=" + requested);
     }
 
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)

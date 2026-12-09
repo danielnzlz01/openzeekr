@@ -192,7 +192,8 @@ public class MainTaskService extends Service implements ServiceThreadPair {
                         @Override
                         public void onWifiCredentials(String ssid, String key) {
                             Log.d(TAG, "WiFi creds: " + ssid);
-                            updateNotification("WiFi creds received: " + ssid+", pass: "+key);
+                            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("WiFi", "Creds received: ssid=" + ssid);
+                            updateNotification("WiFi creds received: " + ssid);
                             running=true;
                             updateLocation();
 
@@ -211,6 +212,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
                         public void onWifiConnected(Network network) {
                             wifiNetwork = network;
                             Log.d(TAG, "WiFi connected. network=" + network);
+                            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("WiFi", "Connected to car Wi-Fi: " + network);
                             updateNotification("WiFi connected");
 
 
@@ -222,6 +224,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
                             // its stuck pump hits EOF and its accept-loop frees (the FIN/RST cascades
                             // through gearhead's shared socketpair fd). Capture the field locally to
                             // avoid a race with teardown; closeGearheadLink() is idempotent + safe.
+                            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("WiFi", "Car Wi-Fi lost -> closing Gearhead link");
                             AASimulator c = car;
                             if (c instanceof CarSimulator) {
                                 Log.w(TAG, "Car WiFi lost -> proactively closing the gearhead 5277 link");
@@ -232,6 +235,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
                         @Override
                         public void onDeviceEndpoint(String ip, int port) {
                             Log.d(TAG, "Device endpoint: " + ip + ":" + port);
+                            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("BT", "Device endpoint: " + ip + ":" + port);
                             updateNotification("Device endpoint: " + ip + ":" + port);
 
 
@@ -242,6 +246,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
                         @Override
                         public void onBootstrapComplete() {
                             Log.d(TAG, "Bootstrap complete!");
+                            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("AA", "Bootstrap complete");
                             updateNotification("Connected (bootstrap complete)");
                             // Start your real comms here, using tcpSocket + wifiNetwork
                             // startProjection(tcpSocket, wifiNetwork);
@@ -250,6 +255,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
                         @Override
                         public void onError(Throwable t) {
                             Log.e(TAG, "Handshake error", t);
+                            io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("BT", "Handshake error", t);
                             updateNotification("Error: " + t.getMessage());
                             stopSelf();
                         }
@@ -299,12 +305,17 @@ public class MainTaskService extends Service implements ServiceThreadPair {
     @Override
     public void onSimulatorEnded(AASimulator which) {
         if (shuttingDown) return;
-        Log.w(TAG, (which == car ? "Android Auto (head unit server)" : "car") + " link ended");
+        String sideLabel = (which == car) ? "AA-5277" : "Car-TCP";
+        String reason = (which != null) ? which.getLastEndReason() : "";
+        String detail = reason.isEmpty() ? sideLabel : (sideLabel + ": " + reason);
+        Log.w(TAG, (which == car ? "Android Auto (head unit server)" : "car") + " link ended (" + detail + ")");
+        io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("AA", "Link ended -> " + detail);
 
         // If the car's classic Bluetooth is genuinely gone, there is nothing to wait for: fall back
         // to the full teardown + stopSelf (the BluetoothReceiver restarts us on a real reconnect).
         if (!isTargetAclConnected()) {
             Log.w(TAG, "car Bluetooth (ACL) gone -> full teardown of the projection session");
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("AA", "BT ACL gone -> full teardown");
             stopHud();
             stopSelf();
             return;
@@ -324,7 +335,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         }
         Log.w(TAG, "-> tearing down projection layer only; staying alive with RFCOMM open, "
                 + "waiting for the car to re-start Android Auto");
-        AppStatus.setConnectionStage("projection dropped - waiting for the car to re-start Android Auto");
+        AppStatus.setConnectionStage("projection dropped (" + detail + ") - waiting for car");
         teardownProjectionLayer();
     }
 
