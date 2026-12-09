@@ -4,8 +4,11 @@ import android.content.Context;
 import android.net.Network;
 import android.util.Log;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -17,8 +20,10 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 import io.aawireless.wirelessaamanipulator.helpers.AAMessage;
+import io.aawireless.wirelessaamanipulator.helpers.interfaces.ServiceThreadPair;
 import io.aawireless.wirelessaamanipulator.proto.MediaMessageId;
 import io.aawireless.wirelessaamanipulator.proto.Start;
+import io.aawireless.wirelessaamanipulator.status.AaDiagLog;
 
 /**
  * Non-blocking local 5 GHz AA Wi-Fi streamer sending tapped Waze H.264 video (preferring clean
@@ -42,6 +47,8 @@ public final class WindshieldHudStreamer {
     private static final byte TYPE_VIDEO_FRAME = 3;
     private static final byte TYPE_TELEMETRY = 4;
     private static final byte TYPE_CONFIG = 5;
+    public static final byte TYPE_STATUS = 6;
+    private static final int MAX_STATUS_BYTES = 16 * 1024;
 
     private static final int QUEUE_CAPACITY = 24;
     private static final long TELEMETRY_INTERVAL_MS = 500L;
@@ -83,9 +90,10 @@ public final class WindshieldHudStreamer {
     private static volatile WindshieldHudStreamer activeInstance;
     private static volatile String statusCode = STATUS_OFF;
     private static volatile String statusSource = "";
+    private static volatile String lastCarStatus = "";
 
     private final Context ctx;
-    private final Network carNetwork;
+    private final ServiceThreadPair service;
     private final String carIp;
     private final HudState hudState;
 
@@ -96,13 +104,16 @@ public final class WindshieldHudStreamer {
     private volatile boolean running;
     private volatile boolean connected;
     private volatile boolean clusterVideoActive;
+    private volatile boolean loggedFirstTap;
+    private volatile boolean loggedFirstConfig;
+    private volatile boolean loggedFirstKeyframe;
     private volatile byte[] latestCodecConfigPacket;
     private volatile Thread senderThread;
     private volatile Socket socket;
 
-    public WindshieldHudStreamer(Context ctx, Network carNetwork, String carIp, HudState hudState) {
+    public WindshieldHudStreamer(Context ctx, ServiceThreadPair service, String carIp, HudState hudState) {
         this.ctx = ctx.getApplicationContext();
-        this.carNetwork = carNetwork;
+        this.service = service;
         this.carIp = carIp;
         this.hudState = hudState;
     }
@@ -113,6 +124,10 @@ public final class WindshieldHudStreamer {
 
     public static String getStatusSource() {
         return statusSource;
+    }
+
+    public static String getLastCarStatus() {
+        return lastCarStatus;
     }
 
     /** Called by OpenZeekr's UI whenever any Windshield AR-HUD setting changes for instant live preview. */
@@ -126,6 +141,16 @@ public final class WindshieldHudStreamer {
             return;
         }
         s.enqueueConfig();
+    }
+
+    /** Closes any active HUD TCP link when car Wi-Fi drops so we pause instead of retrying over cellular. */
+    public void onCarWifiLost() {
+        connected = false;
+        Socket s = socket;
+        socket = null;
+        if (s != null) {
+            try { s.close(); } catch (Exception ignored) {}
+        }
     }
 
     public synchronized void start() {
@@ -165,7 +190,7 @@ public final class WindshieldHudStreamer {
      * Must return immediately without mutating {@code msg} or performing I/O.
      */
     public void onPhoneMessage(AAMessage msg) {
-        if (!running || msg == null || !WindshieldHudConfig.isEnabled(ctx)) return;
+        if (!running || msg == null) return;
 
         int ch = msg.getChannel() & 0xFF;
         int clusterCh = ClusterInfo.getVideoClusterServiceId();
@@ -175,7 +200,8 @@ public final class WindshieldHudStreamer {
         boolean isMain = mainCh >= 0 && ch == (mainCh & 0xFF);
         if (!isCluster && !isMain) return;
 
-        // Track Gearhead's selected resolution from MEDIA_MESSAGE_START on the main video channel.
+        // Track Gearhead's selected resolution from MEDIA_MESSAGE_START on the main video channel
+        // even if HUD is currently toggled off, so enabling mid-drive has the exact dimensions.
         if (isMain && msg.getFlag() == io.aawireless.wirelessaamanipulator.helpers.Constants.FLAG_ALL
                 && msg.getMessageID() == MediaMessageId.MEDIA_MESSAGE_START_VALUE) {
             try {
@@ -185,6 +211,20 @@ public final class WindshieldHudStreamer {
                 }
             } catch (Throwable ignored) {}
             return;
+        }
+
+        boolean enabled = WindshieldHudConfig.isEnabled(ctx);
+        if (!enabled && msg.getMessageID() != MediaMessageId.MEDIA_MESSAGE_CODEC_CONFIG_VALUE) {
+            return;
+        }
+
+        if (enabled && !loggedFirstTap) {
+            loggedFirstTap = true;
+            byte[] d = msg.getData();
+            AaDiagLog.log("HUD", "First video tap ch=" + ch
+                    + " id=" + msg.getMessageID()
+                    + " flag=" + (msg.getFlag() & 0xFF)
+                    + " len=" + (d != null ? d.length : 0));
         }
 
         AaVideoReassembler reassembler = isCluster ? clusterReassembler : mainReassembler;
@@ -212,10 +252,21 @@ public final class WindshieldHudStreamer {
             byte[] cfgPkt = bb.array();
             latestCodecConfigPacket = cfgPkt;
             statusSource = (isCluster ? "cluster" : "main") + " · " + w + "x" + h;
-            enqueuePacket(new OutPacket(TYPE_VIDEO_CONFIG, cfgPkt, true));
-        } else if (msgId == MediaMessageId.MEDIA_MESSAGE_DATA_VALUE && payload.length > 8) {
+            if (!loggedFirstConfig) {
+                loggedFirstConfig = true;
+                AaDiagLog.log("HUD", "First video config src=" + (isCluster ? "cluster" : "main")
+                        + " " + w + "x" + h + " (" + payload.length + "B)");
+            }
+            if (enabled) {
+                enqueuePacket(new OutPacket(TYPE_VIDEO_CONFIG, cfgPkt, true));
+            }
+        } else if (enabled && msgId == MediaMessageId.MEDIA_MESSAGE_DATA_VALUE && payload.length > 8) {
             // AA MEDIA_MESSAGE_DATA already has [8-byte BE ptsUs][Annex-B H.264 AU] — exact wire match!
             boolean isKey = containsIdrOrSps(payload, 8);
+            if (isKey && !loggedFirstKeyframe) {
+                loggedFirstKeyframe = true;
+                AaDiagLog.log("HUD", "First keyframe queued (" + (payload.length - 8) + "B)");
+            }
             enqueuePacket(new OutPacket(TYPE_VIDEO_FRAME, payload, isKey));
         }
     }
@@ -249,8 +300,10 @@ public final class WindshieldHudStreamer {
                 sleepQuietly(3000L);
                 continue;
             }
-            if (carIp == null || carIp.isEmpty()) {
+            Network liveNet = service != null ? service.getCarNetwork() : null;
+            if (carIp == null || carIp.isEmpty() || liveNet == null) {
                 statusCode = STATUS_WAITING_AA;
+                backoffMs = 1500L;
                 sleepQuietly(1500L);
                 continue;
             }
@@ -258,8 +311,13 @@ public final class WindshieldHudStreamer {
             Socket s = null;
             try {
                 statusCode = STATUS_CONNECTING;
-                s = openSocketOverCarWifi(carIp, PORT);
+                s = openSocketOverCarWifi(carIp, PORT, liveNet);
                 socket = s;
+
+                final Socket readerSocket = s;
+                Thread statusReader = new Thread(() -> readCarStatusLoop(readerSocket), "windshield-hud-reader");
+                statusReader.setDaemon(true);
+                statusReader.start();
 
                 DataOutputStream out = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 64 * 1024));
                 out.write(MAGIC);
@@ -281,7 +339,7 @@ public final class WindshieldHudStreamer {
                 backoffMs = 1500L;
                 statusCode = STATUS_STREAMING;
                 Log.i(TAG, "Connected to Zeekr Shortcut HUD receiver on " + carIp + ":" + PORT);
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("HUD", "Connected to car Display 3 receiver " + carIp + ":" + PORT);
+                AaDiagLog.log("HUD", "Connected to car Display 3 receiver " + carIp + ":" + PORT);
 
                 long lastTelemetryMs = 0L;
                 while (running && !Thread.currentThread().isInterrupted() && !s.isClosed()) {
@@ -299,9 +357,14 @@ public final class WindshieldHudStreamer {
             } catch (IOException e) {
                 connected = false;
                 if (running) {
-                    Log.d(TAG, "HUD stream connect/write retry (" + e.getMessage() + ")");
-                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("HUD", "Stream retry", e);
-                    statusCode = STATUS_CONNECTING;
+                    Network stillUp = service != null ? service.getCarNetwork() : null;
+                    if (stillUp != null) {
+                        Log.d(TAG, "HUD stream connect/write retry (" + e.getMessage() + ")");
+                        AaDiagLog.error("HUD", "Stream retry", e);
+                        statusCode = STATUS_CONNECTING;
+                    } else {
+                        statusCode = STATUS_WAITING_AA;
+                    }
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -319,6 +382,43 @@ public final class WindshieldHudStreamer {
                 backoffMs = Math.min(8000L, backoffMs * 2L);
             }
         }
+    }
+
+    private void readCarStatusLoop(Socket s) {
+        try {
+            DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 4096));
+            while (running && !s.isClosed()) {
+                String msg = readStatusPacket(in);
+                if (msg != null && !msg.isEmpty()) {
+                    lastCarStatus = msg;
+                    AaDiagLog.log("HUD-Car", msg);
+                }
+            }
+        } catch (EOFException ignored) {
+            // Normal close
+        } catch (IOException ignored) {
+            // Socket closed by senderLoop / stop() / Wi-Fi drop
+        }
+    }
+
+    /**
+     * Reads one car->phone packet from the HUD stream; returns UTF-8 text if {@link #TYPE_STATUS},
+     * or {@code null} for unknown packet types.
+     */
+    public static String readStatusPacket(DataInputStream in) throws IOException {
+        byte type = in.readByte();
+        int len = in.readInt();
+        if (len < 0 || len > MAX_STATUS_BYTES) {
+            throw new IOException("Invalid car HUD packet length: " + len);
+        }
+        byte[] payload = new byte[len];
+        if (len > 0) {
+            in.readFully(payload);
+        }
+        if (type == TYPE_STATUS) {
+            return new String(payload, StandardCharsets.UTF_8);
+        }
+        return null;
     }
 
     private String buildCurrentTelemetryJson() {
@@ -452,14 +552,16 @@ public final class WindshieldHudStreamer {
      * {@code bindProcessToNetwork} (matching {@code CarHandshakeClient.openTcpOverWifi}) so Android
      * 13+ devices don't fail with EPERM on {@code Network.getSocketFactory().createSocket()}.
      */
-    private Socket openSocketOverCarWifi(String host, int port) throws IOException {
+    private Socket openSocketOverCarWifi(String host, int port, Network net) throws IOException {
+        if (net == null) {
+            throw new IOException("Car Wi-Fi network unavailable");
+        }
         android.net.ConnectivityManager cm =
                 (android.net.ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
-        Network net = carNetwork;
-        Network prev = (cm != null && net != null) ? cm.getBoundNetworkForProcess() : null;
+        Network prev = (cm != null) ? cm.getBoundNetworkForProcess() : null;
         Socket s = new Socket();
         try {
-            if (cm != null && net != null) {
+            if (cm != null) {
                 cm.bindProcessToNetwork(net);
             }
             s.setTcpNoDelay(true);
@@ -469,7 +571,7 @@ public final class WindshieldHudStreamer {
             try { s.close(); } catch (Exception ignored) {}
             throw e;
         } finally {
-            if (cm != null && net != null) {
+            if (cm != null) {
                 try { cm.bindProcessToNetwork(prev); } catch (Exception ignored) {}
             }
         }

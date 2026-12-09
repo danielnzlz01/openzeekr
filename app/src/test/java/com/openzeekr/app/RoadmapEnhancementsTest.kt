@@ -348,4 +348,29 @@ class RoadmapEnhancementsTest {
         assertTrue(errSummary.contains("SocketTimeoutException: read timed out"))
         io.aawireless.wirelessaamanipulator.status.AaDiagLog.clear()
     }
+
+    @Test
+    fun windshieldHudReadStatusPacketDecodesUtf8AndIgnoresUnknownTypes() {
+        val baos = java.io.ByteArrayOutputStream()
+        val dos = java.io.DataOutputStream(baos)
+        val statusMsg = "first video frame decoded -> Display 3".toByteArray(Charsets.UTF_8)
+        dos.writeByte(io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.TYPE_STATUS.toInt())
+        dos.writeInt(statusMsg.size)
+        dos.write(statusMsg)
+        // Unknown packet type (99) should be skipped cleanly (returns null)
+        dos.writeByte(99)
+        dos.writeInt(2)
+        dos.write(byteArrayOf(1, 2))
+        dos.flush()
+
+        val dis = java.io.DataInputStream(java.io.ByteArrayInputStream(baos.toByteArray()))
+        assertEquals(
+            "first video frame decoded -> Display 3",
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.readStatusPacket(dis),
+        )
+        assertEquals(
+            null,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.readStatusPacket(dis),
+        )
+    }
 }
