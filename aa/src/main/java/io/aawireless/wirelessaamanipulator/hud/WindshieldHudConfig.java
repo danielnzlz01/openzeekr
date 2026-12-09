@@ -18,6 +18,11 @@ public final class WindshieldHudConfig {
     public static final String KEY_POSITION = "aa_whud_position";
     public static final String KEY_SIZE = "aa_whud_size";
     public static final String KEY_VERTICAL = "aa_whud_vertical";
+    public static final String KEY_POS_X_PCT = "aa_whud_pos_x_pct";
+    public static final String KEY_POS_Y_PCT = "aa_whud_pos_y_pct";
+    public static final String KEY_WIDTH_PCT = "aa_whud_width_pct";
+    public static final String KEY_HEIGHT_PCT = "aa_whud_height_pct";
+    public static final String KEY_CROP_FOCUS_Y_PCT = "aa_whud_crop_focus_y_pct";
     public static final String KEY_OPACITY_PCT = "aa_whud_opacity_pct";
     public static final String KEY_NIGHT_PCT = "aa_whud_night_pct";
     public static final String KEY_BLACK_CRUSH = "aa_whud_black_crush";
@@ -26,8 +31,19 @@ public final class WindshieldHudConfig {
     public static final String KEY_ONLY_WHILE_NAV = "aa_whud_only_while_nav";
     public static final String KEY_SHOW_ARRIVAL = "aa_whud_show_arrival";
     public static final String KEY_SHOW_CAMERAS = "aa_whud_show_cameras";
+    public static final String KEY_PREVIEW_PILLS = "aa_whud_preview_pills";
     /** Derived 32-hex SHA-256 auth token (never stores raw ntfy topic). */
     public static final String KEY_AUTH_TOKEN = "aa_whud_auth_token";
+
+    public static final int DEFAULT_POS_X_PCT = 50;
+    public static final int DEFAULT_POS_Y_PCT = 50;
+    public static final int DEFAULT_WIDTH_PCT = 48;
+    public static final int DEFAULT_HEIGHT_PCT = 74;
+    public static final int DEFAULT_CROP_FOCUS_Y_PCT = 68;
+    public static final int DEFAULT_OPACITY_PCT = 85;
+    public static final int DEFAULT_NIGHT_PCT = 60;
+    public static final int DEFAULT_BLACK_CRUSH = 55;
+    public static final int DEFAULT_EDGE_FADE_PCT = 14;
 
     public static final String CROP_SPLIT_LEFT_RAIL = "split_left_rail";
     public static final String CROP_SPLIT_BOTTOM_DOCK = "split_bottom_dock";
@@ -86,20 +102,68 @@ public final class WindshieldHudConfig {
         return VERT_MIDDLE;
     }
 
+    public static int getPosXPct(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        if (p.contains(KEY_POS_X_PCT)) {
+            return Math.max(0, Math.min(100, p.getInt(KEY_POS_X_PCT, DEFAULT_POS_X_PCT)));
+        }
+        String pos = getPosition(ctx);
+        if (POS_LEFT.equals(pos)) return 16;
+        if (POS_RIGHT.equals(pos)) return 88;
+        return DEFAULT_POS_X_PCT;
+    }
+
+    public static int getPosYPct(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        if (p.contains(KEY_POS_Y_PCT)) {
+            return Math.max(0, Math.min(100, p.getInt(KEY_POS_Y_PCT, DEFAULT_POS_Y_PCT)));
+        }
+        String vert = getVertical(ctx);
+        if (VERT_TOP.equals(vert)) return 8;
+        if (VERT_LOW.equals(vert)) return 92;
+        return DEFAULT_POS_Y_PCT;
+    }
+
+    public static int getWidthPct(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        if (p.contains(KEY_WIDTH_PCT)) {
+            return Math.max(20, Math.min(95, p.getInt(KEY_WIDTH_PCT, DEFAULT_WIDTH_PCT)));
+        }
+        String sz = getSize(ctx);
+        if (SIZE_COMPACT.equals(sz)) return 26;
+        if (SIZE_LARGE.equals(sz)) return 62;
+        return DEFAULT_WIDTH_PCT;
+    }
+
+    public static int getHeightPct(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        if (p.contains(KEY_HEIGHT_PCT)) {
+            return Math.max(30, Math.min(98, p.getInt(KEY_HEIGHT_PCT, DEFAULT_HEIGHT_PCT)));
+        }
+        String sz = getSize(ctx);
+        if (SIZE_COMPACT.equals(sz)) return 52;
+        if (SIZE_LARGE.equals(sz)) return 86;
+        return DEFAULT_HEIGHT_PCT;
+    }
+
+    public static int getCropFocusYPct(Context ctx) {
+        return Math.max(0, Math.min(100, prefs(ctx).getInt(KEY_CROP_FOCUS_Y_PCT, DEFAULT_CROP_FOCUS_Y_PCT)));
+    }
+
     public static int getOpacityPct(Context ctx) {
-        return Math.max(30, Math.min(100, prefs(ctx).getInt(KEY_OPACITY_PCT, 85)));
+        return Math.max(30, Math.min(100, prefs(ctx).getInt(KEY_OPACITY_PCT, DEFAULT_OPACITY_PCT)));
     }
 
     public static int getNightBrightnessPct(Context ctx) {
-        return Math.max(20, Math.min(100, prefs(ctx).getInt(KEY_NIGHT_PCT, 60)));
+        return Math.max(20, Math.min(100, prefs(ctx).getInt(KEY_NIGHT_PCT, DEFAULT_NIGHT_PCT)));
     }
 
     public static int getBlackCrush(Context ctx) {
-        return Math.max(0, Math.min(100, prefs(ctx).getInt(KEY_BLACK_CRUSH, 55)));
+        return Math.max(0, Math.min(100, prefs(ctx).getInt(KEY_BLACK_CRUSH, DEFAULT_BLACK_CRUSH)));
     }
 
     public static int getEdgeFadePct(Context ctx) {
-        return Math.max(0, Math.min(30, prefs(ctx).getInt(KEY_EDGE_FADE_PCT, 14)));
+        return Math.max(0, Math.min(30, prefs(ctx).getInt(KEY_EDGE_FADE_PCT, DEFAULT_EDGE_FADE_PCT)));
     }
 
     public static boolean isAutoFadeOnBlindSpot(Context ctx) {
@@ -118,6 +182,10 @@ public final class WindshieldHudConfig {
         return prefs(ctx).getBoolean(KEY_SHOW_CAMERAS, true);
     }
 
+    public static boolean isPreviewPills(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_PREVIEW_PILLS, false);
+    }
+
     public static String getAuthToken(Context ctx) {
         String s = prefs(ctx).getString(KEY_AUTH_TOKEN, "");
         return s == null ? "" : s.trim();
@@ -127,7 +195,23 @@ public final class WindshieldHudConfig {
         prefs(ctx).edit().putString(KEY_AUTH_TOKEN, token == null ? "" : token.trim()).apply();
     }
 
-    /** Pure JSON builder (unit-tested) matching Zeekr Shortcut Car's {@code HudNavConfig.fromJson}. */
+    /** Resets granular layout & visual sliders to tuned Zeekr 7X defaults. */
+    public static void resetLayoutDefaults(Context ctx) {
+        prefs(ctx).edit()
+                .putString(KEY_CROP_PRESET, CROP_SPLIT_LEFT_RAIL)
+                .putInt(KEY_POS_X_PCT, DEFAULT_POS_X_PCT)
+                .putInt(KEY_POS_Y_PCT, DEFAULT_POS_Y_PCT)
+                .putInt(KEY_WIDTH_PCT, DEFAULT_WIDTH_PCT)
+                .putInt(KEY_HEIGHT_PCT, DEFAULT_HEIGHT_PCT)
+                .putInt(KEY_CROP_FOCUS_Y_PCT, DEFAULT_CROP_FOCUS_Y_PCT)
+                .putInt(KEY_OPACITY_PCT, DEFAULT_OPACITY_PCT)
+                .putInt(KEY_NIGHT_PCT, DEFAULT_NIGHT_PCT)
+                .putInt(KEY_BLACK_CRUSH, DEFAULT_BLACK_CRUSH)
+                .putInt(KEY_EDGE_FADE_PCT, DEFAULT_EDGE_FADE_PCT)
+                .apply();
+    }
+
+    /** Legacy 13-arg JSON builder overload kept for existing unit tests. */
     public static String buildConfigJson(
             boolean enabled,
             String cropPreset,
@@ -143,12 +227,62 @@ public final class WindshieldHudConfig {
             boolean showArrivalPill,
             boolean showCameraAlerts
     ) {
+        return buildConfigJson(
+                enabled,
+                cropPreset,
+                position,
+                size,
+                vertical,
+                DEFAULT_POS_X_PCT,
+                DEFAULT_POS_Y_PCT,
+                DEFAULT_WIDTH_PCT,
+                DEFAULT_HEIGHT_PCT,
+                DEFAULT_CROP_FOCUS_Y_PCT,
+                opacityPct,
+                nightBrightnessPct,
+                blackCrush,
+                edgeFadePct,
+                autoFadeOnBlindSpot,
+                onlyWhileNavigating,
+                showArrivalPill,
+                showCameraAlerts,
+                false
+        );
+    }
+
+    /** Pure JSON builder matching Zeekr Shortcut Car's {@code HudNavConfig.fromJson}. */
+    public static String buildConfigJson(
+            boolean enabled,
+            String cropPreset,
+            String position,
+            String size,
+            String vertical,
+            int posXPct,
+            int posYPct,
+            int widthPct,
+            int heightPct,
+            int cropFocusYPct,
+            int opacityPct,
+            int nightBrightnessPct,
+            int blackCrush,
+            int edgeFadePct,
+            boolean autoFadeOnBlindSpot,
+            boolean onlyWhileNavigating,
+            boolean showArrivalPill,
+            boolean showCameraAlerts,
+            boolean previewPills
+    ) {
         return "{"
                 + "\"enabled\":" + enabled
                 + ",\"cropPreset\":\"" + escapeJson(cropPreset) + "\""
                 + ",\"position\":\"" + escapeJson(position) + "\""
                 + ",\"size\":\"" + escapeJson(size) + "\""
                 + ",\"vertical\":\"" + escapeJson(vertical) + "\""
+                + ",\"posXPct\":" + posXPct
+                + ",\"posYPct\":" + posYPct
+                + ",\"widthPct\":" + widthPct
+                + ",\"heightPct\":" + heightPct
+                + ",\"cropFocusYPct\":" + cropFocusYPct
                 + ",\"opacityPct\":" + opacityPct
                 + ",\"nightBrightnessPct\":" + nightBrightnessPct
                 + ",\"blackCrush\":" + blackCrush
@@ -157,6 +291,7 @@ public final class WindshieldHudConfig {
                 + ",\"onlyWhileNavigating\":" + onlyWhileNavigating
                 + ",\"showArrivalPill\":" + showArrivalPill
                 + ",\"showCameraAlerts\":" + showCameraAlerts
+                + ",\"previewPills\":" + previewPills
                 + "}";
     }
 
@@ -167,6 +302,11 @@ public final class WindshieldHudConfig {
                 getPosition(ctx),
                 getSize(ctx),
                 getVertical(ctx),
+                getPosXPct(ctx),
+                getPosYPct(ctx),
+                getWidthPct(ctx),
+                getHeightPct(ctx),
+                getCropFocusYPct(ctx),
                 getOpacityPct(ctx),
                 getNightBrightnessPct(ctx),
                 getBlackCrush(ctx),
@@ -174,7 +314,8 @@ public final class WindshieldHudConfig {
                 isAutoFadeOnBlindSpot(ctx),
                 isOnlyWhileNavigating(ctx),
                 isShowArrivalPill(ctx),
-                isShowCameraAlerts(ctx)
+                isShowCameraAlerts(ctx),
+                isPreviewPills(ctx)
         );
     }
 

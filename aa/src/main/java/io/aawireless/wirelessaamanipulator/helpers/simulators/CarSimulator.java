@@ -166,8 +166,10 @@ public class CarSimulator extends AASimulator{
                     advised = true;
                     Log.w(TAG, "head unit server (5277) not up yet - asking user to start it");
                     io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("CarSim", "127.0.0.1:5277 not reachable yet", e);
-                    io.aawireless.wirelessaamanipulator.status.AppStatus.setAdvice(
-                            io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.START_HEAD_UNIT_SERVER_ADVICE);
+                    String advice = (e instanceof java.net.SocketTimeoutException)
+                            ? "Head unit server (5277) is wedged (connect timed out). Force-stop Android Auto and tap Start head unit server — or use Android Auto 17.3 for hands-free auto-connect."
+                            : io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.START_HEAD_UNIT_SERVER_ADVICE;
+                    io.aawireless.wirelessaamanipulator.status.AppStatus.setAdvice(advice);
                 }
                 try { Thread.sleep(HUS_RETRY_INTERVAL_MS); }
                 catch (InterruptedException ie) { Thread.currentThread().interrupt(); return null; }

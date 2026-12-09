@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,12 +43,13 @@ import com.openzeekr.app.ui.theme.Brand
 import io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig
 import io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 /**
  * Dual-theme (Studio & Classic) Phase E Windshield AR-HUD ("Dream Setup") control card.
  * Projects Waze Always-Dark live map + Arrival SoC % / ETA + Mexico Fotocívicas / Police pills
  * over the car's 5 GHz AA Wi-Fi link onto Zeekr 7X Display 3 (`1440x480`) via Zeekr Shortcut Car.
- * Every adjustment persists to `AA_SETTINGS` and pushes a live `TYPE_CONFIG` update immediately.
+ * Every slider and toggle persists to `AA_SETTINGS` and pushes a live `TYPE_CONFIG` update.
  */
 @Composable
 fun WindshieldHudSection(
@@ -57,16 +60,20 @@ fun WindshieldHudSection(
 
     var enabled by remember { mutableStateOf(WindshieldHudConfig.isEnabled(ctx)) }
     var cropPreset by remember { mutableStateOf(WindshieldHudConfig.getCropPreset(ctx)) }
-    var position by remember { mutableStateOf(WindshieldHudConfig.getPosition(ctx)) }
-    var size by remember { mutableStateOf(WindshieldHudConfig.getSize(ctx)) }
-    var vertical by remember { mutableStateOf(WindshieldHudConfig.getVertical(ctx)) }
+    var posXPct by remember { mutableIntStateOf(WindshieldHudConfig.getPosXPct(ctx)) }
+    var posYPct by remember { mutableIntStateOf(WindshieldHudConfig.getPosYPct(ctx)) }
+    var widthPct by remember { mutableIntStateOf(WindshieldHudConfig.getWidthPct(ctx)) }
+    var heightPct by remember { mutableIntStateOf(WindshieldHudConfig.getHeightPct(ctx)) }
+    var cropFocusYPct by remember { mutableIntStateOf(WindshieldHudConfig.getCropFocusYPct(ctx)) }
     var opacityPct by remember { mutableIntStateOf(WindshieldHudConfig.getOpacityPct(ctx)) }
     var nightPct by remember { mutableIntStateOf(WindshieldHudConfig.getNightBrightnessPct(ctx)) }
     var blackCrush by remember { mutableIntStateOf(WindshieldHudConfig.getBlackCrush(ctx)) }
+    var edgeFadePct by remember { mutableIntStateOf(WindshieldHudConfig.getEdgeFadePct(ctx)) }
     var autoFadeBlindSpot by remember { mutableStateOf(WindshieldHudConfig.isAutoFadeOnBlindSpot(ctx)) }
     var onlyWhileNav by remember { mutableStateOf(WindshieldHudConfig.isOnlyWhileNavigating(ctx)) }
     var showArrival by remember { mutableStateOf(WindshieldHudConfig.isShowArrivalPill(ctx)) }
     var showCameras by remember { mutableStateOf(WindshieldHudConfig.isShowCameraAlerts(ctx)) }
+    var previewPills by remember { mutableStateOf(WindshieldHudConfig.isPreviewPills(ctx)) }
 
     var hasToken by remember { mutableStateOf(AaHacksBridge.syncWindshieldAuthToken(ctx)) }
     var statusCode by remember { mutableStateOf(WindshieldHudStreamer.getStatusCode()) }
@@ -148,84 +155,154 @@ fun WindshieldHudSection(
                 },
             )
 
-            // Position / Size / Vertical placement on Display 3 (1440x480)
-            WhudSubLabel(stringResource(R.string.whud_position_label))
-            WhudChipRow(
-                items = listOf(
-                    WindshieldHudConfig.POS_LEFT to stringResource(R.string.whud_pos_left),
-                    WindshieldHudConfig.POS_CENTER to stringResource(R.string.whud_pos_center),
-                    WindshieldHudConfig.POS_RIGHT to stringResource(R.string.whud_pos_right),
-                ),
-                selected = position,
-                onSelect = { v ->
-                    position = v
-                    applyAndPush { putString(WindshieldHudConfig.KEY_POSITION, v) }
+            if (Brand.isStudio) StudioDivider()
+
+            // Granular Live Geometry & Crop Sliders across full Display 3 (1440x480)
+            WhudSliderRow(
+                label = stringResource(R.string.whud_pos_x_label),
+                value = posXPct,
+                range = 0..100,
+                valueText = "$posXPct%",
+                onValueChange = { v ->
+                    if (v != posXPct) {
+                        posXPct = v
+                        applyAndPush { putInt(WindshieldHudConfig.KEY_POS_X_PCT, v) }
+                    }
+                },
+            )
+            WhudSliderRow(
+                label = stringResource(R.string.whud_pos_y_label),
+                value = posYPct,
+                range = 0..100,
+                valueText = "$posYPct%",
+                onValueChange = { v ->
+                    if (v != posYPct) {
+                        posYPct = v
+                        applyAndPush { putInt(WindshieldHudConfig.KEY_POS_Y_PCT, v) }
+                    }
+                },
+            )
+            WhudSliderRow(
+                label = stringResource(R.string.whud_width_label),
+                value = widthPct,
+                range = 20..95,
+                valueText = "$widthPct%",
+                onValueChange = { v ->
+                    if (v != widthPct) {
+                        widthPct = v
+                        applyAndPush { putInt(WindshieldHudConfig.KEY_WIDTH_PCT, v) }
+                    }
+                },
+            )
+            WhudSliderRow(
+                label = stringResource(R.string.whud_height_label),
+                value = heightPct,
+                range = 30..98,
+                valueText = "$heightPct%",
+                onValueChange = { v ->
+                    if (v != heightPct) {
+                        heightPct = v
+                        applyAndPush { putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, v) }
+                    }
+                },
+            )
+            WhudSliderRow(
+                label = stringResource(R.string.whud_crop_focus_label),
+                value = cropFocusYPct,
+                range = 0..100,
+                valueText = "$cropFocusYPct%",
+                onValueChange = { v ->
+                    if (v != cropFocusYPct) {
+                        cropFocusYPct = v
+                        applyAndPush { putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, v) }
+                    }
                 },
             )
 
-            WhudSubLabel(stringResource(R.string.whud_size_label))
-            WhudChipRow(
-                items = listOf(
-                    WindshieldHudConfig.SIZE_COMPACT to stringResource(R.string.whud_size_compact),
-                    WindshieldHudConfig.SIZE_MEDIUM to stringResource(R.string.whud_size_medium),
-                    WindshieldHudConfig.SIZE_LARGE to stringResource(R.string.whud_size_large),
-                ),
-                selected = size,
-                onSelect = { v ->
-                    size = v
-                    applyAndPush { putString(WindshieldHudConfig.KEY_SIZE, v) }
+            if (Brand.isStudio) StudioDivider()
+
+            // Granular Visual Appearance Sliders
+            WhudSliderRow(
+                label = stringResource(R.string.whud_opacity_label),
+                value = opacityPct,
+                range = 30..100,
+                valueText = "$opacityPct%",
+                onValueChange = { v ->
+                    if (v != opacityPct) {
+                        opacityPct = v
+                        applyAndPush { putInt(WindshieldHudConfig.KEY_OPACITY_PCT, v) }
+                    }
+                },
+            )
+            WhudSliderRow(
+                label = stringResource(R.string.whud_night_label),
+                value = nightPct,
+                range = 20..100,
+                valueText = "$nightPct%",
+                onValueChange = { v ->
+                    if (v != nightPct) {
+                        nightPct = v
+                        applyAndPush { putInt(WindshieldHudConfig.KEY_NIGHT_PCT, v) }
+                    }
+                },
+            )
+            WhudSliderRow(
+                label = stringResource(R.string.whud_crush_label),
+                value = blackCrush,
+                range = 0..100,
+                valueText = if (blackCrush == 0) stringResource(R.string.whud_crush_off) else "$blackCrush%",
+                onValueChange = { v ->
+                    if (v != blackCrush) {
+                        blackCrush = v
+                        applyAndPush { putInt(WindshieldHudConfig.KEY_BLACK_CRUSH, v) }
+                    }
+                },
+            )
+            WhudSliderRow(
+                label = stringResource(R.string.whud_edge_fade_label),
+                value = edgeFadePct,
+                range = 0..30,
+                valueText = "$edgeFadePct%",
+                onValueChange = { v ->
+                    if (v != edgeFadePct) {
+                        edgeFadePct = v
+                        applyAndPush { putInt(WindshieldHudConfig.KEY_EDGE_FADE_PCT, v) }
+                    }
                 },
             )
 
-            WhudSubLabel(stringResource(R.string.whud_vertical_label))
-            WhudChipRow(
-                items = listOf(
-                    WindshieldHudConfig.VERT_TOP to stringResource(R.string.whud_vert_top),
-                    WindshieldHudConfig.VERT_MIDDLE to stringResource(R.string.whud_vert_middle),
-                    WindshieldHudConfig.VERT_LOW to stringResource(R.string.whud_vert_low),
-                ),
-                selected = vertical,
-                onSelect = { v ->
-                    vertical = v
-                    applyAndPush { putString(WindshieldHudConfig.KEY_VERTICAL, v) }
-                },
-            )
-
-            // Opacity, Night Brightness, and Waze Always-Dark Black Crush
-            WhudSubLabel(stringResource(R.string.whud_opacity_label))
-            WhudChipRow(
-                items = WindshieldHudConfig.OPACITY_OPTIONS.map { it to "$it%" },
-                selected = opacityPct,
-                onSelect = { v ->
-                    opacityPct = v
-                    applyAndPush { putInt(WindshieldHudConfig.KEY_OPACITY_PCT, v) }
-                },
-            )
-
-            WhudSubLabel(stringResource(R.string.whud_night_label))
-            WhudChipRow(
-                items = WindshieldHudConfig.NIGHT_OPTIONS.map { it to "$it%" },
-                selected = nightPct,
-                onSelect = { v ->
-                    nightPct = v
-                    applyAndPush { putInt(WindshieldHudConfig.KEY_NIGHT_PCT, v) }
-                },
-            )
-
-            WhudSubLabel(stringResource(R.string.whud_crush_label))
-            WhudChipRow(
-                items = listOf(
-                    0 to stringResource(R.string.whud_crush_off),
-                    35 to stringResource(R.string.whud_crush_low),
-                    55 to stringResource(R.string.whud_crush_med),
-                    75 to stringResource(R.string.whud_crush_high),
-                ),
-                selected = blackCrush,
-                onSelect = { v ->
-                    blackCrush = v
-                    applyAndPush { putInt(WindshieldHudConfig.KEY_BLACK_CRUSH, v) }
-                },
-            )
+            // Reset layout/visual sliders to tuned Zeekr 7X defaults
+            val resetShape = RoundedCornerShape(10.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(resetShape)
+                    .background(Brand.surface2)
+                    .border(0.7.dp, Brand.cardBorder, resetShape)
+                    .clickable {
+                        WindshieldHudConfig.resetLayoutDefaults(ctx)
+                        cropPreset = WindshieldHudConfig.getCropPreset(ctx)
+                        posXPct = WindshieldHudConfig.getPosXPct(ctx)
+                        posYPct = WindshieldHudConfig.getPosYPct(ctx)
+                        widthPct = WindshieldHudConfig.getWidthPct(ctx)
+                        heightPct = WindshieldHudConfig.getHeightPct(ctx)
+                        cropFocusYPct = WindshieldHudConfig.getCropFocusYPct(ctx)
+                        opacityPct = WindshieldHudConfig.getOpacityPct(ctx)
+                        nightPct = WindshieldHudConfig.getNightBrightnessPct(ctx)
+                        blackCrush = WindshieldHudConfig.getBlackCrush(ctx)
+                        edgeFadePct = WindshieldHudConfig.getEdgeFadePct(ctx)
+                        WindshieldHudStreamer.pushLiveConfig(ctx)
+                    }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.whud_reset_layout_btn),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Brand.muted,
+                )
+            }
 
             if (Brand.isStudio) StudioDivider()
 
@@ -264,6 +341,15 @@ fun WindshieldHudSection(
                 onCheckedChange = { on ->
                     showCameras = on
                     applyAndPush { putBoolean(WindshieldHudConfig.KEY_SHOW_CAMERAS, on) }
+                },
+            )
+            WhudSwitchRow(
+                title = stringResource(R.string.whud_preview_pills_title),
+                subtitle = stringResource(R.string.whud_preview_pills_sub),
+                checked = previewPills,
+                onCheckedChange = { on ->
+                    previewPills = on
+                    applyAndPush { putBoolean(WindshieldHudConfig.KEY_PREVIEW_PILLS, on) }
                 },
             )
         }
@@ -315,6 +401,46 @@ private fun WhudSubLabel(text: String) {
         color = Brand.muted,
         fontWeight = FontWeight.Medium,
     )
+}
+
+@Composable
+private fun WhudSliderRow(
+    label: String,
+    value: Int,
+    range: IntRange,
+    valueText: String,
+    onValueChange: (Int) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                fontSize = 11.5.sp,
+                color = Brand.muted,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = valueText,
+                fontSize = 11.5.sp,
+                color = Brand.accent,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onValueChange(it.roundToInt().coerceIn(range.first, range.last)) },
+            valueRange = range.first.toFloat()..range.last.toFloat(),
+            colors = SliderDefaults.colors(
+                thumbColor = Brand.accent,
+                activeTrackColor = Brand.accent,
+                inactiveTrackColor = Brand.cardBorder,
+            ),
+        )
+    }
 }
 
 @Composable

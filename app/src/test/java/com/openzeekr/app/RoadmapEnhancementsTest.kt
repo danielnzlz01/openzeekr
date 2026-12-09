@@ -373,4 +373,36 @@ class RoadmapEnhancementsTest {
             io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.readStatusPacket(dis),
         )
     }
+
+    @Test
+    fun wazeDistanceFallbackParserAndGranularHudConfigJsonWork() {
+        // Direct raw meters wins when > 0
+        assertEquals(6500, io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.parseDistanceMeters(6500, "1.2", 2))
+        // Display value fallback for Waze KILOMETERS_P1 (3) with decimal dot or comma
+        assertEquals(6500, io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.parseDistanceMeters(0, "6.5", 3))
+        assertEquals(6500, io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.parseDistanceMeters(-1, "6,5 km", 2))
+        // Meters & Miles
+        assertEquals(350, io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.parseDistanceMeters(0, "350", 1))
+        assertEquals(1609, io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.parseDistanceMeters(0, "1.0", 4))
+        // TTA to HH:mm ETA formatting
+        val eta = io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.formatEtaFromTtaSeconds(1560L, 1_700_000_000_000L)
+        assertTrue("Expected HH:mm format, got $eta", eta.matches(Regex("\\d{2}:\\d{2}")))
+        assertEquals("", io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.formatEtaFromTtaSeconds(0L, 1_700_000_000_000L))
+
+        // Granular slider JSON fields serialized cleanly
+        val json = io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.buildConfigJson(
+            true,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.CROP_SPLIT_LEFT_RAIL,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.POS_CENTER,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.SIZE_MEDIUM,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.VERT_MIDDLE,
+            42, 35, 76, 88, 72, 90, 55, 65, 18, true, false, true, true, true,
+        )
+        assertTrue(json.contains("\"posXPct\":42"))
+        assertTrue(json.contains("\"posYPct\":35"))
+        assertTrue(json.contains("\"widthPct\":76"))
+        assertTrue(json.contains("\"heightPct\":88"))
+        assertTrue(json.contains("\"cropFocusYPct\":72"))
+        assertTrue(json.contains("\"previewPills\":true"))
+    }
 }

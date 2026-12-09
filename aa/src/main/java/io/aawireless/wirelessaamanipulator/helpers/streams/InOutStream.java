@@ -108,6 +108,20 @@ public class InOutStream  {
         try { if (instream != null) instream.close(); } catch (Exception ignored) {}
     }
 
+    /**
+     * Hard TCP RST close ({@code SO_LINGER(true, 0)}) used when a peer (such as Gearhead 18.3's
+     * single-connection DHU server on 5277) ignores ByeByeRequest, forcing its blocking socket
+     * pumps to hit immediate {@code ECONNRESET} instead of lingering in {@code CLOSE_WAIT}.
+     */
+    public void closeAbortive() {
+        if (socket != null) {
+            try { if (!socket.isClosed()) socket.setSoLinger(true, 0); } catch (Exception ignored) {}
+            try { socket.close(); } catch (Exception ignored) {}
+        }
+        try { if (outstrem != null) outstrem.close(); } catch (Exception ignored) {}
+        try { if (instream != null) instream.close(); } catch (Exception ignored) {}
+    }
+
     public void write(byte[] data, int i) {
         if (data == null)
             return;
