@@ -177,4 +177,68 @@ public final class AaNavHudStore {
         }
         return true;
     }
+
+    /**
+     * Parses remaining meters from Android Auto's {@code NavigationDistance}, falling back to
+     * {@code display_value} + {@code display_units} when Waze omits or zeroes raw {@code meters}.
+     * Unit ordinals match {@code NavigationDistance.DistanceUnits}: 1=METERS, 2/3=KM, 4/5=MILES,
+     * 6=FEET, 7=YARDS.
+     */
+    public static int parseDistanceMeters(int rawMeters, String displayValue, int displayUnitsValue) {
+        if (rawMeters > 0) return rawMeters;
+        if (displayValue == null) return -1;
+        String cleaned = displayValue.trim().replace(',', '.');
+        if (cleaned.isEmpty()) return -1;
+        // Strip any trailing unit text if present (e.g. "6.5 km")
+        StringBuilder num = new StringBuilder();
+        boolean seenDot = false;
+        for (int i = 0; i < cleaned.length(); i++) {
+            char c = cleaned.charAt(i);
+            if (c >= '0' && c <= '9') {
+                num.append(c);
+            } else if (c == '.' && !seenDot) {
+                seenDot = true;
+                num.append(c);
+            } else if (num.length() > 0) {
+                break;
+            }
+        }
+        if (num.length() == 0) return -1;
+        double val;
+        try {
+            val = Double.parseDouble(num.toString());
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+        if (val <= 0.0) return -1;
+        double mult;
+        switch (displayUnitsValue) {
+            case 2: // KILOMETERS
+            case 3: // KILOMETERS_P1
+                mult = 1000.0;
+                break;
+            case 4: // MILES
+            case 5: // MILES_P1
+                mult = 1609.344;
+                break;
+            case 6: // FEET
+                mult = 0.3048;
+                break;
+            case 7: // YARDS
+                mult = 0.9144;
+                break;
+            case 1: // METERS
+            default:
+                mult = 1.0;
+                break;
+        }
+        return (int) Math.round(val * mult);
+    }
+
+    /** Formats an HH:mm ETA string from {@code time_to_arrival_seconds} when raw ETA text is empty. */
+    public static String formatEtaFromTtaSeconds(long ttaSec, long nowMs) {
+        if (ttaSec <= 0L || ttaSec > 7L * 86400L) return "";
+        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.US);
+        return fmt.format(new java.util.Date(nowMs + ttaSec * 1000L));
+    }
 }

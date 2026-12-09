@@ -91,9 +91,13 @@ public final class EnergyModelTranslator {
         }
     }
 
+    private volatile boolean loggedFirstNavProgress = false;
+
     /** D1/D6: Read-only tap on NavigationStatusService frames (Waze / Maps) for Arrival SoC % & ETA. */
     private void observeNavigationMessage(AAMessage in) {
-        if (!io.aawireless.wirelessaamanipulator.hud.AaHacksConfig.isWazeArrivalSocEnabled(context)) {
+        boolean needNav = io.aawireless.wirelessaamanipulator.hud.AaHacksConfig.isWazeArrivalSocEnabled(context)
+                || io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.isEnabled(context);
+        if (!needNav) {
             io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.setNavActive(false);
             return;
         }
@@ -104,20 +108,43 @@ public final class EnergyModelTranslator {
                 boolean active = st.getStatus() == NavigationStatus.NavigationStatusEnum.ACTIVE
                         || st.getStatus() == NavigationStatus.NavigationStatusEnum.REROUTING;
                 io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.setNavActive(active);
+                if (!active) loggedFirstNavProgress = false;
             } else if (msgId == NavigationStatusMessageId.INSTRUMENT_CLUSTER_NAVIGATION_CURRENT_POSITION_VALUE) {
                 NavigationCurrentPosition pos = NavigationCurrentPosition.parseFrom(in.getData());
                 if (pos.getDestinationDistancesCount() > 0) {
                     NavigationDestinationDistance dd = pos.getDestinationDistances(0);
-                    int meters = dd.hasDistance() && dd.getDistance().hasMeters() ? dd.getDistance().getMeters() : -1;
+                    int rawM = dd.hasDistance() && dd.getDistance().hasMeters() ? dd.getDistance().getMeters() : -1;
+                    String dispVal = dd.hasDistance() && dd.getDistance().hasDisplayValue() ? dd.getDistance().getDisplayValue() : "";
+                    int dispUnit = dd.hasDistance() && dd.getDistance().hasDisplayUnits()
+                            ? dd.getDistance().getDisplayUnits().getNumber() : 0;
+                    int meters = io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.parseDistanceMeters(
+                            rawM, dispVal, dispUnit);
                     long tta = dd.hasTimeToArrivalSeconds() ? dd.getTimeToArrivalSeconds() : -1L;
-                    String eta = dd.hasEstimatedTimeAtArrival() ? dd.getEstimatedTimeAtArrival() : "";
+                    String eta = dd.hasEstimatedTimeAtArrival() ? dd.getEstimatedTimeAtArrival().trim() : "";
+                    if (eta.isEmpty() && tta > 0L) {
+                        eta = io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.formatEtaFromTtaSeconds(
+                                tta, System.currentTimeMillis());
+                    }
                     io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateDestinationProgress(meters, tta, eta);
+                    if (!loggedFirstNavProgress) {
+                        loggedFirstNavProgress = true;
+                        Integer arr = io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.currentArrivalSocPct();
+                        io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Nav",
+                                "ch=" + (in.getChannel() & 0xFF) + " rem=" + meters + "m (raw=" + rawM
+                                        + " disp='" + dispVal + "' u=" + dispUnit + ") tta=" + tta
+                                        + "s eta='" + eta + "' soc=" + io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.getVehicleSocPct()
+                                        + "% arr=" + (arr != null ? arr + "%" : "null"));
+                    }
                 }
-                if (pos.hasStepDistance() && pos.getStepDistance().hasDistance()
-                        && pos.getStepDistance().getDistance().hasMeters()) {
+                if (pos.hasStepDistance() && pos.getStepDistance().hasDistance()) {
+                    NavigationDistance sd = pos.getStepDistance().getDistance();
+                    int stepM = io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.parseDistanceMeters(
+                            sd.hasMeters() ? sd.getMeters() : -1,
+                            sd.hasDisplayValue() ? sd.getDisplayValue() : "",
+                            sd.hasDisplayUnits() ? sd.getDisplayUnits().getNumber() : 0);
                     io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateNextTurn(
                             pos.hasCurrentRoad() ? pos.getCurrentRoad().getName() : null,
-                            pos.getStepDistance().getDistance().getMeters());
+                            stepM);
                 }
             } else if (msgId == NavigationStatusMessageId.INSTRUMENT_CLUSTER_NAVIGATION_STATE_VALUE) {
                 NavigationState state = NavigationState.parseFrom(in.getData());

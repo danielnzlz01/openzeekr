@@ -89,6 +89,12 @@
     <string name="whud_vert_top">Arriba</string>
     <string name="whud_vert_middle">Centro</string>
     <string name="whud_vert_low">Abajo</string>
+    <string name="whud_pos_x_label">Posición horizontal (X)</string>
+    <string name="whud_pos_y_label">Posición vertical (Y)</string>
+    <string name="whud_width_label">Ancho de proyección</string>
+    <string name="whud_height_label">Alto de proyección</string>
+    <string name="whud_crop_focus_label">Enfoque flecha de Waze (recorte vertical)</string>
+    <string name="whud_edge_fade_label">Difuminado de bordes</string>
     <string name="whud_opacity_label">Opacidad de día</string>
     <string name="whud_night_label">Brillo nocturno</string>
     <string name="whud_crush_label">Transparencia del fondo oscuro (Waze Oscuro)</string>
@@ -96,14 +102,17 @@
     <string name="whud_crush_low">Bajo</string>
     <string name="whud_crush_med">Medio</string>
     <string name="whud_crush_high">Alto</string>
+    <string name="whud_reset_layout_btn">Restablecer controles</string>
     <string name="whud_autofade_blindspot_title">Ocultar con cámara de punto ciego</string>
     <string name="whud_autofade_blindspot_sub">Oculta temporalmente el HUD de Waze mientras la cámara lateral está activa en Display 3.</string>
     <string name="whud_only_nav_title">Mostrar solo al navegar</string>
     <string name="whud_only_nav_sub">Mantiene limpio el parabrisas cuando manejas sin una ruta activa en Waze.</string>
     <string name="whud_show_arrival_title" formatted="false">Mostrar batería al llegar (%) y ETA</string>
-    <string name="whud_show_arrival_sub" formatted="false">Muestra Arr % por color, hora de llegada y distancia restante justo debajo del mini-mapa.</string>
+    <string name="whud_show_arrival_sub" formatted="false">Muestra Arr % por color, hora de llegada y distancia restante junto al mini-mapa.</string>
     <string name="whud_show_cameras_title">Mostrar Fotocívicas de México y Policía</string>
-    <string name="whud_show_cameras_sub">Añade avisos de alto contraste con distancia (en rojo si superas el límite).</string>
+    <string name="whud_show_cameras_sub">Añade avisos de alto contraste al acercarte a cámaras/policía (en rojo si superas el límite).</string>
+    <string name="whud_preview_pills_title">Vista previa de avisos en HUD</string>
+    <string name="whud_preview_pills_sub" formatted="false">Muestra avisos de ejemplo de Arr % y Cámara estacionado para ajustar su posición en vivo.</string>
 
     <!-- AA Diagnostic Log -->
     <string name="aa_diag_header">Registro de diagnóstico Android Auto</string>

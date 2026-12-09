@@ -138,14 +138,25 @@ public class AASimulator extends Thread{
                     while (!byeByeAcked && (left = end - System.currentTimeMillis()) > 0) byeLock.wait(left);
                 }
                 Log.d("AASimulator", name + (byeByeAcked ? ": <- ByeByeResponse, closing"
-                        : ": no ByeByeResponse within " + waitMs + "ms, closing anyway"));
+                        : ": no ByeByeResponse within " + waitMs + "ms, forcing RST close"));
+                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log(
+                        name,
+                        byeByeAcked ? "ByeBye ACKed -> clean close" : "ByeBye timed out (" + waitMs + "ms) -> RST close");
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } catch (Exception e) {
                 Log.w("AASimulator", name + ": ByeBye send failed (" + e + "), closing anyway");
             }
         }
-        try { if (stream != null) stream.close(); } catch (Exception ignored) {}
+        try {
+            if (stream != null) {
+                if (sessionLive && !byeByeAcked) {
+                    stream.closeAbortive();
+                } else {
+                    stream.close();
+                }
+            }
+        } catch (Exception ignored) {}
         outThread.shutdownNow();
         interrupt();
     }

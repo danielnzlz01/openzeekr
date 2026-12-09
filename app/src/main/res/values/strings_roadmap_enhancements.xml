@@ -89,6 +89,12 @@
     <string name="whud_vert_top">Top</string>
     <string name="whud_vert_middle">Middle</string>
     <string name="whud_vert_low">Low</string>
+    <string name="whud_pos_x_label">Horizontal position (X)</string>
+    <string name="whud_pos_y_label">Vertical position (Y)</string>
+    <string name="whud_width_label">Projection width</string>
+    <string name="whud_height_label">Projection height</string>
+    <string name="whud_crop_focus_label">Waze car-arrow focus (vertical crop)</string>
+    <string name="whud_edge_fade_label">Edge feather fade</string>
     <string name="whud_opacity_label">Day opacity</string>
     <string name="whud_night_label">Night brightness</string>
     <string name="whud_crush_label">Dark background transparency (Waze Dark)</string>
@@ -96,14 +102,17 @@
     <string name="whud_crush_low">Low</string>
     <string name="whud_crush_med">Med</string>
     <string name="whud_crush_high">High</string>
+    <string name="whud_reset_layout_btn">Reset sliders to defaults</string>
     <string name="whud_autofade_blindspot_title">Auto-fade during blind-spot camera</string>
     <string name="whud_autofade_blindspot_sub">Temporarily hides the Waze HUD while turn-signal / blind-spot camera is active on Display 3.</string>
     <string name="whud_only_nav_title">Only show while navigating</string>
     <string name="whud_only_nav_sub">Keeps the windshield clear when cruising without an active Waze route.</string>
     <string name="whud_show_arrival_title" formatted="false">Show Arrival SoC % &amp; ETA strip</string>
-    <string name="whud_show_arrival_sub" formatted="false">Displays color-coded Arr %, ETA, and remaining distance right under the mini-map.</string>
+    <string name="whud_show_arrival_sub" formatted="false">Displays color-coded Arr %, ETA, and remaining distance around the mini-map.</string>
     <string name="whud_show_cameras_title">Show Mexico Fotocívicas &amp; Police pill</string>
-    <string name="whud_show_cameras_sub">Adds high-contrast camera/police distance callouts (turns red if overspeed).</string>
+    <string name="whud_show_cameras_sub">Adds high-contrast camera/police distance callouts when approaching ahead (turns red if overspeed).</string>
+    <string name="whud_preview_pills_title">Preview sample pills on HUD</string>
+    <string name="whud_preview_pills_sub" formatted="false">Shows sample Arr % and Camera pills while parked so you can tune placement live.</string>
 
     <!-- AA Diagnostic Log -->
     <string name="aa_diag_header">Android Auto Diagnostic Log</string>
