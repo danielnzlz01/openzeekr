@@ -257,19 +257,22 @@ fun AaProTweaksSection(
         }
     }
 
-    if (Brand.isStudio) {
-        StudioCard(modifier) {
-            StudioCardTitle(
-                stringResource(R.string.aa_hacks_header),
-                stringResource(R.string.aa_hacks_header_sub),
-            )
-            content()
-        }
-    } else {
-        CockpitCard(modifier) {
-            SectionHeader(stringResource(R.string.aa_hacks_header))
-            Text(stringResource(R.string.aa_hacks_header_sub), fontSize = 11.5.sp, color = Brand.muted)
-            content()
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        WindshieldHudSection()
+        if (Brand.isStudio) {
+            StudioCard {
+                StudioCardTitle(
+                    stringResource(R.string.aa_hacks_header),
+                    stringResource(R.string.aa_hacks_header_sub),
+                )
+                content()
+            }
+        } else {
+            CockpitCard {
+                SectionHeader(stringResource(R.string.aa_hacks_header))
+                Text(stringResource(R.string.aa_hacks_header_sub), fontSize = 11.5.sp, color = Brand.muted)
+                content()
+            }
         }
     }
 }

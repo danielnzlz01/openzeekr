@@ -36,4 +36,7 @@ public interface ServiceThreadPair {
     /** The phone's OWN IPv4 address on the car Wi-Fi (e.g. 192.168.x.y), or null. */
     default String getOwnCarNetworkIp() { return null; }
 
+    /** Passive read-only tap for phone->car video messages (Windshield AR-HUD tee). */
+    default void onPhoneVideoMessage(AAMessage msg) {}
+
 }

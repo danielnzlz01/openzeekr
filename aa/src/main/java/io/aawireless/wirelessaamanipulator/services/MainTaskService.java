@@ -73,6 +73,8 @@ public class MainTaskService extends Service implements ServiceThreadPair {
     private volatile io.aawireless.wirelessaamanipulator.hud.waze.WazePoller wazePoller;
     private volatile io.aawireless.wirelessaamanipulator.hud.HudState hudState;
     private volatile io.aawireless.wirelessaamanipulator.hud.ClusterVideoSession clusterVideoSession;
+    private volatile io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer windshieldHudStreamer;
+    private volatile String carIp;
 
 
     private static final String TAG="MainTaskService";
@@ -545,6 +547,9 @@ public class MainTaskService extends Service implements ServiceThreadPair {
     private float temp=20f;
     @Override
     public void onTcpConnected(Socket socket) {
+        if (socket != null && socket.getInetAddress() != null) {
+            carIp = socket.getInetAddress().getHostAddress();
+        }
         // New car session: forget the previous car's cluster/sensor ids before anything
         // (cluster supervisor, translator) can act on them. Re-learned from this car's SDR.
         io.aawireless.wirelessaamanipulator.hud.ClusterInfo.reset();
@@ -660,65 +665,82 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         t.start();
     }
 
-    /** Start the Waze poller + cluster injector once (idempotent). */
+    /** Start the Waze poller + cluster injector + windshield AR-HUD streamer once (idempotent). */
     private synchronized void startHud() {
         android.content.SharedPreferences prefs = getSharedPreferences("AA_SETTINGS", MODE_PRIVATE);
 
         // "Replace maps with traffic info" - only hijack the cluster video when enabled.
         boolean replaceMaps = prefs.getBoolean("replace_maps", true);
+        boolean windshieldHud = io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.isEnabled(this);
         io.aawireless.wirelessaamanipulator.hud.HudConfig.ownCluster = replaceMaps;
-        if (!replaceMaps) {
-            Log.d(TAG, "Replace-maps disabled - cluster HUD off (native maps left intact)");
-            return;
+
+        if (replaceMaps || windshieldHud) {
+            // Waze API key comes from settings; fall back to the build-time key if present.
+            String key = prefs.getString("waze_api_key", "");
+            if (key == null || key.trim().isEmpty()) {
+                key = io.aawireless.wirelessaamanipulator.BuildConfig.WAZE_API_KEY;
+            }
+            String trimmedKey = (key != null) ? key.trim() : "";
+            if (!trimmedKey.isEmpty()) {
+                long pollMs = prefs.getInt("waze_interval_sec", 300) * 1000L;
+                if (wazePoller == null) {
+                    wazePoller = new io.aawireless.wirelessaamanipulator.hud.waze.WazePoller(this, trimmedKey, pollMs);
+                    wazePoller.start();
+                }
+            } else {
+                Log.i(TAG, "No Waze API key set - starting HUD in speed-cameras-only mode");
+            }
+            if (hudState == null) {
+                hudState = new io.aawireless.wirelessaamanipulator.hud.HudState(this, wazePoller);
+                hudState.start();
+            }
+            // Cached cameras load immediately (fast, local file - no network).
+            Thread gatsoCache = new Thread(() ->
+                    io.aawireless.wirelessaamanipulator.hud.GatsoUpdater.loadCacheIfPresent(getApplicationContext()),
+                    "gatso-cache");
+            gatsoCache.setPriority(Thread.MIN_PRIORITY);
+            gatsoCache.setDaemon(true);
+            gatsoCache.start();
         }
 
-        // Waze API key comes from settings; fall back to the build-time key if present.
-        String key = prefs.getString("waze_api_key", "");
-        if (key == null || key.trim().isEmpty()) {
-            key = io.aawireless.wirelessaamanipulator.BuildConfig.WAZE_API_KEY;
-        }
-        // Fixed speed cameras (GatsoUpdater / OSM feeds) do NOT need a Waze key, so keep the cluster
-        // HUD running in cameras-only mode when no Waze key is configured - only the live police layer
-        // needs Waze. (Previously we returned early here, which also left GATSO cameras unrendered.)
-        String trimmedKey = (key != null) ? key.trim() : "";
-        if (!trimmedKey.isEmpty()) {
-            long pollMs = prefs.getInt("waze_interval_sec", 300) * 1000L;
-            if (wazePoller == null) {
-                wazePoller = new io.aawireless.wirelessaamanipulator.hud.waze.WazePoller(this, trimmedKey, pollMs);
-                wazePoller.start();
-            }
-        } else {
-            Log.i(TAG, "No Waze API key set - starting cluster HUD in speed-cameras-only mode");
-        }
-        if (hudState == null) {
-            hudState = new io.aawireless.wirelessaamanipulator.hud.HudState(this, wazePoller);
-            hudState.start();
-        }
-        if (clusterVideoSession == null) {
+        if (replaceMaps && clusterVideoSession == null) {
             clusterVideoSession = new io.aawireless.wirelessaamanipulator.hud.ClusterVideoSession(this, hudState);
             // The GATSO network update runs ONLY once video is streaming, off the video
             // path (over cellular), so it can never interfere with projection bring-up.
             clusterVideoSession.setOnStreaming(() ->
                     io.aawireless.wirelessaamanipulator.hud.GatsoUpdater.update(getApplicationContext()));
             clusterVideoSession.start();
+            Log.d(TAG, "Police HUD started");
+        } else if (!replaceMaps) {
+            Log.d(TAG, "Replace-maps disabled - cluster HUD off (native maps left intact)");
         }
-        // Cached cameras load immediately (fast, local file - no network).
-        Thread gatsoCache = new Thread(() ->
-                io.aawireless.wirelessaamanipulator.hud.GatsoUpdater.loadCacheIfPresent(getApplicationContext()),
-                "gatso-cache");
-        gatsoCache.setPriority(Thread.MIN_PRIORITY);
-        gatsoCache.setDaemon(true);
-        gatsoCache.start();
-        Log.d(TAG, "Police HUD started");
+
+        // Always attach the Windshield AR-HUD streamer while AA is live; it stays idle with zero
+        // traffic when disabled and starts streaming immediately if toggled ON mid-drive.
+        if (windshieldHudStreamer == null && carIp != null && !carIp.isEmpty()) {
+            windshieldHudStreamer = new io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer(
+                    this, getCarNetwork(), carIp, hudState);
+            windshieldHudStreamer.start();
+        }
     }
 
     private synchronized void stopHud() {
+        try { if (windshieldHudStreamer != null) windshieldHudStreamer.stop(); } catch (Exception ignored) {}
         try { if (clusterVideoSession != null) clusterVideoSession.stop(); } catch (Exception ignored) {}
         try { if (hudState != null) hudState.stop(); } catch (Exception ignored) {}
         try { if (wazePoller != null) wazePoller.stop(); } catch (Exception ignored) {}
+        windshieldHudStreamer = null;
         clusterVideoSession = null;
         hudState = null;
         wazePoller = null;
+    }
+
+    @Override
+    public void onPhoneVideoMessage(AAMessage msg) {
+        io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer s = windshieldHudStreamer;
+        if (s != null) {
+            s.onPhoneMessage(msg);
+        }
     }
 
     @Override

@@ -6,13 +6,16 @@ import android.content.Intent
 import android.net.Uri
 import com.openzeekr.app.R
 import com.openzeekr.app.carbridge.CarBridgeStore
+import com.openzeekr.app.carbridge.CarBtBridgeClient
 import com.openzeekr.app.carlogs.CarLogsStore
+import com.openzeekr.app.sentryntfy.SentryNtfyStore
 import com.openzeekr.app.util.CarNotificationCategory
 import com.openzeekr.app.util.CarNotifier
 import com.openzeekr.app.util.Logx
 import io.aawireless.wirelessaamanipulator.hud.AaHacksConfig
 import io.aawireless.wirelessaamanipulator.hud.AaNavHudStore
 import io.aawireless.wirelessaamanipulator.hud.CarLocationStore
+import io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -46,7 +49,8 @@ data class MarkedCameraEntry(
 /**
  * Connects OpenZeekr's live vehicle telemetry (BT ECARX + Zeekr Cloud + CarLogsStore) to the
  * `:aa` module's [AaNavHudStore], raises low-arrival-battery heads-up alerts with a 1-tap Waze
- * EV charger search action, and logs spotted cameras in `mexico-open-streetcameras` CSV format.
+ * EV charger search action, syncs the derived Windshield AR-HUD auth token, and logs spotted
+ * cameras in `mexico-open-streetcameras` CSV format.
  */
 object AaHacksBridge {
 
@@ -57,9 +61,22 @@ object AaHacksBridge {
     fun init(context: Context) {
         val appCtx = context.applicationContext
         syncCarParams(appCtx)
+        syncWindshieldAuthToken(appCtx)
         AaNavHudStore.setLowArrivalListener { arrivalSocPct, remainingMeters, etaDisplay ->
             postLowArrivalNotification(appCtx, arrivalSocPct, remainingMeters, etaDisplay)
         }
+    }
+
+    /**
+     * Derives the non-reversible 128-bit SHA-256 auth token from the paired `ntfy` topic and
+     * mirrors ONLY the derived hash into `:aa`'s [WindshieldHudConfig] (never stores raw topic).
+     */
+    fun syncWindshieldAuthToken(context: Context): Boolean {
+        val appCtx = context.applicationContext
+        val topic = runCatching { SentryNtfyStore.get(appCtx).current().topic.trim() }.getOrDefault("")
+        val token = if (topic.isNotEmpty()) CarBtBridgeClient.computeAuthToken(topic) else ""
+        WindshieldHudConfig.setAuthToken(appCtx, token)
+        return token.isNotEmpty()
     }
 
     /** Syncs battery capacity, recent average Wh/km, and latest BT/Cloud SoC into `:aa`. */

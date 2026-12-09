@@ -60,4 +60,48 @@
     <string name="aa_hacks_share_cameras_btn">Compartir CSV</string>
     <string name="aa_hacks_mark_cam_ok">Cámara guardada (@%1$d km/h)</string>
     <string name="aa_hacks_mark_cam_no_gps">Esperando señal GPS activa de AA del auto</string>
+
+    <!-- Phase E: Windshield AR-HUD ("Dream Setup") -->
+    <string name="whud_header">AR-HUD Parabrisas (Mapa Waze)</string>
+    <string name="whud_header_sub">Proyecta el mapa oscuro de Waze y avisos vectoriales por Wi-Fi AA 5 GHz a Zeekr Shortcut en Display 3.</string>
+    <string name="whud_status_off">Apagado</string>
+    <string name="whud_status_no_token">Falta ntfy</string>
+    <string name="whud_status_waiting_aa">Esperando AA</string>
+    <string name="whud_status_connecting">Conectando…</string>
+    <string name="whud_status_streaming">En vivo</string>
+    <string name="whud_enable_title">Proyectar Waze en el HUD del parabrisas</string>
+    <string name="whud_enable_sub">Recorta el mapa de Waze en Display 3 con fondo oscuro transparente en el vidrio. Cambios en vivo.</string>
+    <string name="whud_no_token_hint">Configura primero tu tema ntfy de Centinela en Seguridad — OpenZeekr usa su hash SHA-256 para autenticar con Zeekr Shortcut.</string>
+    <string name="whud_crop_label">Recorte del mapa de Waze</string>
+    <string name="whud_crop_split_left">Dividido · Barra izq.</string>
+    <string name="whud_crop_split_bottom">Dividido · Barra inf.</string>
+    <string name="whud_crop_full_left">Completo · Barra izq.</string>
+    <string name="whud_crop_full_bottom">Completo · Barra inf.</string>
+    <string name="whud_position_label">Posición horizontal en HUD</string>
+    <string name="whud_pos_left">Izquierda</string>
+    <string name="whud_pos_center">Centro</string>
+    <string name="whud_pos_right">Derecha</string>
+    <string name="whud_size_label">Tamaño del mini-mapa</string>
+    <string name="whud_size_compact">Compacto</string>
+    <string name="whud_size_medium">Mediano</string>
+    <string name="whud_size_large">Grande</string>
+    <string name="whud_vertical_label">Alineación vertical</string>
+    <string name="whud_vert_top">Arriba</string>
+    <string name="whud_vert_middle">Centro</string>
+    <string name="whud_vert_low">Abajo</string>
+    <string name="whud_opacity_label">Opacidad de día</string>
+    <string name="whud_night_label">Brillo nocturno</string>
+    <string name="whud_crush_label">Transparencia del fondo oscuro (Waze Oscuro)</string>
+    <string name="whud_crush_off">No</string>
+    <string name="whud_crush_low">Bajo</string>
+    <string name="whud_crush_med">Medio</string>
+    <string name="whud_crush_high">Alto</string>
+    <string name="whud_autofade_blindspot_title">Ocultar con cámara de punto ciego</string>
+    <string name="whud_autofade_blindspot_sub">Oculta temporalmente el HUD de Waze mientras la cámara lateral está activa en Display 3.</string>
+    <string name="whud_only_nav_title">Mostrar solo al navegar</string>
+    <string name="whud_only_nav_sub">Mantiene limpio el parabrisas cuando manejas sin una ruta activa en Waze.</string>
+    <string name="whud_show_arrival_title" formatted="false">Mostrar batería al llegar (%) y ETA</string>
+    <string name="whud_show_arrival_sub" formatted="false">Muestra Arr % por color, hora de llegada y distancia restante justo debajo del mini-mapa.</string>
+    <string name="whud_show_cameras_title">Mostrar Fotocívicas de México y Policía</string>
+    <string name="whud_show_cameras_sub">Añade avisos de alto contraste con distancia (en rojo si superas el límite).</string>
 </resources>

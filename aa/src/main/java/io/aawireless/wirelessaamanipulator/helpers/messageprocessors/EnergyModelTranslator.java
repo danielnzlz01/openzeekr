@@ -317,6 +317,17 @@ public final class EnergyModelTranslator {
                         .append(" displayId=").append(sink.getDisplayId())
                         .append(" videoConfigs=").append(sink.getVideoConfigsCount());
 
+                boolean isMainDisplay = !sink.hasDisplayType() || sink.getDisplayType() == DisplayType.DISPLAY_TYPE_MAIN;
+                if (isMainDisplay && sink.getVideoConfigsCount() > 0) {
+                    int nMain = sink.getVideoConfigsCount();
+                    int[][] mainCfgs = new int[nMain][];
+                    for (int c = 0; c < nMain; c++) {
+                        mainCfgs[c] = resolutionToWh(sink.getVideoConfigs(c).getCodecResolution());
+                    }
+                    io.aawireless.wirelessaamanipulator.hud.ClusterInfo.setVideoMain(
+                            svc.getId(), mainCfgs[0][0], mainCfgs[0][1], mainCfgs);
+                }
+
                 boolean isClusterOrHud = sink.getDisplayType() == DisplayType.DISPLAY_TYPE_CLUSTER
                         || sink.getDisplayType() == DisplayType.DISPLAY_TYPE_AUXILIARY;
                 // Prefer DISPLAY_TYPE_CLUSTER when both exist, but accept DISPLAY_TYPE_AUXILIARY when the

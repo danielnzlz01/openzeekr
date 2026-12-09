@@ -242,4 +242,91 @@ class RoadmapEnhancementsTest {
         val driving = stuckDark.copy(screenOn = true, speedKmh = 45, sentry = 0, recording = true)
         assertNull(com.openzeekr.app.carbridge.CarBridgeStore.applyCloudSentryToLiveStatus(driving, armed = false))
     }
+
+    @Test
+    fun aaVideoReassemblerReconstructsFragmentedAndSingleFrames() {
+        val r = io.aawireless.wirelessaamanipulator.hud.AaVideoReassembler()
+        val single = r.feed(
+            io.aawireless.wirelessaamanipulator.helpers.Constants.FLAG_ALL,
+            1,
+            byteArrayOf(0, 0, 0, 1, 0x67),
+        )
+        assertNotNull(single)
+        assertEquals(1, single!!.messageId)
+        assertEquals(5, single.payload.size)
+
+        // Multi-fragment FIRST -> MIDDLE -> LAST
+        assertNull(
+            r.feed(
+                io.aawireless.wirelessaamanipulator.helpers.Constants.FLAG_FIRST,
+                0,
+                byteArrayOf(1, 2, 3),
+            ),
+        )
+        assertNull(
+            r.feed(
+                io.aawireless.wirelessaamanipulator.helpers.Constants.FLAG_MIDDLE,
+                0,
+                byteArrayOf(4, 5),
+            ),
+        )
+        val joined = r.feed(
+            io.aawireless.wirelessaamanipulator.helpers.Constants.FLAG_LAST,
+            0,
+            byteArrayOf(6, 7, 8),
+        )
+        assertNotNull(joined)
+        assertEquals(0, joined!!.messageId)
+        assertEquals(listOf<Byte>(1, 2, 3, 4, 5, 6, 7, 8), joined.payload.toList())
+    }
+
+    @Test
+    fun windshieldHudConfigAndForwardAlertTelemetryFormatCorrectly() {
+        val cfgJson = io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.buildConfigJson(
+            true,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.CROP_SPLIT_LEFT_RAIL,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.POS_CENTER,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.SIZE_MEDIUM,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.VERT_MIDDLE,
+            85,
+            60,
+            55,
+            14,
+            false,
+            false,
+            true,
+            true,
+        )
+        assertTrue(cfgJson.contains("\"cropPreset\":\"split_left_rail\""))
+        assertTrue(cfgJson.contains("\"autoFadeOnBlindSpot\":false"))
+        assertTrue(cfgJson.contains("\"blackCrush\":55"))
+
+        // Car heading North (0 deg) at (19.4000, -99.1000)
+        // Marker 1: 300 m due North (19.4027, -99.1000) speed cam 80
+        // Marker 2: 200 m due East (behind/side 90 deg -> ignored)
+        val markers = listOf(
+            HudMarker("camN", HudMarker.Kind.CAMERA, 19.4027, -99.1000, -1, 0, 80),
+            HudMarker("camE", HudMarker.Kind.CAMERA, 19.4000, -99.0980, -1, 0, 60),
+        )
+        val alert = io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.findClosestForwardAlert(
+            markers,
+            19.4000,
+            -99.1000,
+            0.0,
+            85.0,
+            600,
+        )
+        assertNotNull(alert)
+        assertEquals("CAMERA", alert!!.kind)
+        assertEquals(80, alert.speed)
+        assertTrue(alert.overspeed)
+
+        val telJson = io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.buildTelemetryJson(
+            true, 44, false, "18:42", 12400, "Av. Reforma", 350, 85, alert, "main",
+        )
+        assertTrue(telJson.contains("\"arrSoc\":44"))
+        assertTrue(telJson.contains("\"alertKind\":\"CAMERA\""))
+        assertTrue(telJson.contains("\"overspeed\":true"))
+        assertTrue(telJson.contains("\"src\":\"main\""))
+    }
 }

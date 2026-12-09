@@ -257,6 +257,8 @@ public class CarSimulator extends AASimulator{
                 AAMessage message = new AAMessage(inoutstream.readraw(), ssl);
                 sessionLive = true;   // gearhead is talking encrypted -> a ByeBye will be understood
                 if (consumeOwnByeByeResponse(message)) continue;   // answer to OUR ByeBye: don't relay
+                // Passive read-only tap for Windshield AR-HUD (non-blocking, never mutates message).
+                other.onPhoneVideoMessage(message);
                 // Visibility: what does gearhead send on the cluster channel? (open/setup)
                 int vcl = io.aawireless.wirelessaamanipulator.hud.ClusterInfo.getVideoClusterServiceId();
                 if (vcl >= 0 && (message.channel & 0xFF) == (vcl & 0xFF)) {
