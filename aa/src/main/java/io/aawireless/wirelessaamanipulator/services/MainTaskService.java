@@ -225,6 +225,8 @@ public class MainTaskService extends Service implements ServiceThreadPair {
                             // through gearhead's shared socketpair fd). Capture the field locally to
                             // avoid a race with teardown; closeGearheadLink() is idempotent + safe.
                             io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("WiFi", "Car Wi-Fi lost -> closing Gearhead link");
+                            io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer hud = windshieldHudStreamer;
+                            if (hud != null) hud.onCarWifiLost();
                             AASimulator c = car;
                             if (c instanceof CarSimulator) {
                                 Log.w(TAG, "Car WiFi lost -> proactively closing the gearhead 5277 link");
@@ -730,7 +732,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         // traffic when disabled and starts streaming immediately if toggled ON mid-drive.
         if (windshieldHudStreamer == null && carIp != null && !carIp.isEmpty()) {
             windshieldHudStreamer = new io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer(
-                    this, getCarNetwork(), carIp, hudState);
+                    this, this, carIp, hudState);
             windshieldHudStreamer.start();
         }
     }
