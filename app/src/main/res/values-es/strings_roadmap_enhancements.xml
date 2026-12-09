@@ -63,14 +63,14 @@
 
     <!-- Phase E: Windshield AR-HUD ("Dream Setup") -->
     <string name="whud_header">AR-HUD Parabrisas (Mapa Waze)</string>
-    <string name="whud_header_sub">Proyecta el mapa oscuro de Waze y avisos vectoriales por Wi-Fi AA 5 GHz a Zeekr Shortcut en Display 3.</string>
+    <string name="whud_header_sub">Proyecta el mapa oscuro limpio de Waze por Wi-Fi AA 5 GHz a Zeekr Shortcut en Display 3.</string>
     <string name="whud_status_off">Apagado</string>
     <string name="whud_status_no_token">Falta ntfy</string>
     <string name="whud_status_waiting_aa">Esperando AA</string>
     <string name="whud_status_connecting">Conectando…</string>
     <string name="whud_status_streaming">En vivo</string>
     <string name="whud_enable_title">Proyectar Waze en el HUD del parabrisas</string>
-    <string name="whud_enable_sub">Recorta el mapa de Waze en Display 3 con fondo oscuro transparente en el vidrio. Cambios en vivo.</string>
+    <string name="whud_enable_sub">Proyecta el mapa de Waze en Display 3 con fondo oscuro transparente en el vidrio. Cambios en vivo.</string>
     <string name="whud_no_token_hint">Configura primero tu tema ntfy de Centinela en Seguridad — OpenZeekr usa su hash SHA-256 para autenticar con Zeekr Shortcut.</string>
     <string name="whud_crop_label">Recorte del mapa de Waze</string>
     <string name="whud_crop_split_left">Dividido · Barra izq.</string>
@@ -91,9 +91,10 @@
     <string name="whud_vert_low">Abajo</string>
     <string name="whud_pos_x_label">Posición horizontal (X)</string>
     <string name="whud_pos_y_label">Posición vertical (Y)</string>
-    <string name="whud_width_label">Ancho de proyección</string>
+    <string name="whud_width_label">Ancho de proyección (1:1 panorámico)</string>
     <string name="whud_height_label">Alto de proyección</string>
-    <string name="whud_crop_focus_label">Enfoque flecha de Waze (recorte vertical)</string>
+    <string name="whud_zoom_label">Zoom del mapa</string>
+    <string name="whud_crop_focus_label">Desplazamiento vertical (flecha del auto)</string>
     <string name="whud_edge_fade_label">Difuminado de bordes</string>
     <string name="whud_opacity_label">Opacidad de día</string>
     <string name="whud_night_label">Brillo nocturno</string>

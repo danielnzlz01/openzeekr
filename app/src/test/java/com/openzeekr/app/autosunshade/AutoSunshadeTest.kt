@@ -471,6 +471,38 @@ class AutoSunshadeTest {
         assertTrue(json.contains("\"covered\":true"))
     }
 
+    @Test fun coveredGarageParkedSkipAllowsDaytimeDriveCatchUp() {
+        val todayKey = "2026-12-02:SUNRISE"
+        val lastNightKey = "2026-12-01:SUNSET"
+        val sunnySky = CloudySkyClient.SkySnapshot(cloudCoverPct = 10, weatherCode = 0, directRadiationWm2 = 620.0)
+        val cloudySky = CloudySkyClient.SkySnapshot(cloudCoverPct = 95, weatherCode = 3, directRadiationWm2 = 25.0)
+
+        // Parked sunrise skipped inside covered garage -> parkedSkippedSunriseKey is set,
+        // while lastCompletedPeriodKey stays on previous night's SUNSET!
+        val afterCoveredSkip = AutoSunshadeConfig(
+            enabled = true,
+            managedInCarByShortcut = true,
+            cloudyDayOpenEnabled = true,
+            skipTrustedAreas = true,
+            coveredZoneNames = setOf("Home Garage"),
+            nightTripOpenedKey = lastNightKey,
+            lastCompletedPeriodKey = lastNightKey,
+            parkedSkippedSunriseKey = todayKey,
+        )
+
+        // Sunny daytime drive -> missedSunrise is true -> CloseMissedSunrise fires!
+        assertEquals(
+            DaytimeBtDecision.CloseMissedSunrise,
+            AutoSunshadeStore.resolveDaytimeBtConnect(afterCoveredSkip, todayKey, interiorTempC = null, sky = sunnySky),
+        )
+
+        // Cloudy daytime drive -> keeps open & arms cloudy tracking!
+        assertEquals(
+            DaytimeBtDecision.OpenForCloudySky(cloudySky),
+            AutoSunshadeStore.resolveDaytimeBtConnect(afterCoveredSkip, todayKey, interiorTempC = null, sky = cloudySky),
+        )
+    }
+
     private fun assertTimeNear(actual: LocalTime, expected: LocalTime, toleranceMin: Int) {
         val diff = kotlin.math.abs(actual.toSecondOfDay() - expected.toSecondOfDay())
         assertTrue(

@@ -14,7 +14,7 @@ public final class HudConfig {
      * ourselves. Keep false until the video session is actually wired, otherwise the
      * cluster just goes blank/native with nothing replacing it.
      */
-    public static volatile boolean ownCluster = true;
+    public static volatile boolean ownCluster = false;
 
     /**
      * First-bring-up aid: stream a bright moving test pattern instead of the compass,

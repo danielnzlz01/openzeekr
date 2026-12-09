@@ -389,20 +389,21 @@ class RoadmapEnhancementsTest {
         assertTrue("Expected HH:mm format, got $eta", eta.matches(Regex("\\d{2}:\\d{2}")))
         assertEquals("", io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.formatEtaFromTtaSeconds(0L, 1_700_000_000_000L))
 
-        // Granular slider JSON fields serialized cleanly
+        // Granular slider JSON fields serialized cleanly (including uniform 1:1 mapZoomPct)
         val json = io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.buildConfigJson(
             true,
             io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.CROP_SPLIT_LEFT_RAIL,
             io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.POS_CENTER,
             io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.SIZE_MEDIUM,
             io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.VERT_MIDDLE,
-            42, 35, 76, 88, 72, 90, 55, 65, 18, true, false, true, true, true,
+            42, 35, 76, 88, 130, 72, 90, 55, 65, 18, true, false, false, false, false,
         )
         assertTrue(json.contains("\"posXPct\":42"))
         assertTrue(json.contains("\"posYPct\":35"))
         assertTrue(json.contains("\"widthPct\":76"))
         assertTrue(json.contains("\"heightPct\":88"))
+        assertTrue(json.contains("\"mapZoomPct\":130"))
         assertTrue(json.contains("\"cropFocusYPct\":72"))
-        assertTrue(json.contains("\"previewPills\":true"))
+        assertFalse(io.aawireless.wirelessaamanipulator.hud.HudConfig.ownCluster)
     }
 }

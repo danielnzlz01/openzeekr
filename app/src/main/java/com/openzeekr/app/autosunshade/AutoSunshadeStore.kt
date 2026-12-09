@@ -47,6 +47,8 @@ data class AutoSunshadeConfig(
     val cachedLon: Double? = null,
     /** Period key ("YYYY-MM-DD:SUNRISE" / "YYYY-MM-DD:SUNSET") of last completed solar action. */
     val lastCompletedPeriodKey: String = "",
+    /** Period key ("YYYY-MM-DD:SUNRISE") where parked sunrise close was skipped inside a Covered Trusted Area. */
+    val parkedSkippedSunriseKey: String = "",
     /** Tracks if the sunshade was opened for cloudy weather during a daytime period ("YYYY-MM-DD:SUNRISE"). */
     val openedForCloudsPeriodKey: String = "",
     /** Human-readable status of the most recent automation run (shown in the Schedule card). */
@@ -96,11 +98,13 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
         summary: String,
         completedPeriodKey: String? = null,
         openedForCloudsPeriodKey: String? = null,
+        parkedSkippedSunriseKey: String? = null,
         nowMs: Long = System.currentTimeMillis(),
     ) {
         update { cur ->
             cur.copy(
                 lastCompletedPeriodKey = completedPeriodKey ?: cur.lastCompletedPeriodKey,
+                parkedSkippedSunriseKey = parkedSkippedSunriseKey ?: cur.parkedSkippedSunriseKey,
                 openedForCloudsPeriodKey = openedForCloudsPeriodKey ?: cur.openedForCloudsPeriodKey,
                 lastActionSummary = summary,
                 lastActionAtMs = nowMs,
@@ -202,6 +206,7 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
                 cachedLat = if (validLoc) lat else null,
                 cachedLon = if (validLoc) lon else null,
                 lastCompletedPeriodKey = prefs.getString(K_LAST_PERIOD, "").orEmpty(),
+                parkedSkippedSunriseKey = prefs.getString(K_PARKED_SKIPPED_SUNRISE, "").orEmpty(),
                 openedForCloudsPeriodKey = prefs.getString(K_OPENED_CLOUDS_PERIOD, "").orEmpty(),
                 lastActionSummary = prefs.getString(K_LAST_SUMMARY, "").orEmpty(),
                 lastActionAtMs = prefs.getLong(K_LAST_AT_MS, 0L),
@@ -231,6 +236,7 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
                 remove(K_CACHED_LON)
             }
             putString(K_LAST_PERIOD, c.lastCompletedPeriodKey)
+            putString(K_PARKED_SKIPPED_SUNRISE, c.parkedSkippedSunriseKey)
             putString(K_OPENED_CLOUDS_PERIOD, c.openedForCloudsPeriodKey)
             putString(K_LAST_SUMMARY, c.lastActionSummary)
             putLong(K_LAST_AT_MS, c.lastActionAtMs)
@@ -264,6 +270,7 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
         private const val K_CACHED_LAT = "cached_lat_bits"
         private const val K_CACHED_LON = "cached_lon_bits"
         private const val K_LAST_PERIOD = "last_completed_period"
+        private const val K_PARKED_SKIPPED_SUNRISE = "parked_skipped_sunrise_key"
         private const val K_OPENED_CLOUDS_PERIOD = "opened_for_clouds_period"
         private const val K_LAST_SUMMARY = "last_action_summary"
         private const val K_LAST_AT_MS = "last_action_at_ms"
