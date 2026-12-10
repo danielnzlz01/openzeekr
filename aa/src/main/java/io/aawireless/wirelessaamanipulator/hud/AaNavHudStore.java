@@ -12,10 +12,44 @@ public final class AaNavHudStore {
         void onLowArrival(int arrivalSocPct, int remainingMeters, String etaDisplay);
     }
 
+    /**
+     * Pluggable personalized arrival SoC predictor registered by OpenZeekr's on-device
+     * PersonalEnergyModel + FrequentPlacesEngine. Combines Waze remaining distance, TTA (traffic),
+     * destination name, live drive mode, and ambient/cabin temp!
+     */
+    public interface ArrivalSocPredictor {
+        Prediction predict(
+                int currentSocPct,
+                int remainingMeters,
+                long timeToArrivalSec,
+                String destinationName,
+                String driveMode,
+                double ambientTempC,
+                double batteryCapacityKwh,
+                int fallbackWhPerKm,
+                int carRangeKm
+        );
+    }
+
+    public static final class Prediction {
+        public final int arrivalSocPct;
+        public final int effectiveWhPerKm;
+        public final String trafficLabel;
+        public final boolean usedRouteMemory;
+
+        public Prediction(int arrivalSocPct, int effectiveWhPerKm, String trafficLabel, boolean usedRouteMemory) {
+            this.arrivalSocPct = arrivalSocPct;
+            this.effectiveWhPerKm = effectiveWhPerKm;
+            this.trafficLabel = trafficLabel == null ? "" : trafficLabel;
+            this.usedRouteMemory = usedRouteMemory;
+        }
+    }
+
     private static volatile boolean navActive = false;
     private static volatile int remainingMeters = -1;
     private static volatile long timeToArrivalSec = -1L;
     private static volatile String etaDisplay = "";
+    private static volatile String destinationName = "";
     private static volatile String nextRoad = "";
     private static volatile int nextTurnMeters = -1;
     private static volatile long navUpdatedMs = 0L;
@@ -24,10 +58,17 @@ public final class AaNavHudStore {
     private static volatile int vehicleRangeKm = -1;
     private static volatile double batteryCapacityKwh = AaHacksConfig.DEFAULT_BATTERY_KWH;
     private static volatile int whPerKm = AaHacksConfig.DEFAULT_WH_PER_KM;
+    private static volatile String driveMode = "comfort";
+    private static volatile double ambientTempC = 21.0;
     private static volatile long socUpdatedMs = 0L;
+
+    private static volatile int lastEffectiveWhPerKm = AaHacksConfig.DEFAULT_WH_PER_KM;
+    private static volatile String lastTrafficLabel = "";
+    private static volatile boolean lastUsedRouteMemory = false;
 
     private static volatile long lastLowAlertMs = 0L;
     private static volatile LowArrivalListener lowArrivalListener;
+    private static volatile ArrivalSocPredictor arrivalSocPredictor;
 
     private static final long NAV_STALE_MS = 90_000L;
     private static final long LOW_ALERT_COOLDOWN_MS = 10 * 60_000L;
@@ -38,15 +79,22 @@ public final class AaNavHudStore {
         lowArrivalListener = listener;
     }
 
+    public static void setArrivalSocPredictor(ArrivalSocPredictor predictor) {
+        arrivalSocPredictor = predictor;
+    }
+
     public static void resetSession() {
         navActive = false;
         remainingMeters = -1;
         timeToArrivalSec = -1L;
         etaDisplay = "";
+        destinationName = "";
         nextRoad = "";
         nextTurnMeters = -1;
         navUpdatedMs = 0L;
         lastLowAlertMs = 0L;
+        lastTrafficLabel = "";
+        lastUsedRouteMemory = false;
     }
 
     public static void setNavActive(boolean active) {
@@ -56,9 +104,19 @@ public final class AaNavHudStore {
             remainingMeters = -1;
             timeToArrivalSec = -1L;
             etaDisplay = "";
+            destinationName = "";
             nextRoad = "";
             nextTurnMeters = -1;
             lastLowAlertMs = 0L;
+            lastTrafficLabel = "";
+            lastUsedRouteMemory = false;
+        }
+    }
+
+    public static void updateDestinationName(String name) {
+        if (name != null && !name.trim().isEmpty()) {
+            destinationName = name.trim();
+            navUpdatedMs = System.currentTimeMillis();
         }
     }
 
@@ -114,6 +172,16 @@ public final class AaNavHudStore {
         }
     }
 
+    /** Updates live drive mode (comfort/standard/sport) and ambient temp for dynamic arrival SoC. */
+    public static void updateVehicleContext(String mode, Double outTempC) {
+        if (mode != null && !mode.trim().isEmpty()) {
+            driveMode = mode.trim().toLowerCase(java.util.Locale.US);
+        }
+        if (outTempC != null && !Double.isNaN(outTempC) && outTempC > -40.0 && outTempC < 70.0) {
+            ambientTempC = outTempC;
+        }
+    }
+
     public static boolean isNavActiveFresh() {
         return navActive && (System.currentTimeMillis() - navUpdatedMs) <= NAV_STALE_MS;
     }
@@ -121,9 +189,15 @@ public final class AaNavHudStore {
     public static int getRemainingMeters() { return remainingMeters; }
     public static long getTimeToArrivalSec() { return timeToArrivalSec; }
     public static String getEtaDisplay() { return etaDisplay; }
+    public static String getDestinationName() { return destinationName; }
     public static String getNextRoad() { return nextRoad; }
     public static int getNextTurnMeters() { return nextTurnMeters; }
     public static int getVehicleSocPct() { return vehicleSocPct; }
+    public static String getDriveMode() { return driveMode; }
+    public static double getAmbientTempC() { return ambientTempC; }
+    public static int getLastEffectiveWhPerKm() { return lastEffectiveWhPerKm; }
+    public static String getLastTrafficLabel() { return lastTrafficLabel; }
+    public static boolean isLastUsedRouteMemory() { return lastUsedRouteMemory; }
 
     /**
      * Pure arrival SoC estimator (unit-tested).
@@ -139,13 +213,52 @@ public final class AaNavHudStore {
             int whPerKmVal,
             int carRangeKm
     ) {
+        return estimateArrivalSocPctContext(
+                currentSocPct, remainingMeters, -1L, "comfort", batteryKwh, whPerKmVal, carRangeKm);
+    }
+
+    /**
+     * Context-aware pure arrival SoC estimator used when Waze TTA & live drive mode are available
+     * (and as fallback if no personalized predictor callback is registered).
+     */
+    public static Integer estimateArrivalSocPctContext(
+            int currentSocPct,
+            int remainingMeters,
+            long ttaSec,
+            String mode,
+            double batteryKwh,
+            int whPerKmVal,
+            int carRangeKm
+    ) {
         if (currentSocPct < 0 || currentSocPct > 100 || remainingMeters <= 0) {
             return null;
         }
         double remKm = remainingMeters / 1000.0;
         double usedPct;
         if (batteryKwh >= 40.0 && whPerKmVal >= 100) {
-            double usedKwh = (remKm * whPerKmVal) / 1000.0;
+            double mult = 1.0;
+            // Drive mode adjustment
+            if (mode != null) {
+                String m = mode.toLowerCase(java.util.Locale.US);
+                if (m.contains("sport")) mult *= 1.14;
+                else if (m.contains("standard")) mult *= 1.04;
+            }
+            // Waze ETA/distance traffic & highway speed adjustment
+            double extraHvacKwh = 0.0;
+            if (ttaSec >= 60L) {
+                double durH = ttaSec / 3600.0;
+                double impliedSpeed = remKm / durH;
+                if (impliedSpeed < 22.0) {
+                    // Heavy traffic: stop-and-go + extended HVAC/auxiliary duration draw
+                    mult *= 1.08;
+                    extraHvacKwh = durH * 1.3;
+                } else if (impliedSpeed > 90.0) {
+                    // Highway aero drag penalty
+                    double excess = Math.min(50.0, impliedSpeed - 90.0);
+                    mult *= (1.0 + (excess / 50.0) * 0.28);
+                }
+            }
+            double usedKwh = ((remKm * whPerKmVal * mult) / 1000.0) + extraHvacKwh;
             usedPct = (usedKwh / batteryKwh) * 100.0;
         } else if (carRangeKm > 0 && currentSocPct > 0) {
             double kmPerPct = carRangeKm / (double) currentSocPct;
@@ -161,7 +274,33 @@ public final class AaNavHudStore {
     /** Current estimated arrival SoC %, or {@code null} when not navigating or SoC unknown. */
     public static Integer currentArrivalSocPct() {
         if (!isNavActiveFresh()) return null;
-        return estimateArrivalSocPct(vehicleSocPct, remainingMeters, batteryCapacityKwh, whPerKm, vehicleRangeKm);
+        ArrivalSocPredictor predictor = arrivalSocPredictor;
+        if (predictor != null && vehicleSocPct >= 0 && remainingMeters > 0) {
+            try {
+                Prediction p = predictor.predict(
+                        vehicleSocPct,
+                        remainingMeters,
+                        timeToArrivalSec,
+                        destinationName,
+                        driveMode,
+                        ambientTempC,
+                        batteryCapacityKwh,
+                        whPerKm,
+                        vehicleRangeKm
+                );
+                if (p != null) {
+                    lastEffectiveWhPerKm = p.effectiveWhPerKm;
+                    lastTrafficLabel = p.trafficLabel;
+                    lastUsedRouteMemory = p.usedRouteMemory;
+                    return Math.max(-99, Math.min(100, p.arrivalSocPct));
+                }
+            } catch (Throwable ignored) {
+                // Fall back safely to pure estimator
+            }
+        }
+        return estimateArrivalSocPctContext(
+                vehicleSocPct, remainingMeters, timeToArrivalSec, driveMode,
+                batteryCapacityKwh, whPerKm, vehicleRangeKm);
     }
 
     /** Evaluates and fires the low-arrival alert listener at most once per cooldown window. */

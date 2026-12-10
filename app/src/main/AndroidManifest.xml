@@ -69,6 +69,29 @@
             </intent-filter>
         </activity>
 
+        <!-- Share a Google Maps / Waze destination or geo: pin straight into the Smart Range &
+             Trip Estimator in Trackers without interfering with Send-to-Car. -->
+        <activity
+            android:name=".energy.EstimateTripActivity"
+            android:exported="true"
+            android:label="@string/estimate_trip_share_label"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="geo" />
+            </intent-filter>
+        </activity>
+
         <!-- Lock-screen force-unlock: a transparent, UI-less activity raised OVER the keyguard by a
              full-screen intent (ForceUnlockManager) for a ~10 s window. It captures the VOL-UP + VOL-DOWN
              combo and unlocks the car over BLE without unlocking the phone. showWhenLocked + a 1x1

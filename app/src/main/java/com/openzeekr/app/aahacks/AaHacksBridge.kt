@@ -62,6 +62,9 @@ object AaHacksBridge {
         val appCtx = context.applicationContext
         syncCarParams(appCtx)
         syncWindshieldAuthToken(appCtx)
+        AaNavHudStore.setArrivalSocPredictor { curSoc, remMeters, ttaSec, destName, mode, ambientC, battKwh, _, _ ->
+            predictLiveWazeArrival(appCtx, curSoc, remMeters, ttaSec, destName, mode, ambientC, battKwh)
+        }
         AaNavHudStore.setLowArrivalListener { arrivalSocPct, remainingMeters, etaDisplay ->
             postLowArrivalNotification(appCtx, arrivalSocPct, remainingMeters, etaDisplay)
         }
@@ -70,6 +73,64 @@ object AaHacksBridge {
                 com.openzeekr.app.carlogs.CarLogsSyncWorker.enqueueBtExitSync(appCtx)
             }
         }
+    }
+
+    private fun predictLiveWazeArrival(
+        context: Context,
+        currentSocPct: Int,
+        remainingMeters: Int,
+        ttaSec: Long,
+        destinationName: String,
+        driveMode: String,
+        ambientTempC: Double,
+        batteryCapacityKwh: Double,
+    ): AaNavHudStore.Prediction? {
+        if (currentSocPct !in 0..100 || remainingMeters <= 0) return null
+        val logsState = CarLogsStore.get(context).current()
+        val model = com.openzeekr.app.energy.PersonalEnergyModel.fit(logsState)
+        val trustedZones = runCatching {
+            com.openzeekr.app.config.ConfigStore.get(context).config.value.sentryExclusionZones
+        }.getOrDefault(emptyList())
+        val customLabels = com.openzeekr.app.energy.FrequentPlacesEngine.loadCustomLabels(context)
+        val (places, routes) = com.openzeekr.app.energy.FrequentPlacesEngine.analyze(
+            logsState.trips, trustedZones, batteryCapacityKwh, customLabels,
+        )
+        val originLat = if (CarLocationStore.hasFix()) CarLocationStore.getLatitude() else null
+        val originLon = if (CarLocationStore.hasFix()) CarLocationStore.getLongitude() else null
+        val matchedRoute = com.openzeekr.app.energy.FrequentPlacesEngine.matchActiveNavRoute(
+            routes, places, originLat, originLon, destinationName,
+        )
+        val remKm = remainingMeters / 1000.0
+        // Scale matched route elevation/energy proportionally to remaining fraction of the route
+        val routeFrac = if (matchedRoute != null && matchedRoute.avgDistKm > 0.5) {
+            (remKm / matchedRoute.avgDistKm).coerceIn(0.1, 1.3)
+        } else {
+            1.0
+        }
+        val pred = model.predictTrip(
+            com.openzeekr.app.energy.TripQuery(
+                distKm = remKm,
+                durationSec = ttaSec.coerceAtLeast(0L),
+                elevGainM = (matchedRoute?.avgElevGainM ?: 0.0) * routeFrac,
+                elevLossM = (matchedRoute?.avgElevLossM ?: 0.0) * routeFrac,
+                ambientTempC = ambientTempC,
+                hvacOn = model.usualSettings.hvacOn,
+                hvacSetTempC = model.usualSettings.hvacSetTempC,
+                driveMode = driveMode.ifBlank { model.usualSettings.driveMode },
+                batteryCapacityKwh = batteryCapacityKwh,
+                currentSocPct = currentSocPct,
+                historicalRouteKwh = matchedRoute?.avgKwh?.let { it * routeFrac },
+                historicalRouteSamples = matchedRoute?.tripCount ?: 0,
+            ),
+        )
+        val arr = pred.arrivalSocPct ?: return null
+        val trafficTag = when (pred.trafficRegime) {
+            com.openzeekr.app.energy.TrafficRegime.HEAVY_TRAFFIC -> "Heavy traffic"
+            com.openzeekr.app.energy.TrafficRegime.CITY -> "City"
+            com.openzeekr.app.energy.TrafficRegime.ARTERIAL -> "Mixed"
+            com.openzeekr.app.energy.TrafficRegime.HIGHWAY -> "Highway"
+        }
+        return AaNavHudStore.Prediction(arr, pred.effectiveWhPerKm, trafficTag, pred.usedRouteMemory)
     }
 
     /**
@@ -84,22 +145,36 @@ object AaHacksBridge {
         return token.isNotEmpty()
     }
 
-    /** Syncs battery capacity, recent average Wh/km, and latest BT/Cloud SoC into `:aa`. */
+    /** Syncs battery capacity, calibrated personal Wh/km, and latest BT/Cloud SoC & context into `:aa`. */
     fun syncCarParams(context: Context, cloudSocPct: Int? = null, cloudRangeKm: Int? = null) {
         val appCtx = context.applicationContext
         val logsState = CarLogsStore.get(appCtx).current()
         val battKwh = logsState.tariffs.batteryCapacityKwh
-        val avgWh = logsState.monthlySummary().avgWhPerKm ?: AaHacksConfig.DEFAULT_WH_PER_KM
+        val model = com.openzeekr.app.energy.PersonalEnergyModel.fit(logsState)
+        val calibratedWh = model.predictRealisticRange(
+            currentSocPct = 50,
+            batteryCapacityKwh = battKwh,
+        ).mixedWhPerKm.takeIf { it in 100..400 }
+            ?: logsState.monthlySummary().avgWhPerKm
+            ?: AaHacksConfig.DEFAULT_WH_PER_KM
 
         val liveBt = CarBridgeStore.get(appCtx).currentLiveStatus()
         val freshBt = liveBt != null && liveBt.isFresh(maxAgeMs = 300_000L)
         val soc = if (freshBt && liveBt?.soc != null) liveBt.soc else cloudSocPct
         val range = if (freshBt && liveBt?.rangeKm != null) liveBt.rangeKm else cloudRangeKm
 
-        AaNavHudStore.updateVehicleTelemetry(soc, range, battKwh, avgWh)
+        AaNavHudStore.updateVehicleTelemetry(soc, range, battKwh, calibratedWh)
+        val modeStr = when (liveBt?.driveMode) {
+            0x22010101 -> "comfort"
+            0x22010102 -> "standard"
+            0x22010103 -> "sport"
+            0x22010109 -> "snow"
+            else -> null
+        }
+        AaNavHudStore.updateVehicleContext(modeStr, liveBt?.outC)
         appCtx.getSharedPreferences(AaHacksConfig.PREFS, Context.MODE_PRIVATE).edit()
             .putFloat(AaHacksConfig.KEY_BATTERY_KWH, battKwh.toFloat())
-            .putInt(AaHacksConfig.KEY_WH_PER_KM, avgWh)
+            .putInt(AaHacksConfig.KEY_WH_PER_KM, calibratedWh)
             .apply()
     }
 

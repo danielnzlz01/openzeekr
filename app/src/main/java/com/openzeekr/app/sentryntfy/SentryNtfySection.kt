@@ -300,47 +300,58 @@ fun SentryNtfySection(
 
                 if (cfg.events.isNotEmpty()) {
                     StudioDivider()
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    val latestTimeStr = remember(cfg.events.firstOrNull()?.timeSec) {
+                        val ts = cfg.events.firstOrNull()?.timeSec ?: 0L
+                        if (ts > 0L) {
+                            java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.getDefault())
+                                .format(java.util.Date(ts * 1000L))
+                        } else {
+                            "—"
+                        }
+                    }
+                    com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                        storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_SEC_NTFY_GALLERY,
+                        title = stringResource(R.string.sentry_ntfy_recent_header, cfg.events.size),
+                        summary = stringResource(R.string.sentry_ntfy_gallery_summary_fmt, cfg.events.size, latestTimeStr),
+                        defaultExpanded = false,
+                        summaryColor = Brand.muted,
                     ) {
-                        Text(
-                            stringResource(R.string.sentry_ntfy_recent_header, cfg.events.size),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Brand.text,
-                        )
-                        Text(
-                            stringResource(R.string.sentry_ntfy_clear),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Brand.muted,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    store.clearEvents()
-                                    snackbar(ctx.getString(R.string.sentry_ntfy_cleared_toast))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                stringResource(R.string.sentry_ntfy_clear),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Brand.muted,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        store.clearEvents()
+                                        snackbar(ctx.getString(R.string.sentry_ntfy_cleared_toast))
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                        com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(
+                            items = cfg.events.take(8).map { ev ->
+                                {
+                                    SentryEventTile(
+                                        store = store,
+                                        event = ev,
+                                        onLoadPhoto = {
+                                            SentryNtfyWorker.enqueueDownloadOne(ctx, ev.id)
+                                            snackbar(ctx.getString(R.string.sentry_ntfy_loading_photo_toast))
+                                        },
+                                        onExpandPhoto = { expandedPhotoEventId = ev.id },
+                                    )
                                 }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            },
+                            spacing = 10.dp,
                         )
                     }
-                    com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(
-                        items = cfg.events.take(8).map { ev ->
-                            {
-                                SentryEventTile(
-                                    store = store,
-                                    event = ev,
-                                    onLoadPhoto = {
-                                        SentryNtfyWorker.enqueueDownloadOne(ctx, ev.id)
-                                        snackbar(ctx.getString(R.string.sentry_ntfy_loading_photo_toast))
-                                    },
-                                    onExpandPhoto = { expandedPhotoEventId = ev.id },
-                                )
-                            }
-                        },
-                        spacing = 10.dp,
-                    )
                 }
 
                 // ---- Set-and-forget drawers: ntfy connection & storage/retention ----
@@ -507,46 +518,58 @@ fun SentryNtfySection(
                         }
                     }
                     if (cfg.events.isNotEmpty()) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                        val classicLatestStr = remember(cfg.events.firstOrNull()?.timeSec) {
+                            val ts = cfg.events.firstOrNull()?.timeSec ?: 0L
+                            if (ts > 0L) {
+                                java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.getDefault())
+                                    .format(java.util.Date(ts * 1000L))
+                            } else {
+                                "—"
+                            }
+                        }
+                        com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                            storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_SEC_NTFY_GALLERY,
+                            title = stringResource(R.string.sentry_ntfy_recent_header, cfg.events.size),
+                            summary = stringResource(R.string.sentry_ntfy_gallery_summary_fmt, cfg.events.size, classicLatestStr),
+                            defaultExpanded = false,
+                            summaryColor = Brand.muted,
                         ) {
-                            Text(
-                                stringResource(R.string.sentry_ntfy_recent_header, cfg.events.size),
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                stringResource(R.string.sentry_ntfy_clear),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Brand.muted,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        store.clearEvents()
-                                        snackbar(ctx.getString(R.string.sentry_ntfy_cleared_toast))
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    stringResource(R.string.sentry_ntfy_clear),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Brand.muted,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            store.clearEvents()
+                                            snackbar(ctx.getString(R.string.sentry_ntfy_cleared_toast))
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                            com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(
+                                items = cfg.events.take(8).map { ev ->
+                                    {
+                                        SentryEventTile(
+                                            store = store,
+                                            event = ev,
+                                            onLoadPhoto = {
+                                                SentryNtfyWorker.enqueueDownloadOne(ctx, ev.id)
+                                                snackbar(ctx.getString(R.string.sentry_ntfy_loading_photo_toast))
+                                            },
+                                            onExpandPhoto = { expandedPhotoEventId = ev.id },
+                                        )
                                     }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                },
+                                spacing = 10.dp,
                             )
                         }
-                        com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(
-                            items = cfg.events.take(8).map { ev ->
-                                {
-                                    SentryEventTile(
-                                        store = store,
-                                        event = ev,
-                                        onLoadPhoto = {
-                                            SentryNtfyWorker.enqueueDownloadOne(ctx, ev.id)
-                                            snackbar(ctx.getString(R.string.sentry_ntfy_loading_photo_toast))
-                                        },
-                                        onExpandPhoto = { expandedPhotoEventId = ev.id },
-                                    )
-                                }
-                            },
-                            spacing = 10.dp,
-                        )
                     }
                     com.openzeekr.app.ui.PersistentCollapsibleDrawer(
                         storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_SEC_NTFY_CONN,

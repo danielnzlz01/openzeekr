@@ -281,116 +281,124 @@ fun ChargingTrackerSection(
             )
         } else {
             if (Brand.isStudio) StudioDivider()
-            Text(
-                text = stringResource(R.string.car_logs_tap_receipt_hint),
-                fontSize = 11.sp,
-                color = Brand.faint,
-            )
-            val visibleCharges = if (showAllCharges) monthCharges else monthCharges.take(10)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                visibleCharges.forEach { c ->
-                    val isHome = c.isHomeCharge(state.tariffs.homeZoneName)
-                    val kwh = c.effectiveKwh(state.tariffs.batteryCapacityKwh)
-                    val cost = c.effectiveCost(state.tariffs)
-                    val kw = c.avgPowerKw(state.tariffs.batteryCapacityKwh)
-                    val shape = RoundedCornerShape(12.dp)
-                    val badgeClr = if (isHome) Brand.good else Brand.energy
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(shape)
-                            .background(Brand.surface2)
-                            .border(0.7.dp, Brand.cardBorder, shape)
-                            .clickable { editingCharge = c }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+            com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_TRACK_CHARGES_LOG,
+                title = stringResource(R.string.car_logs_charges_drawer_title),
+                summary = stringResource(R.string.car_logs_charges_drawer_summary_fmt, monthCharges.size),
+                defaultExpanded = false,
+                summaryColor = Brand.muted,
+            ) {
+                Text(
+                    text = stringResource(R.string.car_logs_tap_receipt_hint),
+                    fontSize = 11.sp,
+                    color = Brand.faint,
+                )
+                val visibleCharges = if (showAllCharges) monthCharges else monthCharges.take(10)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    visibleCharges.forEach { c ->
+                        val isHome = c.isHomeCharge(state.tariffs.homeZoneName)
+                        val kwh = c.effectiveKwh(state.tariffs.batteryCapacityKwh)
+                        val cost = c.effectiveCost(state.tariffs)
+                        val kw = c.avgPowerKw(state.tariffs.batteryCapacityKwh)
+                        val shape = RoundedCornerShape(12.dp)
+                        val badgeClr = if (isHome) Brand.good else Brand.energy
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(shape)
+                                .background(Brand.surface2)
+                                .border(0.7.dp, Brand.cardBorder, shape)
+                                .clickable { editingCharge = c }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text(
-                                text = fmtDate.format(Date(c.startSec * 1000L)),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Brand.text,
-                                modifier = Modifier.weight(1f),
-                            )
                             Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(
-                                    text = state.tariffs.formatMoney(cost) + if (c.isReceiptEdited) " ✓" else "",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Brand.good,
+                                    text = fmtDate.format(Date(c.startSec * 1000L)),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Brand.text,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        text = state.tariffs.formatMoney(cost) + if (c.isReceiptEdited) " ✓" else "",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Brand.good,
+                                    )
+                                    Text(
+                                        text = "×",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Brand.muted,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable {
+                                                store.deleteCharge(c.id)
+                                                snackbar(ctx.getString(R.string.car_logs_entry_deleted))
+                                            }
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    )
+                                }
+                            }
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${c.startSoc}% → ${c.endSoc}% (+${c.socGainPct}%) · ${String.format(Locale.US, "%.1f kWh", kwh)}",
+                                    fontSize = 11.5.sp,
+                                    color = Brand.accent,
+                                    fontWeight = FontWeight.Medium,
                                 )
                                 Text(
-                                    text = "×",
-                                    fontSize = 16.sp,
+                                    text = c.chargerName.ifBlank {
+                                        if (isHome) stringResource(R.string.car_logs_zone_home)
+                                        else c.zoneName.ifBlank { stringResource(R.string.car_logs_zone_public) }
+                                    },
+                                    fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Brand.muted,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable {
-                                            store.deleteCharge(c.id)
-                                            snackbar(ctx.getString(R.string.car_logs_entry_deleted))
-                                        }
-                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    color = badgeClr,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                        }
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "${c.startSoc}% → ${c.endSoc}% (+${c.socGainPct}%) · ${String.format(Locale.US, "%.1f kWh", kwh)}",
-                                fontSize = 11.5.sp,
-                                color = Brand.accent,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                text = c.chargerName.ifBlank {
-                                    if (isHome) stringResource(R.string.car_logs_zone_home)
-                                    else c.zoneName.ifBlank { stringResource(R.string.car_logs_zone_public) }
-                                },
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = badgeClr,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        val meta = buildList {
-                            if (c.durationMin > 0) add("${c.durationMin} min")
-                            kw?.let { add(String.format(Locale.US, "~%.1f kW", it)) }
-                            c.peakBattC?.let { add(String.format(Locale.US, "Batt %.0f°C", it)) }
-                            if (c.note.isNotBlank()) add(c.note)
-                        }.joinToString(" · ")
-                        if (meta.isNotBlank()) {
-                            Text(meta, fontSize = 11.sp, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val meta = buildList {
+                                if (c.durationMin > 0) add("${c.durationMin} min")
+                                kw?.let { add(String.format(Locale.US, "~%.1f kW", it)) }
+                                c.peakBattC?.let { add(String.format(Locale.US, "Batt %.0f°C", it)) }
+                                if (c.note.isNotBlank()) add(c.note)
+                            }.joinToString(" · ")
+                            if (meta.isNotBlank()) {
+                                Text(meta, fontSize = 11.sp, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
-                }
-                if (monthCharges.size > 10) {
-                    Text(
-                        text = if (showAllCharges) {
-                            stringResource(R.string.car_logs_show_fewer)
-                        } else {
-                            stringResource(R.string.car_logs_show_all_fmt, monthCharges.size)
-                        },
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Brand.accent,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { showAllCharges = !showAllCharges }
-                            .padding(vertical = 4.dp, horizontal = 2.dp),
-                    )
+                    if (monthCharges.size > 10) {
+                        Text(
+                            text = if (showAllCharges) {
+                                stringResource(R.string.car_logs_show_fewer)
+                            } else {
+                                stringResource(R.string.car_logs_show_all_fmt, monthCharges.size)
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Brand.accent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { showAllCharges = !showAllCharges }
+                                .padding(vertical = 4.dp, horizontal = 2.dp),
+                        )
+                    }
                 }
             }
         }
@@ -451,7 +459,7 @@ fun ChargingTrackerSection(
 /**
  * Trip & Efficiency Log section (Studio & Classic):
  * Displays monthly distance, average Wh/km efficiency, regen ratio, cost insights,
- * month switcher, show-all toggle, and 1-tap delete.
+ * month switcher, persistent collapsible trip list, and 1-tap delete.
  */
 @Composable
 fun TripLogSection(
@@ -489,7 +497,7 @@ fun TripLogSection(
                 modifier = Modifier.weight(1f),
             )
             LogKpiBox(
-                label = stringResource(R.string.car_logs_month_eff),
+                label = stringResource(R.string.car_logs_month_eff_short),
                 value = summary.avgWhPerKm?.let { "$it Wh/km" } ?: "—",
                 tint = Brand.good,
                 modifier = Modifier.weight(1f),
@@ -510,99 +518,119 @@ fun TripLogSection(
             )
         } else {
             if (Brand.isStudio) StudioDivider()
-            val visibleTrips = if (showAllTrips) monthTrips else monthTrips.take(12)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                visibleTrips.forEach { t ->
-                    val wh = t.whPerKm(state.tariffs.batteryCapacityKwh)
-                    val estTripCost = t.estimatedKwh(state.tariffs.batteryCapacityKwh)
-                        .takeIf { it > 0.05 && summary.blendedRatePerKwh > 0.0 }
-                        ?.let { it * summary.blendedRatePerKwh }
-                    val route = when {
-                        t.startZone.isNotBlank() && t.endZone.isNotBlank() -> "${t.startZone} → ${t.endZone}"
-                        t.startZone.isNotBlank() -> stringResource(R.string.car_logs_trip_from_fmt, t.startZone)
-                        t.endZone.isNotBlank() -> stringResource(R.string.car_logs_trip_to_fmt, t.endZone)
-                        else -> fmtDate.format(Date(t.startSec * 1000L))
-                    }
-                    val shape = RoundedCornerShape(12.dp)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(shape)
-                            .background(Brand.surface2)
-                            .border(0.7.dp, Brand.cardBorder, shape)
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+            val latestTrip = monthTrips.first()
+            val latestTripLabel = when {
+                latestTrip.startZone.isNotBlank() && latestTrip.endZone.isNotBlank() ->
+                    "${latestTrip.startZone} → ${latestTrip.endZone}"
+                latestTrip.startZone.isNotBlank() -> stringResource(R.string.car_logs_trip_from_fmt, latestTrip.startZone)
+                latestTrip.endZone.isNotBlank() -> stringResource(R.string.car_logs_trip_to_fmt, latestTrip.endZone)
+                else -> String.format(Locale.US, "%.1f km", latestTrip.distKm)
+            }
+            com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_TRACK_TRIPS_LOG,
+                title = stringResource(R.string.car_logs_trips_drawer_title),
+                summary = stringResource(R.string.car_logs_trips_drawer_summary_fmt, monthTrips.size, latestTripLabel),
+                defaultExpanded = false,
+                summaryColor = Brand.muted,
+            ) {
+                val visibleTrips = if (showAllTrips) monthTrips else monthTrips.take(12)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    visibleTrips.forEach { t ->
+                        val wh = t.whPerKm(state.tariffs.batteryCapacityKwh)
+                        val estTripCost = t.estimatedKwh(state.tariffs.batteryCapacityKwh)
+                            .takeIf { it > 0.05 && summary.blendedRatePerKwh > 0.0 }
+                            ?.let { it * summary.blendedRatePerKwh }
+                        val route = when {
+                            t.startZone.isNotBlank() && t.endZone.isNotBlank() -> "${t.startZone} → ${t.endZone}"
+                            t.startZone.isNotBlank() -> stringResource(R.string.car_logs_trip_from_fmt, t.startZone)
+                            t.endZone.isNotBlank() -> stringResource(R.string.car_logs_trip_to_fmt, t.endZone)
+                            else -> fmtDate.format(Date(t.startSec * 1000L))
+                        }
+                        val shape = RoundedCornerShape(12.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(shape)
+                                .background(Brand.surface2)
+                                .border(0.7.dp, Brand.cardBorder, shape)
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text(
-                                text = route,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Brand.text,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
                             Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(
-                                    text = String.format(Locale.US, "%.1f km", t.distKm),
+                                    text = route,
                                     fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Brand.accent,
-                                )
-                                Text(
-                                    text = "×",
-                                    fontSize = 16.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Brand.muted,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable { store.deleteTrip(t.id) }
-                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    color = Brand.text,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        text = String.format(Locale.US, "%.1f km", t.distKm),
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Brand.accent,
+                                    )
+                                    Text(
+                                        text = "×",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Brand.muted,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable { store.deleteTrip(t.id) }
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    )
+                                }
+                            }
+                            val line1 = buildList {
+                                add(fmtDate.format(Date(t.startSec * 1000L)))
+                                if (t.durationMin > 0) add("${t.durationMin} min")
+                                if (t.startSoc in 0..100 && t.endSoc in 0..100) add("${t.startSoc}% → ${t.endSoc}%")
+                                if (t.driveMode.isNotBlank()) add(t.driveMode.replaceFirstChar { it.uppercase() })
+                            }.joinToString(" · ")
+                            Text(line1, fontSize = 11.5.sp, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+                            val line2 = buildList {
+                                wh?.let { add("$it Wh/km") }
+                                estTripCost?.let { add("~" + state.tariffs.formatMoney(it)) }
+                                if (t.regenPct > 0) add("Regen ${t.regenPct}%")
+                                if (t.elevGainM != null && (t.elevGainM > 10 || (t.elevLossM ?: 0) > 10)) {
+                                    add("↑${t.elevGainM}m ↓${t.elevLossM ?: 0}m")
+                                }
+                                if (t.maxSpeedKmh > 0) add("Max ${t.maxSpeedKmh} km/h")
+                                t.avgOutC?.let { add(String.format(Locale.US, "%.0f°C", it)) }
+                            }.joinToString(" · ")
+                            if (line2.isNotBlank()) {
+                                Text(line2, fontSize = 11.sp, color = Brand.good, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        val line1 = buildList {
-                            add(fmtDate.format(Date(t.startSec * 1000L)))
-                            if (t.durationMin > 0) add("${t.durationMin} min")
-                            if (t.startSoc in 0..100 && t.endSoc in 0..100) add("${t.startSoc}% → ${t.endSoc}%")
-                        }.joinToString(" · ")
-                        Text(line1, fontSize = 11.5.sp, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-
-                        val line2 = buildList {
-                            wh?.let { add("$it Wh/km") }
-                            estTripCost?.let { add("~" + state.tariffs.formatMoney(it)) }
-                            if (t.regenPct > 0) add("Regen ${t.regenPct}%")
-                            if (t.maxSpeedKmh > 0) add("Max ${t.maxSpeedKmh} km/h")
-                            t.avgOutC?.let { add(String.format(Locale.US, "%.0f°C", it)) }
-                        }.joinToString(" · ")
-                        if (line2.isNotBlank()) {
-                            Text(line2, fontSize = 11.sp, color = Brand.good, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
                     }
-                }
-                if (monthTrips.size > 12) {
-                    Text(
-                        text = if (showAllTrips) {
-                            stringResource(R.string.car_logs_show_fewer)
-                        } else {
-                            stringResource(R.string.car_logs_show_all_fmt, monthTrips.size)
-                        },
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Brand.accent,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { showAllTrips = !showAllTrips }
-                            .padding(vertical = 4.dp, horizontal = 2.dp),
-                    )
+                    if (monthTrips.size > 12) {
+                        Text(
+                            text = if (showAllTrips) {
+                                stringResource(R.string.car_logs_show_fewer)
+                            } else {
+                                stringResource(R.string.car_logs_show_all_fmt, monthTrips.size)
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Brand.accent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { showAllTrips = !showAllTrips }
+                                .padding(vertical = 4.dp, horizontal = 2.dp),
+                        )
+                    }
                 }
             }
         }
@@ -696,11 +724,11 @@ private fun LogKpiBox(
             .clip(shape)
             .background(tint.copy(alpha = 0.11f))
             .border(0.6.dp, tint.copy(alpha = 0.25f), shape)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(horizontal = 7.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(label, fontSize = 10.sp, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(value, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

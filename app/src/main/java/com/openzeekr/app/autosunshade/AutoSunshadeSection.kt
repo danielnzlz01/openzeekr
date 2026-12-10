@@ -83,11 +83,45 @@ fun AutoSunshadeSection(
     val cfg by store.state.collectAsState()
     val appCfg by deps.config.config.collectAsState()
     val vehicleStatus by deps.vehicleState.state.collectAsState()
+    val cloudCtrl by deps.vehicleState.controlState.collectAsState()
+    val cloudCtrlTsMs by deps.vehicleState.controlStateUpdatedAtMs.collectAsState()
     val trackStates by deps.commandTracker.states.collectAsState()
     val sunshadeTrack = trackStates[com.openzeekr.app.remote.CommandExecutionTracker.TargetGroup.SUNSHADE]
     val bridgeStore = remember(ctx) { com.openzeekr.app.carbridge.CarBridgeStore.get(ctx) }
     val bridgeCfg by bridgeStore.state.collectAsState()
+    val liveCarStatus by bridgeStore.liveStatus.collectAsState()
     val ntfyCfg by remember(ctx) { com.openzeekr.app.sentryntfy.SentryNtfyStore.get(ctx).state }.collectAsState()
+
+    val mergedShade = remember(liveCarStatus, vehicleStatus, cloudCtrl, cloudCtrlTsMs) {
+        com.openzeekr.app.carbridge.TelemetryMerger.merge(
+            car = liveCarStatus,
+            cloud = vehicleStatus,
+            cloudControlState = cloudCtrl,
+            cloudControlStateTsMs = cloudCtrlTsMs,
+        ).shadePct
+    }
+    val shadeSourceTag = when (mergedShade?.source) {
+        com.openzeekr.app.carbridge.FieldSource.CAR_LIVE -> stringResource(R.string.telemetry_tag_live)
+        com.openzeekr.app.carbridge.FieldSource.CLOUD_LIVE -> stringResource(R.string.telemetry_tag_cloud)
+        com.openzeekr.app.carbridge.FieldSource.CAR_CACHED -> {
+            val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                .format(java.util.Date(mergedShade.timestampMs))
+            stringResource(R.string.telemetry_tag_park_fmt, clock)
+        }
+        null -> ""
+    }
+    val shadeStateSummary = when {
+        mergedShade == null -> stringResource(R.string.sunshade_state_unknown)
+        mergedShade.value <= 2 -> stringResource(R.string.sunshade_state_closed_fmt, shadeSourceTag)
+        mergedShade.value >= 98 -> stringResource(R.string.sunshade_state_open_fmt, mergedShade.value, shadeSourceTag)
+        else -> stringResource(R.string.sunshade_state_partial_fmt, mergedShade.value, shadeSourceTag)
+    }
+    val shadeStateColor = when {
+        mergedShade == null -> Brand.muted
+        mergedShade.value >= 98 -> Brand.good
+        mergedShade.value > 2 -> Brand.accent
+        else -> Brand.muted
+    }
     var busyCmd by remember { mutableStateOf<Command?>(null) }
     var checkingSky by remember { mutableStateOf(false) }
     var liveSky by remember { mutableStateOf<CloudySkyClient.SkySnapshot?>(null) }
@@ -467,16 +501,6 @@ fun AutoSunshadeSection(
                         if (ntfyCfg.isConfigured) bridgeStore.recomputeDirtyState(ctx)
                     },
                 )
-                if (cfg.skipTrustedAreas && appCfg.sentryExclusionZones.isNotEmpty()) {
-                    CoveredZonesSummaryRow(
-                        zones = appCfg.sentryExclusionZones,
-                        coveredZoneNames = cfg.coveredZoneNames,
-                        onToggle = { zoneName ->
-                            store.toggleCoveredZone(zoneName)
-                            if (ntfyCfg.isConfigured) bridgeStore.recomputeDirtyState(ctx)
-                        },
-                    )
-                }
                 StudioDivider()
                 com.openzeekr.app.ui.CollapsibleTuningDrawer(
                     title = stringResource(R.string.sunshade_offsets_drawer_title),
@@ -580,25 +604,33 @@ fun AutoSunshadeSection(
                 SunshadeTrackStatusLine(sunshadeTrack)
 
                 val waitingCar = sunshadeTrack is com.openzeekr.app.remote.CommandExecutionTracker.TrackState.WaitingForCar
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StudioButton(
-                        text = stringResource(R.string.auto_sunshade_test_open),
-                        modifier = Modifier.weight(1f),
-                        style = StudioButtonStyle.Tonal,
-                        enabled = !waitingCar,
-                        busy = busyCmd == Command.SUNSHADE_OPEN ||
-                            (waitingCar && sunshadeTrack?.command == Command.SUNSHADE_OPEN),
-                        onClick = { sendManual(Command.SUNSHADE_OPEN) },
-                    )
-                    StudioButton(
-                        text = stringResource(R.string.auto_sunshade_test_close),
-                        modifier = Modifier.weight(1f),
-                        style = StudioButtonStyle.Tonal,
-                        enabled = !waitingCar,
-                        busy = busyCmd == Command.SUNSHADE_CLOSE ||
-                            (waitingCar && sunshadeTrack?.command == Command.SUNSHADE_CLOSE),
-                        onClick = { sendManual(Command.SUNSHADE_CLOSE) },
-                    )
+                com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                    storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_AUTO_SUNSHADE_MANUAL,
+                    title = stringResource(R.string.sunshade_manual_drawer_title),
+                    summary = shadeStateSummary,
+                    defaultExpanded = false,
+                    summaryColor = shadeStateColor,
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StudioButton(
+                            text = stringResource(R.string.auto_sunshade_test_open),
+                            modifier = Modifier.weight(1f),
+                            style = StudioButtonStyle.Tonal,
+                            enabled = !waitingCar,
+                            busy = busyCmd == Command.SUNSHADE_OPEN ||
+                                (waitingCar && sunshadeTrack?.command == Command.SUNSHADE_OPEN),
+                            onClick = { sendManual(Command.SUNSHADE_OPEN) },
+                        )
+                        StudioButton(
+                            text = stringResource(R.string.auto_sunshade_test_close),
+                            modifier = Modifier.weight(1f),
+                            style = StudioButtonStyle.Tonal,
+                            enabled = !waitingCar,
+                            busy = busyCmd == Command.SUNSHADE_CLOSE ||
+                                (waitingCar && sunshadeTrack?.command == Command.SUNSHADE_CLOSE),
+                            onClick = { sendManual(Command.SUNSHADE_CLOSE) },
+                        )
+                    }
                 }
             }
         }
@@ -771,16 +803,6 @@ fun AutoSunshadeSection(
                             colors = brandSwitchColors(),
                         )
                     }
-                    if (cfg.skipTrustedAreas && appCfg.sentryExclusionZones.isNotEmpty()) {
-                        CoveredZonesSummaryRow(
-                            zones = appCfg.sentryExclusionZones,
-                            coveredZoneNames = cfg.coveredZoneNames,
-                            onToggle = { zoneName ->
-                                store.toggleCoveredZone(zoneName)
-                                if (ntfyCfg.isConfigured) bridgeStore.recomputeDirtyState(ctx)
-                            },
-                        )
-                    }
                     com.openzeekr.app.ui.CollapsibleTuningDrawer(
                         title = stringResource(R.string.sunshade_offsets_drawer_title),
                         summary = offsetsSummary,
@@ -868,21 +890,29 @@ fun AutoSunshadeSection(
                     SunshadeTrackStatusLine(sunshadeTrack)
                     val classicWaiting = busyCmd != null ||
                         sunshadeTrack is com.openzeekr.app.remote.CommandExecutionTracker.TrackState.WaitingForCar
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GhostButton(
-                            stringResource(R.string.auto_sunshade_test_open),
-                            Modifier.weight(1f),
-                            enabled = !classicWaiting,
-                        ) {
-                            sendManual(Command.SUNSHADE_OPEN)
-                        }
-                        GhostButton(
-                            stringResource(R.string.auto_sunshade_test_close),
-                            Modifier.weight(1f),
-                            enabled = !classicWaiting,
-                            tint = Brand.good,
-                        ) {
-                            sendManual(Command.SUNSHADE_CLOSE)
+                    com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                        storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_AUTO_SUNSHADE_MANUAL,
+                        title = stringResource(R.string.sunshade_manual_drawer_title),
+                        summary = shadeStateSummary,
+                        defaultExpanded = false,
+                        summaryColor = shadeStateColor,
+                    ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            GhostButton(
+                                stringResource(R.string.auto_sunshade_test_open),
+                                Modifier.weight(1f),
+                                enabled = !classicWaiting,
+                            ) {
+                                sendManual(Command.SUNSHADE_OPEN)
+                            }
+                            GhostButton(
+                                stringResource(R.string.auto_sunshade_test_close),
+                                Modifier.weight(1f),
+                                enabled = !classicWaiting,
+                                tint = Brand.good,
+                            ) {
+                                sendManual(Command.SUNSHADE_CLOSE)
+                            }
                         }
                     }
                 }
@@ -1039,54 +1069,6 @@ private fun SunshadeTrackStatusLine(track: com.openzeekr.app.remote.CommandExecu
             )
         }
         null -> {}
-    }
-}
-
-@Composable
-private fun CoveredZonesSummaryRow(
-    zones: List<GeoZone>,
-    coveredZoneNames: Set<String>,
-    onToggle: (String) -> Unit,
-) {
-    val coveredLabels = zones
-        .filter { AutoSunshadeStore.isZoneCovered(it.name, coveredZoneNames) }
-        .map { it.name.trim() }
-        .filter { it.isNotEmpty() }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            if (coveredLabels.isEmpty()) {
-                stringResource(R.string.auto_sunshade_covered_summary_none)
-            } else {
-                stringResource(R.string.auto_sunshade_covered_summary_fmt, coveredLabels.joinToString(", "))
-            },
-            fontSize = 11.5.sp,
-            color = if (coveredLabels.isEmpty()) Brand.muted else Brand.good,
-        )
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            zones.forEach { zone ->
-                val label = zone.name.trim().ifEmpty { return@forEach }
-                val covered = AutoSunshadeStore.isZoneCovered(label, coveredZoneNames)
-                Text(
-                    text = if (covered) "✓ $label" else label,
-                    fontSize = 11.5.sp,
-                    fontWeight = if (covered) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (covered) Brand.good else Brand.muted,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (covered) Brand.tint(Brand.good) else Brand.surface2)
-                        .border(
-                            width = 1.dp,
-                            color = if (covered) Brand.good else Brand.line,
-                            shape = RoundedCornerShape(10.dp),
-                        )
-                        .clickable { onToggle(label) }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                )
-            }
-        }
     }
 }
 

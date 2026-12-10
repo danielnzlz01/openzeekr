@@ -44,6 +44,7 @@ class BtAutoSentryReceiver : BroadcastReceiver() {
         if (action == BluetoothDevice.ACTION_ACL_CONNECTED) {
             store.onAclConnected(mac)
             if (BtAutoSentryStore.matchesTargetDevice(cfg.deviceMac, mac, name, isBonded = bonded)) {
+                com.openzeekr.app.energy.PhoneDriveSensorTracker.startDriveCapture(appCtx)
                 com.openzeekr.app.carbridge.CarBtBridgeClient.resetFailureCooldown()
                 com.openzeekr.app.carlogs.CarLogsSyncWorker.enqueueBtAutoSync(appCtx)
                 com.openzeekr.app.parkgate.ParkGateWorker.cancelAutomaticGate(appCtx)
@@ -66,6 +67,7 @@ class BtAutoSentryReceiver : BroadcastReceiver() {
             return
         }
 
+        com.openzeekr.app.energy.PhoneDriveSensorTracker.stopDriveCapture(appCtx)
         val valetStore = com.openzeekr.app.parkgate.ValetModeStore.get(appCtx)
         val valetActive = valetStore.current().isValetActive
         if (valetActive) {
