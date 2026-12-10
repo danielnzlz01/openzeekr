@@ -342,6 +342,22 @@ fun ParkedDrainSection(
             }
         }
 
+        val drainHistorySummary = remember(cfg.history) {
+            val latest = cfg.history.firstOrNull()
+            if (latest == null) {
+                ""
+            } else {
+                val dur = ParkedDrainStore.formatDuration(latest.durationMs)
+                val drop = (latest.startSocPct - latest.endSocPct).coerceAtLeast(0.0).roundToInt()
+                "-${drop}% ($dur)"
+            }
+        }
+        val historyDrawerSummary = if (cfg.history.isEmpty()) {
+            stringResource(R.string.drain_history_drawer_empty)
+        } else {
+            stringResource(R.string.drain_history_drawer_summary_fmt, cfg.history.size, drainHistorySummary)
+        }
+
         val foldableCfg by remember(ctx) { com.openzeekr.app.foldable.FoldableUiStore.get(ctx).state }.collectAsState()
         androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth()) {
             val splitWide = cfg.enabled &&
@@ -358,12 +374,15 @@ fun ParkedDrainSection(
                         settingsBody()
                     }
                     StudioCard(Modifier.weight(0.52f)) {
-                        StudioCardTitle(stringResource(R.string.drain_recent_title)) {
-                            if (cfg.history.isNotEmpty()) {
-                                StudioPill("${cfg.history.size}", Brand.muted)
-                            }
+                        com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                            storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_TRACK_DRAIN_HISTORY,
+                            title = stringResource(R.string.drain_recent_title),
+                            summary = historyDrawerSummary,
+                            defaultExpanded = false,
+                            summaryColor = Brand.muted,
+                        ) {
+                            historyBody(8)
                         }
-                        historyBody(8)
                     }
                 }
             } else {
@@ -371,13 +390,15 @@ fun ParkedDrainSection(
                     overviewBody()
                     if (cfg.enabled) {
                         StudioDivider()
-                        Text(
-                            stringResource(R.string.drain_recent_title),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Brand.text,
-                        )
-                        historyBody(5)
+                        com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                            storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_TRACK_DRAIN_HISTORY,
+                            title = stringResource(R.string.drain_recent_title),
+                            summary = historyDrawerSummary,
+                            defaultExpanded = false,
+                            summaryColor = Brand.muted,
+                        ) {
+                            historyBody(5)
+                        }
                         StudioDivider()
                         settingsBody()
                     }
@@ -421,40 +442,57 @@ fun ParkedDrainSection(
                         runRefresh()
                     }
                     SentryComparisonBlock(stats = stats)
-                    if (cfg.history.isEmpty()) {
-                        Text(stringResource(R.string.drain_empty_note), fontSize = 11.5.sp, color = Brand.muted)
+                    val classicLatest = cfg.history.firstOrNull()?.let {
+                        val drop = (it.startSocPct - it.endSocPct).coerceAtLeast(0.0).roundToInt()
+                        "-${drop}% (${ParkedDrainStore.formatDuration(it.durationMs)})"
+                    }
+                    val classicHistorySummary = if (classicLatest == null) {
+                        stringResource(R.string.drain_history_drawer_empty)
                     } else {
-                        val visible = if (showAllHistory) cfg.history else cfg.history.take(6)
-                        com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(
-                            items = visible.map { session ->
-                                {
-                                    DrainSessionRow(
-                                        session = session,
-                                        batteryCapacityKwh = cfg.batteryCapacityKwh,
-                                        distanceUnit = appCfg.distanceUnit,
-                                        context = ctx,
-                                        onRemove = { store.removeSession(session.id) },
+                        stringResource(R.string.drain_history_drawer_summary_fmt, cfg.history.size, classicLatest)
+                    }
+                    com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                        storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_TRACK_DRAIN_HISTORY,
+                        title = stringResource(R.string.drain_recent_title),
+                        summary = classicHistorySummary,
+                        defaultExpanded = false,
+                        summaryColor = Brand.muted,
+                    ) {
+                        if (cfg.history.isEmpty()) {
+                            Text(stringResource(R.string.drain_empty_note), fontSize = 11.5.sp, color = Brand.muted)
+                        } else {
+                            val visible = if (showAllHistory) cfg.history else cfg.history.take(6)
+                            com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(
+                                items = visible.map { session ->
+                                    {
+                                        DrainSessionRow(
+                                            session = session,
+                                            batteryCapacityKwh = cfg.batteryCapacityKwh,
+                                            distanceUnit = appCfg.distanceUnit,
+                                            context = ctx,
+                                            onRemove = { store.removeSession(session.id) },
+                                        )
+                                    }
+                                },
+                                spacing = 8.dp,
+                            )
+                            if (cfg.history.size > 6) {
+                                TextButton(onClick = { showAllHistory = !showAllHistory }) {
+                                    Text(
+                                        if (showAllHistory) {
+                                            stringResource(R.string.drain_show_less)
+                                        } else {
+                                            stringResource(R.string.drain_show_all, cfg.history.size)
+                                        },
+                                        fontSize = 12.sp,
+                                        color = Brand.accent,
                                     )
                                 }
-                            },
-                            spacing = 8.dp,
-                        )
-                        if (cfg.history.size > 6) {
-                            TextButton(onClick = { showAllHistory = !showAllHistory }) {
-                                Text(
-                                    if (showAllHistory) {
-                                        stringResource(R.string.drain_show_less)
-                                    } else {
-                                        stringResource(R.string.drain_show_all, cfg.history.size)
-                                    },
-                                    fontSize = 12.sp,
-                                    color = Brand.accent,
-                                )
                             }
-                        }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            GhostButton(stringResource(R.string.drain_export_csv), Modifier.weight(1f)) { exportCsv() }
-                            GhostButton(stringResource(R.string.drain_clear), Modifier.weight(0.6f)) { showClearConfirm = true }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                GhostButton(stringResource(R.string.drain_export_csv), Modifier.weight(1f)) { exportCsv() }
+                                GhostButton(stringResource(R.string.drain_clear), Modifier.weight(0.6f)) { showClearConfirm = true }
+                            }
                         }
                     }
                     val drainCfgSummaryClassic = if (cfg.highDrainAlertEnabled) {

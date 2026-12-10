@@ -255,6 +255,7 @@ fun AppRoot(deps: Deps) {
     // Track the selected tab by enum (not index) so filtering the tab list (owner-only Updates) can't
     // shift indices out from under us; persisted via rememberSaveable so folding/unfolding keeps the tab.
     val pendingSentryLink by com.openzeekr.app.sentryntfy.SentryDeepLink.pending.collectAsState()
+    val pendingEstimateLink by com.openzeekr.app.energy.TripEstimateDeepLink.pending.collectAsState()
     var selectedTabName by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var lastAuthTabKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val selectedTab = Tab.entries.firstOrNull { it.name == selectedTabName } ?: when {
@@ -267,6 +268,11 @@ fun AppRoot(deps: Deps) {
         val authKey = "$loggedIn:$provisioned"
         if (pendingSentryLink != null && Tab.SECURITY in tabs) {
             selectTab(Tab.SECURITY)
+            lastAuthTabKey = authKey
+            return@LaunchedEffect
+        }
+        if (pendingEstimateLink != null && Tab.TRACKERS in tabs) {
+            selectTab(Tab.TRACKERS)
             lastAuthTabKey = authKey
             return@LaunchedEffect
         }
@@ -287,6 +293,14 @@ fun AppRoot(deps: Deps) {
             showInbox = false
             selectTab(Tab.SECURITY)
             com.openzeekr.app.sentryntfy.SentryDeepLink.markSecurityTabOpened(req.token)
+        }
+    }
+    LaunchedEffect(pendingEstimateLink, tabs) {
+        val req = pendingEstimateLink ?: return@LaunchedEffect
+        if (req.openTrackersTab && Tab.TRACKERS in tabs) {
+            showInbox = false
+            selectTab(Tab.TRACKERS)
+            com.openzeekr.app.energy.TripEstimateDeepLink.markTrackersOpened(req.token)
         }
     }
     // If the current tab stops being visible (e.g. Updates while on a shared account), fall back.

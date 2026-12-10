@@ -141,6 +141,12 @@ public final class EnergyModelTranslator {
                 }
             } else if (msgId == NavigationStatusMessageId.INSTRUMENT_CLUSTER_NAVIGATION_STATE_VALUE) {
                 NavigationState state = NavigationState.parseFrom(in.getData());
+                if (state.getDestinationsCount() > 0) {
+                    NavigationDestination dest = state.getDestinations(0);
+                    if (dest.hasAddress() && !dest.getAddress().trim().isEmpty()) {
+                        io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateDestinationName(dest.getAddress());
+                    }
+                }
                 if (state.getStepsCount() > 0) {
                     NavigationStep step = state.getSteps(0);
                     if (step.hasRoad() && step.getRoad().hasName()) {

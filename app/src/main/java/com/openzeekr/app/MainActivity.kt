@@ -19,6 +19,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         com.openzeekr.app.sentryntfy.SentryDeepLink.handleIntent(intent)
+        com.openzeekr.app.energy.TripEstimateDeepLink.handleIntent(intent)
         enableEdgeToEdge()
         val deps = (application as App).deps
         setContent {
@@ -48,5 +49,6 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         com.openzeekr.app.sentryntfy.SentryDeepLink.handleIntent(intent)
+        com.openzeekr.app.energy.TripEstimateDeepLink.handleIntent(intent)
     }
 }

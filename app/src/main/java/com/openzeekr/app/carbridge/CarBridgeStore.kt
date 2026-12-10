@@ -469,6 +469,14 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
     fun updateLiveStatus(status: CarLiveStatus, rawJson: String? = null) {
         _liveStatus.value = status
         io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateVehicleTelemetry(status.soc, status.rangeKm, null, null)
+        val modeStr = when (status.driveMode) {
+            0x22010101 -> "comfort"
+            0x22010102 -> "standard"
+            0x22010103 -> "sport"
+            0x22010109 -> "snow"
+            else -> null
+        }
+        io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateVehicleContext(modeStr, status.outC)
         if (!rawJson.isNullOrBlank()) {
             prefs.edit()
                 .putString(K_LAST_LIVE_JSON, rawJson)

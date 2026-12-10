@@ -35,6 +35,7 @@ fun TrackersScreen(
     val balancedContent: @Composable () -> Unit = {
         com.openzeekr.app.foldable.AdaptiveTwoColumns(
             left = listOf(
+                { com.openzeekr.app.energy.RangePredictorSection(deps) },
                 { ParkedDrainSection(deps, snackbar) },
             ),
             right = listOf(

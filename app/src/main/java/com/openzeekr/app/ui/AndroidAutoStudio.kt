@@ -85,11 +85,18 @@ internal fun StudioAndroidAuto(s: StudioAaState, a: StudioAaActions, modifier: M
             StudioSwitchRow(stringResource(R.string.aa_enable_feature), s.enabled, subtitle = stringResource(R.string.aa_enable_feature_desc),
                 enabled = s.supported, onCheckedChange = a.onEnabled)
             StudioDivider()
-            Text(stringResource(R.string.aa_what_header), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.muted)
-            FeatureLine(Icons.Filled.EvStation, stringResource(R.string.aa_what_ev_routing))
-            FeatureLine(Icons.Filled.Map, stringResource(R.string.aa_what_windshield_hud))
-            FeatureLine(Icons.Filled.LockOpen, stringResource(R.string.aa_what_passenger_unlock))
-            FeatureLine(Icons.Filled.Sync, stringResource(R.string.aa_what_reconnect))
+            PersistentCollapsibleDrawer(
+                storageKey = UiCollapseStore.KEY_AA_WHAT_IT_DOES,
+                title = stringResource(R.string.aa_what_header),
+                summary = stringResource(R.string.aa_what_drawer_summary),
+                defaultExpanded = !s.enabled,
+                summaryColor = Brand.muted,
+            ) {
+                FeatureLine(Icons.Filled.EvStation, stringResource(R.string.aa_what_ev_routing))
+                FeatureLine(Icons.Filled.Map, stringResource(R.string.aa_what_windshield_hud))
+                FeatureLine(Icons.Filled.LockOpen, stringResource(R.string.aa_what_passenger_unlock))
+                FeatureLine(Icons.Filled.Sync, stringResource(R.string.aa_what_reconnect))
+            }
         }
 
         // The certificate is handled silently; this card exists only when reading it failed completely.

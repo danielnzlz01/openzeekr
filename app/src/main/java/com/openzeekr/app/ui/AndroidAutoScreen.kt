@@ -200,13 +200,20 @@ fun AndroidAutoScreen(deps: Deps, modifier: Modifier = Modifier) {
             }
         }
 
-        // ---- What it does (plain-language explainer) ----
+        // ---- What it does (plain-language explainer, auto-collapsed once enabled) ----
         CockpitCard {
-            SectionHeader(stringResource(R.string.aa_what_header))
-            BulletLine(stringResource(R.string.aa_what_ev_routing))
-            BulletLine(stringResource(R.string.aa_what_windshield_hud))
-            BulletLine(stringResource(R.string.aa_what_passenger_unlock))
-            BulletLine(stringResource(R.string.aa_what_reconnect))
+            PersistentCollapsibleDrawer(
+                storageKey = UiCollapseStore.KEY_AA_WHAT_IT_DOES,
+                title = stringResource(R.string.aa_what_header),
+                summary = stringResource(R.string.aa_what_drawer_summary),
+                defaultExpanded = !enabled,
+                summaryColor = Brand.muted,
+            ) {
+                BulletLine(stringResource(R.string.aa_what_ev_routing))
+                BulletLine(stringResource(R.string.aa_what_windshield_hud))
+                BulletLine(stringResource(R.string.aa_what_passenger_unlock))
+                BulletLine(stringResource(R.string.aa_what_reconnect))
+            }
         }
 
         // ---- One-time setup steps (auto-collapsed once AA enhancement is enabled) ----

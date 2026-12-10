@@ -38,15 +38,53 @@ data class TripLogEntry(
     val avgOutC: Double? = null,
     val startZone: String = "",
     val endZone: String = "",
+    // Rich energy-model telemetry (populated by zeekr-shortcut-car v4.25.5.27+, null/empty on older trips)
+    val startSocF: Float? = null,
+    val endSocF: Float? = null,
+    val startLat: Double? = null,
+    val startLon: Double? = null,
+    val endLat: Double? = null,
+    val endLon: Double? = null,
+    val elevGainM: Int? = null,
+    val elevLossM: Int? = null,
+    val sumDistV2: Double? = null,
+    val cityDistKm: Double? = null,
+    val arterialDistKm: Double? = null,
+    val highwayDistKm: Double? = null,
+    val idleSec: Int? = null,
+    val driveMode: String = "",
+    val sportPct: Int? = null,
+    val avgThrottlePct: Double? = null,
+    val frictionBrakePct: Int? = null,
+    val avgInC: Double? = null,
+    val startInC: Double? = null,
+    val avgBattC: Double? = null,
+    val startBattC: Double? = null,
+    val hvacOnPct: Int? = null,
+    val avgHvacSetC: Double? = null,
+    val avgShadeOpenPct: Int? = null,
+    val nightPct: Int? = null,
+    val routePts: String = "",
+    // Fused phone-sensor telemetry (Z Fold barometer elevation + linear accel driving style)
+    val phoneBaroGainM: Int? = null,
+    val phoneBaroLossM: Int? = null,
+    val phoneAccelRms: Double? = null,
+    val phoneHardAccelCount: Int? = null,
 ) {
     val durationMin: Int get() = (((endSec - startSec).coerceAtLeast(0L) + 30L) / 60L).toInt()
     val socUsedPct: Int get() = if (startSoc in 0..100 && endSoc in 0..100) (startSoc - endSoc).coerceAtLeast(0) else 0
+    val socUsedPrecisePct: Double
+        get() = when {
+            startSocF != null && endSocF != null && startSocF in 0f..100f && endSocF in 0f..100f ->
+                (startSocF - endSocF).toDouble().coerceAtLeast(0.0)
+            else -> socUsedPct.toDouble()
+        }
 
     fun estimatedKwh(batteryCapacityKwh: Double): Double =
-        (socUsedPct / 100.0) * batteryCapacityKwh.coerceIn(40.0, 150.0)
+        (socUsedPrecisePct / 100.0) * batteryCapacityKwh.coerceIn(40.0, 150.0)
 
     fun whPerKm(batteryCapacityKwh: Double): Int? {
-        if (distKm < 0.5 || socUsedPct <= 0) return null
+        if (distKm < 0.5 || socUsedPrecisePct <= 0.05) return null
         val wh = estimatedKwh(batteryCapacityKwh) * 1000.0
         val v = (wh / distKm).toInt()
         return v.takeIf { it in 50..600 }
@@ -266,7 +304,11 @@ data class ParsedLogsDelta(
  * Isolated store for synced offline Trip & Charging Logs + configurable Home/Public tariffs
  * and per-session receipt overrides.
  */
-class CarLogsStore private constructor(private val prefs: SharedPreferences) {
+class CarLogsStore private constructor(
+    private val prefs: SharedPreferences,
+    private val filesDir: java.io.File? = null,
+    private val appContext: Context? = null,
+) {
 
     private val lock = Any()
     private val _state = MutableStateFlow(read())
@@ -341,7 +383,11 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
         nowMs: Long = System.currentTimeMillis(),
     ): Pair<Int, Int> = synchronized(lock) {
         val prev = _state.value
-        val incomingTrips = delta.trips.filterNot { it.id in prev.deletedTripIds }
+        val rawIncomingTrips = delta.trips.filterNot { it.id in prev.deletedTripIds }
+        val phoneWindows = appContext?.let {
+            runCatching { com.openzeekr.app.energy.PhoneDriveSensorTracker.loadWindows(it) }.getOrDefault(emptyList())
+        }.orEmpty()
+        val incomingTrips = com.openzeekr.app.energy.PhoneDriveSensorTracker.fuseIntoTrips(rawIncomingTrips, phoneWindows)
         val incomingCharges = delta.charges.filterNot { it.id in prev.deletedChargeIds }
         val (mergedTrips, addedTrips) = mergeTrips(prev.trips, incomingTrips)
         val (mergedCharges, addedCharges) = mergeCharges(prev.charges, incomingCharges)
@@ -383,17 +429,45 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
 
     fun exportCsv(): String = buildCsv(_state.value)
 
+    private fun tripsFile(): java.io.File? = filesDir?.let { java.io.File(it, FILE_TRIPS) }
+    private fun chargesFile(): java.io.File? = filesDir?.let { java.io.File(it, FILE_CHARGES) }
+
+    private fun readJsonBlob(file: java.io.File?, prefKey: String): String {
+        if (file != null && file.exists()) {
+            val fromFile = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+            if (!fromFile.isNullOrBlank()) return fromFile
+        }
+        return prefs.getString(prefKey, "").orEmpty()
+    }
+
+    private fun writeJsonBlob(file: java.io.File?, prefKey: String, payload: String, ed: SharedPreferences.Editor) {
+        if (file != null) {
+            val ok = runCatching {
+                file.parentFile?.mkdirs()
+                val tmp = java.io.File(file.parentFile, "${file.name}.tmp")
+                tmp.writeText(payload, Charsets.UTF_8)
+                if (!tmp.renameTo(file)) file.writeText(payload, Charsets.UTF_8)
+                true
+            }.getOrDefault(false)
+            if (ok) {
+                // Keep SharedPreferences lean once file persistence succeeds
+                ed.remove(prefKey)
+                return
+            }
+        }
+        ed.putString(prefKey, payload)
+    }
+
     private fun read(): CarLogsState {
-        var trips = parseTripsArray(prefs.getString(K_TRIPS_JSON, "").orEmpty())
+        var trips = parseTripsArray(readJsonBlob(tripsFile(), K_TRIPS_JSON))
         if (!prefs.getBoolean(K_MIGRATED_SAME_ZONE_V1, false)) {
             val cleaned = sanitizeStaleSameZoneTrips(trips)
-            prefs.edit()
-                .putString(K_TRIPS_JSON, serializeTrips(cleaned))
-                .putBoolean(K_MIGRATED_SAME_ZONE_V1, true)
-                .apply()
+            val ed = prefs.edit().putBoolean(K_MIGRATED_SAME_ZONE_V1, true)
+            writeJsonBlob(tripsFile(), K_TRIPS_JSON, serializeTrips(cleaned), ed)
+            ed.apply()
             trips = cleaned
         }
-        val charges = parseChargesArray(prefs.getString(K_CHARGES_JSON, "").orEmpty())
+        val charges = parseChargesArray(readJsonBlob(chargesFile(), K_CHARGES_JSON))
         val deletedTrips = parseIdSet(prefs.getString(K_DELETED_TRIP_IDS, "").orEmpty())
         val deletedCharges = parseIdSet(prefs.getString(K_DELETED_CHARGE_IDS, "").orEmpty())
         val tariffs = sanitizeTariffs(
@@ -419,9 +493,7 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
     }
 
     private fun write(s: CarLogsState) {
-        prefs.edit()
-            .putString(K_TRIPS_JSON, serializeTrips(s.trips))
-            .putString(K_CHARGES_JSON, serializeCharges(s.charges))
+        val ed = prefs.edit()
             .putLong(K_LAST_TRIP_ID, s.lastTripId)
             .putLong(K_LAST_CHARGE_ID, s.lastChargeId)
             .putLong(K_LAST_SYNCED_MS, s.lastSyncedAtMs)
@@ -433,14 +505,18 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
             .putString(K_HOME_ZONE, s.tariffs.homeZoneName)
             .putString(K_DELETED_TRIP_IDS, s.deletedTripIds.joinToString(","))
             .putString(K_DELETED_CHARGE_IDS, s.deletedChargeIds.joinToString(","))
-            .apply()
+        writeJsonBlob(tripsFile(), K_TRIPS_JSON, serializeTrips(s.trips), ed)
+        writeJsonBlob(chargesFile(), K_CHARGES_JSON, serializeCharges(s.charges), ed)
+        ed.apply()
     }
 
     companion object {
-        const val MAX_STORED = 200
+        const val MAX_STORED = 1000
         val CURRENCIES = listOf("MXN", "USD", "EUR")
 
         private const val PREFS_NAME = "oz_car_logs"
+        private const val FILE_TRIPS = "oz_trips_v2.json"
+        private const val FILE_CHARGES = "oz_charges_v2.json"
         private const val K_TRIPS_JSON = "trips_json"
         private const val K_CHARGES_JSON = "charges_json"
         private const val K_LAST_TRIP_ID = "last_trip_id"
@@ -464,8 +540,11 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
         fun get(context: Context): CarLogsStore {
             instance?.let { return it }
             return synchronized(this) {
+                val appCtx = context.applicationContext
                 instance ?: CarLogsStore(
-                    context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+                    appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+                    appCtx.filesDir,
+                    appCtx,
                 ).also { instance = it }
             }
         }
@@ -569,7 +648,7 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
             }
             sb.appendLine()
             sb.appendLine("# TRIPS")
-            sb.appendLine("id,start,end,duration_min,dist_km,start_soc,end_soc,wh_per_km,avg_kmh,max_kmh,regen_pct,from_zone,to_zone")
+            sb.appendLine("id,start,end,duration_min,dist_km,start_soc,end_soc,wh_per_km,avg_kmh,max_kmh,regen_pct,elev_gain_m,elev_loss_m,drive_mode,hvac_pct,from_zone,to_zone")
             state.trips.forEach { t ->
                 val wh = t.whPerKm(state.tariffs.batteryCapacityKwh)?.toString() ?: ""
                 sb.appendLine(
@@ -585,6 +664,10 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
                         String.format(Locale.US, "%.1f", t.avgSpeedKmh),
                         t.maxSpeedKmh,
                         t.regenPct,
+                        t.elevGainM?.toString() ?: "",
+                        t.elevLossM?.toString() ?: "",
+                        csvEsc(t.driveMode),
+                        t.hvacOnPct?.toString() ?: "",
                         csvEsc(t.startZone),
                         csvEsc(t.endZone),
                     ).joinToString(","),
@@ -616,6 +699,37 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
                         t.avgOutC?.let { put("avgOutC", it) }
                         if (t.startZone.isNotEmpty()) put("startZone", t.startZone)
                         if (t.endZone.isNotEmpty()) put("endZone", t.endZone)
+                        // Rich energy-model fields
+                        t.startSocF?.let { put("startSocF", it) }
+                        t.endSocF?.let { put("endSocF", it) }
+                        t.startLat?.let { put("startLat", it) }
+                        t.startLon?.let { put("startLon", it) }
+                        t.endLat?.let { put("endLat", it) }
+                        t.endLon?.let { put("endLon", it) }
+                        t.elevGainM?.let { put("elevGainM", it) }
+                        t.elevLossM?.let { put("elevLossM", it) }
+                        t.sumDistV2?.let { put("sumDistV2", it) }
+                        t.cityDistKm?.let { put("cityDistKm", it) }
+                        t.arterialDistKm?.let { put("arterialDistKm", it) }
+                        t.highwayDistKm?.let { put("highwayDistKm", it) }
+                        t.idleSec?.let { put("idleSec", it) }
+                        if (t.driveMode.isNotEmpty()) put("driveMode", t.driveMode)
+                        t.sportPct?.let { put("sportPct", it) }
+                        t.avgThrottlePct?.let { put("avgThrottlePct", it) }
+                        t.frictionBrakePct?.let { put("frictionBrakePct", it) }
+                        t.avgInC?.let { put("avgInC", it) }
+                        t.startInC?.let { put("startInC", it) }
+                        t.avgBattC?.let { put("avgBattC", it) }
+                        t.startBattC?.let { put("startBattC", it) }
+                        t.hvacOnPct?.let { put("hvacOnPct", it) }
+                        t.avgHvacSetC?.let { put("avgHvacSetC", it) }
+                        t.avgShadeOpenPct?.let { put("avgShadeOpenPct", it) }
+                        t.nightPct?.let { put("nightPct", it) }
+                        if (t.routePts.isNotEmpty()) put("routePts", t.routePts)
+                        t.phoneBaroGainM?.let { put("phoneBaroGainM", it) }
+                        t.phoneBaroLossM?.let { put("phoneBaroLossM", it) }
+                        t.phoneAccelRms?.let { put("phoneAccelRms", it) }
+                        t.phoneHardAccelCount?.let { put("phoneHardAccelCount", it) }
                     },
                 )
             }
@@ -673,6 +787,36 @@ class CarLogsStore private constructor(private val prefs: SharedPreferences) {
                 avgOutC = o.doubleOf("avgOutC"),
                 startZone = o.strOf("startZone").orEmpty(),
                 endZone = o.strOf("endZone").orEmpty(),
+                startSocF = o.doubleOf("startSocF")?.toFloat(),
+                endSocF = o.doubleOf("endSocF")?.toFloat(),
+                startLat = o.doubleOf("startLat"),
+                startLon = o.doubleOf("startLon"),
+                endLat = o.doubleOf("endLat"),
+                endLon = o.doubleOf("endLon"),
+                elevGainM = o.intOf("elevGainM"),
+                elevLossM = o.intOf("elevLossM"),
+                sumDistV2 = o.doubleOf("sumDistV2"),
+                cityDistKm = o.doubleOf("cityDistKm"),
+                arterialDistKm = o.doubleOf("arterialDistKm"),
+                highwayDistKm = o.doubleOf("highwayDistKm"),
+                idleSec = o.intOf("idleSec"),
+                driveMode = o.strOf("driveMode").orEmpty(),
+                sportPct = o.intOf("sportPct"),
+                avgThrottlePct = o.doubleOf("avgThrottlePct"),
+                frictionBrakePct = o.intOf("frictionBrakePct"),
+                avgInC = o.doubleOf("avgInC"),
+                startInC = o.doubleOf("startInC"),
+                avgBattC = o.doubleOf("avgBattC"),
+                startBattC = o.doubleOf("startBattC"),
+                hvacOnPct = o.intOf("hvacOnPct"),
+                avgHvacSetC = o.doubleOf("avgHvacSetC"),
+                avgShadeOpenPct = o.intOf("avgShadeOpenPct"),
+                nightPct = o.intOf("nightPct"),
+                routePts = o.strOf("routePts").orEmpty(),
+                phoneBaroGainM = o.intOf("phoneBaroGainM"),
+                phoneBaroLossM = o.intOf("phoneBaroLossM"),
+                phoneAccelRms = o.doubleOf("phoneAccelRms"),
+                phoneHardAccelCount = o.intOf("phoneHardAccelCount"),
             )
         }
 

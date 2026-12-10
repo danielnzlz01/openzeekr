@@ -921,4 +921,54 @@
     <string name="settings_clip_config">Configuración de OpenZeekr</string>
     <string name="nav_scroll_left_cd">Desplazar pestañas a la izquierda</string>
     <string name="nav_scroll_right_cd">Desplazar pestañas a la derecha</string>
+
+    <!-- ===== Mejoras UI colapsables y estado en vivo de cortinilla ===== -->
+    <string name="sunshade_manual_drawer_title">Control manual de cortinilla</string>
+    <string name="sunshade_state_open_fmt">Abierta (%1$d%%) · %2$s</string>
+    <string name="sunshade_state_closed_fmt">Cerrada (0%%) · %1$s</string>
+    <string name="sunshade_state_partial_fmt">Parcial (%1$d%%) · %2$s</string>
+    <string name="sunshade_state_unknown">Posición no disponible · toca para abrir/cerrar</string>
+    <string name="aa_what_drawer_summary">4 funciones · toca para ver</string>
+    <string name="drain_history_drawer_summary_fmt">%1$d sesión(es) · última %2$s</string>
+    <string name="drain_history_drawer_empty">Aún sin sesiones estacionadas</string>
+    <string name="car_logs_trips_drawer_title">Historial de viajes</string>
+    <string name="car_logs_trips_drawer_summary_fmt">%1$d viaje(s) · último %2$s</string>
+    <string name="car_logs_charges_drawer_title">Historial de cargas</string>
+    <string name="car_logs_charges_drawer_summary_fmt">%1$d sesión(es) · toca para ver o editar recibos</string>
+    <string name="sentry_ntfy_gallery_summary_fmt">%1$d alerta(s) · última %2$s</string>
+    <string name="car_logs_month_eff_short">Ef. prom.</string>
+
+    <!-- ===== Estimador inteligente de autonomía y viajes ===== -->
+    <string name="estimate_trip_share_label">Estimar batería (OpenZeekr)</string>
+    <string name="range_pred_title">Autonomía Inteligente y Viajes</string>
+    <string name="range_pred_sub">Modelo EV personal en el teléfono · ajusta por velocidad, elevación, tráfico, clima y modo</string>
+    <string name="range_pred_pill_prior">Base 7X</string>
+    <string name="range_pred_pill_calibrating">Calibrando (%1$d)</string>
+    <string name="range_pred_pill_personalized">Personal (%1$d)</string>
+    <string name="range_pred_car_est">Est. coche</string>
+    <string name="range_pred_real_mixed">Real mixto</string>
+    <string name="range_pred_real_hwy">Autopista 110</string>
+    <string name="range_pred_real_city">Est. ciudad</string>
+    <string name="range_pred_live_waze_title">Navegación Waze / AA en vivo</string>
+    <string name="range_pred_live_waze_fmt">%1$s · ETA %2$s · Llegada ~%3$d%% (%4$d Wh/km · %5$s)</string>
+    <string name="range_pred_freq_title">Rutas frecuentes (A → B)</string>
+    <string name="range_pred_freq_empty">Conduce algunos viajes con GPS para detectar rutas frecuentes A → B y tus ajustes habituales.</string>
+    <string name="range_pred_mode_comfort">Confort</string>
+    <string name="range_pred_mode_standard">Estándar</string>
+    <string name="range_pred_mode_sport">Sport</string>
+    <string name="range_pred_ac_on">A/C Encendido</string>
+    <string name="range_pred_ac_off">A/C Apagado</string>
+    <string name="range_pred_traffic_auto">Normal</string>
+    <string name="range_pred_traffic_heavy">Tráfico pesado</string>
+    <string name="range_pred_result_fmt">Consumo est.: %1$.1f%% (~%2$.1f kWh · %3$d Wh/km)</string>
+    <string name="range_pred_arrival_fmt">Llegada ~%1$d%% · Ida y vuelta ~%2$d%%</string>
+    <string name="range_pred_custom_drawer_title">Estimar cualquier destino</string>
+    <string name="range_pred_custom_drawer_summary">Buscar o compartir desde Google Maps / Waze</string>
+    <string name="range_pred_custom_hint">Dirección, lugar o enlace de Maps/Waze</string>
+    <string name="range_pred_custom_btn">Estimar</string>
+    <string name="range_pred_custom_loading">Consultando ruta, elevación y clima…</string>
+    <string name="range_pred_model_drawer_title">Detalles del modelo local</string>
+    <string name="range_pred_model_summary_fmt">%1$d ventanas · %2$.0f km · Habitual: %3$s, %4$s</string>
+    <string name="range_pred_model_weights_fmt">Base %1$d Wh/km · Aero +%2$d Wh/km@100 · Subida %3$.1f kWh/km · Regen %4$.1f kWh/km · A/C %5$.1f kW · Sport +%6$d Wh/km</string>
+    <string name="range_pred_route_meta_fmt">%1$.1f km · %2$d min · ↑%3$dm ↓%4$dm · %5$.0f°C</string>
 </resources>
