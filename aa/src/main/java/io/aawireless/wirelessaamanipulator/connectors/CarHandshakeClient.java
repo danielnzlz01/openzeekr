@@ -100,11 +100,69 @@ public class CarHandshakeClient extends Thread {
     private volatile boolean aclConnected = false; // best-effort BT link indicator
 
     /**
+     * Thread-safe wait/wake gate for parking {@link CarHandshakeClient} while TCP projection is
+     * active and waking it immediately on a mid-drive projection drop or service shutdown.
+     */
+    public static final class ProjectionWaitGate {
+        private final Object lock = new Object();
+        private boolean active = false;
+        private boolean stopped = false;
+
+        public void markActive() {
+            synchronized (lock) {
+                active = true;
+            }
+        }
+
+        public boolean isActive() {
+            synchronized (lock) {
+                return active;
+            }
+        }
+
+        /** Clears active state and wakes any parked thread so it can reconnect RFCOMM. */
+        public void onDropped() {
+            synchronized (lock) {
+                active = false;
+                lock.notifyAll();
+            }
+        }
+
+        /** Marks permanently stopped and wakes any parked thread so it exits immediately. */
+        public void requestStop() {
+            synchronized (lock) {
+                stopped = true;
+                active = false;
+                lock.notifyAll();
+            }
+        }
+
+        /**
+         * Blocks quietly (zero CPU, zero BT traffic) while {@code active && !stopped}.
+         * @return {@code true} if woken for reconnect ({@code !stopped}), {@code false} if stopped or interrupted.
+         */
+        public boolean awaitDropOrStop() {
+            synchronized (lock) {
+                while (active && !stopped) {
+                    try {
+                        lock.wait();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return false;
+                    }
+                }
+                return !stopped;
+            }
+        }
+    }
+
+    /**
      * True once the projection TCP socket is up. From that point the RFCOMM link is
      * expendable: the car normally closes it and projection continues over TCP, so
-     * we must NOT try to reconnect BT (that caused a reconnect/handshake loop).
+     * we park quietly until projection drops or the service stops.
      */
     private volatile boolean projectionActive = false;
+    private final ProjectionWaitGate projectionGate = new ProjectionWaitGate();
 
     /**
      * Consecutive RFCOMM connect() failures. When native Wireless Android Auto is
@@ -228,12 +286,23 @@ public class CarHandshakeClient extends Thread {
                 }
 
                 // The car tears the RFCOMM link down once projection has moved to TCP -
-                // and projection keeps running fine without it. Reconnecting here would
-                // re-run the whole handshake for nothing and hammer the car in a loop
-                // (previously the reader-error path fell straight through with NO delay).
+                // and projection keeps running fine without it. Park quietly (zero CPU, zero BT
+                // traffic) instead of exiting the thread permanently so a mid-drive projection
+                // drop wakes this loop and re-opens RFCOMM for a clean car-driven reconnect.
                 if (projectionActive) {
-                    Log.d(TAG, "RFCOMM closed but projection is live over TCP -> not reconnecting");
-                    return;
+                    Log.d(TAG, "RFCOMM closed while projection is live over TCP -> parking quietly until drop or stop");
+                    boolean shouldReconnect = projectionGate.awaitDropOrStop();
+                    if (!shouldReconnect || stop) {
+                        Log.d(TAG, "Handshake client stopping after parked projection wait");
+                        return;
+                    }
+                    Log.w(TAG, "Projection dropped mid-session -> waking RFCOMM handshake loop for reconnect");
+                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("BT",
+                            "Projection dropped mid-session -> waking RFCOMM for reconnect");
+                    backoff = BACKOFF_START_MS;
+                    infoRequested = false;
+                    consecutiveConnectFailures = 0;
+                    continue;
                 }
                 if (stop) return;
                 Log.d(TAG, "RFCOMM lost before projection was up; retrying in " + backoff + "ms");
@@ -301,6 +370,7 @@ public class CarHandshakeClient extends Thread {
     /** Call this from outside to stop the thread permanently. */
     public void requestStop() {
         stop = true;
+        projectionGate.requestStop();
         interrupt();
         stopAndCloseCurrentSocket();
         releaseWifi();
@@ -363,18 +433,20 @@ public class CarHandshakeClient extends Thread {
     // ---- Projection drop (car-driven re-start; handshake client stays alive) ----
 
     /**
-     * Called when the projection session drops but we stay alive waiting for the car. We do NOT
-     * re-open projection ourselves (the car drives the session). This only clears projectionActive
-     * so that, if the car re-drives a session over the still-open RFCOMM, a re-sent WifiStartRequest
-     * (id=1) opens a fresh projection socket instead of being ignored as "already open". The RFCOMM
-     * link, the reader thread, and the cached WiFi handle are left untouched.
+     * Called when the projection session drops but we stay alive waiting for the car. Clears
+     * {@code projectionActive}, resets per-session handshake state, and wakes {@link #projectionGate}
+     * so if the car already closed RFCOMM, the loop reconnects RFCOMM cleanly and waits for the car
+     * to re-drive a fresh projection session.
      */
     public void onProjectionDropped() {
         synchronized (tcpLock) {
             projectionActive = false;
         }
-        Log.d(TAG, "onProjectionDropped: projectionActive cleared; RFCOMM/handshake kept alive, "
-                + "waiting for the car to re-drive a session");
+        infoRequested = false;
+        consecutiveConnectFailures = 0;
+        projectionGate.onDropped();
+        Log.d(TAG, "onProjectionDropped: projectionActive cleared & RFCOMM waiter woken; "
+                + "ready for the car to re-drive a session");
     }
 
 
@@ -937,6 +1009,7 @@ public class CarHandshakeClient extends Thread {
         // From here on, the car closing RFCOMM is expected and must not trigger a
         // BT reconnect - projection lives on this TCP socket now.
         projectionActive = true;
+        projectionGate.markActive();
         Log.d(TAG, "TCP projection established -> stopped BT keepalive, RFCOMM now expendable");
         io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("TCP", "Car projection TCP open -> " + ip + ":" + port);
 

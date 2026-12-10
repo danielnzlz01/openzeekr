@@ -399,4 +399,36 @@
     <string name="car_logs_trip_from_fmt">From %1$s</string>
     <string name="car_logs_trip_to_fmt">To %1$s</string>
     <string name="bt_sentry_notif_armed_car_body">Confirmed active on %1$s (armed locally by car).</string>
+
+    <!-- Hybrid Car + Zeekr Cloud Telemetry Provenance -->
+    <string name="telemetry_src_car_lbl">Car (ECARX)</string>
+    <string name="telemetry_src_cloud_lbl">Zeekr Cloud</string>
+    <string name="telemetry_src_park_snap_fmt">Park snap · %1$s (%2$s)</string>
+    <string name="telemetry_src_car_live_fmt">Live (%1$s) · %2$s</string>
+    <string name="telemetry_src_car_cached_fmt">Cached · %1$s (%2$s)</string>
+    <string name="telemetry_src_cloud_fmt">%1$s (%2$s)</string>
+    <string name="telemetry_src_unavailable">Not fetched</string>
+
+    <string name="telemetry_pill_cloud_live">● Cloud</string>
+    <string name="telemetry_pill_park_snap">Park snap</string>
+    <string name="telemetry_card_pill_car_live">Car · Live</string>
+    <string name="telemetry_card_pill_cloud">Cloud · %1$s</string>
+    <string name="telemetry_card_pill_car_cached">Car only · %1$s</string>
+    <string name="telemetry_card_pill_park_snap">Park snap · %1$s</string>
+    <string name="telemetry_card_pill_mixed">Cloud + Cached</string>
+
+    <string name="telemetry_tag_cloud">Cloud</string>
+    <string name="telemetry_tag_live">Live</string>
+    <string name="telemetry_tag_car_age_fmt">Car · %1$s</string>
+    <string name="telemetry_tag_park_fmt">Park %1$s</string>
+    <string name="telemetry_age_short_now">now</string>
+    <string name="telemetry_age_short_min">%1$dm</string>
+    <string name="telemetry_age_short_hr">%1$dh</string>
+    <string name="telemetry_age_short_day">%1$dd</string>
+
+    <string name="telemetry_refresh_live_fmt">Updated live from Car (%1$s)</string>
+    <string name="telemetry_refresh_cloud_park_fmt">Car asleep — updated from Zeekr Cloud + park snapshot (%1$s)</string>
+    <string name="telemetry_refresh_cloud_cached_fmt">Car asleep — updated Cloud fields; car-only sensors show cached snapshot (%1$s)</string>
+    <string name="telemetry_refresh_cloud_only">Updated from Zeekr Cloud</string>
+    <string name="telemetry_refresh_both_offline">Car asleep &amp; Cloud unreachable — showing cached data</string>
 </resources>

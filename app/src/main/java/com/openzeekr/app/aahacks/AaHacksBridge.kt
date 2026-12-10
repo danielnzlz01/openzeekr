@@ -65,6 +65,11 @@ object AaHacksBridge {
         AaNavHudStore.setLowArrivalListener { arrivalSocPct, remainingMeters, etaDisplay ->
             postLowArrivalNotification(appCtx, arrivalSocPct, remainingMeters, etaDisplay)
         }
+        io.aawireless.wirelessaamanipulator.services.MainTaskService.setProjectionEndedListener { btAclStillConnected ->
+            if (btAclStillConnected) {
+                com.openzeekr.app.carlogs.CarLogsSyncWorker.enqueueBtExitSync(appCtx)
+            }
+        }
     }
 
     /**

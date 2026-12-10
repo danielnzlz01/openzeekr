@@ -1,0 +1,293 @@
+package com.openzeekr.app
+
+import com.openzeekr.app.carbridge.CarBridgeStore
+import com.openzeekr.app.carbridge.CarLiveStatus
+import com.openzeekr.app.carbridge.CardSourceState
+import com.openzeekr.app.carbridge.FieldSource
+import com.openzeekr.app.carbridge.TelemetryMerger
+import com.openzeekr.app.carlogs.CarLogsSyncWorker
+import com.openzeekr.app.net.model.AdditionalStatusVo
+import com.openzeekr.app.net.model.BasicVehicleStatusVo
+import com.openzeekr.app.net.model.ClimateStatusVo
+import com.openzeekr.app.net.model.DrivingSafetyStatusVo
+import com.openzeekr.app.net.model.ElectricStatusVo
+import com.openzeekr.app.net.model.MaintenanceStatusVo
+import com.openzeekr.app.net.model.PositionVo
+import com.openzeekr.app.net.model.VehicleStatusBean
+import com.openzeekr.app.sentryntfy.SentryNtfyClient
+import com.openzeekr.app.sentryntfy.SentryNtfyWorker
+import io.aawireless.wirelessaamanipulator.connectors.CarHandshakeClient
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+class TelemetryMergerTest {
+
+    private fun sampleCloud(updateTime: Long): VehicleStatusBean = VehicleStatusBean(
+        updateTime = updateTime,
+        basicVehicleStatus = BasicVehicleStatusVo(
+            engineStatus = "engine-off",
+            speed = 0,
+            distanceToEmpty = "410",
+            position = PositionVo(latitude = 19.4326, longitude = -99.1332),
+        ),
+        additionalVehicleStatus = AdditionalStatusVo(
+            drivingSafetyStatus = DrivingSafetyStatusVo(
+                centralLockingStatus = "1",
+                doorOpenStatusDriver = "0",
+                doorOpenStatusPassenger = "0",
+                doorOpenStatusDriverRear = "0",
+                doorOpenStatusPassengerRear = "0",
+                engineHoodOpenStatus = "0",
+                trunkOpenStatus = "1",
+            ),
+            climateStatus = ClimateStatusVo(
+                interiorTemp = "24.5",
+                exteriorTemp = "19.0",
+                preClimateActive = true,
+                crSetTemp = "21.0",
+                winPosDriver = "0",
+                winPosPassenger = "15",
+                winPosDriverRear = "0",
+                winPosPassengerRear = "0",
+            ),
+            electricVehicleStatus = ElectricStatusVo(
+                stateOfCharge = "78",
+                distanceToEmptyOnBatteryOnly = "412",
+                chargeLidAcStatus = "0",
+                chargeLidDcAcStatus = "0",
+            ),
+            maintenanceStatus = MaintenanceStatusVo(odometer = 12345),
+        ),
+    )
+
+    private fun sampleCar(
+        tsSec: Long,
+        receivedAtMs: Long,
+        transport: String = "bt",
+    ): CarLiveStatus = CarLiveStatus(
+        carTsSec = tsSec,
+        receivedAtMs = receivedAtMs,
+        cfgVersion = 42L,
+        valetActive = false,
+        cabinC = 22.0,
+        outC = 18.0,
+        soc = 80,
+        rangeKm = 420,
+        battC = 27.5,
+        odoKm = 12340,
+        speedKmh = 0,
+        gear = "P",
+        sentry = 2,
+        driveMode = 0x22010101,
+        doorsMask = 0,
+        chargePortOpen = false,
+        shadePct = 100,
+        locked = false,
+        ign = "OFF",
+        winFL = 0,
+        winFR = 0,
+        winRL = 0,
+        winRR = 0,
+        hvacOn = false,
+        hvacDrvC = 20.5,
+        hvacPasC = 21.5,
+        screenOn = false,
+        recording = false,
+        mirrorFold = 0,
+        circ = 1,
+        transport = transport,
+    )
+
+    @Test
+    fun freshLiveCarBeatsCloudOnSharedFields() {
+        val nowMs = 1_765_000_100_000L
+        val car = sampleCar(tsSec = 1_765_000_080L, receivedAtMs = nowMs - 20_000L, transport = "bt")
+        val cloud = sampleCloud(updateTime = nowMs - 5_000L)
+
+        val m = TelemetryMerger.merge(car = car, cloud = cloud, nowMs = nowMs)
+        assertTrue(m.carIsLive)
+        assertEquals(FieldSource.CAR_LIVE, m.locked?.source)
+        assertEquals(false, m.locked?.value)
+        assertEquals(FieldSource.CAR_LIVE, m.soc?.source)
+        assertEquals(80, m.soc?.value)
+        assertEquals(FieldSource.CAR_LIVE, m.sentry?.source)
+        assertEquals(2, m.sentry?.value)
+        assertEquals(
+            CardSourceState.CAR_LIVE,
+            TelemetryMerger.summarizeCardSources(listOf(m.locked!!.source, m.sentry!!.source)),
+        )
+    }
+
+    @Test
+    fun staleCarWithNewerCloudMergesMixedCardAndTagsCarOnlySensorsCached() {
+        val nowMs = 1_765_007_200_000L
+        val twoHoursAgoSec = (nowMs - 2 * 3_600_000L) / 1000L
+        val car = sampleCar(tsSec = twoHoursAgoSec, receivedAtMs = twoHoursAgoSec * 1000L, transport = "park_snap")
+        val cloud = sampleCloud(updateTime = nowMs - 30_000L)
+
+        val m = TelemetryMerger.merge(car = car, cloud = cloud, nowMs = nowMs)
+        assertFalse(m.carIsLive)
+        assertTrue(m.carIsParkSnap)
+
+        // Cloud wins on Cloud-backed fields (Lock, Trunk, Windows, Climate, SoC, Range, Odo)
+        assertEquals(FieldSource.CLOUD_LIVE, m.locked?.source)
+        assertEquals(true, m.locked?.value)
+        assertEquals(FieldSource.CLOUD_LIVE, m.trunkOpen?.source)
+        assertEquals(true, m.trunkOpen?.value)
+        assertEquals(FieldSource.CLOUD_LIVE, m.winFR?.source)
+        assertEquals(15, m.winFR?.value)
+        assertEquals(FieldSource.CLOUD_LIVE, m.cabinC?.source)
+        assertEquals(24.5, m.cabinC!!.value, 0.01)
+        assertEquals(FieldSource.CLOUD_LIVE, m.soc?.source)
+        assertEquals(78, m.soc?.value)
+        assertEquals(FieldSource.CLOUD_LIVE, m.odoKm?.source)
+        assertEquals(12345, m.odoKm?.value)
+
+        // Car-only fields remain CAR_CACHED with original timestamp
+        assertEquals(FieldSource.CAR_CACHED, m.sentry?.source)
+        assertEquals(2, m.sentry?.value)
+        assertEquals(twoHoursAgoSec * 1000L, m.sentry?.timestampMs)
+        assertEquals(FieldSource.CAR_CACHED, m.mirrorsFolded?.source)
+        assertEquals(true, m.mirrorsFolded?.value)
+        assertEquals(FieldSource.CAR_CACHED, m.shadePct?.source)
+        assertEquals(100, m.shadePct?.value)
+        assertEquals(FieldSource.CAR_CACHED, m.battC?.source)
+        assertEquals(27.5, m.battC!!.value, 0.01)
+
+        // Security card has Cloud (Lock, Ign) + Cached (Sentry, Valet) => MIXED
+        assertEquals(
+            CardSourceState.MIXED,
+            TelemetryMerger.summarizeCardSources(listOf(m.locked!!.source, m.sentry!!.source)),
+        )
+    }
+
+    @Test
+    fun recentParkSnapNewerThanOldCloudSnapshotStillWinsOverOlderCloud() {
+        val nowMs = 1_765_001_000_000L
+        val parkSec = (nowMs - 120_000L) / 1000L // 2 min ago
+        val cloudOldMs = nowMs - 600_000L // 10 min ago
+        val car = sampleCar(tsSec = parkSec, receivedAtMs = parkSec * 1000L, transport = "park_snap")
+        val cloud = sampleCloud(updateTime = cloudOldMs)
+
+        val m = TelemetryMerger.merge(car = car, cloud = cloud, nowMs = nowMs)
+        assertFalse(m.carIsLive)
+        assertEquals(FieldSource.CAR_CACHED, m.locked?.source)
+        assertEquals(false, m.locked?.value)
+        assertEquals(FieldSource.CAR_CACHED, m.soc?.source)
+        assertEquals(80, m.soc?.value)
+    }
+
+    @Test
+    fun cloudOnlyRendersCleanlyWhenCarWasNeverPinged() {
+        val nowMs = 1_765_001_000_000L
+        val cloud = sampleCloud(updateTime = nowMs / 1000L) // epoch seconds normalized to ms
+        val m = TelemetryMerger.merge(car = null, cloud = cloud, nowMs = nowMs)
+
+        assertTrue(m.hasAnyData)
+        assertEquals((nowMs / 1000L) * 1000L, m.cloudTimestampMs)
+        assertTrue(m.hasSecurityCard)
+        assertTrue(m.hasDoorsCard)
+        assertTrue(m.hasWindowsCard)
+        assertTrue(m.hasClimateCard)
+        assertTrue(m.hasPowertrainCard)
+        assertFalse(m.hasCabinLightsCard)
+        assertTrue(m.hasHeadUnitCard) // GPS from Cloud
+        assertEquals(FieldSource.CLOUD_LIVE, m.locked?.source)
+        assertNull(m.sentry)
+        assertNull(m.mirrorsFolded)
+    }
+
+    @Test
+    fun passiveNtfyParserPicksNewestParkSnapPreservingCaptureTimeAndOrdering() {
+        val nowMs = 1_765_005_000_000L
+        val olderMsg = SentryNtfyClient.RawNtfyMessage(
+            id = "m1",
+            timeSec = 1_765_001_000L,
+            title = "Live car status",
+            message = "{\"ts\":1765001000,\"soc\":70,\"locked\":false}",
+            tags = listOf("car", "status", "req_r1"),
+            attachmentUrl = null,
+            attachmentBytes = null,
+        )
+        val parkSnapMsg = SentryNtfyClient.RawNtfyMessage(
+            id = "m2",
+            timeSec = 1_765_004_900L,
+            title = "Park status snapshot",
+            message = "{\"ts\":1765004895,\"soc\":68,\"locked\":true,\"screenOn\":false}",
+            tags = listOf("car", "status", "park_snap"),
+            attachmentUrl = null,
+            attachmentBytes = null,
+        )
+        assertTrue(parkSnapMsg.isStatusReply)
+        assertTrue(parkSnapMsg.isParkSnap)
+        assertTrue(parkSnapMsg.isSilentControlReply)
+
+        val picked = SentryNtfyWorker.parseNewestPassiveStatus(listOf(olderMsg, parkSnapMsg), nowMs = nowMs)
+        assertNotNull(picked)
+        val (status, _) = picked!!
+        assertEquals("park_snap", status.transport)
+        assertEquals(68, status.soc)
+        assertEquals(true, status.locked)
+        assertEquals(1_765_004_895_000L, status.receivedAtMs)
+
+        // Ordering guard: older snapshot must never overwrite newer snapshot
+        val newerExisting = status.copy(carTsSec = 1_765_004_950L, receivedAtMs = 1_765_004_950_000L)
+        assertFalse(CarBridgeStore.isNewerLiveStatus(candidate = status, existing = newerExisting))
+        assertTrue(CarBridgeStore.isNewerLiveStatus(candidate = newerExisting, existing = status))
+        assertTrue(CarBridgeStore.isNewerLiveStatus(candidate = status, existing = null))
+
+        // Post-drive recent park_snap check
+        assertTrue(CarLogsSyncWorker.isRecentParkSnap(true, nowMs - 100_000L, nowMs))
+        assertFalse(CarLogsSyncWorker.isRecentParkSnap(true, nowMs - 200_000L, nowMs))
+        assertFalse(CarLogsSyncWorker.isRecentParkSnap(false, nowMs - 10_000L, nowMs))
+    }
+
+    @Test
+    fun carHandshakeProjectionWaitGateParksWhileActiveWakesOnDropAndExitsOnStop() {
+        val gate = CarHandshakeClient.ProjectionWaitGate()
+        gate.markActive()
+        assertTrue(gate.isActive)
+
+        val started = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        val reconnectResult = AtomicBoolean(false)
+
+        val worker = Thread {
+            started.countDown()
+            reconnectResult.set(gate.awaitDropOrStop())
+            finished.countDown()
+        }
+        worker.start()
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+        assertFalse("Gate should remain parked while projection is active", finished.await(120, TimeUnit.MILLISECONDS))
+
+        // Mid-drive projection drop -> wakes immediately with true (reconnect RFCOMM)
+        gate.onDropped()
+        assertTrue(finished.await(2, TimeUnit.SECONDS))
+        assertTrue(reconnectResult.get())
+        assertFalse(gate.isActive)
+
+        // Second session active -> permanent stop wakes with false (exit thread)
+        gate.markActive()
+        val started2 = CountDownLatch(1)
+        val finished2 = CountDownLatch(1)
+        val reconnectResult2 = AtomicBoolean(true)
+        val worker2 = Thread {
+            started2.countDown()
+            reconnectResult2.set(gate.awaitDropOrStop())
+            finished2.countDown()
+        }
+        worker2.start()
+        assertTrue(started2.await(2, TimeUnit.SECONDS))
+        gate.requestStop()
+        assertTrue(finished2.await(2, TimeUnit.SECONDS))
+        assertFalse(reconnectResult2.get())
+    }
+}

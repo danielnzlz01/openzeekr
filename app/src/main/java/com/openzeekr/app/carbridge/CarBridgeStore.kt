@@ -494,6 +494,20 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
     }
 
     /**
+     * Updates the persisted [CarLiveStatus] only when [status] is strictly newer than the currently
+     * cached snapshot (by `carTsSec` when available, else `receivedAtMs`). Used by passive `ntfy`
+     * `park_snap` ingestion so polling older cached messages never overwrites fresher BT/live data.
+     */
+    fun updateLiveStatusIfNewer(status: CarLiveStatus, rawJson: String? = null): Boolean {
+        val existing = _liveStatus.value
+        if (!isNewerLiveStatus(candidate = status, existing = existing)) {
+            return false
+        }
+        updateLiveStatus(status, rawJson)
+        return true
+    }
+
+    /**
      * Keeps the persisted Telemetry snapshot's Sentry & Dashcam recording chips accurate whenever
      * OpenZeekr confirms Sentry ON/OFF via Zeekr Cloud (preventing stale `Sentry Alert` or stuck
      * `Dashcam: Recording` from staying on screen after turning Sentry OFF while parked & dark).
@@ -1283,6 +1297,19 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             }
             if (nextSentry == cur.sentry && nextRecording == cur.recording) return null
             return cur.copy(sentry = nextSentry, recording = nextRecording)
+        }
+
+        /** Best capture timestamp in ms for ordering snapshots (`carTsSec` when set, else `receivedAtMs`). */
+        fun effectiveTimestampMs(status: CarLiveStatus): Long =
+            if (status.carTsSec > 0L) status.carTsSec * 1000L else status.receivedAtMs
+
+        /**
+         * Returns true when [candidate] should replace [existing] during passive/background ingestion:
+         * always true when [existing] is null, otherwise only when [candidate] is strictly newer.
+         */
+        fun isNewerLiveStatus(candidate: CarLiveStatus, existing: CarLiveStatus?): Boolean {
+            if (existing == null) return true
+            return effectiveTimestampMs(candidate) > effectiveTimestampMs(existing)
         }
 
         private fun JsonObject.strOf(key: String): String? =

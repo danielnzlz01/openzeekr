@@ -285,6 +285,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
                                 Log.w(TAG, "Car WiFi lost -> proactively closing the gearhead 5277 link");
                                 ((CarSimulator) c).closeGearheadLink();
                             }
+                            notifyProjectionEnded(isTargetAclConnected());
                         }
 
                         @Override
@@ -399,6 +400,27 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         return targetAddress != null && BluetoothReceiver.isAclConnected(targetAddress);
     }
 
+    /** Optional host-app callback invoked when AA projection drops/ends (e.g. for fast BT exit sync). */
+    public interface ProjectionEndedListener {
+        void onProjectionEnded(boolean btAclStillConnected);
+    }
+
+    private static volatile ProjectionEndedListener projectionEndedListener;
+
+    public static void setProjectionEndedListener(ProjectionEndedListener listener) {
+        projectionEndedListener = listener;
+    }
+
+    private static void notifyProjectionEnded(boolean btAclStillConnected) {
+        ProjectionEndedListener listener = projectionEndedListener;
+        if (listener != null) {
+            try {
+                listener.onProjectionEnded(btAclStillConnected);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     /**
      * Tear down ONLY the projection layer: HUD / cluster video (keeping ClusterVideoEncoder.stop()'s
      * join-before-release ordering, via stopHud), both simulators (bounded ByeBye then stopself,
@@ -445,7 +467,12 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         // -> startCarSide), and let a re-sent WifiStartRequest (id=1) open a fresh projection socket.
         carLaunched = false;
         CarHandshakeClient hs = handshakeThread;
-        if (hs != null) hs.onProjectionDropped();
+        if (hs != null) {
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("AA",
+                    "Projection layer torn down -> waking RFCOMM handshake client for reconnect");
+            hs.onProjectionDropped();
+        }
+        notifyProjectionEnded(isTargetAclConnected());
 
         Log.d(TAG, "Projection layer torn down; RFCOMM / handshake client kept alive and idle");
     }
@@ -453,6 +480,9 @@ public class MainTaskService extends Service implements ServiceThreadPair {
     @Override
     public void onDestroy() {
         Log.d(TAG,"Service OnDestroy got called");
+        if (isTargetAclConnected()) {
+            notifyProjectionEnded(true);
+        }
         shuttingDown = true;
         carLaunched=false;
         // Reset the idle-waiting guard so the next session starts clean.
