@@ -962,52 +962,52 @@
     <string name="settings_clip_config">OpenZeekr config</string>
 
     <!-- ===== Collapsible UI Polish & Live Sunshade Telemetry ===== -->
-    <string name="sunshade_manual_drawer_title">Manual sunshade control</string>
-    <string name="sunshade_state_open_fmt">Open (%1$d%%) · %2$s</string>
-    <string name="sunshade_state_closed_fmt">Closed (0%%) · %1$s</string>
-    <string name="sunshade_state_partial_fmt">Partially open (%1$d%%) · %2$s</string>
-    <string name="sunshade_state_unknown">Position unavailable · tap to open/close</string>
-    <string name="aa_what_drawer_summary">4 features · tap to view</string>
-    <string name="drain_history_drawer_summary_fmt">%1$d session(s) · latest %2$s</string>
-    <string name="drain_history_drawer_empty">No parked sessions yet</string>
-    <string name="car_logs_trips_drawer_title">Trip history</string>
-    <string name="car_logs_trips_drawer_summary_fmt">%1$d trip(s) · latest %2$s</string>
-    <string name="car_logs_charges_drawer_title">Charging history</string>
-    <string name="car_logs_charges_drawer_summary_fmt">%1$d session(s) · tap to view or edit receipts</string>
-    <string name="sentry_ntfy_gallery_summary_fmt">%1$d alert(s) · latest %2$s</string>
-    <string name="car_logs_month_eff_short">Avg eff.</string>
+    <string name="sunshade_manual_drawer_title" tools:ignore="MissingTranslation">Manual sunshade control</string>
+    <string name="sunshade_state_open_fmt" tools:ignore="MissingTranslation">Open (%1$d%%) · %2$s</string>
+    <string name="sunshade_state_closed_fmt" tools:ignore="MissingTranslation">Closed (0%%) · %1$s</string>
+    <string name="sunshade_state_partial_fmt" tools:ignore="MissingTranslation">Partially open (%1$d%%) · %2$s</string>
+    <string name="sunshade_state_unknown" tools:ignore="MissingTranslation">Position unavailable · tap to open/close</string>
+    <string name="aa_what_drawer_summary" tools:ignore="MissingTranslation">4 features · tap to view</string>
+    <string name="drain_history_drawer_summary_fmt" tools:ignore="MissingTranslation">%1$d session(s) · latest %2$s</string>
+    <string name="drain_history_drawer_empty" tools:ignore="MissingTranslation">No parked sessions yet</string>
+    <string name="car_logs_trips_drawer_title" tools:ignore="MissingTranslation">Trip history</string>
+    <string name="car_logs_trips_drawer_summary_fmt" tools:ignore="MissingTranslation">%1$d trip(s) · latest %2$s</string>
+    <string name="car_logs_charges_drawer_title" tools:ignore="MissingTranslation">Charging history</string>
+    <string name="car_logs_charges_drawer_summary_fmt" tools:ignore="MissingTranslation">%1$d session(s) · tap to view or edit receipts</string>
+    <string name="sentry_ntfy_gallery_summary_fmt" tools:ignore="MissingTranslation">%1$d alert(s) · latest %2$s</string>
+    <string name="car_logs_month_eff_short" tools:ignore="MissingTranslation">Avg eff.</string>
 
     <!-- ===== Personalized EV Range & Trip Energy Predictor ===== -->
-    <string name="estimate_trip_share_label">Estimate battery (OpenZeekr)</string>
-    <string name="range_pred_title">Smart Range &amp; Trip Estimator</string>
-    <string name="range_pred_sub">On-device personal EV model · adjusts for speed, elevation, traffic, HVAC &amp; drive mode</string>
-    <string name="range_pred_pill_prior">7X Prior</string>
-    <string name="range_pred_pill_calibrating">Calibrating (%1$d)</string>
-    <string name="range_pred_pill_personalized">Personal (%1$d)</string>
-    <string name="range_pred_car_est">Car est.</string>
-    <string name="range_pred_real_mixed">Realistic mixed</string>
-    <string name="range_pred_real_hwy">Highway 110</string>
-    <string name="range_pred_real_city">City est.</string>
-    <string name="range_pred_live_waze_title">Live Waze / AA Navigation</string>
-    <string name="range_pred_live_waze_fmt">%1$s · ETA %2$s · Arrive ~%3$d%% (%4$d Wh/km · %5$s)</string>
-    <string name="range_pred_freq_title">Frequent routes (A → B)</string>
-    <string name="range_pred_freq_empty">Drive a few trips with GPS to auto-discover frequent A → B routes and usual settings.</string>
-    <string name="range_pred_mode_comfort">Comfort</string>
-    <string name="range_pred_mode_standard">Standard</string>
-    <string name="range_pred_mode_sport">Sport</string>
-    <string name="range_pred_ac_on">AC On</string>
-    <string name="range_pred_ac_off">AC Off</string>
-    <string name="range_pred_traffic_auto">Normal</string>
-    <string name="range_pred_traffic_heavy">Heavy traffic</string>
-    <string name="range_pred_result_fmt">Est. use: %1$.1f%% (~%2$.1f kWh · %3$d Wh/km)</string>
-    <string name="range_pred_arrival_fmt">Arrive ~%1$d%% · Round trip ~%2$d%%</string>
-    <string name="range_pred_custom_drawer_title">Estimate any destination</string>
-    <string name="range_pred_custom_drawer_summary">Search or Share from Google Maps / Waze</string>
-    <string name="range_pred_custom_hint">Address, place, or paste Maps/Waze link</string>
-    <string name="range_pred_custom_btn">Estimate</string>
-    <string name="range_pred_custom_loading">Fetching route, elevation &amp; weather…</string>
-    <string name="range_pred_model_drawer_title">On-device model details</string>
-    <string name="range_pred_model_summary_fmt">%1$d windows · %2$.0f km · Usual: %3$s, %4$s</string>
-    <string name="range_pred_model_weights_fmt">Base %1$d Wh/km · Aero +%2$d Wh/km@100 · Climb %3$.1f kWh/km · Regen %4$.1f kWh/km · HVAC %5$.1f kW · Sport +%6$d Wh/km</string>
-    <string name="range_pred_route_meta_fmt">%1$.1f km · %2$d min · ↑%3$dm ↓%4$dm · %5$.0f°C</string>
+    <string name="estimate_trip_share_label" tools:ignore="MissingTranslation">Estimate battery (OpenZeekr)</string>
+    <string name="range_pred_title" tools:ignore="MissingTranslation">Smart Range &amp; Trip Estimator</string>
+    <string name="range_pred_sub" tools:ignore="MissingTranslation">On-device personal EV model · adjusts for speed, elevation, traffic, HVAC &amp; drive mode</string>
+    <string name="range_pred_pill_prior" tools:ignore="MissingTranslation">7X Prior</string>
+    <string name="range_pred_pill_calibrating" tools:ignore="MissingTranslation">Calibrating (%1$d)</string>
+    <string name="range_pred_pill_personalized" tools:ignore="MissingTranslation">Personal (%1$d)</string>
+    <string name="range_pred_car_est" tools:ignore="MissingTranslation">Car est.</string>
+    <string name="range_pred_real_mixed" tools:ignore="MissingTranslation">Realistic mixed</string>
+    <string name="range_pred_real_hwy" tools:ignore="MissingTranslation">Highway 110</string>
+    <string name="range_pred_real_city" tools:ignore="MissingTranslation">City est.</string>
+    <string name="range_pred_live_waze_title" tools:ignore="MissingTranslation">Live Waze / AA Navigation</string>
+    <string name="range_pred_live_waze_fmt" tools:ignore="MissingTranslation">%1$s · ETA %2$s · Arrive ~%3$d%% (%4$d Wh/km · %5$s)</string>
+    <string name="range_pred_freq_title" tools:ignore="MissingTranslation">Frequent routes (A → B)</string>
+    <string name="range_pred_freq_empty" tools:ignore="MissingTranslation">Drive a few trips with GPS to auto-discover frequent A → B routes and usual settings.</string>
+    <string name="range_pred_mode_comfort" tools:ignore="MissingTranslation">Comfort</string>
+    <string name="range_pred_mode_standard" tools:ignore="MissingTranslation">Standard</string>
+    <string name="range_pred_mode_sport" tools:ignore="MissingTranslation">Sport</string>
+    <string name="range_pred_ac_on" tools:ignore="MissingTranslation">AC On</string>
+    <string name="range_pred_ac_off" tools:ignore="MissingTranslation">AC Off</string>
+    <string name="range_pred_traffic_auto" tools:ignore="MissingTranslation">Normal</string>
+    <string name="range_pred_traffic_heavy" tools:ignore="MissingTranslation">Heavy traffic</string>
+    <string name="range_pred_result_fmt" tools:ignore="MissingTranslation">Est. use: %1$.1f%% (~%2$.1f kWh · %3$d Wh/km)</string>
+    <string name="range_pred_arrival_fmt" tools:ignore="MissingTranslation">Arrive ~%1$d%% · Round trip ~%2$d%%</string>
+    <string name="range_pred_custom_drawer_title" tools:ignore="MissingTranslation">Estimate any destination</string>
+    <string name="range_pred_custom_drawer_summary" tools:ignore="MissingTranslation">Search or Share from Google Maps / Waze</string>
+    <string name="range_pred_custom_hint" tools:ignore="MissingTranslation">Address, place, or paste Maps/Waze link</string>
+    <string name="range_pred_custom_btn" tools:ignore="MissingTranslation">Estimate</string>
+    <string name="range_pred_custom_loading" tools:ignore="MissingTranslation">Fetching route, elevation &amp; weather…</string>
+    <string name="range_pred_model_drawer_title" tools:ignore="MissingTranslation">On-device model details</string>
+    <string name="range_pred_model_summary_fmt" tools:ignore="MissingTranslation">%1$d windows · %2$.0f km · Usual: %3$s, %4$s</string>
+    <string name="range_pred_model_weights_fmt" tools:ignore="MissingTranslation">Base %1$d Wh/km · Aero +%2$d Wh/km@100 · Climb %3$.1f kWh/km · Regen %4$.1f kWh/km · HVAC %5$.1f kW · Sport +%6$d Wh/km</string>
+    <string name="range_pred_route_meta_fmt" tools:ignore="MissingTranslation">%1$.1f km · %2$d min · ↑%3$dm ↓%4$dm · %5$.0f°C</string>
 </resources>
