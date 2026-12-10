@@ -64,6 +64,8 @@ fun WindshieldHudSection(
     var widthPct by remember { mutableIntStateOf(WindshieldHudConfig.getWidthPct(ctx)) }
     var heightPct by remember { mutableIntStateOf(WindshieldHudConfig.getHeightPct(ctx)) }
     var mapZoomPct by remember { mutableIntStateOf(WindshieldHudConfig.getMapZoomPct(ctx)) }
+    var clusterDpi by remember { mutableIntStateOf(WindshieldHudConfig.getClusterDpi(ctx)) }
+    var widescreenCluster by remember { mutableStateOf(WindshieldHudConfig.isWidescreenClusterEnabled(ctx)) }
     var cropFocusYPct by remember { mutableIntStateOf(WindshieldHudConfig.getCropFocusYPct(ctx)) }
     var opacityPct by remember { mutableIntStateOf(WindshieldHudConfig.getOpacityPct(ctx)) }
     var nightPct by remember { mutableIntStateOf(WindshieldHudConfig.getNightBrightnessPct(ctx)) }
@@ -126,6 +128,44 @@ fun WindshieldHudSection(
 
             if (Brand.isStudio) StudioDivider()
 
+            // Waze Map Field of View (svc#21 DPI override -> shows way more side streets natively)
+            Text(
+                text = stringResource(R.string.whud_fov_dpi_label),
+                fontSize = 11.5.sp,
+                color = Brand.muted,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = stringResource(R.string.whud_fov_dpi_sub),
+                fontSize = 11.sp,
+                color = Brand.muted,
+            )
+            WhudDpiChipRow(
+                items = listOf(
+                    85 to stringResource(R.string.whud_fov_ultra),
+                    100 to stringResource(R.string.whud_fov_wide),
+                    120 to stringResource(R.string.whud_fov_balanced),
+                    0 to stringResource(R.string.whud_fov_default),
+                ),
+                selected = clusterDpi,
+                onSelect = { dpi ->
+                    clusterDpi = dpi
+                    prefs.edit().putInt(WindshieldHudConfig.KEY_CLUSTER_DPI, dpi).apply()
+                },
+            )
+
+            WhudSwitchRow(
+                title = stringResource(R.string.whud_widescreen_title),
+                subtitle = stringResource(R.string.whud_widescreen_sub),
+                checked = widescreenCluster,
+                onCheckedChange = { on ->
+                    widescreenCluster = on
+                    prefs.edit().putBoolean(WindshieldHudConfig.KEY_WIDESCREEN_CLUSTER, on).apply()
+                },
+            )
+
+            if (Brand.isStudio) StudioDivider()
+
             // Granular 1:1 Panoramic Geometry & Zoom Sliders across full Display 3 (1440x480)
             WhudSliderRow(
                 label = stringResource(R.string.whud_pos_x_label),
@@ -178,7 +218,7 @@ fun WindshieldHudSection(
             WhudSliderRow(
                 label = stringResource(R.string.whud_zoom_label),
                 value = mapZoomPct,
-                range = 100..180,
+                range = 60..220,
                 valueText = "$mapZoomPct%",
                 onValueChange = { v ->
                     if (v != mapZoomPct) {
@@ -393,6 +433,42 @@ private fun WhudSwitchRow(
                 Text(subtitle, fontSize = 11.sp, color = Brand.muted)
             }
             Switch(checked = checked, onCheckedChange = onCheckedChange, colors = brandSwitchColors())
+        }
+    }
+}
+
+@Composable
+private fun WhudDpiChipRow(
+    items: List<Pair<Int, String>>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items.forEach { (value, label) ->
+            val active = value == selected
+            val shape = RoundedCornerShape(10.dp)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(shape)
+                    .background(if (active) Brand.tint(Brand.accent) else Brand.surface2)
+                    .border(
+                        width = if (active) 1.2.dp else 0.7.dp,
+                        color = if (active) Brand.accent else Brand.cardBorder,
+                        shape = shape,
+                    )
+                    .clickable { onSelect(value) }
+                    .padding(vertical = 7.dp, horizontal = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 11.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    color = if (active) Brand.accent else Brand.text,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

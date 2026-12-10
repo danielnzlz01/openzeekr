@@ -94,6 +94,14 @@
     <string name="whud_width_label">Ancho de proyección (1:1 panorámico)</string>
     <string name="whud_height_label">Alto de proyección</string>
     <string name="whud_zoom_label">Zoom del mapa</string>
+    <string name="whud_fov_dpi_label">Campo de visión Waze (más calles laterales)</string>
+    <string name="whud_fov_dpi_sub">Reduce el DPI del mapa de Waze para mostrar más calles a los lados. Aplica al reconectar AA.</string>
+    <string name="whud_fov_ultra">Ultra (85)</string>
+    <string name="whud_fov_wide">Amplio (100)</string>
+    <string name="whud_fov_balanced">Medio (120)</string>
+    <string name="whud_fov_default">Auto</string>
+    <string name="whud_widescreen_title">Mapa panorámico 1280×480 (experimental)</string>
+    <string name="whud_widescreen_sub">Pide a Waze un flujo panorámico 2.67:1 en lugar de 800×480 (al reconectar AA). Desactívalo si AA se desconecta.</string>
     <string name="whud_crop_focus_label">Desplazamiento vertical (flecha del auto)</string>
     <string name="whud_edge_fade_label">Difuminado de bordes</string>
     <string name="whud_opacity_label">Opacidad de día</string>

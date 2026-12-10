@@ -45,13 +45,6 @@ public final class EnergyModelTranslator {
                 //return in;
             }
 
-            // 1b) D1/D6: Passively observe Waze/nav status frames for live Arrival Battery % & Cluster HUD
-            int navCh = io.aawireless.wirelessaamanipulator.hud.ClusterInfo.getNavServiceId();
-            if (navCh > 0 && (in.getChannel() & 0xFF) == (navCh & 0xFF)) {
-                observeNavigationMessage(in);
-                return in;
-            }
-
             // Nothing to do until we know the sensor channel
             if (sensorChannel == null) return in;
 
@@ -206,6 +199,10 @@ public final class EnergyModelTranslator {
 
         // D3: Apply optional main-display DPI override (like AAWireless DPI scaling).
         applyDpiOverride(sdrB, context);
+
+        // Windshield AR-HUD: lower svc#21 cluster DPI so Waze renders more side streets (wider FOV),
+        // and optionally enable experimental 1280x480 panoramic stream (VIDEO_1280x720 + height_margin=240).
+        applyClusterHudOverrides(sdrB, context);
 
         sensorIdx = -1;
 
@@ -507,6 +504,59 @@ public final class EnergyModelTranslator {
         }
         if (patched > 0) {
             Log.d("EnergyModelTranslator", "Patched main-screen DPI override=" + dpi + " on " + patched + " video config(s)");
+        }
+    }
+
+    /**
+     * Windshield AR-HUD: patches {@code DISPLAY_TYPE_CLUSTER} ({@code svc#21}) VideoConfiguration
+     * density (DPI) so Waze natively renders a wider field of view with more side streets, and
+     * optionally switches to experimental {@code 1280x480} panoramic mode ({@code VIDEO_1280x720}
+     * with {@code height_margin=240}).
+     */
+    private void applyClusterHudOverrides(ServiceDiscoveryResponse.Builder sdrB, Context ctx) {
+        if (!io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.isEnabled(ctx)) return;
+        int targetDpi = io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.getClusterDpi(ctx);
+        boolean widescreen = io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.isWidescreenClusterEnabled(ctx);
+        for (int i = 0; i < sdrB.getServicesCount(); i++) {
+            Service svc = sdrB.getServices(i);
+            if (!svc.hasMediaSinkService()) continue;
+            MediaSinkService sink = svc.getMediaSinkService();
+            if (sink.getVideoConfigsCount() == 0) continue;
+            if (sink.getDisplayType() != DisplayType.DISPLAY_TYPE_CLUSTER) continue;
+
+            VideoConfiguration orig = sink.getVideoConfigs(0);
+            String origSummary = "svc#" + svc.getId()
+                    + " orig=" + orig.getCodecResolution()
+                    + " dpi=" + orig.getDensity()
+                    + (orig.hasRealDensity() ? "/" + orig.getRealDensity() : "")
+                    + " margin=" + orig.getWidthMargin() + "x" + orig.getHeightMargin();
+
+            if (targetDpi <= 0 && !widescreen) {
+                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("SDR", origSummary + " (unchanged)");
+                continue;
+            }
+
+            MediaSinkService.Builder sinkB = sink.toBuilder();
+            for (int c = 0; c < sinkB.getVideoConfigsCount(); c++) {
+                VideoConfiguration.Builder vcB = sinkB.getVideoConfigs(c).toBuilder();
+                if (targetDpi > 0) {
+                    vcB.setDensity(targetDpi);
+                    if (vcB.hasRealDensity()) vcB.setRealDensity(targetDpi);
+                }
+                if (widescreen) {
+                    vcB.setCodecResolution(VideoCodecResolutionType.VIDEO_1280x720);
+                    vcB.setWidthMargin(0);
+                    vcB.setHeightMargin(240); // 120px top + 120px bottom -> active 1280x480 (2.67:1)
+                }
+                sinkB.setVideoConfigs(c, vcB.build());
+            }
+            if (widescreen) {
+                io.aawireless.wirelessaamanipulator.hud.ClusterInfo.setVideoCluster(svc.getId(), 1280, 720);
+            }
+            sdrB.setServices(i, svc.toBuilder().setMediaSinkService(sinkB.build()).build());
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("SDR",
+                    origSummary + " -> patched dpi=" + (targetDpi > 0 ? targetDpi : orig.getDensity())
+                            + (widescreen ? " wide=1280x480" : ""));
         }
     }
 
