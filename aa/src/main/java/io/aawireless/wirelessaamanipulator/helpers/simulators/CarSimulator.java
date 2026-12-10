@@ -181,29 +181,31 @@ public class CarSimulator extends AASimulator{
     }
 
     @Override
+    protected boolean alwaysAbortiveClose() {
+        return useHeadUnitServer;
+    }
+
+    @Override
     public void stopself() {
-        // Neither accept() (6288) nor a blocking DHU read (5277) responds to interrupt(), so a parked
-        // thread only unblocks when its socket is closed. Close BOTH here so run() returns at once and
-        // its finally tears down - and, critically, so the 5277 link to gearhead is FULLY closed the
-        // instant we stop (both directions), never left half-open to wedge gearhead's accept-loop.
-        // inoutstream.close() does socket.close(); run()'s finally double-closes harmlessly.
         try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
-        try { if (inoutstream != null) inoutstream.close(); } catch (Exception ignored) {}
+        try {
+            if (inoutstream != null) {
+                if (useHeadUnitServer) inoutstream.closeAbortive(); else inoutstream.close();
+            }
+        } catch (Exception ignored) {}
         super.stopself();
     }
 
     /**
-     * Proactively FULL-close our link to gearhead's DHU (the 5277 socket) from ANOTHER thread - called
-     * when the car Wi-Fi drops (onCarWifiLost), ahead of the read-side socket timeout. Closing our end
-     * sends FIN/RST to gearhead, so its read pump hits EOF and closes the shared socketpair fd, which
-     * cascades to free its other pump and unblocks its single-connection accept-loop - no Stop/Start
-     * needed. inoutstream.close() does socket.close() (both directions); it is idempotent and run()'s
-     * own finally also closes, harmlessly. A no-op if the link was never wrapped (still connecting).
+     * Proactively RST-close our link to gearhead's DHU (5277) when car Wi-Fi drops so Gearhead's
+     * single-connection accept-loop unblocks immediately instead of lingering in CLOSE_WAIT.
      */
     public void closeGearheadLink() {
         if (inoutstream != null) {
-            Log.d(TAG, "closeGearheadLink: proactively closing the 5277 link to free gearhead");
-            try { inoutstream.close(); } catch (Exception ignored) {}
+            Log.d(TAG, "closeGearheadLink: proactively RST-closing the 5277 link to free gearhead");
+            try {
+                if (useHeadUnitServer) inoutstream.closeAbortive(); else inoutstream.close();
+            } catch (Exception ignored) {}
         }
     }
 
@@ -364,20 +366,21 @@ public class CarSimulator extends AASimulator{
             Log.w(TAG, "CarSimulator terminating due to: " + e, e);
             io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("CarSim", "Ended", e);
         } finally {
-            // Mark not-ready so the peer simulator's isCarready() spin-wait can't
-            // latch onto a dead link.
             ready = false;
             try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
-            // Close our end properly too (no-op if a ByeBye already closed it), and let the
-            // service ByeBye the car side so neither peer is left attached to nothing.
-            try { if (inoutstream != null) inoutstream.close(); } catch (Exception ignored) {}
-            // GUARANTEE the 5277 (or 6288-accepted) socket is FULLY closed on EVERY exit path, even if
-            // it was opened but never wrapped in inoutstream. gearhead's DHU is single-connection: its
-            // accept-loop blocks in a() until BOTH its pumps hit EOF, so a half-open or leaked socket
-            // leaves it wedged and every future 5277 connect hangs in the backlog until a Stop/Start.
-            // socket.close() is idempotent and closes BOTH directions (not shutdownOutput-only), so
-            // both DHU pumps see EOF and the loop frees. If we EVER opened 5277, we close it here.
-            try { if (socket != null && !socket.isClosed()) socket.close(); } catch (Exception ignored) {}
+            try {
+                if (inoutstream != null) {
+                    if (useHeadUnitServer) inoutstream.closeAbortive(); else inoutstream.close();
+                }
+            } catch (Exception ignored) {}
+            try {
+                if (socket != null && !socket.isClosed()) {
+                    if (useHeadUnitServer) {
+                        try { socket.setSoLinger(true, 0); } catch (Exception ignored) {}
+                    }
+                    socket.close();
+                }
+            } catch (Exception ignored) {}
             other.onSimulatorEnded(this);
             Log.d(TAG, "CarSimulator thread exiting");
         }

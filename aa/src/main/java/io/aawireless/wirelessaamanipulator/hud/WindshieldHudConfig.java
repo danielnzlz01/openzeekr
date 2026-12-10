@@ -23,6 +23,8 @@ public final class WindshieldHudConfig {
     public static final String KEY_WIDTH_PCT = "aa_whud_width_pct";
     public static final String KEY_HEIGHT_PCT = "aa_whud_height_pct";
     public static final String KEY_MAP_ZOOM_PCT = "aa_whud_map_zoom_pct";
+    public static final String KEY_CLUSTER_DPI = "aa_whud_cluster_dpi";
+    public static final String KEY_WIDESCREEN_CLUSTER = "aa_whud_widescreen_cluster";
     public static final String KEY_CROP_FOCUS_Y_PCT = "aa_whud_crop_focus_y_pct";
     public static final String KEY_OPACITY_PCT = "aa_whud_opacity_pct";
     public static final String KEY_NIGHT_PCT = "aa_whud_night_pct";
@@ -38,9 +40,12 @@ public final class WindshieldHudConfig {
 
     public static final int DEFAULT_POS_X_PCT = 50;
     public static final int DEFAULT_POS_Y_PCT = 50;
-    public static final int DEFAULT_WIDTH_PCT = 54;
-    public static final int DEFAULT_HEIGHT_PCT = 76;
+    public static final int DEFAULT_WIDTH_PCT = 64;
+    public static final int DEFAULT_HEIGHT_PCT = 78;
     public static final int DEFAULT_MAP_ZOOM_PCT = 100;
+    /** Lower DPI tells Waze the cluster screen is physically wider -> renders way more side streets. */
+    public static final int DEFAULT_CLUSTER_DPI = 100;
+    public static final int[] CLUSTER_DPI_OPTIONS = {85, 100, 120, 0};
     public static final int DEFAULT_CROP_FOCUS_Y_PCT = 68;
     public static final int DEFAULT_OPACITY_PCT = 85;
     public static final int DEFAULT_NIGHT_PCT = 60;
@@ -149,7 +154,19 @@ public final class WindshieldHudConfig {
     }
 
     public static int getMapZoomPct(Context ctx) {
-        return Math.max(100, Math.min(180, prefs(ctx).getInt(KEY_MAP_ZOOM_PCT, DEFAULT_MAP_ZOOM_PCT)));
+        return Math.max(60, Math.min(220, prefs(ctx).getInt(KEY_MAP_ZOOM_PCT, DEFAULT_MAP_ZOOM_PCT)));
+    }
+
+    /** Cluster map DPI override (0 = car default, 85..140 = wider Waze FOV with more side streets). */
+    public static int getClusterDpi(Context ctx) {
+        int v = prefs(ctx).getInt(KEY_CLUSTER_DPI, DEFAULT_CLUSTER_DPI);
+        if (v <= 0) return 0;
+        return Math.max(70, Math.min(240, v));
+    }
+
+    /** Opt-in experimental 1280x480 panoramic cluster stream (VIDEO_1280x720 + height_margin=240). */
+    public static boolean isWidescreenClusterEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_WIDESCREEN_CLUSTER, false);
     }
 
     public static int getCropFocusYPct(Context ctx) {
