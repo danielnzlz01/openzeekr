@@ -1342,6 +1342,13 @@ data class AdditionalStatusVo(
     val electricVehicleStatus: ElectricStatusVo? = null,
     val maintenanceStatus: MaintenanceStatusVo? = null,
     val runningStatus: RunningStatusVo? = null,
+    val drivingBehaviourStatus: DrivingBehaviourStatusVo? = null,
+)
+
+@Serializable
+data class DrivingBehaviourStatusVo(
+    /** Auto gear selector: "0"=P, "1"=R, "2"=N, "3"=D. */
+    val gearAutoStatus: String? = null,
 )
 
 /** Lock / doors / trunk. */
@@ -1360,6 +1367,8 @@ data class DrivingSafetyStatusVo(
     val engineHoodOpenStatus: String? = null,
     val trunkOpenStatus: String? = null,
     val trunkLockStatus: String? = null,
+    /** Driver seatbelt fastened ("true"=fastened, "false"=unfastened). */
+    val seatBeltStatusDriver: Boolean? = null,
 )
 
 /** Climate + windows + sunroof. */
@@ -1395,6 +1404,9 @@ data class ClimateStatusVo(
     val winPosDriverRear: String? = null,
     val winPosPassengerRear: String? = null,
     val sunroofPos: String? = null,
+    /** Sunshade roller blind state ("1"=closed, "2"=open) and position (0..100; 101=not reported). */
+    val curtainOpenStatus: String? = null,
+    val curtainPos: String? = null,
 ) {
     /** A/C running — preClimateActive is the authoritative on/off flag. */
     val acOn: Boolean get() = preClimateActive == true
@@ -1578,6 +1590,10 @@ data class MaintenanceStatusVo(
 data class RunningStatusVo(
     val fuelLevel: String? = null,
     val fuelLevelPct: Int? = null,
+    val loBeam: Boolean? = null,
+    val hiBeam: Boolean? = null,
+    val drl: Boolean? = null,
+    val reFog: Boolean? = null,
 )
 
 /**
@@ -1640,6 +1656,8 @@ object VehicleStatus {
                             winPosDriverRear = c.str("winPosDriverRear"),
                             winPosPassengerRear = c.str("winPosPassengerRear"),
                             sunroofPos = c.str("sunroofPos"),
+                            curtainOpenStatus = c.str("curtainOpenStatus"),
+                            curtainPos = c.str("curtainPos"),
                         )
                     },
                     drivingSafetyStatus = a.obj("drivingSafetyStatus")?.let { d ->
@@ -1657,6 +1675,7 @@ object VehicleStatus {
                             engineHoodOpenStatus = d.str("engineHoodOpenStatus"),
                             trunkOpenStatus = d.str("trunkOpenStatus"),
                             trunkLockStatus = d.str("trunkLockStatus"),
+                            seatBeltStatusDriver = d.boolOf("seatBeltStatusDriver"),
                         )
                     },
                     electricVehicleStatus = a.obj("electricVehicleStatus")?.let { e ->
@@ -1701,6 +1720,15 @@ object VehicleStatus {
                         RunningStatusVo(
                             fuelLevel = r.str("fuelLevel"),
                             fuelLevelPct = r.intOf("fuelLevelPct"),
+                            loBeam = r.boolOf("loBeam"),
+                            hiBeam = r.boolOf("hiBeam"),
+                            drl = r.boolOf("drl"),
+                            reFog = r.boolOf("reFog"),
+                        )
+                    },
+                    drivingBehaviourStatus = a.obj("drivingBehaviourStatus")?.let { db ->
+                        DrivingBehaviourStatusVo(
+                            gearAutoStatus = db.str("gearAutoStatus"),
                         )
                     },
                 )

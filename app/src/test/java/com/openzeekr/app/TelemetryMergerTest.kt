@@ -290,4 +290,74 @@ class TelemetryMergerTest {
         assertTrue(finished2.await(2, TimeUnit.SECONDS))
         assertFalse(reconnectResult2.get())
     }
+
+    @Test
+    fun cloudShadeSentryLightsBeltAndGearMergeCorrectlyAndParseFromRawJson() {
+        val rawJson = """
+            {
+              "updateTime": "1765007180000",
+              "basicVehicleStatus": { "engineStatus": "engine-off", "speed": "0" },
+              "additionalVehicleStatus": {
+                "climateStatus": { "interiorTemp": "20.5", "curtainPos": "0", "curtainOpenStatus": "1" },
+                "drivingSafetyStatus": { "centralLockingStatus": "1", "seatBeltStatusDriver": "false" },
+                "runningStatus": { "loBeam": "0", "hiBeam": "1", "drl": "1", "reFog": "0" },
+                "drivingBehaviourStatus": { "gearAutoStatus": "0" }
+              }
+            }
+        """.trimIndent()
+        val parsedCloud = com.openzeekr.app.net.model.VehicleStatus.parse(
+            kotlinx.serialization.json.Json.parseToJsonElement(rawJson) as kotlinx.serialization.json.JsonObject,
+        )
+
+        val nowMs = 1_765_007_200_000L
+        val oldCarSec = (nowMs - 3 * 3_600_000L) / 1000L
+        val oldCar = sampleCar(tsSec = oldCarSec, receivedAtMs = oldCarSec * 1000L, transport = "park_snap")
+            .copy(shadePct = 100, sentry = 0, drvBelt = true, lightsMask = 0, gear = "D")
+
+        val merged = TelemetryMerger.merge(
+            car = oldCar,
+            cloud = parsedCloud,
+            nowMs = nowMs,
+            cloudControlState = mapOf("vstdModeState" to "1"),
+            cloudControlStateTsMs = nowMs - 5_000L,
+        )
+
+        // All 5 newly wired fields resolve to CLOUD_LIVE when Car snapshot is stale
+        assertEquals(FieldSource.CLOUD_LIVE, merged.shadePct?.source)
+        assertEquals(0, merged.shadePct?.value)
+        assertEquals(FieldSource.CLOUD_LIVE, merged.sentry?.source)
+        assertEquals(2, merged.sentry?.value)
+        assertEquals(FieldSource.CLOUD_LIVE, merged.drvBelt?.source)
+        assertEquals(false, merged.drvBelt?.value)
+        assertEquals(FieldSource.CLOUD_LIVE, merged.lightsMask?.source)
+        assertEquals(2 or 4, merged.lightsMask?.value) // hiBeam (2) + drl (4)
+        assertEquals(FieldSource.CLOUD_LIVE, merged.gear?.source)
+        assertEquals("P", merged.gear?.value)
+
+        // Placeholder curtainPos = "101" must NOT overwrite Car shadePct!
+        val placeholderCloud = parsedCloud.copy(
+            additionalVehicleStatus = parsedCloud.additionalVehicleStatus?.copy(
+                climateStatus = parsedCloud.additionalVehicleStatus?.climateStatus?.copy(
+                    curtainPos = "101",
+                    curtainOpenStatus = "1",
+                    sunroofPos = "101",
+                ),
+            ),
+        )
+        val mergedPlaceholder = TelemetryMerger.merge(car = oldCar, cloud = placeholderCloud, nowMs = nowMs)
+        assertEquals(FieldSource.CAR_CACHED, mergedPlaceholder.shadePct?.source)
+        assertEquals(100, mergedPlaceholder.shadePct?.value)
+
+        // Fresh live Car ECARX still beats Cloud Sentry (preserving Standby/Alert/Alarm granularity)
+        val liveCar = oldCar.copy(carTsSec = (nowMs - 10_000L) / 1000L, receivedAtMs = nowMs - 10_000L, transport = "bt", sentry = 3)
+        val mergedLive = TelemetryMerger.merge(
+            car = liveCar,
+            cloud = parsedCloud,
+            nowMs = nowMs,
+            cloudControlState = mapOf("vstdModeState" to "1"),
+            cloudControlStateTsMs = nowMs - 2_000L,
+        )
+        assertEquals(FieldSource.CAR_LIVE, mergedLive.sentry?.source)
+        assertEquals(3, mergedLive.sentry?.value)
+    }
 }

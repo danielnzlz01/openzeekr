@@ -24,6 +24,12 @@ class VehicleStatusHolder(
     private val _state = MutableStateFlow<VehicleStatusBean?>(null)
     val state: StateFlow<VehicleStatusBean?> = _state.asStateFlow()
 
+    private val _controlState = MutableStateFlow<Map<String, String>?>(null)
+    val controlState: StateFlow<Map<String, String>?> = _controlState.asStateFlow()
+
+    private val _controlStateUpdatedAtMs = MutableStateFlow(0L)
+    val controlStateUpdatedAtMs: StateFlow<Long> = _controlStateUpdatedAtMs.asStateFlow()
+
     @Volatile var lastError: String? = null; private set
     private var job: Job? = null
     private var burstJob: Job? = null
@@ -65,6 +71,16 @@ class VehicleStatusHolder(
             is CallResult.Ok -> { logStateTransitions(r.value); _state.value = r.value; lastError = null }
             is CallResult.Err -> lastError = r.message
         }
+    }
+
+    /** Refreshes `getVehicleState` (Sentry `vstdModeState`, visitor mode, etc.) on demand. */
+    suspend fun refreshControlState(): Boolean = when (val r = control.controlState()) {
+        is CallResult.Ok -> {
+            _controlState.value = r.value
+            _controlStateUpdatedAtMs.value = System.currentTimeMillis()
+            true
+        }
+        is CallResult.Err -> false
     }
 
     /** Log lock/trunk state changes (never values that identify the car). centralLockingStatus:

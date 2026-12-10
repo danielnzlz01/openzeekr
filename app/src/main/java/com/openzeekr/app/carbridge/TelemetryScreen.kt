@@ -98,14 +98,21 @@ fun TelemetryScreen(
     val live by bridgeStore.liveStatus.collectAsState()
     val emptyCloudFlow = remember { MutableStateFlow<VehicleStatusBean?>(null) }
     val cloudStatus by (deps?.vehicleState?.state ?: emptyCloudFlow).collectAsState()
+    val emptyCtrlFlow = remember { MutableStateFlow<Map<String, String>?>(null) }
+    val cloudCtrl by (deps?.vehicleState?.controlState ?: emptyCtrlFlow).collectAsState()
+    val emptyCtrlTsFlow = remember { MutableStateFlow(0L) }
+    val cloudCtrlTsMs by (deps?.vehicleState?.controlStateUpdatedAtMs ?: emptyCtrlTsFlow).collectAsState()
     val ntfyCfg by remember(ctx) { SentryNtfyStore.get(ctx).state }.collectAsState()
 
     LaunchedEffect(Unit) {
         bridgeStore.recomputeDirtyState(ctx)
+        withContext(Dispatchers.IO) {
+            runCatching { deps?.vehicleState?.refreshControlState() }
+        }
     }
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(live?.receivedAtMs, cloudStatus?.updateTime) {
+    LaunchedEffect(live?.receivedAtMs, cloudStatus?.updateTime, cloudCtrlTsMs) {
         nowMs = System.currentTimeMillis()
         if (live != null || cloudStatus != null) {
             while (true) {
@@ -115,8 +122,14 @@ fun TelemetryScreen(
         }
     }
 
-    val merged = remember(live, cloudStatus, nowMs) {
-        TelemetryMerger.merge(car = live, cloud = cloudStatus, nowMs = nowMs)
+    val merged = remember(live, cloudStatus, cloudCtrl, cloudCtrlTsMs, nowMs) {
+        TelemetryMerger.merge(
+            car = live,
+            cloud = cloudStatus,
+            nowMs = nowMs,
+            cloudControlState = cloudCtrl,
+            cloudControlStateTsMs = cloudCtrlTsMs,
+        )
     }
 
     var refreshing by remember { mutableStateOf(false) }
@@ -135,7 +148,11 @@ fun TelemetryScreen(
             if (!ntfyCfg.isConfigured) {
                 val cloudOk = withContext(Dispatchers.IO) {
                     val vs = deps?.vehicleState ?: return@withContext false
-                    vs.refresh()
+                    coroutineScope {
+                        val sJob = async { runCatching { vs.refresh() } }
+                        val cJob = async { runCatching { vs.refreshControlState() } }
+                        sJob.await(); cJob.await()
+                    }
                     vs.lastError == null && vs.state.value != null
                 }
                 bridgeStore.lastTelemetryRefreshTapMs = System.currentTimeMillis()
@@ -162,7 +179,10 @@ fun TelemetryScreen(
                     CarBridgeSyncWorker.flushIfPendingOnCarAwake(ctx)
                 }
                 // Best-effort non-blocking Cloud refresh alongside fresh BT data
-                launch(Dispatchers.IO) { runCatching { deps?.vehicleState?.refresh() } }
+                launch(Dispatchers.IO) {
+                    runCatching { deps?.vehicleState?.refresh() }
+                    runCatching { deps?.vehicleState?.refreshControlState() }
+                }
                 bridgeStore.lastTelemetryRefreshTapMs = System.currentTimeMillis()
                 nowMs = System.currentTimeMillis()
                 refreshing = false
@@ -185,7 +205,13 @@ fun TelemetryScreen(
                         runCatching { vs.refresh() }
                         vs.lastError == null && vs.state.value != null
                     }
-                    carJob.await() to cloudJob.await()
+                    val ctrlJob = async {
+                        runCatching { deps?.vehicleState?.refreshControlState() }
+                    }
+                    val carRes = carJob.await()
+                    val cOk = cloudJob.await()
+                    ctrlJob.await()
+                    carRes to cOk
                 }
             }
 
