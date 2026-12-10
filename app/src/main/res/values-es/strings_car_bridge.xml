@@ -399,4 +399,36 @@
     <string name="car_logs_trip_from_fmt">Desde %1$s</string>
     <string name="car_logs_trip_to_fmt">Hacia %1$s</string>
     <string name="bt_sentry_notif_armed_car_body">Confirmado activo en %1$s (activado localmente por el coche).</string>
+
+    <!-- Procedencia híbrida Coche + Nube Zeekr -->
+    <string name="telemetry_src_car_lbl">Coche (ECARX)</string>
+    <string name="telemetry_src_cloud_lbl">Nube Zeekr</string>
+    <string name="telemetry_src_park_snap_fmt">Al estacionar · %1$s (%2$s)</string>
+    <string name="telemetry_src_car_live_fmt">En vivo (%1$s) · %2$s</string>
+    <string name="telemetry_src_car_cached_fmt">Guardado · %1$s (%2$s)</string>
+    <string name="telemetry_src_cloud_fmt">%1$s (%2$s)</string>
+    <string name="telemetry_src_unavailable">Sin datos</string>
+
+    <string name="telemetry_pill_cloud_live">● Nube</string>
+    <string name="telemetry_pill_park_snap">Al estacionar</string>
+    <string name="telemetry_card_pill_car_live">Coche · Vivo</string>
+    <string name="telemetry_card_pill_cloud">Nube · %1$s</string>
+    <string name="telemetry_card_pill_car_cached">Solo coche · %1$s</string>
+    <string name="telemetry_card_pill_park_snap">Al estacionar · %1$s</string>
+    <string name="telemetry_card_pill_mixed">Nube + Guardado</string>
+
+    <string name="telemetry_tag_cloud">Nube</string>
+    <string name="telemetry_tag_live">Vivo</string>
+    <string name="telemetry_tag_car_age_fmt">Coche · %1$s</string>
+    <string name="telemetry_tag_park_fmt">Est. %1$s</string>
+    <string name="telemetry_age_short_now">ahora</string>
+    <string name="telemetry_age_short_min">%1$dm</string>
+    <string name="telemetry_age_short_hr">%1$dh</string>
+    <string name="telemetry_age_short_day">%1$dd</string>
+
+    <string name="telemetry_refresh_live_fmt">Actualizado en vivo desde el coche (%1$s)</string>
+    <string name="telemetry_refresh_cloud_park_fmt">Coche dormido — actualizado desde Nube Zeekr + foto al estacionar (%1$s)</string>
+    <string name="telemetry_refresh_cloud_cached_fmt">Coche dormido — campos de Nube actualizados; sensores locales muestran copia de %1$s</string>
+    <string name="telemetry_refresh_cloud_only">Actualizado desde Nube Zeekr</string>
+    <string name="telemetry_refresh_both_offline">Coche dormido y sin conexión a la Nube — mostrando datos guardados</string>
 </resources>

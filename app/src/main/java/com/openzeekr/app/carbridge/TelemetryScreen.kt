@@ -47,9 +47,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.openzeekr.app.DepsHolder
 import com.openzeekr.app.R
+import com.openzeekr.app.net.model.VehicleStatusBean
 import com.openzeekr.app.sentryntfy.SentryNtfyClient
 import com.openzeekr.app.sentryntfy.SentryNtfyStore
+import com.openzeekr.app.sentryntfy.SentryNtfyWorker
 import com.openzeekr.app.ui.CockpitCard
 import com.openzeekr.app.ui.GhostButton
 import com.openzeekr.app.ui.SectionHeader
@@ -63,7 +66,10 @@ import com.openzeekr.app.ui.StudioPageHeader
 import com.openzeekr.app.ui.StudioPill
 import com.openzeekr.app.ui.theme.Brand
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -71,11 +77,12 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Dedicated **Telemetry** tab displaying rich, on-demand ECARX car data fetched directly from
- * `zeekr-shortcut-car` via Classic BT RFCOMM (local-first) or `ntfy` (`cmd: "status"`).
+ * Dedicated **Telemetry** tab merging on-demand ECARX car signals (`zeekr-shortcut-car` over
+ * Classic BT RFCOMM or `ntfy`, including automatic `park_snap` snapshots) with **Zeekr Cloud**
+ * (`deps.vehicleState`), displaying crystal-clear per-source and per-field provenance.
  *
- * Never polls automatically on tab switch; shows the last persisted snapshot with its exact
- * timestamp and enforces a 5-second refresh cooldown to protect `ntfy` rate limits.
+ * Never polls `ntfy` automatically on tab switch; enforces a 5-second refresh cooldown to protect
+ * `ntfy` rate limits while refreshing Zeekr Cloud in parallel when the car head unit is asleep.
  */
 @Composable
 fun TelemetryScreen(
@@ -85,20 +92,38 @@ fun TelemetryScreen(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val deps = remember(ctx) { (ctx.applicationContext as? DepsHolder)?.deps }
     val bridgeStore = remember(ctx) { CarBridgeStore.get(ctx) }
     val bridge by bridgeStore.state.collectAsState()
     val live by bridgeStore.liveStatus.collectAsState()
+    val emptyCloudFlow = remember { MutableStateFlow<VehicleStatusBean?>(null) }
+    val cloudStatus by (deps?.vehicleState?.state ?: emptyCloudFlow).collectAsState()
     val ntfyCfg by remember(ctx) { SentryNtfyStore.get(ctx).state }.collectAsState()
 
     LaunchedEffect(Unit) {
         bridgeStore.recomputeDirtyState(ctx)
     }
 
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(live?.receivedAtMs, cloudStatus?.updateTime) {
+        nowMs = System.currentTimeMillis()
+        if (live != null || cloudStatus != null) {
+            while (true) {
+                delay(15_000L)
+                nowMs = System.currentTimeMillis()
+            }
+        }
+    }
+
+    val merged = remember(live, cloudStatus, nowMs) {
+        TelemetryMerger.merge(car = live, cloud = cloudStatus, nowMs = nowMs)
+    }
+
     var refreshing by remember { mutableStateOf(false) }
     var showQuickActions by remember { mutableStateOf(false) }
 
     fun refreshTelemetry() {
-        if (!ntfyCfg.isConfigured || refreshing || bridge.syncingNow) return
+        if (refreshing || bridge.syncingNow) return
         val now = System.currentTimeMillis()
         if (now - bridgeStore.lastTelemetryRefreshTapMs < 5_000L) {
             snackbar(ctx.getString(R.string.telemetry_cooldown_toast))
@@ -107,31 +132,106 @@ fun TelemetryScreen(
         bridgeStore.lastTelemetryRefreshTapMs = now
         refreshing = true
         scope.launch {
-            val reply = withContext(Dispatchers.IO) {
-                val btReply = CarBtBridgeClient.requestLiveStatusWithRaw(
+            if (!ntfyCfg.isConfigured) {
+                val cloudOk = withContext(Dispatchers.IO) {
+                    val vs = deps?.vehicleState ?: return@withContext false
+                    vs.refresh()
+                    vs.lastError == null && vs.state.value != null
+                }
+                bridgeStore.lastTelemetryRefreshTapMs = System.currentTimeMillis()
+                nowMs = System.currentTimeMillis()
+                refreshing = false
+                snackbar(
+                    ctx.getString(
+                        if (cloudOk) R.string.telemetry_refresh_cloud_only else R.string.telemetry_refresh_both_offline,
+                    ),
+                )
+                return@launch
+            }
+
+            // 1. Try local Classic BT RFCOMM first (instant, zero cellular data)
+            val btReply = withContext(Dispatchers.IO) {
+                CarBtBridgeClient.requestLiveStatusWithRaw(
                     context = ctx,
                     topic = ntfyCfg.topic,
-                )
-                if (btReply != null) {
-                    btReply.copy(status = btReply.status.copy(transport = "bt"))
-                } else {
-                    SentryNtfyClient.requestLiveStatusWithRaw(
-                        serverUrl = ntfyCfg.serverUrl,
-                        topic = ntfyCfg.topic,
-                    )?.also { CarBtBridgeClient.noteTransport("ntfy") }
-                        ?.let { it.copy(status = it.status.copy(transport = "ntfy")) }
-                }
+                )?.let { it.copy(status = it.status.copy(transport = "bt")) }
             }
-            bridgeStore.lastTelemetryRefreshTapMs = System.currentTimeMillis()
-            refreshing = false
-            if (reply != null) {
-                bridgeStore.updateLiveStatus(reply.status, reply.rawJson)
+            if (btReply != null) {
+                bridgeStore.updateLiveStatus(btReply.status, btReply.rawJson)
                 if (bridgeStore.current().syncRequested) {
                     CarBridgeSyncWorker.flushIfPendingOnCarAwake(ctx)
                 }
-            } else {
-                snackbar(ctx.getString(R.string.live_dash_offline_toast))
+                // Best-effort non-blocking Cloud refresh alongside fresh BT data
+                launch(Dispatchers.IO) { runCatching { deps?.vehicleState?.refresh() } }
+                bridgeStore.lastTelemetryRefreshTapMs = System.currentTimeMillis()
+                nowMs = System.currentTimeMillis()
+                refreshing = false
+                snackbar(ctx.getString(R.string.telemetry_refresh_live_fmt, "BT"))
+                return@launch
             }
+
+            // 2. Car BT unreachable -> ping Car via ntfy AND refresh Zeekr Cloud in parallel
+            val (ntfyReply, cloudOk) = withContext(Dispatchers.IO) {
+                coroutineScope {
+                    val carJob = async {
+                        SentryNtfyClient.requestLiveStatusWithRaw(
+                            serverUrl = ntfyCfg.serverUrl,
+                            topic = ntfyCfg.topic,
+                        )?.also { CarBtBridgeClient.noteTransport("ntfy") }
+                            ?.let { it.copy(status = it.status.copy(transport = "ntfy")) }
+                    }
+                    val cloudJob = async {
+                        val vs = deps?.vehicleState ?: return@async false
+                        runCatching { vs.refresh() }
+                        vs.lastError == null && vs.state.value != null
+                    }
+                    carJob.await() to cloudJob.await()
+                }
+            }
+
+            if (ntfyReply != null) {
+                bridgeStore.updateLiveStatus(ntfyReply.status, ntfyReply.rawJson)
+                if (bridgeStore.current().syncRequested) {
+                    CarBridgeSyncWorker.flushIfPendingOnCarAwake(ctx)
+                }
+                bridgeStore.lastTelemetryRefreshTapMs = System.currentTimeMillis()
+                nowMs = System.currentTimeMillis()
+                refreshing = false
+                snackbar(ctx.getString(R.string.telemetry_refresh_live_fmt, "ntfy"))
+                return@launch
+            }
+
+            // 3. Car asleep/offline -> also check ntfy cache for any newer park_snap or trip delta
+            val passive = withContext(Dispatchers.IO) {
+                val polled = SentryNtfyClient.pollMessages(ntfyCfg.serverUrl, ntfyCfg.topic, "12h").getOrNull()
+                if (!polled.isNullOrEmpty()) {
+                    SentryNtfyWorker.ingestSilentCarMessages(ctx, polled)
+                } else {
+                    SentryNtfyWorker.PassiveIngestResult()
+                }
+            }
+
+            bridgeStore.lastTelemetryRefreshTapMs = System.currentTimeMillis()
+            nowMs = System.currentTimeMillis()
+            refreshing = false
+
+            val latestCar = bridgeStore.currentLiveStatus()
+            val carClock = latestCar?.let {
+                SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(CarBridgeStore.effectiveTimestampMs(it)))
+            }
+            val msg = when {
+                cloudOk && passive.statusUpdated && passive.statusIsParkSnap && carClock != null ->
+                    ctx.getString(R.string.telemetry_refresh_cloud_park_fmt, carClock)
+                cloudOk && carClock != null ->
+                    ctx.getString(R.string.telemetry_refresh_cloud_cached_fmt, carClock)
+                cloudOk ->
+                    ctx.getString(R.string.telemetry_refresh_cloud_only)
+                passive.statusUpdated && carClock != null ->
+                    ctx.getString(R.string.telemetry_refresh_cloud_park_fmt, carClock)
+                else ->
+                    ctx.getString(R.string.telemetry_refresh_both_offline)
+            }
+            snackbar(msg)
         }
     }
 
@@ -153,34 +253,36 @@ fun TelemetryScreen(
         TelemetryHeaderCard(
             ntfyConfigured = ntfyCfg.isConfigured,
             bridge = bridge,
-            live = live,
+            merged = merged,
+            nowMs = nowMs,
             refreshing = refreshing,
             compact = !showPageHeader,
             onRefresh = ::refreshTelemetry,
             onSyncAndRefresh = ::syncAndRefresh,
             onOpenQuickActions = { showQuickActions = true },
         )
-        val snap = live
-        if (ntfyCfg.isConfigured && snap != null) {
+        if (merged.hasAnyData) {
             val cards = buildList<@Composable () -> Unit> {
-                add { TelemetrySecurityCard(snap) }
-                add { TelemetryDoorsCard(snap) }
-                if (snap.winFL != null || snap.winFR != null || snap.winRL != null || snap.winRR != null || snap.shadePct != null) {
-                    add { TelemetryWindowsShadeCard(snap) }
+                if (merged.hasSecurityCard) {
+                    add { TelemetrySecurityCard(merged, nowMs) }
                 }
-                if (snap.cabinC != null || snap.outC != null || snap.battC != null || snap.hvacOn != null || snap.hvacDrvC != null || snap.hvacPasC != null || snap.circ != null) {
-                    add { TelemetryClimateCard(snap) }
+                if (merged.hasDoorsCard) {
+                    add { TelemetryDoorsCard(merged, nowMs) }
                 }
-                if (snap.soc != null || snap.rangeKm != null || snap.odoKm != null || snap.gear != null || snap.speedKmh != null || snap.driveMode != null) {
-                    add { TelemetryPowertrainCard(snap) }
+                if (merged.hasWindowsCard) {
+                    add { TelemetryWindowsShadeCard(merged, nowMs) }
                 }
-                if (snap.seatsMask != null || snap.drvBelt != null || snap.lightsMask != null) {
-                    add { TelemetryCabinLightsCard(snap) }
+                if (merged.hasClimateCard) {
+                    add { TelemetryClimateCard(merged, nowMs) }
                 }
-                val hasUsb = snap.usbFreeGb != null && snap.usbTotalGb != null
-                val hasGps = snap.lat != null && snap.lon != null
-                if (snap.screenOn != null || snap.recording != null || hasUsb || hasGps || snap.cfgVersion > 0L || snap.appVer != null || snap.btBridge != null) {
-                    add { TelemetryHeadUnitCard(snap) }
+                if (merged.hasPowertrainCard) {
+                    add { TelemetryPowertrainCard(merged, nowMs) }
+                }
+                if (merged.hasCabinLightsCard) {
+                    add { TelemetryCabinLightsCard(merged, nowMs) }
+                }
+                if (merged.hasHeadUnitCard) {
+                    add { TelemetryHeadUnitCard(merged, nowMs) }
                 }
             }
             com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(
@@ -247,24 +349,15 @@ private fun TelemetryCardShell(
 private fun TelemetryHeaderCard(
     ntfyConfigured: Boolean,
     bridge: CarBridgeConfig,
-    live: CarLiveStatus?,
+    merged: MergedTelemetry,
+    nowMs: Long,
     refreshing: Boolean,
     compact: Boolean,
     onRefresh: () -> Unit,
     onSyncAndRefresh: () -> Unit,
     onOpenQuickActions: () -> Unit,
 ) {
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(live?.receivedAtMs) {
-        nowMs = System.currentTimeMillis()
-        if (live != null) {
-            while (true) {
-                delay(15_000L)
-                nowMs = System.currentTimeMillis()
-            }
-        }
-    }
-    val needsConfigSync = bridge.isOutdated || bridge.hasSyncWarning
+    val needsConfigSync = ntfyConfigured && (bridge.isOutdated || bridge.hasSyncWarning)
     val busy = refreshing || bridge.syncingNow
     val showSyncStrip = ntfyConfigured && (needsConfigSync || bridge.syncingNow)
     val (syncPillText, syncPillColor) = com.openzeekr.app.ui.syncPillInfo(bridge)
@@ -277,38 +370,61 @@ private fun TelemetryHeaderCard(
     }
     val primaryAction = if (needsConfigSync) onSyncAndRefresh else onRefresh
 
-    val fresh = live != null && live.isFresh(nowMs)
+    val carFresh = merged.carIsLive
+    val cloudFresh = merged.cloudAvailable && (nowMs - merged.cloudTimestampMs) in 0L..15 * 60_000L
+
     val badgeText = when {
         bridge.syncingNow -> stringResource(R.string.car_bridge_sync_pill_syncing)
         refreshing -> stringResource(R.string.live_dash_pill_pinging)
-        fresh && live?.transport == "bt" -> stringResource(R.string.telemetry_pill_live_bt)
-        fresh -> stringResource(R.string.telemetry_pill_live)
-        live != null -> stringResource(R.string.telemetry_pill_cached)
+        carFresh && merged.carTransport == "bt" -> stringResource(R.string.telemetry_pill_live_bt)
+        carFresh -> stringResource(R.string.telemetry_pill_live)
+        merged.cloudAvailable && merged.carStatus != null -> stringResource(R.string.telemetry_card_pill_mixed)
+        merged.cloudAvailable -> stringResource(R.string.telemetry_pill_cloud_live)
+        merged.carIsParkSnap -> stringResource(R.string.telemetry_pill_park_snap)
+        merged.carStatus != null -> stringResource(R.string.telemetry_pill_cached)
         else -> stringResource(R.string.telemetry_pill_idle)
     }
     val badgeColor = when {
         busy -> Brand.accent
-        fresh -> Brand.good
-        live != null -> Brand.muted
+        carFresh -> Brand.good
+        merged.cloudAvailable -> Brand.accent
+        merged.carStatus != null -> Brand.energy
         else -> Brand.faint
     }
 
-    val ageStr = if (live != null) {
-        val ageMin = ((nowMs - live.receivedAtMs) / 60_000L).coerceAtLeast(0L)
-        when {
-            ageMin == 0L -> stringResource(R.string.live_dash_age_just_now)
-            ageMin < 60L -> stringResource(R.string.telemetry_age_min, ageMin.toInt())
-            else -> stringResource(R.string.telemetry_age_hr, (ageMin / 60L).toInt())
+    val carClock = if (merged.carTimestampMs > 0L) formatClockHm(merged.carTimestampMs) else ""
+    val carAgeLong = if (merged.carTimestampMs > 0L) formatAgeLong(merged.carTimestampMs, nowMs) else ""
+    val carLineText = when {
+        merged.carStatus == null -> stringResource(R.string.telemetry_src_unavailable)
+        merged.carIsLive -> {
+            val via = if (merged.carTransport == "bt") "BT" else "ntfy"
+            stringResource(R.string.telemetry_src_car_live_fmt, via, carClock)
         }
-    } else {
-        ""
+        merged.carIsParkSnap -> stringResource(R.string.telemetry_src_park_snap_fmt, carClock, carAgeLong)
+        else -> stringResource(R.string.telemetry_src_car_cached_fmt, carClock, carAgeLong)
     }
-    val clock = if (live != null) SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(live.receivedAtMs)) else ""
-    val clockFull = if (live != null) SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(live.receivedAtMs)) else ""
+    val carLineColor = when {
+        merged.carIsLive -> Brand.good
+        merged.carIsParkSnap -> Brand.energy
+        merged.carStatus != null -> Brand.muted
+        else -> Brand.faint
+    }
+
+    val cloudClock = if (merged.cloudTimestampMs > 0L) formatClockHm(merged.cloudTimestampMs) else ""
+    val cloudAgeLong = if (merged.cloudTimestampMs > 0L) formatAgeLong(merged.cloudTimestampMs, nowMs) else ""
+    val cloudLineText = if (merged.cloudAvailable) {
+        stringResource(R.string.telemetry_src_cloud_fmt, cloudClock, cloudAgeLong)
+    } else {
+        stringResource(R.string.telemetry_src_unavailable)
+    }
+    val cloudLineColor = when {
+        cloudFresh -> Brand.accent
+        merged.cloudAvailable -> Brand.muted
+        else -> Brand.faint
+    }
 
     // Sleek compact status bar inside the Dual-Pane right companion pane (~120 dp saved!)
-    // Automatically expands a crisp 1-line diff footer only when car settings are Outdated/Pending.
-    if (compact && ntfyConfigured) {
+    if (compact) {
         val actionPill: @Composable () -> Unit = {
             val btnShape = RoundedCornerShape(14.dp)
             val isPrimary = needsConfigSync
@@ -352,7 +468,7 @@ private fun TelemetryHeaderCard(
             }
         }
         val compactBody: @Composable () -> Unit = {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -376,12 +492,12 @@ private fun TelemetryHeaderCard(
                                 }
                             }
                         }
-                        Text(
-                            text = if (live != null) "$clock · $ageStr" else stringResource(R.string.telemetry_pill_idle),
-                            fontSize = 11.5.sp,
-                            color = if (fresh) Brand.good else Brand.muted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        DualSourceLegendRows(
+                            carText = carLineText,
+                            carColor = carLineColor,
+                            cloudText = cloudLineText,
+                            cloudColor = cloudLineColor,
+                            compact = true,
                         )
                     }
                     actionPill()
@@ -426,24 +542,20 @@ private fun TelemetryHeaderCard(
             }
         },
     ) {
-        if (!ntfyConfigured) {
-            if (Brand.isStudio) {
-                StudioNote(stringResource(R.string.car_bridge_sync_not_configured), icon = Icons.Outlined.Info)
-            } else {
-                Text(stringResource(R.string.car_bridge_sync_not_configured), fontSize = 12.sp, color = Brand.muted)
+        val btnLabel = stringResource(
+            if (needsConfigSync) R.string.car_bridge_sync_now_btn else R.string.telemetry_refresh_btn,
+        )
+        val classicBusyLabel = stringResource(
+            if (bridge.syncingNow) R.string.car_bridge_sync_pill_syncing else R.string.live_dash_pill_pinging,
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (!ntfyConfigured) {
+                if (Brand.isStudio) {
+                    StudioNote(stringResource(R.string.car_bridge_sync_not_configured), icon = Icons.Outlined.Info)
+                } else {
+                    Text(stringResource(R.string.car_bridge_sync_not_configured), fontSize = 12.sp, color = Brand.muted)
+                }
             }
-        } else {
-            val tsLine = if (live != null) {
-                stringResource(R.string.telemetry_last_updated_fmt, clockFull, ageStr)
-            } else {
-                stringResource(R.string.telemetry_empty_hint)
-            }
-            val btnLabel = stringResource(
-                if (needsConfigSync) R.string.car_bridge_sync_now_btn else R.string.telemetry_refresh_btn,
-            )
-            val classicBusyLabel = stringResource(
-                if (bridge.syncingNow) R.string.car_bridge_sync_pill_syncing else R.string.live_dash_pill_pinging,
-            )
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val inlineWide = maxWidth.value.toInt() >= com.openzeekr.app.foldable.FoldableMetrics.TWO_COLUMN_PANE_DP
                 if (inlineWide) {
@@ -453,10 +565,12 @@ private fun TelemetryHeaderCard(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                tsLine,
-                                fontSize = 12.5.sp,
-                                color = if (fresh) Brand.good else Brand.muted,
+                            DualSourceLegendRows(
+                                carText = carLineText,
+                                carColor = carLineColor,
+                                cloudText = cloudLineText,
+                                cloudColor = cloudLineColor,
+                                compact = false,
                             )
                             if (showSyncStrip && syncDetail.isNotBlank()) {
                                 Text(
@@ -468,11 +582,13 @@ private fun TelemetryHeaderCard(
                             }
                         }
                         if (Brand.isStudio) {
-                            StudioButton(
-                                text = stringResource(R.string.car_quick_actions_pill),
-                                style = StudioButtonStyle.Tonal,
-                                onClick = onOpenQuickActions,
-                            )
+                            if (ntfyConfigured) {
+                                StudioButton(
+                                    text = stringResource(R.string.car_quick_actions_pill),
+                                    style = StudioButtonStyle.Tonal,
+                                    onClick = onOpenQuickActions,
+                                )
+                            }
                             StudioButton(
                                 text = btnLabel,
                                 style = if (needsConfigSync) StudioButtonStyle.Primary else StudioButtonStyle.Tonal,
@@ -480,11 +596,13 @@ private fun TelemetryHeaderCard(
                                 onClick = primaryAction,
                             )
                         } else {
-                            GhostButton(
-                                text = stringResource(R.string.car_quick_actions_pill),
-                                tint = Brand.good,
-                                onClick = onOpenQuickActions,
-                            )
+                            if (ntfyConfigured) {
+                                GhostButton(
+                                    text = stringResource(R.string.car_quick_actions_pill),
+                                    tint = Brand.good,
+                                    onClick = onOpenQuickActions,
+                                )
+                            }
                             GhostButton(
                                 text = if (busy) classicBusyLabel else btnLabel,
                                 enabled = !busy,
@@ -494,7 +612,20 @@ private fun TelemetryHeaderCard(
                     }
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(tsLine, fontSize = 12.5.sp, color = if (fresh) Brand.good else Brand.muted)
+                        DualSourceLegendRows(
+                            carText = carLineText,
+                            carColor = carLineColor,
+                            cloudText = cloudLineText,
+                            cloudColor = cloudLineColor,
+                            compact = false,
+                        )
+                        if (!merged.hasAnyData && ntfyConfigured) {
+                            Text(
+                                stringResource(R.string.telemetry_empty_hint),
+                                fontSize = 12.sp,
+                                color = Brand.muted,
+                            )
+                        }
                         if (showSyncStrip && syncDetail.isNotBlank()) {
                             Text(
                                 syncDetail,
@@ -512,11 +643,13 @@ private fun TelemetryHeaderCard(
                                     busy = busy,
                                     onClick = primaryAction,
                                 )
-                                StudioButton(
-                                    text = stringResource(R.string.car_quick_actions_pill),
-                                    style = StudioButtonStyle.Tonal,
-                                    onClick = onOpenQuickActions,
-                                )
+                                if (ntfyConfigured) {
+                                    StudioButton(
+                                        text = stringResource(R.string.car_quick_actions_pill),
+                                        style = StudioButtonStyle.Tonal,
+                                        onClick = onOpenQuickActions,
+                                    )
+                                }
                             } else {
                                 GhostButton(
                                     text = if (busy) classicBusyLabel else btnLabel,
@@ -524,11 +657,13 @@ private fun TelemetryHeaderCard(
                                     enabled = !busy,
                                     onClick = primaryAction,
                                 )
-                                GhostButton(
-                                    text = stringResource(R.string.car_quick_actions_pill),
-                                    tint = Brand.good,
-                                    onClick = onOpenQuickActions,
-                                )
+                                if (ntfyConfigured) {
+                                    GhostButton(
+                                        text = stringResource(R.string.car_quick_actions_pill),
+                                        tint = Brand.good,
+                                        onClick = onOpenQuickActions,
+                                    )
+                                }
                             }
                         }
                     }
@@ -539,19 +674,151 @@ private fun TelemetryHeaderCard(
 }
 
 @Composable
-private fun TelemetrySecurityCard(s: CarLiveStatus) {
+private fun DualSourceLegendRows(
+    carText: String,
+    carColor: Color,
+    cloudText: String,
+    cloudColor: Color,
+    compact: Boolean,
+) {
+    val labelSize = if (compact) 11.sp else 12.sp
+    val valueSize = if (compact) 11.sp else 12.sp
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(carColor),
+            )
+            Text(
+                text = "${stringResource(R.string.telemetry_src_car_lbl)}:",
+                fontSize = labelSize,
+                fontWeight = FontWeight.Medium,
+                color = Brand.muted,
+                maxLines = 1,
+            )
+            Text(
+                text = carText,
+                fontSize = valueSize,
+                fontWeight = FontWeight.SemiBold,
+                color = carColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(cloudColor),
+            )
+            Text(
+                text = "${stringResource(R.string.telemetry_src_cloud_lbl)}:",
+                fontSize = labelSize,
+                fontWeight = FontWeight.Medium,
+                color = Brand.muted,
+                maxLines = 1,
+            )
+            Text(
+                text = cloudText,
+                fontSize = valueSize,
+                fontWeight = FontWeight.SemiBold,
+                color = cloudColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CardSourceBadge(
+    sources: List<FieldSource>,
+    merged: MergedTelemetry,
+    nowMs: Long,
+) {
+    val state = TelemetryMerger.summarizeCardSources(sources)
+    if (state == CardSourceState.EMPTY) return
+    val (text, color) = when (state) {
+        CardSourceState.CAR_LIVE ->
+            stringResource(R.string.telemetry_card_pill_car_live) to Brand.good
+        CardSourceState.CLOUD_LIVE ->
+            stringResource(R.string.telemetry_card_pill_cloud, formatAgeShort(merged.cloudTimestampMs, nowMs)) to Brand.accent
+        CardSourceState.CAR_CACHED -> {
+            val age = formatAgeShort(merged.carTimestampMs, nowMs)
+            val label = if (merged.carIsParkSnap) {
+                stringResource(R.string.telemetry_card_pill_park_snap, age)
+            } else {
+                stringResource(R.string.telemetry_card_pill_car_cached, age)
+            }
+            label to Brand.energy
+        }
+        CardSourceState.MIXED ->
+            stringResource(R.string.telemetry_card_pill_mixed) to Brand.accent
+        CardSourceState.EMPTY -> return
+    }
+    if (Brand.isStudio) {
+        StudioPill(text, color)
+    } else {
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = color,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun microTagFor(
+    sv: SourcedValue<*>?,
+    cardState: CardSourceState,
+    carIsParkSnap: Boolean,
+    nowMs: Long,
+): Pair<String, Color>? {
+    if (sv == null) return null
+    val showMicro = cardState == CardSourceState.MIXED || sv.source == FieldSource.CAR_CACHED
+    if (!showMicro) return null
+    return when (sv.source) {
+        FieldSource.CLOUD_LIVE -> stringResource(R.string.telemetry_tag_cloud) to Brand.accent
+        FieldSource.CAR_LIVE -> stringResource(R.string.telemetry_tag_live) to Brand.good
+        FieldSource.CAR_CACHED -> {
+            val text = if (carIsParkSnap && sv.timestampMs > 0L) {
+                stringResource(R.string.telemetry_tag_park_fmt, formatClockHm(sv.timestampMs))
+            } else {
+                stringResource(R.string.telemetry_tag_car_age_fmt, formatAgeShort(sv.timestampMs, nowMs))
+            }
+            text to Brand.energy
+        }
+    }
+}
+
+@Composable
+private fun TelemetrySecurityCard(m: MergedTelemetry, nowMs: Long) {
     val dash = "—"
-    val lockLabel = when (s.locked) {
+    val sources = listOfNotNull(m.locked?.source, m.sentry?.source, m.valetActive?.source, m.ign?.source)
+    val cardState = TelemetryMerger.summarizeCardSources(sources)
+
+    val lockLabel = when (m.locked?.value) {
         true -> stringResource(R.string.telemetry_locked)
         false -> stringResource(R.string.telemetry_unlocked)
         null -> dash
     }
-    val lockColor = when (s.locked) {
+    val lockColor = when (m.locked?.value) {
         true -> Brand.good
         false -> Brand.energy
         null -> Brand.muted
     }
-    val (sentryLabel, sentryColor) = when (s.sentry) {
+    val (sentryLabel, sentryColor) = when (m.sentry?.value) {
         4 -> stringResource(R.string.live_dash_sentry_alarm) to Brand.crit
         3 -> stringResource(R.string.live_dash_sentry_alert) to Brand.energy
         2 -> stringResource(R.string.live_dash_sentry_armed) to Brand.good
@@ -559,79 +826,131 @@ private fun TelemetrySecurityCard(s: CarLiveStatus) {
         0 -> stringResource(R.string.telemetry_off) to Brand.muted
         else -> dash to Brand.muted
     }
-    val valetLabel = if (s.valetActive) stringResource(R.string.live_dash_valet_active) else stringResource(R.string.telemetry_off)
-    val valetColor = if (s.valetActive) Brand.energy else Brand.muted
-    val (ignLabel, ignColor) = when (s.ign?.uppercase(Locale.ROOT)) {
+    val valetLabel = when (m.valetActive?.value) {
+        true -> stringResource(R.string.live_dash_valet_active)
+        false -> stringResource(R.string.telemetry_off)
+        null -> dash
+    }
+    val valetColor = if (m.valetActive?.value == true) Brand.energy else Brand.muted
+    val (ignLabel, ignColor) = when (m.ign?.value?.uppercase(Locale.ROOT)) {
         "DRIVING" -> stringResource(R.string.telemetry_ign_driving) to Brand.good
         "ON" -> stringResource(R.string.telemetry_ign_on) to Brand.accent
         "ACC" -> stringResource(R.string.telemetry_ign_acc) to Brand.energy
         "OFF" -> stringResource(R.string.telemetry_ign_off) to Brand.muted
         null -> dash to Brand.muted
-        else -> s.ign to Brand.muted
+        else -> m.ign.value to Brand.muted
     }
 
-    val cells = listOf(
-        MetricCell(stringResource(R.string.telemetry_lbl_lock), lockLabel, lockColor),
-        MetricCell(stringResource(R.string.telemetry_lbl_sentry), sentryLabel, sentryColor),
-        MetricCell(stringResource(R.string.telemetry_lbl_valet), valetLabel, valetColor),
-        MetricCell(stringResource(R.string.telemetry_lbl_ignition), ignLabel, ignColor),
-    )
+    val cells = buildList {
+        if (m.locked != null || m.carStatus != null) {
+            add(MetricCell(stringResource(R.string.telemetry_lbl_lock), lockLabel, lockColor, m.locked, cardState))
+        }
+        if (m.sentry != null || m.carStatus != null) {
+            add(MetricCell(stringResource(R.string.telemetry_lbl_sentry), sentryLabel, sentryColor, m.sentry, cardState))
+        }
+        if (m.valetActive != null || m.carStatus != null) {
+            add(MetricCell(stringResource(R.string.telemetry_lbl_valet), valetLabel, valetColor, m.valetActive, cardState))
+        }
+        if (m.ign != null || m.carStatus != null) {
+            add(MetricCell(stringResource(R.string.telemetry_lbl_ignition), ignLabel, ignColor, m.ign, cardState))
+        }
+    }
 
-    TelemetryCardShell(title = stringResource(R.string.telemetry_card_security)) {
-        MetricChipGrid(cells)
+    TelemetryCardShell(
+        title = stringResource(R.string.telemetry_card_security),
+        badge = { CardSourceBadge(sources, m, nowMs) },
+    ) {
+        MetricChipGrid(cells, m.carIsParkSnap, nowMs)
     }
 }
 
 @Composable
-private fun TelemetryDoorsCard(s: CarLiveStatus) {
+private fun TelemetryDoorsCard(m: MergedTelemetry, nowMs: Long) {
     val dash = "—"
     val closed = stringResource(R.string.telemetry_closed)
     val open = stringResource(R.string.telemetry_open)
-    fun doorCell(name: String, isOpen: Boolean) = MetricCell(
-        label = name,
-        value = if (isOpen) open else closed,
-        color = if (isOpen) Brand.energy else Brand.good,
+    val sources = listOfNotNull(
+        m.doorDriverOpen?.source,
+        m.doorPassengerOpen?.source,
+        m.doorRearLeftOpen?.source,
+        m.doorRearRightOpen?.source,
+        m.frunkOpen?.source,
+        m.trunkOpen?.source,
+        m.chargePortOpen?.source,
+        m.mirrorsFolded?.source,
     )
-    val portLabel = when (s.chargePortOpen) {
+    val cardState = TelemetryMerger.summarizeCardSources(sources)
+
+    fun doorCell(name: String, sv: SourcedValue<Boolean>?): MetricCell? {
+        if (sv == null && m.carStatus == null) return null
+        val isOpen = sv?.value == true
+        return MetricCell(
+            label = name,
+            value = if (sv == null) dash else if (isOpen) open else closed,
+            color = if (sv == null) Brand.muted else if (isOpen) Brand.energy else Brand.good,
+            sourced = sv,
+            cardState = cardState,
+        )
+    }
+
+    val portLabel = when (m.chargePortOpen?.value) {
         true -> open
         false -> closed
         null -> dash
     }
-    val portColor = when (s.chargePortOpen) {
+    val portColor = when (m.chargePortOpen?.value) {
         true -> Brand.energy
         false -> Brand.good
         null -> Brand.muted
     }
-    val (mirrorLabel, mirrorColor) = when (s.mirrorsFolded) {
+    val (mirrorLabel, mirrorColor) = when (m.mirrorsFolded?.value) {
         true -> stringResource(R.string.telemetry_mirrors_folded) to Brand.good
         false -> stringResource(R.string.telemetry_mirrors_open) to Brand.accent
         null -> dash to Brand.muted
     }
-    TelemetryCardShell(title = stringResource(R.string.telemetry_card_exterior_doors)) {
-        MetricChipGrid(
-            listOf(
-                doorCell(stringResource(R.string.live_dash_part_driver), s.doorDriverOpen),
-                doorCell(stringResource(R.string.live_dash_part_passenger), s.doorPassengerOpen),
-                doorCell(stringResource(R.string.live_dash_part_rl), s.doorRearLeftOpen),
-                doorCell(stringResource(R.string.live_dash_part_rr), s.doorRearRightOpen),
-                doorCell(stringResource(R.string.live_dash_part_frunk), s.frunkOpen),
-                doorCell(stringResource(R.string.live_dash_part_trunk), s.trunkOpen),
-                MetricCell(stringResource(R.string.telemetry_lbl_charge_port), portLabel, portColor),
-                MetricCell(stringResource(R.string.telemetry_lbl_mirrors), mirrorLabel, mirrorColor),
-            ),
-        )
+
+    val cells = buildList {
+        doorCell(stringResource(R.string.live_dash_part_driver), m.doorDriverOpen)?.let(::add)
+        doorCell(stringResource(R.string.live_dash_part_passenger), m.doorPassengerOpen)?.let(::add)
+        doorCell(stringResource(R.string.live_dash_part_rl), m.doorRearLeftOpen)?.let(::add)
+        doorCell(stringResource(R.string.live_dash_part_rr), m.doorRearRightOpen)?.let(::add)
+        doorCell(stringResource(R.string.live_dash_part_frunk), m.frunkOpen)?.let(::add)
+        doorCell(stringResource(R.string.live_dash_part_trunk), m.trunkOpen)?.let(::add)
+        if (m.chargePortOpen != null || m.carStatus != null) {
+            add(MetricCell(stringResource(R.string.telemetry_lbl_charge_port), portLabel, portColor, m.chargePortOpen, cardState))
+        }
+        if (m.mirrorsFolded != null || m.carStatus != null) {
+            add(MetricCell(stringResource(R.string.telemetry_lbl_mirrors), mirrorLabel, mirrorColor, m.mirrorsFolded, cardState))
+        }
+    }
+
+    TelemetryCardShell(
+        title = stringResource(R.string.telemetry_card_exterior_doors),
+        badge = { CardSourceBadge(sources, m, nowMs) },
+    ) {
+        MetricChipGrid(cells, m.carIsParkSnap, nowMs)
     }
 }
 
 @Composable
-private fun TelemetryWindowsShadeCard(s: CarLiveStatus) {
-    val hasWindows = s.winFL != null || s.winFR != null || s.winRL != null || s.winRR != null
-    val hasShade = s.shadePct != null
-    if (!hasWindows && !hasShade) return
+private fun TelemetryWindowsShadeCard(m: MergedTelemetry, nowMs: Long) {
+    val sources = listOfNotNull(
+        m.shadePct?.source,
+        m.winFL?.source,
+        m.winFR?.source,
+        m.winRL?.source,
+        m.winRR?.source,
+    )
+    if (sources.isEmpty()) return
+    val cardState = TelemetryMerger.summarizeCardSources(sources)
 
-    TelemetryCardShell(title = stringResource(R.string.telemetry_card_windows)) {
+    TelemetryCardShell(
+        title = stringResource(R.string.telemetry_card_windows),
+        badge = { CardSourceBadge(sources, m, nowMs) },
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            s.shadePct?.let { pct ->
+            m.shadePct?.let { sv ->
+                val pct = sv.value
                 val stateLabel = when {
                     pct <= 2 -> stringResource(R.string.telemetry_closed)
                     pct >= 98 -> stringResource(R.string.telemetry_open)
@@ -642,13 +961,49 @@ private fun TelemetryWindowsShadeCard(s: CarLiveStatus) {
                     valueText = stateLabel,
                     pct = pct,
                     color = Brand.accent,
+                    microTag = microTagFor(sv, cardState, m.carIsParkSnap, nowMs),
+                    cached = sv.source == FieldSource.CAR_CACHED,
                 )
             }
-            if (hasWindows) {
-                s.winFL?.let { PctBarRow(stringResource(R.string.telemetry_win_fl), winLabel(it), it, if (it > 0) Brand.energy else Brand.good) }
-                s.winFR?.let { PctBarRow(stringResource(R.string.telemetry_win_fr), winLabel(it), it, if (it > 0) Brand.energy else Brand.good) }
-                s.winRL?.let { PctBarRow(stringResource(R.string.telemetry_win_rl), winLabel(it), it, if (it > 0) Brand.energy else Brand.good) }
-                s.winRR?.let { PctBarRow(stringResource(R.string.telemetry_win_rr), winLabel(it), it, if (it > 0) Brand.energy else Brand.good) }
+            m.winFL?.let { sv ->
+                PctBarRow(
+                    label = stringResource(R.string.telemetry_win_fl),
+                    valueText = winLabel(sv.value),
+                    pct = sv.value,
+                    color = if (sv.value > 0) Brand.energy else Brand.good,
+                    microTag = microTagFor(sv, cardState, m.carIsParkSnap, nowMs),
+                    cached = sv.source == FieldSource.CAR_CACHED,
+                )
+            }
+            m.winFR?.let { sv ->
+                PctBarRow(
+                    label = stringResource(R.string.telemetry_win_fr),
+                    valueText = winLabel(sv.value),
+                    pct = sv.value,
+                    color = if (sv.value > 0) Brand.energy else Brand.good,
+                    microTag = microTagFor(sv, cardState, m.carIsParkSnap, nowMs),
+                    cached = sv.source == FieldSource.CAR_CACHED,
+                )
+            }
+            m.winRL?.let { sv ->
+                PctBarRow(
+                    label = stringResource(R.string.telemetry_win_rl),
+                    valueText = winLabel(sv.value),
+                    pct = sv.value,
+                    color = if (sv.value > 0) Brand.energy else Brand.good,
+                    microTag = microTagFor(sv, cardState, m.carIsParkSnap, nowMs),
+                    cached = sv.source == FieldSource.CAR_CACHED,
+                )
+            }
+            m.winRR?.let { sv ->
+                PctBarRow(
+                    label = stringResource(R.string.telemetry_win_rr),
+                    valueText = winLabel(sv.value),
+                    pct = sv.value,
+                    color = if (sv.value > 0) Brand.energy else Brand.good,
+                    microTag = microTagFor(sv, cardState, m.carIsParkSnap, nowMs),
+                    cached = sv.source == FieldSource.CAR_CACHED,
+                )
             }
         }
     }
@@ -662,123 +1017,185 @@ private fun winLabel(pct: Int): String = when {
 }
 
 @Composable
-private fun TelemetryClimateCard(s: CarLiveStatus) {
-    if (s.cabinC == null && s.outC == null && s.battC == null && s.hvacOn == null && s.hvacDrvC == null && s.hvacPasC == null && s.circ == null) return
+private fun TelemetryClimateCard(m: MergedTelemetry, nowMs: Long) {
+    val sources = listOfNotNull(
+        m.cabinC?.source,
+        m.outC?.source,
+        m.battC?.source,
+        m.hvacOn?.source,
+        m.hvacDrvC?.source,
+        m.hvacPasC?.source,
+        m.circ?.source,
+    )
+    if (sources.isEmpty()) return
+    val cardState = TelemetryMerger.summarizeCardSources(sources)
+
     val cells = buildList {
-        s.cabinC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_cabin), fmtDeg(it), Brand.accent)) }
-        s.outC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_outside), fmtDeg(it), Brand.muted)) }
-        s.battC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_batt_temp), fmtDeg(it), Brand.energy)) }
-        s.hvacOn?.let {
+        m.cabinC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_cabin), fmtDeg(it.value), Brand.accent, it, cardState)) }
+        m.outC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_outside), fmtDeg(it.value), Brand.muted, it, cardState)) }
+        m.battC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_batt_temp), fmtDeg(it.value), Brand.energy, it, cardState)) }
+        m.hvacOn?.let {
             add(
                 MetricCell(
                     stringResource(R.string.telemetry_lbl_hvac),
-                    stringResource(if (it) R.string.telemetry_on else R.string.telemetry_off),
-                    if (it) Brand.accent else Brand.muted,
+                    stringResource(if (it.value) R.string.telemetry_on else R.string.telemetry_off),
+                    if (it.value) Brand.accent else Brand.muted,
+                    it,
+                    cardState,
                 ),
             )
         }
-        s.hvacDrvC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_set_drv), fmtDeg(it), Brand.accent)) }
-        s.hvacPasC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_set_pas), fmtDeg(it), Brand.accent)) }
-        s.circ?.let { mode ->
-            val (label, tint) = when (mode) {
+        m.hvacDrvC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_set_drv), fmtDeg(it.value), Brand.accent, it, cardState)) }
+        m.hvacPasC?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_set_pas), fmtDeg(it.value), Brand.accent, it, cardState)) }
+        m.circ?.let { sv ->
+            val (label, tint) = when (sv.value) {
                 1 -> stringResource(R.string.telemetry_recirc_inner) to Brand.good
                 2 -> stringResource(R.string.telemetry_recirc_outer) to Brand.energy
                 3 -> stringResource(R.string.telemetry_recirc_auto) to Brand.accent
-                else -> "#$mode" to Brand.muted
+                else -> "#${sv.value}" to Brand.muted
             }
-            add(MetricCell(stringResource(R.string.telemetry_lbl_recirc), label, tint))
+            add(MetricCell(stringResource(R.string.telemetry_lbl_recirc), label, tint, sv, cardState))
         }
     }
-    TelemetryCardShell(title = stringResource(R.string.telemetry_card_climate)) {
-        MetricChipGrid(cells)
+    TelemetryCardShell(
+        title = stringResource(R.string.telemetry_card_climate),
+        badge = { CardSourceBadge(sources, m, nowMs) },
+    ) {
+        MetricChipGrid(cells, m.carIsParkSnap, nowMs)
     }
 }
 
 @Composable
-private fun TelemetryPowertrainCard(s: CarLiveStatus) {
-    if (s.soc == null && s.rangeKm == null && s.odoKm == null && s.gear == null && s.speedKmh == null && s.driveMode == null) return
+private fun TelemetryPowertrainCard(m: MergedTelemetry, nowMs: Long) {
+    val sources = listOfNotNull(
+        m.soc?.source,
+        m.rangeKm?.source,
+        m.odoKm?.source,
+        m.gear?.source,
+        m.speedKmh?.source,
+        m.driveMode?.source,
+    )
+    if (sources.isEmpty()) return
+    val cardState = TelemetryMerger.summarizeCardSources(sources)
+
     val cells = buildList {
-        s.soc?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_soc), "$it%", if (it <= 20) Brand.crit else Brand.good)) }
-        s.rangeKm?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_range), "$it km", Brand.accent)) }
-        s.odoKm?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_odo), "$it km", Brand.muted)) }
-        s.gear?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_gear), it, Brand.text)) }
-        s.speedKmh?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_speed), "$it km/h", Brand.text)) }
-        s.driveMode?.let { dm ->
-            val name = when (dm) {
+        m.soc?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_soc), "${it.value}%", if (it.value <= 20) Brand.crit else Brand.good, it, cardState)) }
+        m.rangeKm?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_range), "${it.value} km", Brand.accent, it, cardState)) }
+        m.odoKm?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_odo), "${it.value} km", Brand.muted, it, cardState)) }
+        m.gear?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_gear), it.value, Brand.text, it, cardState)) }
+        m.speedKmh?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_speed), "${it.value} km/h", Brand.text, it, cardState)) }
+        m.driveMode?.let { sv ->
+            val name = when (sv.value) {
                 0x22010101 -> stringResource(R.string.telemetry_mode_comfort)
                 0x22010102 -> stringResource(R.string.telemetry_mode_standard)
                 0x22010103 -> stringResource(R.string.telemetry_mode_sport)
-                else -> "#$dm"
+                else -> "#${sv.value}"
             }
-            add(MetricCell(stringResource(R.string.telemetry_lbl_drive_mode), name, Brand.accent))
+            add(MetricCell(stringResource(R.string.telemetry_lbl_drive_mode), name, Brand.accent, sv, cardState))
         }
     }
-    TelemetryCardShell(title = stringResource(R.string.telemetry_card_powertrain)) {
-        MetricChipGrid(cells)
+    TelemetryCardShell(
+        title = stringResource(R.string.telemetry_card_powertrain),
+        badge = { CardSourceBadge(sources, m, nowMs) },
+    ) {
+        MetricChipGrid(cells, m.carIsParkSnap, nowMs)
     }
 }
 
 @Composable
-private fun TelemetryCabinLightsCard(s: CarLiveStatus) {
-    if (s.seatsMask == null && s.drvBelt == null && s.lightsMask == null) return
+private fun TelemetryCabinLightsCard(m: MergedTelemetry, nowMs: Long) {
+    val sources = listOfNotNull(m.seatsMask?.source, m.drvBelt?.source, m.lightsMask?.source)
+    if (sources.isEmpty()) return
+    val cardState = TelemetryMerger.summarizeCardSources(sources)
     val occ = stringResource(R.string.telemetry_occupied)
     val empty = stringResource(R.string.telemetry_empty)
     val onStr = stringResource(R.string.telemetry_on)
     val offStr = stringResource(R.string.telemetry_off)
     val cells = buildList {
-        if (s.seatsMask != null) {
-            add(MetricCell(stringResource(R.string.telemetry_seat_drv), if (s.seatDriverOccupied) occ else empty, if (s.seatDriverOccupied) Brand.accent else Brand.muted))
-            add(MetricCell(stringResource(R.string.telemetry_seat_pas), if (s.seatPassengerOccupied) occ else empty, if (s.seatPassengerOccupied) Brand.accent else Brand.muted))
-            add(MetricCell(stringResource(R.string.telemetry_seat_rl), if (s.seatRearLeftOccupied) occ else empty, if (s.seatRearLeftOccupied) Brand.accent else Brand.muted))
-            add(MetricCell(stringResource(R.string.telemetry_seat_rc), if (s.seatRearCenterOccupied) occ else empty, if (s.seatRearCenterOccupied) Brand.accent else Brand.muted))
-            add(MetricCell(stringResource(R.string.telemetry_seat_rr), if (s.seatRearRightOccupied) occ else empty, if (s.seatRearRightOccupied) Brand.accent else Brand.muted))
+        m.seatsMask?.let { sv ->
+            val mask = sv.value
+            val drv = (mask and 1) != 0
+            val pas = (mask and 2) != 0
+            val rl = (mask and 4) != 0
+            val rc = (mask and 8) != 0
+            val rr = (mask and 16) != 0
+            add(MetricCell(stringResource(R.string.telemetry_seat_drv), if (drv) occ else empty, if (drv) Brand.accent else Brand.muted, sv, cardState))
+            add(MetricCell(stringResource(R.string.telemetry_seat_pas), if (pas) occ else empty, if (pas) Brand.accent else Brand.muted, sv, cardState))
+            add(MetricCell(stringResource(R.string.telemetry_seat_rl), if (rl) occ else empty, if (rl) Brand.accent else Brand.muted, sv, cardState))
+            add(MetricCell(stringResource(R.string.telemetry_seat_rc), if (rc) occ else empty, if (rc) Brand.accent else Brand.muted, sv, cardState))
+            add(MetricCell(stringResource(R.string.telemetry_seat_rr), if (rr) occ else empty, if (rr) Brand.accent else Brand.muted, sv, cardState))
         }
-        s.drvBelt?.let {
+        m.drvBelt?.let { sv ->
             add(
                 MetricCell(
                     stringResource(R.string.telemetry_lbl_drv_belt),
-                    stringResource(if (it) R.string.telemetry_fastened else R.string.telemetry_unfastened),
-                    if (it) Brand.good else Brand.muted,
+                    stringResource(if (sv.value) R.string.telemetry_fastened else R.string.telemetry_unfastened),
+                    if (sv.value) Brand.good else Brand.muted,
+                    sv,
+                    cardState,
                 ),
             )
         }
-        if (s.lightsMask != null) {
-            add(MetricCell(stringResource(R.string.telemetry_light_low), if (s.lowBeamOn) onStr else offStr, if (s.lowBeamOn) Brand.accent else Brand.muted))
-            add(MetricCell(stringResource(R.string.telemetry_light_high), if (s.highBeamOn) onStr else offStr, if (s.highBeamOn) Brand.accent else Brand.muted))
-            add(MetricCell(stringResource(R.string.telemetry_light_drl), if (s.drlOn) onStr else offStr, if (s.drlOn) Brand.accent else Brand.muted))
-            add(MetricCell(stringResource(R.string.telemetry_light_fog), if (s.rearFogOn) onStr else offStr, if (s.rearFogOn) Brand.energy else Brand.muted))
+        m.lightsMask?.let { sv ->
+            val mask = sv.value
+            val low = (mask and 1) != 0
+            val high = (mask and 2) != 0
+            val drl = (mask and 4) != 0
+            val fog = (mask and 8) != 0
+            add(MetricCell(stringResource(R.string.telemetry_light_low), if (low) onStr else offStr, if (low) Brand.accent else Brand.muted, sv, cardState))
+            add(MetricCell(stringResource(R.string.telemetry_light_high), if (high) onStr else offStr, if (high) Brand.accent else Brand.muted, sv, cardState))
+            add(MetricCell(stringResource(R.string.telemetry_light_drl), if (drl) onStr else offStr, if (drl) Brand.accent else Brand.muted, sv, cardState))
+            add(MetricCell(stringResource(R.string.telemetry_light_fog), if (fog) onStr else offStr, if (fog) Brand.energy else Brand.muted, sv, cardState))
         }
     }
-    TelemetryCardShell(title = stringResource(R.string.telemetry_card_cabin_lights)) {
-        MetricChipGrid(cells)
+    TelemetryCardShell(
+        title = stringResource(R.string.telemetry_card_cabin_lights),
+        badge = { CardSourceBadge(sources, m, nowMs) },
+    ) {
+        MetricChipGrid(cells, m.carIsParkSnap, nowMs)
     }
 }
 
 @Composable
-private fun TelemetryHeadUnitCard(s: CarLiveStatus) {
-    val hasUsb = s.usbFreeGb != null && s.usbTotalGb != null
-    val hasGps = s.lat != null && s.lon != null
-    if (s.screenOn == null && s.recording == null && !hasUsb && !hasGps && s.cfgVersion <= 0L && s.appVer == null && s.btBridge == null) return
+private fun TelemetryHeadUnitCard(m: MergedTelemetry, nowMs: Long) {
+    val hasUsb = m.usbFreeGb != null && m.usbTotalGb != null
+    val sources = listOfNotNull(
+        m.screenOn?.source,
+        m.recording?.source,
+        m.btBridge?.source,
+        if (hasUsb) m.usbFreeGb?.source else null,
+        m.gps?.source,
+        m.cfgVersion?.source,
+        m.appVer?.source,
+    )
+    if (sources.isEmpty()) return
+    val cardState = TelemetryMerger.summarizeCardSources(sources)
+
     val cells = buildList {
-        s.screenOn?.let {
+        m.screenOn?.let { sv ->
             add(
                 MetricCell(
                     stringResource(R.string.telemetry_lbl_screen),
-                    stringResource(if (it) R.string.telemetry_awake else R.string.telemetry_dark),
-                    if (it) Brand.good else Brand.muted,
+                    stringResource(if (sv.value) R.string.telemetry_awake else R.string.telemetry_dark),
+                    if (sv.value) Brand.good else Brand.muted,
+                    sv,
+                    cardState,
                 ),
             )
         }
-        s.recording?.let {
+        m.recording?.let { sv ->
             add(
                 MetricCell(
                     stringResource(R.string.telemetry_lbl_recording),
-                    stringResource(if (it) R.string.telemetry_recording else R.string.telemetry_idle),
-                    if (it) Brand.good else Brand.muted,
+                    stringResource(if (sv.value) R.string.telemetry_recording else R.string.telemetry_idle),
+                    if (sv.value) Brand.good else Brand.muted,
+                    sv,
+                    cardState,
                 ),
             )
         }
-        s.btBridge?.let { raw ->
+        m.btBridge?.let { sv ->
+            val raw = sv.value
             val (label, tint) = when {
                 raw == "listening" -> stringResource(R.string.telemetry_bt_listening) to Brand.good
                 raw == "bt_off" -> stringResource(R.string.telemetry_bt_car_off) to Brand.muted
@@ -787,35 +1204,42 @@ private fun TelemetryHeadUnitCard(s: CarLiveStatus) {
                 raw == "stopped" -> stringResource(R.string.telemetry_bt_stopped) to Brand.muted
                 else -> raw to Brand.muted
             }
-            add(MetricCell(stringResource(R.string.telemetry_lbl_bt_bridge), label, tint))
+            add(MetricCell(stringResource(R.string.telemetry_lbl_bt_bridge), label, tint, sv, cardState))
         }
         if (hasUsb) {
             add(
                 MetricCell(
                     stringResource(R.string.telemetry_lbl_usb),
-                    String.format(Locale.US, "%.1f / %.1f GB", s.usbFreeGb, s.usbTotalGb),
+                    String.format(Locale.US, "%.1f / %.1f GB", m.usbFreeGb!!.value, m.usbTotalGb!!.value),
                     Brand.accent,
+                    m.usbFreeGb,
+                    cardState,
                 ),
             )
         }
-        if (hasGps) {
+        m.gps?.let { sv ->
             add(
                 MetricCell(
                     stringResource(R.string.telemetry_lbl_gps),
-                    String.format(Locale.US, "%.4f, %.4f", s.lat, s.lon),
+                    String.format(Locale.US, "%.4f, %.4f", sv.value.first, sv.value.second),
                     Brand.muted,
+                    sv,
+                    cardState,
                 ),
             )
         }
-        if (s.cfgVersion > 0L) {
-            add(MetricCell(stringResource(R.string.telemetry_lbl_cfg_ver), "v${s.cfgVersion}", Brand.muted))
+        m.cfgVersion?.let { sv ->
+            add(MetricCell(stringResource(R.string.telemetry_lbl_cfg_ver), "v${sv.value}", Brand.muted, sv, cardState))
         }
-        s.appVer?.let {
-            add(MetricCell(stringResource(R.string.telemetry_lbl_app_ver), it, Brand.muted))
+        m.appVer?.let { sv ->
+            add(MetricCell(stringResource(R.string.telemetry_lbl_app_ver), sv.value, Brand.muted, sv, cardState))
         }
     }
-    TelemetryCardShell(title = stringResource(R.string.telemetry_card_headunit)) {
-        MetricChipGrid(cells)
+    TelemetryCardShell(
+        title = stringResource(R.string.telemetry_card_headunit),
+        badge = { CardSourceBadge(sources, m, nowMs) },
+    ) {
+        MetricChipGrid(cells, m.carIsParkSnap, nowMs)
     }
 }
 
@@ -823,11 +1247,17 @@ private data class MetricCell(
     val label: String,
     val value: String,
     val color: Color,
+    val sourced: SourcedValue<*>? = null,
+    val cardState: CardSourceState = CardSourceState.EMPTY,
 )
 
 /** Uniform equal-width 2-column metric grid so every telemetry chip aligns cleanly to the edge. */
 @Composable
-private fun MetricChipGrid(cells: List<MetricCell>) {
+private fun MetricChipGrid(
+    cells: List<MetricCell>,
+    carIsParkSnap: Boolean,
+    nowMs: Long,
+) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         cells.chunked(2).forEach { pair ->
             Row(
@@ -835,16 +1265,16 @@ private fun MetricChipGrid(cells: List<MetricCell>) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 MetricChip(
-                    label = pair[0].label,
-                    value = pair[0].value,
-                    color = pair[0].color,
+                    cell = pair[0],
+                    carIsParkSnap = carIsParkSnap,
+                    nowMs = nowMs,
                     modifier = Modifier.weight(1f),
                 )
                 if (pair.size == 2) {
                     MetricChip(
-                        label = pair[1].label,
-                        value = pair[1].value,
-                        color = pair[1].color,
+                        cell = pair[1],
+                        carIsParkSnap = carIsParkSnap,
+                        nowMs = nowMs,
                         modifier = Modifier.weight(1f),
                     )
                 } else {
@@ -857,31 +1287,54 @@ private fun MetricChipGrid(cells: List<MetricCell>) {
 
 @Composable
 private fun MetricChip(
-    label: String,
-    value: String,
-    color: Color,
+    cell: MetricCell,
+    carIsParkSnap: Boolean,
+    nowMs: Long,
     modifier: Modifier = Modifier,
 ) {
+    val isCached = cell.sourced?.source == FieldSource.CAR_CACHED
+    val microTag = microTagFor(cell.sourced, cell.cardState, carIsParkSnap, nowMs)
+    val bgAlpha = if (isCached) 0.06f else 0.11f
+    val borderAlpha = if (isCached) 0.14f else 0.22f
+    val valColor = if (isCached) cell.color.copy(alpha = 0.80f) else cell.color
     val shape = RoundedCornerShape(12.dp)
     Column(
         modifier = modifier
             .clip(shape)
-            .background(color.copy(alpha = 0.11f))
-            .border(0.5.dp, color.copy(alpha = 0.22f), shape)
+            .background(cell.color.copy(alpha = bgAlpha))
+            .border(0.5.dp, cell.color.copy(alpha = borderAlpha), shape)
             .padding(horizontal = 10.dp, vertical = 7.dp),
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = cell.label,
+                fontSize = 10.5.sp,
+                color = Brand.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (microTag != null) {
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = microTag.first,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = microTag.second.copy(alpha = if (isCached) 0.85f else 0.95f),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
         Text(
-            text = label,
-            fontSize = 10.5.sp,
-            color = Brand.muted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = value,
+            text = cell.value,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = color,
+            color = valColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -889,17 +1342,77 @@ private fun MetricChip(
 }
 
 @Composable
-private fun PctBarRow(label: String, valueText: String, pct: Int, color: Color) {
+private fun PctBarRow(
+    label: String,
+    valueText: String,
+    pct: Int,
+    color: Color,
+    microTag: Pair<String, Color>? = null,
+    cached: Boolean = false,
+) {
+    val barColor = if (cached) color.copy(alpha = 0.70f) else color
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, fontSize = 12.5.sp, color = Brand.text, fontWeight = FontWeight.Medium)
-            Text(valueText, fontSize = 12.5.sp, color = color, fontWeight = FontWeight.SemiBold)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f, fill = false),
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 12.5.sp,
+                    color = if (cached) Brand.text.copy(alpha = 0.82f) else Brand.text,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (microTag != null) {
+                    Text(
+                        text = microTag.first,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = microTag.second.copy(alpha = 0.9f),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+            Text(valueText, fontSize = 12.5.sp, color = barColor, fontWeight = FontWeight.SemiBold)
         }
         LinearProgressIndicator(
             progress = { (pct / 100f).coerceIn(0f, 1f) },
             modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-            color = color,
+            color = barColor,
         )
+    }
+}
+
+private fun formatClockHm(epochMs: Long): String =
+    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(epochMs))
+
+@Composable
+private fun formatAgeLong(epochMs: Long, nowMs: Long): String {
+    val ageMin = ((nowMs - epochMs) / 60_000L).coerceAtLeast(0L)
+    return when {
+        ageMin == 0L -> stringResource(R.string.live_dash_age_just_now)
+        ageMin < 60L -> stringResource(R.string.telemetry_age_min, ageMin.toInt())
+        else -> stringResource(R.string.telemetry_age_hr, (ageMin / 60L).toInt())
+    }
+}
+
+@Composable
+private fun formatAgeShort(epochMs: Long, nowMs: Long): String {
+    if (epochMs <= 0L) return "—"
+    val ageMin = ((nowMs - epochMs) / 60_000L).coerceAtLeast(0L)
+    return when {
+        ageMin == 0L -> stringResource(R.string.telemetry_age_short_now)
+        ageMin < 60L -> stringResource(R.string.telemetry_age_short_min, ageMin.toInt())
+        ageMin < 24L * 60L -> stringResource(R.string.telemetry_age_short_hr, (ageMin / 60L).toInt())
+        else -> stringResource(R.string.telemetry_age_short_day, (ageMin / (24L * 60L)).toInt())
     }
 }
 

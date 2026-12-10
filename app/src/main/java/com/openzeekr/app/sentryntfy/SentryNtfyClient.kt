@@ -126,6 +126,9 @@ object SentryNtfyClient {
             get() = tags.any { it.equals("logs", ignoreCase = true) } &&
                 tags.any { it.equals("sync", ignoreCase = true) }
 
+        val isParkSnap: Boolean
+            get() = tags.any { it.equals("park_snap", ignoreCase = true) }
+
         /** Control/telemetry replies that should never pollute the Sentry camera alert list. */
         val isSilentControlReply: Boolean
             get() = isSunshadeAck || isCfgAck || isStatusReply || isSecureAck || isFindAck ||

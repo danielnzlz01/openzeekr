@@ -128,6 +128,15 @@ class SentryNtfyWorker(
                 )
             }
         }
+        // Silently ingest car status / park_snap telemetry & trip/charge log deltas cached in ntfy
+        val passive = ingestSilentCarMessages(applicationContext, messages)
+        if (passive.statusUpdated || passive.addedTrips > 0 || passive.addedCharges > 0) {
+            Logx.d(
+                "sentryntfy",
+                "passive ntfy ingest: status=${passive.statusUpdated}(parkSnap=${passive.statusIsParkSnap}) " +
+                    "+${passive.addedTrips} trips, +${passive.addedCharges} charges",
+            )
+        }
         // Ignore manual error replies, silent control/status replies, and car valet alerts
         val fresh = messages.filter {
             it.id !in existingIds && !it.isErrorReply && !it.isSilentControlReply && !it.isValetAlert
@@ -888,6 +897,14 @@ class SentryNtfyWorker(
         return Result.success()
     }
 
+    data class PassiveIngestResult(
+        val statusUpdated: Boolean = false,
+        val statusIsParkSnap: Boolean = false,
+        val statusTimestampMs: Long = 0L,
+        val addedTrips: Int = 0,
+        val addedCharges: Int = 0,
+    )
+
     companion object {
         private const val KEY_MODE = "mode"
         private const val KEY_EVENT_ID = "event_id"
@@ -1372,6 +1389,84 @@ class SentryNtfyWorker(
             val wm = WorkManager.getInstance(context.applicationContext)
             wm.cancelUniqueWork(WORK_PARKED_WATCH)
             wm.cancelUniqueWork(WORK_FCM_FOLLOWUP)
+        }
+
+        /**
+         * Pure extractor choosing the newest valid `car,status` (including `park_snap`) snapshot
+         * from a batch of `ntfy` messages, preserving its original capture timestamp (never
+         * stamping a cached snapshot with the later poll time).
+         */
+        internal fun parseNewestPassiveStatus(
+            messages: List<SentryNtfyClient.RawNtfyMessage>,
+            nowMs: Long = System.currentTimeMillis(),
+        ): Pair<com.openzeekr.app.carbridge.CarLiveStatus, String>? {
+            var best: Pair<com.openzeekr.app.carbridge.CarLiveStatus, String>? = null
+            var bestTs = Long.MIN_VALUE
+            for (raw in messages) {
+                if (!raw.isStatusReply || raw.isErrorReply) continue
+                val msgTimeMs = if (raw.timeSec > 0L) raw.timeSec * 1000L else nowMs
+                val parsed = com.openzeekr.app.carbridge.CarBridgeStore.parseLiveStatusJson(
+                    raw.message,
+                    receivedAtMs = msgTimeMs.coerceAtMost(nowMs),
+                ) ?: continue
+                val captureMs = (if (parsed.carTsSec > 0L) parsed.carTsSec * 1000L else msgTimeMs)
+                    .coerceAtMost(nowMs)
+                val tagged = parsed.copy(
+                    receivedAtMs = captureMs,
+                    transport = if (raw.isParkSnap) "park_snap" else "ntfy",
+                )
+                if (captureMs >= bestTs) {
+                    bestTs = captureMs
+                    best = tagged to raw.message
+                }
+            }
+            return best
+        }
+
+        /**
+         * Silently ingests cached `car,status` (`park_snap` or on-demand) and `car,logs,sync,ok`
+         * messages from an `ntfy` poll batch into [com.openzeekr.app.carbridge.CarBridgeStore]
+         * and [com.openzeekr.app.carlogs.CarLogsStore] without surfacing them as Sentry photo alerts.
+         */
+        fun ingestSilentCarMessages(
+            context: Context,
+            messages: List<SentryNtfyClient.RawNtfyMessage>,
+            nowMs: Long = System.currentTimeMillis(),
+        ): PassiveIngestResult {
+            if (messages.isEmpty()) return PassiveIngestResult()
+            val appCtx = context.applicationContext
+            var statusUpdated = false
+            var statusIsParkSnap = false
+            var statusTsMs = 0L
+
+            val newestStatus = parseNewestPassiveStatus(messages, nowMs)
+            if (newestStatus != null) {
+                val (status, rawJson) = newestStatus
+                statusTsMs = com.openzeekr.app.carbridge.CarBridgeStore.effectiveTimestampMs(status)
+                statusIsParkSnap = status.transport == "park_snap"
+                statusUpdated = com.openzeekr.app.carbridge.CarBridgeStore.get(appCtx)
+                    .updateLiveStatusIfNewer(status, rawJson)
+            }
+
+            var addedTrips = 0
+            var addedCharges = 0
+            val logsStore = com.openzeekr.app.carlogs.CarLogsStore.get(appCtx)
+            for (raw in messages) {
+                if (!raw.isLogsSyncReply || !raw.isAckOk || raw.isErrorReply) continue
+                val delta = com.openzeekr.app.carlogs.CarLogsStore.parseSyncPayloadJson(raw.message) ?: continue
+                val transport = if (raw.isParkSnap) "park_snap" else "ntfy"
+                val (tAdd, cAdd) = logsStore.mergeSyncDelta(delta, transport = transport)
+                addedTrips += tAdd
+                addedCharges += cAdd
+            }
+
+            return PassiveIngestResult(
+                statusUpdated = statusUpdated,
+                statusIsParkSnap = statusIsParkSnap,
+                statusTimestampMs = statusTsMs,
+                addedTrips = addedTrips,
+                addedCharges = addedCharges,
+            )
         }
     }
 }

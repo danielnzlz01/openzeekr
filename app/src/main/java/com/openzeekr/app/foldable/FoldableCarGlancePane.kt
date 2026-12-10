@@ -49,18 +49,26 @@ import com.openzeekr.app.R
 import com.openzeekr.app.carbridge.CarBridgeStore
 import com.openzeekr.app.carbridge.CarBridgeSyncWorker
 import com.openzeekr.app.carbridge.CarBtBridgeClient
+import com.openzeekr.app.carbridge.FieldSource
+import com.openzeekr.app.carbridge.SourcedValue
+import com.openzeekr.app.carbridge.TelemetryMerger
 import com.openzeekr.app.config.Units
 import com.openzeekr.app.parkeddrain.ParkedDrainStore
 import com.openzeekr.app.sentryntfy.SentryNtfyClient
 import com.openzeekr.app.sentryntfy.SentryNtfyStore
+import com.openzeekr.app.sentryntfy.SentryNtfyWorker
 import com.openzeekr.app.ui.CockpitCard
 import com.openzeekr.app.ui.StudioCard
 import com.openzeekr.app.ui.StudioPill
 import com.openzeekr.app.ui.syncPillInfo
 import com.openzeekr.app.ui.theme.Brand
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -93,19 +101,13 @@ fun FoldableCarGlancePane(
 
     var refreshing by remember { mutableStateOf(false) }
 
+    val nowMs = System.currentTimeMillis()
+    val merged = remember(live, status, nowMs) { TelemetryMerger.merge(car = live, cloud = status, nowMs = nowMs) }
     val elec = status?.additionalVehicleStatus?.electricVehicleStatus
-    val safety = status?.additionalVehicleStatus?.drivingSafetyStatus
-    val climate = status?.additionalVehicleStatus?.climateStatus
     val basic = status?.basicVehicleStatus
 
-    val liveFresh = live?.takeIf { it.isFresh() }
-    val socPct: Int? = liveFresh?.soc
-        ?: (elec?.stateOfCharge?.takeIf { it.isNotBlank() } ?: elec?.chargeLevel)?.toFloatOrNull()?.roundToInt()
-        ?: live?.soc
-    val rangeKm: Int? = liveFresh?.rangeKm?.takeIf { it > 0 }
-        ?: elec?.distanceToEmptyOnBatteryOnly?.takeIf { it.isNotBlank() && it != "0" }?.toFloatOrNull()?.roundToInt()
-        ?: basic?.distanceToEmpty?.toFloatOrNull()?.roundToInt()
-        ?: live?.rangeKm?.takeIf { it > 0 }
+    val socPct: Int? = merged.soc?.value
+    val rangeKm: Int? = merged.rangeKm?.value
     val rangeDisplay = rangeKm?.let { km ->
         val converted = Units.distanceValue(km.toDouble(), appCfg.distanceUnit).roundToInt()
         "$converted ${Units.distanceSuffix(appCfg.distanceUnit)}"
@@ -113,8 +115,8 @@ fun FoldableCarGlancePane(
 
     val charging = elec?.chargingActive == true
     val driving = (basic?.engineStatus?.let { it.isNotBlank() && !it.equals("engine-off", ignoreCase = true) } == true) ||
-        (liveFresh?.speedKmh ?: 0) > 0 ||
-        (liveFresh?.gear?.let { it != "P" && it.isNotBlank() } == true)
+        (merged.carIsLive && (live?.speedKmh ?: 0) > 0) ||
+        (merged.carIsLive && live?.gear?.let { it != "P" && it.isNotBlank() } == true)
     val statePillText = when {
         charging -> stringResource(R.string.foldable_glance_charging)
         driving -> stringResource(R.string.foldable_glance_driving)
@@ -126,15 +128,8 @@ fun FoldableCarGlancePane(
         else -> Brand.good
     }
 
-    val locked: Boolean? = liveFresh?.locked ?: safety?.centralLockingStatus?.let { it == "1" } ?: live?.locked
-    val sentryCode: Int? = live?.sentry
-    val mirrorsFolded: Boolean? = live?.mirrorsFolded
-    val anyDoorOpen: Boolean? = live?.anyDoorOpen
-    val cabinC: Double? = liveFresh?.cabinC ?: climate?.interiorTemp?.toDoubleOrNull() ?: live?.cabinC
-    val outC: Double? = liveFresh?.outC ?: climate?.exteriorTemp?.toDoubleOrNull() ?: live?.outC
-
     fun refreshLive() {
-        if (!ntfyCfg.isConfigured || refreshing) return
+        if (refreshing) return
         val now = System.currentTimeMillis()
         if (now - bridgeStore.lastTelemetryRefreshTapMs < 5_000L) {
             snackbar(ctx.getString(R.string.telemetry_cooldown_toast))
@@ -143,26 +138,89 @@ fun FoldableCarGlancePane(
         bridgeStore.lastTelemetryRefreshTapMs = now
         refreshing = true
         scope.launch {
-            val reply = withContext(Dispatchers.IO) {
-                val btReply = CarBtBridgeClient.requestLiveStatusWithRaw(ctx, ntfyCfg.topic)
-                if (btReply != null) {
-                    btReply.copy(status = btReply.status.copy(transport = "bt"))
+            if (!ntfyCfg.isConfigured) {
+                val cloudOk = withContext(Dispatchers.IO) {
+                    runCatching { deps.vehicleState.refresh() }
+                    deps.vehicleState.lastError == null && deps.vehicleState.state.value != null
+                }
+                bridgeStore.lastTelemetryRefreshTapMs = System.currentTimeMillis()
+                refreshing = false
+                snackbar(
+                    ctx.getString(
+                        if (cloudOk) R.string.telemetry_refresh_cloud_only else R.string.telemetry_refresh_both_offline,
+                    ),
+                )
+                return@launch
+            }
+
+            val btReply = withContext(Dispatchers.IO) {
+                CarBtBridgeClient.requestLiveStatusWithRaw(ctx, ntfyCfg.topic)
+                    ?.let { it.copy(status = it.status.copy(transport = "bt")) }
+            }
+            if (btReply != null) {
+                bridgeStore.updateLiveStatus(btReply.status, btReply.rawJson)
+                if (bridgeStore.current().syncRequested) {
+                    CarBridgeSyncWorker.flushIfPendingOnCarAwake(ctx)
+                }
+                launch(Dispatchers.IO) { runCatching { deps.vehicleState.refresh() } }
+                bridgeStore.lastTelemetryRefreshTapMs = System.currentTimeMillis()
+                refreshing = false
+                snackbar(ctx.getString(R.string.telemetry_refresh_live_fmt, "BT"))
+                return@launch
+            }
+
+            val (ntfyReply, cloudOk) = withContext(Dispatchers.IO) {
+                coroutineScope {
+                    val carJob = async {
+                        SentryNtfyClient.requestLiveStatusWithRaw(ntfyCfg.serverUrl, ntfyCfg.topic)
+                            ?.also { CarBtBridgeClient.noteTransport("ntfy") }
+                            ?.let { it.copy(status = it.status.copy(transport = "ntfy")) }
+                    }
+                    val cloudJob = async {
+                        runCatching { deps.vehicleState.refresh() }
+                        deps.vehicleState.lastError == null && deps.vehicleState.state.value != null
+                    }
+                    carJob.await() to cloudJob.await()
+                }
+            }
+            if (ntfyReply != null) {
+                bridgeStore.updateLiveStatus(ntfyReply.status, ntfyReply.rawJson)
+                if (bridgeStore.current().syncRequested) {
+                    CarBridgeSyncWorker.flushIfPendingOnCarAwake(ctx)
+                }
+                bridgeStore.lastTelemetryRefreshTapMs = System.currentTimeMillis()
+                refreshing = false
+                snackbar(ctx.getString(R.string.telemetry_refresh_live_fmt, "ntfy"))
+                return@launch
+            }
+
+            val passive = withContext(Dispatchers.IO) {
+                val polled = SentryNtfyClient.pollMessages(ntfyCfg.serverUrl, ntfyCfg.topic, "12h").getOrNull()
+                if (!polled.isNullOrEmpty()) {
+                    SentryNtfyWorker.ingestSilentCarMessages(ctx, polled)
                 } else {
-                    SentryNtfyClient.requestLiveStatusWithRaw(ntfyCfg.serverUrl, ntfyCfg.topic)
-                        ?.also { CarBtBridgeClient.noteTransport("ntfy") }
-                        ?.let { it.copy(status = it.status.copy(transport = "ntfy")) }
+                    SentryNtfyWorker.PassiveIngestResult()
                 }
             }
             bridgeStore.lastTelemetryRefreshTapMs = System.currentTimeMillis()
             refreshing = false
-            if (reply != null) {
-                bridgeStore.updateLiveStatus(reply.status, reply.rawJson)
-                if (bridgeStore.current().syncRequested) {
-                    CarBridgeSyncWorker.flushIfPendingOnCarAwake(ctx)
-                }
-            } else {
-                snackbar(ctx.getString(R.string.live_dash_offline_toast))
+            val latestCar = bridgeStore.currentLiveStatus()
+            val carClock = latestCar?.let {
+                SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(CarBridgeStore.effectiveTimestampMs(it)))
             }
+            val msg = when {
+                cloudOk && passive.statusUpdated && passive.statusIsParkSnap && carClock != null ->
+                    ctx.getString(R.string.telemetry_refresh_cloud_park_fmt, carClock)
+                cloudOk && carClock != null ->
+                    ctx.getString(R.string.telemetry_refresh_cloud_cached_fmt, carClock)
+                cloudOk ->
+                    ctx.getString(R.string.telemetry_refresh_cloud_only)
+                passive.statusUpdated && carClock != null ->
+                    ctx.getString(R.string.telemetry_refresh_cloud_park_fmt, carClock)
+                else ->
+                    ctx.getString(R.string.telemetry_refresh_both_offline)
+            }
+            snackbar(msg)
         }
     }
 
@@ -170,6 +228,23 @@ fun FoldableCarGlancePane(
         bridgeStore.markDirty(requestSync = true)
         CarBridgeSyncWorker.syncNow(ctx, force = true)
         snackbar(ctx.getString(R.string.car_bridge_sync_triggered))
+    }
+
+    fun glanceTag(sv: SourcedValue<*>?): Pair<String, Color>? {
+        if (sv == null) return null
+        return when (sv.source) {
+            FieldSource.CLOUD_LIVE -> ctx.getString(R.string.telemetry_tag_cloud) to Brand.accent
+            FieldSource.CAR_LIVE -> null
+            FieldSource.CAR_CACHED -> {
+                val clock = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(sv.timestampMs))
+                val label = if (merged.carIsParkSnap) {
+                    ctx.getString(R.string.telemetry_tag_park_fmt, clock)
+                } else {
+                    clock
+                }
+                label to Brand.energy
+            }
+        }
     }
 
     val cardContent: @Composable () -> Unit = {
@@ -219,48 +294,90 @@ fun FoldableCarGlancePane(
 
             // 2-column compact status chips
             val chips = buildList {
-                locked?.let {
+                merged.locked?.let { sv ->
+                    val tag = glanceTag(sv)
                     add(
                         GlanceChipData(
                             stringResource(R.string.telemetry_lbl_lock),
-                            stringResource(if (it) R.string.telemetry_locked else R.string.telemetry_unlocked),
-                            if (it) Brand.good else Brand.energy,
+                            stringResource(if (sv.value) R.string.telemetry_locked else R.string.telemetry_unlocked),
+                            if (sv.value) Brand.good else Brand.energy,
+                            sourceTag = tag?.first,
+                            sourceTagColor = tag?.second,
+                            cached = sv.source == FieldSource.CAR_CACHED,
                         ),
                     )
                 }
-                sentryCode?.let { code ->
-                    val (lbl, col) = when (code) {
+                merged.sentry?.let { sv ->
+                    val (lbl, col) = when (sv.value) {
                         4 -> stringResource(R.string.live_dash_sentry_alarm) to Brand.crit
                         3 -> stringResource(R.string.live_dash_sentry_alert) to Brand.energy
                         2 -> stringResource(R.string.live_dash_sentry_armed) to Brand.good
                         1 -> stringResource(R.string.telemetry_sentry_standby) to Brand.accent
                         else -> stringResource(R.string.telemetry_off) to Brand.muted
                     }
-                    add(GlanceChipData(stringResource(R.string.telemetry_lbl_sentry), lbl, col))
+                    val tag = glanceTag(sv)
+                    add(
+                        GlanceChipData(
+                            stringResource(R.string.telemetry_lbl_sentry),
+                            lbl,
+                            col,
+                            sourceTag = tag?.first,
+                            sourceTagColor = tag?.second,
+                            cached = sv.source == FieldSource.CAR_CACHED,
+                        ),
+                    )
                 }
-                mirrorsFolded?.let { folded ->
+                merged.mirrorsFolded?.let { sv ->
+                    val tag = glanceTag(sv)
                     add(
                         GlanceChipData(
                             stringResource(R.string.telemetry_lbl_mirrors),
-                            stringResource(if (folded) R.string.telemetry_mirrors_folded else R.string.telemetry_mirrors_open),
-                            if (folded) Brand.good else Brand.accent,
+                            stringResource(if (sv.value) R.string.telemetry_mirrors_folded else R.string.telemetry_mirrors_open),
+                            if (sv.value) Brand.good else Brand.accent,
+                            sourceTag = tag?.first,
+                            sourceTagColor = tag?.second,
+                            cached = sv.source == FieldSource.CAR_CACHED,
                         ),
                     )
                 }
-                anyDoorOpen?.let { open ->
+                merged.anyDoorOpen?.let { sv ->
+                    val tag = glanceTag(sv)
                     add(
                         GlanceChipData(
                             stringResource(R.string.foldable_glance_doors_lbl),
-                            stringResource(if (open) R.string.foldable_glance_doors_open else R.string.foldable_glance_doors_all_closed),
-                            if (open) Brand.energy else Brand.good,
+                            stringResource(if (sv.value) R.string.foldable_glance_doors_open else R.string.foldable_glance_doors_all_closed),
+                            if (sv.value) Brand.energy else Brand.good,
+                            sourceTag = tag?.first,
+                            sourceTagColor = tag?.second,
+                            cached = sv.source == FieldSource.CAR_CACHED,
                         ),
                     )
                 }
-                cabinC?.let {
-                    add(GlanceChipData(stringResource(R.string.telemetry_lbl_cabin), String.format(Locale.US, "%.1f°C", it), Brand.accent))
+                merged.cabinC?.let { sv ->
+                    val tag = glanceTag(sv)
+                    add(
+                        GlanceChipData(
+                            stringResource(R.string.telemetry_lbl_cabin),
+                            String.format(Locale.US, "%.1f°C", sv.value),
+                            Brand.accent,
+                            sourceTag = tag?.first,
+                            sourceTagColor = tag?.second,
+                            cached = sv.source == FieldSource.CAR_CACHED,
+                        ),
+                    )
                 }
-                outC?.let {
-                    add(GlanceChipData(stringResource(R.string.telemetry_lbl_outside), String.format(Locale.US, "%.1f°C", it), Brand.muted))
+                merged.outC?.let { sv ->
+                    val tag = glanceTag(sv)
+                    add(
+                        GlanceChipData(
+                            stringResource(R.string.telemetry_lbl_outside),
+                            String.format(Locale.US, "%.1f°C", sv.value),
+                            Brand.muted,
+                            sourceTag = tag?.first,
+                            sourceTagColor = tag?.second,
+                            cached = sv.source == FieldSource.CAR_CACHED,
+                        ),
+                    )
                 }
             }
             if (chips.isNotEmpty()) {
@@ -278,15 +395,39 @@ fun FoldableCarGlancePane(
                 }
             }
 
-            if (ntfyCfg.isConfigured) {
-                GlanceActionPill(
-                    label = stringResource(R.string.telemetry_refresh_btn),
-                    icon = Icons.Filled.Refresh,
-                    busy = refreshing,
-                    tint = Brand.text,
-                    onClick = ::refreshLive,
+            // Compact dual-source timestamp line
+            val srcParts = buildList {
+                if (merged.cloudAvailable) {
+                    val cTime = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(merged.cloudTimestampMs))
+                    add("${stringResource(R.string.telemetry_tag_cloud)} $cTime")
+                }
+                if (merged.carStatus != null && merged.carTimestampMs > 0L) {
+                    val carTime = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(merged.carTimestampMs))
+                    val prefix = when {
+                        merged.carIsLive -> if (merged.carTransport == "bt") "BT" else "ntfy"
+                        merged.carIsParkSnap -> stringResource(R.string.telemetry_pill_park_snap)
+                        else -> stringResource(R.string.telemetry_src_car_lbl).substringBefore(" ")
+                    }
+                    add("$prefix $carTime")
+                }
+            }
+            if (srcParts.isNotEmpty()) {
+                Text(
+                    text = srcParts.joinToString("  ·  "),
+                    fontSize = 10.5.sp,
+                    color = Brand.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
+
+            GlanceActionPill(
+                label = stringResource(R.string.telemetry_refresh_btn),
+                icon = Icons.Filled.Refresh,
+                busy = refreshing,
+                tint = Brand.text,
+                onClick = ::refreshLive,
+            )
         }
 
         // 2. Car Sync + Active Parked Drain status card
@@ -399,20 +540,50 @@ private data class GlanceChipData(
     val label: String,
     val value: String,
     val color: Color,
+    val sourceTag: String? = null,
+    val sourceTagColor: Color? = null,
+    val cached: Boolean = false,
 )
 
 @Composable
 private fun GlanceMiniChip(data: GlanceChipData, modifier: Modifier = Modifier) {
+    val bgAlpha = if (data.cached) 0.06f else 0.11f
+    val borderAlpha = if (data.cached) 0.14f else 0.22f
+    val valColor = if (data.cached) data.color.copy(alpha = 0.80f) else data.color
     val shape = RoundedCornerShape(10.dp)
     Column(
         modifier = modifier
             .clip(shape)
-            .background(data.color.copy(alpha = 0.11f))
-            .border(0.5.dp, data.color.copy(alpha = 0.22f), shape)
+            .background(data.color.copy(alpha = bgAlpha))
+            .border(0.5.dp, data.color.copy(alpha = borderAlpha), shape)
             .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
-        Text(data.label, fontSize = 10.sp, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(data.value, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = data.color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                data.label,
+                fontSize = 10.sp,
+                color = Brand.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (!data.sourceTag.isNullOrBlank()) {
+                Text(
+                    data.sourceTag,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = (data.sourceTagColor ?: Brand.muted).copy(alpha = 0.9f),
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(start = 3.dp),
+                )
+            }
+        }
+        Text(data.value, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = valColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
