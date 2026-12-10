@@ -185,6 +185,19 @@ fun BtAutoSentrySection(deps: Deps, modifier: Modifier = Modifier) {
         if (snappedSec != btCfg.lockWaitTimeoutSec) store.update { it.copy(lockWaitTimeoutSec = snappedSec) }
     }
 
+    val deviceShort = when {
+        btCfg.deviceName.isNotBlank() -> btCfg.deviceName
+        btCfg.deviceMac.isNotBlank() -> btCfg.deviceMac
+        autoMatched != null -> autoMatched.name
+        else -> stringResource(R.string.ui_drawer_auto_short)
+    }
+    val btDrawerSummary = stringResource(
+        R.string.bt_sentry_drawer_summary_fmt,
+        deviceShort,
+        btCfg.initialDelaySec,
+        timeoutMinutes,
+    )
+
     if (Brand.isStudio) {
         StudioCard(modifier = modifier) {
             StudioSwitchRow(
@@ -207,53 +220,60 @@ fun BtAutoSentrySection(deps: Deps, modifier: Modifier = Modifier) {
             }
             if (btCfg.enabled) {
                 StudioDivider()
-                StudioNavRow(
-                    title = stringResource(R.string.bt_sentry_device_label),
-                    subtitle = selectedSummary,
-                    icon = Icons.Filled.Bluetooth,
-                    onClick = onOpenPicker,
-                )
-                StudioDivider()
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        stringResource(R.string.bt_sentry_delay_label, btCfg.initialDelaySec),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Brand.text,
+                com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                    storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_SEC_BT_SENTRY_CFG,
+                    title = stringResource(R.string.bt_sentry_drawer_title),
+                    summary = btDrawerSummary,
+                    defaultExpanded = !hasBtPerm,
+                ) {
+                    StudioNavRow(
+                        title = stringResource(R.string.bt_sentry_device_label),
+                        subtitle = selectedSummary,
+                        icon = Icons.Filled.Bluetooth,
+                        onClick = onOpenPicker,
                     )
-                    Text(stringResource(R.string.bt_sentry_delay_sub), fontSize = 12.sp, color = Brand.muted)
-                    StudioSlider(
-                        value = btCfg.initialDelaySec.toFloat(),
-                        onValueChange = onDelayChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        valueRange = BtAutoSentryStore.MIN_INITIAL_DELAY_SEC.toFloat()..BtAutoSentryStore.MAX_INITIAL_DELAY_SEC.toFloat(),
-                        steps = 10,
+                    StudioDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            stringResource(R.string.bt_sentry_delay_label, btCfg.initialDelaySec),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Brand.text,
+                        )
+                        Text(stringResource(R.string.bt_sentry_delay_sub), fontSize = 12.sp, color = Brand.muted)
+                        StudioSlider(
+                            value = btCfg.initialDelaySec.toFloat(),
+                            onValueChange = onDelayChange,
+                            modifier = Modifier.fillMaxWidth(),
+                            valueRange = BtAutoSentryStore.MIN_INITIAL_DELAY_SEC.toFloat()..BtAutoSentryStore.MAX_INITIAL_DELAY_SEC.toFloat(),
+                            steps = 10,
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            stringResource(R.string.bt_sentry_timeout_label, timeoutMinutes, checksCount),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Brand.text,
+                        )
+                        Text(stringResource(R.string.bt_sentry_timeout_sub), fontSize = 12.sp, color = Brand.muted)
+                        StudioSlider(
+                            value = timeoutMinutes.toFloat(),
+                            onValueChange = onTimeoutMinutesChange,
+                            modifier = Modifier.fillMaxWidth(),
+                            valueRange = 2f..20f,
+                            steps = 17,
+                        )
+                    }
+                    StudioNote(
+                        text = if (appCfg.sentryExclusionZones.isEmpty()) {
+                            stringResource(R.string.bt_sentry_no_zones_hint)
+                        } else {
+                            stringResource(R.string.bt_sentry_zones_note)
+                        },
+                        icon = Icons.Outlined.Info,
                     )
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        stringResource(R.string.bt_sentry_timeout_label, timeoutMinutes, checksCount),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Brand.text,
-                    )
-                    Text(stringResource(R.string.bt_sentry_timeout_sub), fontSize = 12.sp, color = Brand.muted)
-                    StudioSlider(
-                        value = timeoutMinutes.toFloat(),
-                        onValueChange = onTimeoutMinutesChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        valueRange = 2f..20f,
-                        steps = 17,
-                    )
-                }
-                StudioNote(
-                    text = if (appCfg.sentryExclusionZones.isEmpty()) {
-                        stringResource(R.string.bt_sentry_no_zones_hint)
-                    } else {
-                        stringResource(R.string.bt_sentry_zones_note)
-                    },
-                    icon = Icons.Outlined.Info,
-                )
             }
         }
     } else {
@@ -280,51 +300,58 @@ fun BtAutoSentrySection(deps: Deps, modifier: Modifier = Modifier) {
                 }
             }
             if (btCfg.enabled) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Brand.surface2)
-                        .clickable(onClick = onOpenPicker)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                    storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_SEC_BT_SENTRY_CFG,
+                    title = stringResource(R.string.bt_sentry_drawer_title),
+                    summary = btDrawerSummary,
+                    defaultExpanded = !hasBtPerm,
                 ) {
-                    Text(stringResource(R.string.bt_sentry_device_label), fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                    Text(selectedSummary, color = Brand.muted, fontSize = 12.sp)
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(stringResource(R.string.bt_sentry_delay_label, btCfg.initialDelaySec), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    Text(stringResource(R.string.bt_sentry_delay_sub), color = Brand.muted, fontSize = 11.5.sp)
-                    Slider(
-                        value = btCfg.initialDelaySec.toFloat(),
-                        onValueChange = onDelayChange,
-                        valueRange = BtAutoSentryStore.MIN_INITIAL_DELAY_SEC.toFloat()..BtAutoSentryStore.MAX_INITIAL_DELAY_SEC.toFloat(),
-                        steps = 10,
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Brand.surface2)
+                            .clickable(onClick = onOpenPicker)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(stringResource(R.string.bt_sentry_device_label), fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                        Text(selectedSummary, color = Brand.muted, fontSize = 12.sp)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(stringResource(R.string.bt_sentry_delay_label, btCfg.initialDelaySec), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(stringResource(R.string.bt_sentry_delay_sub), color = Brand.muted, fontSize = 11.5.sp)
+                        Slider(
+                            value = btCfg.initialDelaySec.toFloat(),
+                            onValueChange = onDelayChange,
+                            valueRange = BtAutoSentryStore.MIN_INITIAL_DELAY_SEC.toFloat()..BtAutoSentryStore.MAX_INITIAL_DELAY_SEC.toFloat(),
+                            steps = 10,
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            stringResource(R.string.bt_sentry_timeout_label, timeoutMinutes, checksCount),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(stringResource(R.string.bt_sentry_timeout_sub), color = Brand.muted, fontSize = 11.5.sp)
+                        Slider(
+                            value = timeoutMinutes.toFloat(),
+                            onValueChange = onTimeoutMinutesChange,
+                            valueRange = 2f..20f,
+                            steps = 17,
+                        )
+                    }
                     Text(
-                        stringResource(R.string.bt_sentry_timeout_label, timeoutMinutes, checksCount),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(stringResource(R.string.bt_sentry_timeout_sub), color = Brand.muted, fontSize = 11.5.sp)
-                    Slider(
-                        value = timeoutMinutes.toFloat(),
-                        onValueChange = onTimeoutMinutesChange,
-                        valueRange = 2f..20f,
-                        steps = 17,
+                        if (appCfg.sentryExclusionZones.isEmpty()) {
+                            stringResource(R.string.bt_sentry_no_zones_hint)
+                        } else {
+                            stringResource(R.string.bt_sentry_zones_note)
+                        },
+                        color = Brand.faint,
+                        fontSize = 11.5.sp,
                     )
                 }
-                Text(
-                    if (appCfg.sentryExclusionZones.isEmpty()) {
-                        stringResource(R.string.bt_sentry_no_zones_hint)
-                    } else {
-                        stringResource(R.string.bt_sentry_zones_note)
-                    },
-                    color = Brand.faint,
-                    fontSize = 11.5.sp,
-                )
             }
         }
     }

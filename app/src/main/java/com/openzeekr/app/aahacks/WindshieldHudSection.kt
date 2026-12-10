@@ -139,211 +139,236 @@ fun WindshieldHudSection(
 
             if (Brand.isStudio) StudioDivider()
 
-            WhudSwitchRow(
-                title = stringResource(R.string.whud_widescreen_title),
-                subtitle = stringResource(R.string.whud_widescreen_sub),
-                checked = widescreenCluster,
-                onCheckedChange = { on ->
-                    widescreenCluster = on
-                    prefs.edit().putBoolean(WindshieldHudConfig.KEY_WIDESCREEN_CLUSTER, on).apply()
-                },
+            val posYStr = "${if (posYPct > 0) "+" else ""}$posYPct%"
+            val geomSummary = stringResource(
+                R.string.whud_geom_drawer_summary_fmt,
+                posXPct,
+                posYStr,
+                widthPct,
+                heightPct,
+                mapZoomPct,
             )
+            com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_AA_WHUD_GEOM,
+                title = stringResource(R.string.whud_geom_drawer_title),
+                summary = geomSummary,
+                defaultExpanded = false,
+            ) {
+                WhudSwitchRow(
+                    title = stringResource(R.string.whud_widescreen_title),
+                    subtitle = stringResource(R.string.whud_widescreen_sub),
+                    checked = widescreenCluster,
+                    onCheckedChange = { on ->
+                        widescreenCluster = on
+                        prefs.edit().putBoolean(WindshieldHudConfig.KEY_WIDESCREEN_CLUSTER, on).apply()
+                    },
+                )
 
-            if (Brand.isStudio) StudioDivider()
-
-            // Granular 1:1 Panoramic Geometry & Zoom Sliders across full Display 3 (1440x480)
-            WhudSliderRow(
-                label = stringResource(R.string.whud_pos_x_label),
-                value = posXPct,
-                range = 0..100,
-                valueText = "$posXPct%",
-                onValueChange = { v ->
-                    if (v != posXPct) {
-                        posXPct = v
-                        applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_POS_X_PCT, v) }
-                    }
-                },
-                onValueChangeFinished = {
-                    applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_POS_X_PCT, posXPct) }
-                },
-            )
-            WhudSliderRow(
-                label = stringResource(R.string.whud_pos_y_label),
-                value = posYPct,
-                range = -100..100,
-                valueText = "${if (posYPct > 0) "+" else ""}$posYPct%",
-                onValueChange = { v ->
-                    if (v != posYPct) {
-                        posYPct = v
-                        applyAndPushThrottled {
-                            putInt(WindshieldHudConfig.KEY_POS_Y_PCT, v)
+                // Granular 1:1 Panoramic Geometry & Zoom Sliders across full Display 3 (1440x480)
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_pos_x_label),
+                    value = posXPct,
+                    range = 0..100,
+                    valueText = "$posXPct%",
+                    onValueChange = { v ->
+                        if (v != posXPct) {
+                            posXPct = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_POS_X_PCT, v) }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_POS_X_PCT, posXPct) }
+                    },
+                )
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_pos_y_label),
+                    value = posYPct,
+                    range = -100..100,
+                    valueText = posYStr,
+                    onValueChange = { v ->
+                        if (v != posYPct) {
+                            posYPct = v
+                            applyAndPushThrottled {
+                                putInt(WindshieldHudConfig.KEY_POS_Y_PCT, v)
+                                putBoolean(WindshieldHudConfig.KEY_POS_Y_SIGNED_V2, true)
+                            }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate {
+                            putInt(WindshieldHudConfig.KEY_POS_Y_PCT, posYPct)
                             putBoolean(WindshieldHudConfig.KEY_POS_Y_SIGNED_V2, true)
                         }
-                    }
-                },
-                onValueChangeFinished = {
-                    applyAndPushImmediate {
-                        putInt(WindshieldHudConfig.KEY_POS_Y_PCT, posYPct)
-                        putBoolean(WindshieldHudConfig.KEY_POS_Y_SIGNED_V2, true)
-                    }
-                },
-            )
-            WhudSliderRow(
-                label = stringResource(R.string.whud_width_label),
-                value = widthPct,
-                range = 20..100,
-                valueText = "$widthPct%",
-                onValueChange = { v ->
-                    if (v != widthPct) {
-                        widthPct = v
-                        applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_WIDTH_PCT, v) }
-                    }
-                },
-                onValueChangeFinished = {
-                    applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_WIDTH_PCT, widthPct) }
-                },
-            )
-            WhudSliderRow(
-                label = stringResource(R.string.whud_height_label),
-                value = heightPct,
-                range = 30..100,
-                valueText = "$heightPct%",
-                onValueChange = { v ->
-                    if (v != heightPct) {
-                        heightPct = v
-                        applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, v) }
-                    }
-                },
-                onValueChangeFinished = {
-                    applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, heightPct) }
-                },
-            )
-            WhudSliderRow(
-                label = stringResource(R.string.whud_zoom_label),
-                value = mapZoomPct,
-                range = 60..220,
-                valueText = "$mapZoomPct%",
-                onValueChange = { v ->
-                    if (v != mapZoomPct) {
-                        mapZoomPct = v
-                        applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, v) }
-                    }
-                },
-                onValueChangeFinished = {
-                    applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, mapZoomPct) }
-                },
-            )
-            WhudSliderRow(
-                label = stringResource(R.string.whud_crop_focus_label),
-                value = cropFocusYPct,
-                range = 0..100,
-                valueText = "$cropFocusYPct%",
-                onValueChange = { v ->
-                    if (v != cropFocusYPct) {
-                        cropFocusYPct = v
-                        applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, v) }
-                    }
-                },
-                onValueChangeFinished = {
-                    applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, cropFocusYPct) }
-                },
-            )
-
-            if (Brand.isStudio) StudioDivider()
-
-            // Granular Visual Appearance Sliders
-            WhudSliderRow(
-                label = stringResource(R.string.whud_opacity_label),
-                value = opacityPct,
-                range = 30..100,
-                valueText = "$opacityPct%",
-                onValueChange = { v ->
-                    if (v != opacityPct) {
-                        opacityPct = v
-                        applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_OPACITY_PCT, v) }
-                    }
-                },
-                onValueChangeFinished = {
-                    applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_OPACITY_PCT, opacityPct) }
-                },
-            )
-            WhudSliderRow(
-                label = stringResource(R.string.whud_night_label),
-                value = nightPct,
-                range = 20..100,
-                valueText = "$nightPct%",
-                onValueChange = { v ->
-                    if (v != nightPct) {
-                        nightPct = v
-                        applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_NIGHT_PCT, v) }
-                    }
-                },
-                onValueChangeFinished = {
-                    applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_NIGHT_PCT, nightPct) }
-                },
-            )
-            WhudSliderRow(
-                label = stringResource(R.string.whud_crush_label),
-                value = blackCrush,
-                range = 0..100,
-                valueText = if (blackCrush == 0) stringResource(R.string.whud_crush_off) else "$blackCrush%",
-                onValueChange = { v ->
-                    if (v != blackCrush) {
-                        blackCrush = v
-                        applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_BLACK_CRUSH, v) }
-                    }
-                },
-                onValueChangeFinished = {
-                    applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_BLACK_CRUSH, blackCrush) }
-                },
-            )
-            WhudSliderRow(
-                label = stringResource(R.string.whud_edge_fade_label),
-                value = edgeFadePct,
-                range = 0..30,
-                valueText = "$edgeFadePct%",
-                onValueChange = { v ->
-                    if (v != edgeFadePct) {
-                        edgeFadePct = v
-                        applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_EDGE_FADE_PCT, v) }
-                    }
-                },
-                onValueChangeFinished = {
-                    applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_EDGE_FADE_PCT, edgeFadePct) }
-                },
-            )
-
-            // Reset layout/visual sliders to tuned Zeekr 7X defaults
-            val resetShape = RoundedCornerShape(10.dp)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(resetShape)
-                    .background(Brand.surface2)
-                    .border(0.7.dp, Brand.cardBorder, resetShape)
-                    .clickable {
-                        WindshieldHudConfig.resetLayoutDefaults(ctx)
-                        posXPct = WindshieldHudConfig.getPosXPct(ctx)
-                        posYPct = WindshieldHudConfig.getPosYPct(ctx)
-                        widthPct = WindshieldHudConfig.getWidthPct(ctx)
-                        heightPct = WindshieldHudConfig.getHeightPct(ctx)
-                        mapZoomPct = WindshieldHudConfig.getMapZoomPct(ctx)
-                        cropFocusYPct = WindshieldHudConfig.getCropFocusYPct(ctx)
-                        opacityPct = WindshieldHudConfig.getOpacityPct(ctx)
-                        nightPct = WindshieldHudConfig.getNightBrightnessPct(ctx)
-                        blackCrush = WindshieldHudConfig.getBlackCrush(ctx)
-                        edgeFadePct = WindshieldHudConfig.getEdgeFadePct(ctx)
-                        WindshieldHudStreamer.pushLiveConfig(ctx)
-                    }
-                    .padding(vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(R.string.whud_reset_layout_btn),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Brand.muted,
+                    },
                 )
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_width_label),
+                    value = widthPct,
+                    range = 20..100,
+                    valueText = "$widthPct%",
+                    onValueChange = { v ->
+                        if (v != widthPct) {
+                            widthPct = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_WIDTH_PCT, v) }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_WIDTH_PCT, widthPct) }
+                    },
+                )
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_height_label),
+                    value = heightPct,
+                    range = 30..100,
+                    valueText = "$heightPct%",
+                    onValueChange = { v ->
+                        if (v != heightPct) {
+                            heightPct = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, v) }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, heightPct) }
+                    },
+                )
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_zoom_label),
+                    value = mapZoomPct,
+                    range = 60..220,
+                    valueText = "$mapZoomPct%",
+                    onValueChange = { v ->
+                        if (v != mapZoomPct) {
+                            mapZoomPct = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, v) }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, mapZoomPct) }
+                    },
+                )
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_crop_focus_label),
+                    value = cropFocusYPct,
+                    range = 0..100,
+                    valueText = "$cropFocusYPct%",
+                    onValueChange = { v ->
+                        if (v != cropFocusYPct) {
+                            cropFocusYPct = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, v) }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, cropFocusYPct) }
+                    },
+                )
+            }
+
+            val visualSummary = stringResource(
+                R.string.whud_visual_drawer_summary_fmt,
+                opacityPct,
+                nightPct,
+                edgeFadePct,
+            )
+            com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_AA_WHUD_VISUAL,
+                title = stringResource(R.string.whud_visual_drawer_title),
+                summary = visualSummary,
+                defaultExpanded = false,
+            ) {
+                // Granular Visual Appearance Sliders
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_opacity_label),
+                    value = opacityPct,
+                    range = 30..100,
+                    valueText = "$opacityPct%",
+                    onValueChange = { v ->
+                        if (v != opacityPct) {
+                            opacityPct = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_OPACITY_PCT, v) }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_OPACITY_PCT, opacityPct) }
+                    },
+                )
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_night_label),
+                    value = nightPct,
+                    range = 20..100,
+                    valueText = "$nightPct%",
+                    onValueChange = { v ->
+                        if (v != nightPct) {
+                            nightPct = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_NIGHT_PCT, v) }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_NIGHT_PCT, nightPct) }
+                    },
+                )
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_crush_label),
+                    value = blackCrush,
+                    range = 0..100,
+                    valueText = if (blackCrush == 0) stringResource(R.string.whud_crush_off) else "$blackCrush%",
+                    onValueChange = { v ->
+                        if (v != blackCrush) {
+                            blackCrush = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_BLACK_CRUSH, v) }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_BLACK_CRUSH, blackCrush) }
+                    },
+                )
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_edge_fade_label),
+                    value = edgeFadePct,
+                    range = 0..30,
+                    valueText = "$edgeFadePct%",
+                    onValueChange = { v ->
+                        if (v != edgeFadePct) {
+                            edgeFadePct = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_EDGE_FADE_PCT, v) }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_EDGE_FADE_PCT, edgeFadePct) }
+                    },
+                )
+
+                // Reset layout/visual sliders to tuned Zeekr 7X defaults
+                val resetShape = RoundedCornerShape(10.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(resetShape)
+                        .background(Brand.surface2)
+                        .border(0.7.dp, Brand.cardBorder, resetShape)
+                        .clickable {
+                            WindshieldHudConfig.resetLayoutDefaults(ctx)
+                            posXPct = WindshieldHudConfig.getPosXPct(ctx)
+                            posYPct = WindshieldHudConfig.getPosYPct(ctx)
+                            widthPct = WindshieldHudConfig.getWidthPct(ctx)
+                            heightPct = WindshieldHudConfig.getHeightPct(ctx)
+                            mapZoomPct = WindshieldHudConfig.getMapZoomPct(ctx)
+                            cropFocusYPct = WindshieldHudConfig.getCropFocusYPct(ctx)
+                            opacityPct = WindshieldHudConfig.getOpacityPct(ctx)
+                            nightPct = WindshieldHudConfig.getNightBrightnessPct(ctx)
+                            blackCrush = WindshieldHudConfig.getBlackCrush(ctx)
+                            edgeFadePct = WindshieldHudConfig.getEdgeFadePct(ctx)
+                            WindshieldHudStreamer.pushLiveConfig(ctx)
+                        }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.whud_reset_layout_btn),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Brand.muted,
+                    )
+                }
             }
         }
     }

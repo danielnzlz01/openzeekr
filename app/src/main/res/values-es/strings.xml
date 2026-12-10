@@ -772,7 +772,7 @@
     <string name="sec_no_location_fix">No se pudo obtener una ubicación - comprueba el permiso de ubicación y que la ubicación esté activada.</string>
     <string name="sec_location_perm_needed">Se necesita el permiso de ubicación para añadir una zona de exclusión.</string>
     <string name="sec_auto_sentry_title">Activar Sentry automáticamente al bloquear el coche</string>
-    <string name="sec_auto_sentry_sub">Arma Sentry al bloquear por alejamiento (y manual). Se omite dentro de tus zonas de exclusión de abajo.</string>
+    <string name="sec_auto_sentry_sub">Arma Centinela al bloquear por alejamiento (y manual) vía Llave Digital BLE. Se omite dentro de tus zonas de exclusión.</string>
     <string name="sec_exclusion_zones_sentry">Zonas de exclusión (sin Sentry aquí)</string>
     <string name="sec_no_zones_sentry">Aún ninguna. Añade tu casa u otros lugares de confianza para que Sentry no se arme ahí.</string>
     <string name="sec_unnamed_zone">Zona sin nombre</string>
@@ -811,10 +811,10 @@
     <!-- Android Auto tab (AndroidAutoScreen) -->
     <string name="aa_heading">Mejora de Android Auto</string>
     <string name="aa_enable_feature">Activar la mejora de Android Auto</string>
-    <string name="aa_enable_feature_desc">Activa las rutas para VE y los avisos de policía de Waze en el coche. Desactivado por defecto.</string>
+    <string name="aa_enable_feature_desc">Activa rutas EV, mapa Waze en el AR-HUD del parabrisas, desbloqueo de teclado/scroll y reconexión inalámbrica. Desactivado por defecto.</string>
     <string name="aa_cert_error_desc">OpenZeekr no pudo leer el certificado que necesita de Android Auto. Asegúrate de que Android Auto esté instalado y actualizado, y vuelve a extraerlo.</string>
     <string name="aa_what_header">Qué hace</string>
-    <string name="aa_what_ev_routing">Añade rutas para VE a Google Maps.</string>
+    <string name="aa_what_ev_routing">Añade telemetría en vivo de batería y consumo EV a Google Maps y Waze en Android Auto.</string>
     <string name="aa_what_police_alerts">Muestra los avisos de policía de Waze en el cuadro de instrumentos, sustituyendo el mapa secundario.</string>
     <string name="aa_setup_header">Configuración</string>
     <string name="aa_setup_step1">Activa los ajustes de desarrollador dentro de Android Auto: abre sus ajustes, toca \'Version\' 10 veces y luego confirma.</string>

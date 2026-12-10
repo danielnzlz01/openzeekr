@@ -71,7 +71,10 @@ fun CabinOverheatSection(
     val sunshadeCfg by remember(ctx) { AutoSunshadeStore.get(ctx) }.state.collectAsState()
     val vehicleStatus by deps.vehicleState.state.collectAsState()
     var checking by remember { mutableStateOf(false) }
-    var tuningExpanded by remember { mutableStateOf(false) }
+    val (tuningExpanded, toggleTuningExpanded) = com.openzeekr.app.ui.rememberPersistentExpanded(
+        com.openzeekr.app.ui.UiCollapseStore.KEY_AUTO_OVERHEAT_TUNING,
+        false,
+    )
     val tuningSummary = remember(cfg.safeZoneVentEnabled, cfg.ventThresholdC, cfg.acThresholdC, cfg.minSocPct) {
         if (cfg.safeZoneVentEnabled) {
             "${cfg.ventThresholdC}°C · ${cfg.acThresholdC}°C · ${cfg.minSocPct}%"
@@ -192,7 +195,7 @@ fun CabinOverheatSection(
                     title = stringResource(R.string.overheat_tuning_drawer_title),
                     summary = tuningSummary,
                     expanded = tuningExpanded,
-                    onToggle = { tuningExpanded = !tuningExpanded },
+                    onToggle = toggleTuningExpanded,
                 ) {
                     if (cfg.safeZoneVentEnabled) {
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -301,7 +304,7 @@ fun CabinOverheatSection(
                         title = stringResource(R.string.overheat_tuning_drawer_title),
                         summary = tuningSummary,
                         expanded = tuningExpanded,
-                        onToggle = { tuningExpanded = !tuningExpanded },
+                        onToggle = toggleTuningExpanded,
                     ) {
                         if (cfg.safeZoneVentEnabled) {
                             Text("${stringResource(R.string.overheat_vent_thresh_label)}: ${cfg.ventThresholdC} °C", fontSize = 12.sp, color = Brand.muted)

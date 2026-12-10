@@ -237,10 +237,11 @@ internal fun SmartReadyToDriveSection(
     val bridgeStore = remember(ctx) { CarBridgeStore.get(ctx) }
     val bridge by bridgeStore.state.collectAsState()
 
-    var ventExpanded by remember { mutableStateOf(false) }
-    var heatExpanded by remember { mutableStateOf(false) }
-    var steerExpanded by remember { mutableStateOf(false) }
-    var massageExpanded by remember { mutableStateOf(false) }
+    val collapseStore = remember(ctx) { UiCollapseStore.get(ctx) }
+    val (ventExpanded, toggleVentExpanded) = rememberPersistentExpanded(UiCollapseStore.KEY_AUTO_RTD_VENT, false)
+    val (heatExpanded, toggleHeatExpanded) = rememberPersistentExpanded(UiCollapseStore.KEY_AUTO_RTD_HEAT, false)
+    val (steerExpanded, toggleSteerExpanded) = rememberPersistentExpanded(UiCollapseStore.KEY_AUTO_RTD_STEER, false)
+    val (massageExpanded, toggleMassageExpanded) = rememberPersistentExpanded(UiCollapseStore.KEY_AUTO_RTD_MASSAGE, false)
 
     fun updateLocal(transform: (CarBridgeConfig) -> CarBridgeConfig) {
         bridgeStore.updateCarSetting(transform = transform)
@@ -462,10 +463,10 @@ internal fun SmartReadyToDriveSection(
             summary = ventSummary,
             checked = bridge.autoSeatVentEnabled,
             expanded = ventExpanded,
-            onToggleExpand = { ventExpanded = !ventExpanded },
+            onToggleExpand = toggleVentExpanded,
             onCheckedChange = { on ->
                 updateLocal { it.copy(autoSeatVentEnabled = on) }
-                ventExpanded = on
+                collapseStore.setExpanded(UiCollapseStore.KEY_AUTO_RTD_VENT, on)
             },
         ) {
             SeatMaskRow(
@@ -507,10 +508,10 @@ internal fun SmartReadyToDriveSection(
             summary = heatSummary,
             checked = bridge.autoSeatHeatEnabled,
             expanded = heatExpanded,
-            onToggleExpand = { heatExpanded = !heatExpanded },
+            onToggleExpand = toggleHeatExpanded,
             onCheckedChange = { on ->
                 updateLocal { it.copy(autoSeatHeatEnabled = on) }
-                heatExpanded = on
+                collapseStore.setExpanded(UiCollapseStore.KEY_AUTO_RTD_HEAT, on)
             },
         ) {
             SeatMaskRow(
@@ -552,10 +553,10 @@ internal fun SmartReadyToDriveSection(
             summary = steerSummary,
             checked = bridge.autoSteerHeatEnabled,
             expanded = steerExpanded,
-            onToggleExpand = { steerExpanded = !steerExpanded },
+            onToggleExpand = toggleSteerExpanded,
             onCheckedChange = { on ->
                 updateLocal { it.copy(autoSteerHeatEnabled = on) }
-                steerExpanded = on
+                collapseStore.setExpanded(UiCollapseStore.KEY_AUTO_RTD_STEER, on)
             },
         ) {
             PresetChipRow(
@@ -577,10 +578,10 @@ internal fun SmartReadyToDriveSection(
             summary = massageSummary,
             checked = bridge.autoDriverMassageEnabled,
             expanded = massageExpanded,
-            onToggleExpand = { massageExpanded = !massageExpanded },
+            onToggleExpand = toggleMassageExpanded,
             onCheckedChange = { on ->
                 updateLocal { it.copy(autoDriverMassageEnabled = on) }
-                massageExpanded = on
+                collapseStore.setExpanded(UiCollapseStore.KEY_AUTO_RTD_MASSAGE, on)
             },
         ) {
             SeatMaskRow(
@@ -702,55 +703,14 @@ internal fun CollapsibleTuningDrawer(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val chevronDeg by animateFloatAsState(targetValue = if (expanded) 180f else 0f, label = "tuning_chevron")
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(Brand.surface2)
-                .border(1.dp, if (expanded) Brand.accent.copy(alpha = 0.45f) else Brand.cardBorder, RoundedCornerShape(12.dp))
-                .clickable(onClick = onToggle)
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(
-                    text = title,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Brand.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = summary,
-                    fontSize = 11.5.sp,
-                    color = Brand.accent,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Icon(
-                imageVector = Icons.Filled.ExpandMore,
-                contentDescription = null,
-                tint = if (expanded) Brand.accent else Brand.muted,
-                modifier = Modifier
-                    .size(20.dp)
-                    .rotate(chevronDeg),
-            )
-        }
-        AnimatedVisibility(visible = expanded) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                content()
-            }
-        }
-    }
+    CollapsibleDrawerShell(
+        title = title,
+        summary = summary,
+        expanded = expanded,
+        onToggle = onToggle,
+        modifier = modifier,
+        content = content,
+    )
 }
 
 @Composable

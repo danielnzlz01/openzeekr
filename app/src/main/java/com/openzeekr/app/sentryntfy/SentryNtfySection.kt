@@ -192,6 +192,22 @@ fun SentryNtfySection(
         if (cfg.dailyCapMb <= 0) "$used / ∞" else "$used / ${cfg.dailyCapMb} MB"
     }
 
+    val serverHost = remember(cfg.serverUrl) {
+        cfg.serverUrl.removePrefix("https://").removePrefix("http://").substringBefore("/").ifBlank { "ntfy.sh" }
+    }
+    val connDrawerSummary = if (cfg.isConfigured) {
+        stringResource(R.string.sentry_ntfy_conn_summary_paired_fmt, cfg.topic.takeLast(4), serverHost)
+    } else {
+        stringResource(R.string.sentry_ntfy_conn_summary_unpaired)
+    }
+    val storageDrawerSummary = if (!cfg.saveToGallery) {
+        stringResource(R.string.sentry_ntfy_storage_summary_no_gal_fmt, usageStr)
+    } else if (cfg.autoPruneGalleryDays <= 0) {
+        stringResource(R.string.sentry_ntfy_storage_summary_keep_fmt, usageStr)
+    } else {
+        stringResource(R.string.sentry_ntfy_storage_summary_prune_fmt, usageStr, cfg.autoPruneGalleryDays)
+    }
+
     if (Brand.isStudio) {
         StudioCard(modifier) {
             StudioCardTitle(
@@ -240,39 +256,7 @@ fun SentryNtfySection(
                     }
                 }
 
-                StudioDivider()
-                StudioTextField(
-                    value = topicDraft,
-                    onValueChange = { v -> applyEndpoint(serverDraft, v) },
-                    label = stringResource(R.string.sentry_ntfy_topic_label),
-                    supportingText = stringResource(R.string.sentry_ntfy_topic_hint),
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StudioButton(
-                        text = stringResource(R.string.sentry_ntfy_scan_qr_btn),
-                        modifier = Modifier.weight(1f),
-                        style = StudioButtonStyle.Tonal,
-                        onClick = ::scanCarQr,
-                    )
-                    StudioButton(
-                        text = stringResource(R.string.sentry_ntfy_paste_btn),
-                        modifier = Modifier.weight(1f),
-                        style = StudioButtonStyle.Tonal,
-                        onClick = ::pasteFromClipboard,
-                    )
-                }
-                StudioTextField(
-                    value = serverDraft,
-                    onValueChange = { v ->
-                        serverDraft = v
-                        val norm = SentryNtfyStore.normalizeServer(v)
-                        if (norm.isNotEmpty()) store.update { it.copy(serverUrl = norm) }
-                    },
-                    label = stringResource(R.string.sentry_ntfy_server_label),
-                )
-                StudioNote(stringResource(R.string.sentry_ntfy_car_prereq_note), icon = Icons.Outlined.PhotoCamera)
-
-                // ---- Plan v3 Part C: On-demand snapshot & Enhance ----
+                // ---- Daily controls first: On-Demand Snapshot, Sync/USB, Recent Gallery ----
                 if (cfg.isConfigured) {
                     StudioDivider()
                     OnDemandSnapshotBlock(
@@ -293,60 +277,18 @@ fun SentryNtfySection(
                         },
                         onArmAndRetry = { fireManualSnap(SentryNtfyWorker.CMD_SNAP, armFirst = true) },
                     )
-                }
 
-                // ---- Plan v3 Part B: Daily Auto-Download Cap & Today's Usage ----
-                StudioDivider()
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        stringResource(R.string.sentry_ntfy_daily_cap_label),
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Brand.muted,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        stringResource(R.string.sentry_ntfy_daily_usage_fmt, usageStr),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Brand.accent,
-                        maxLines = 1,
-                    )
-                }
-                DailyCapChipsRow(
-                    selectedCapMb = cfg.dailyCapMb,
-                    onSelect = { cap -> store.update { it.copy(dailyCapMb = cap) } },
-                )
-                StudioDivider()
-                StudioSwitchRow(
-                    title = stringResource(R.string.sentry_ntfy_save_gallery_title),
-                    checked = cfg.saveToGallery,
-                    subtitle = stringResource(R.string.sentry_ntfy_save_gallery_sub),
-                    onCheckedChange = { on -> store.update { it.copy(saveToGallery = on) } },
-                )
-                if (cfg.saveToGallery) {
-                    AutoPruneDaysChipsRow(
-                        selectedDays = cfg.autoPruneGalleryDays,
-                        onSelect = { days -> store.update { it.copy(autoPruneGalleryDays = days) } },
-                    )
-                }
-
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StudioButton(
-                        text = stringResource(R.string.sentry_ntfy_check_now),
-                        modifier = Modifier.weight(1f),
-                        style = StudioButtonStyle.Tonal,
-                        enabled = cfg.isConfigured,
-                        onClick = {
-                            SentryNtfyWorker.enqueueManualPoll(ctx)
-                            snackbar(ctx.getString(R.string.sentry_ntfy_checking_toast))
-                        },
-                    )
-                    if (cfg.isConfigured) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StudioButton(
+                            text = stringResource(R.string.sentry_ntfy_check_now),
+                            modifier = Modifier.weight(1f),
+                            style = StudioButtonStyle.Tonal,
+                            enabled = cfg.isConfigured,
+                            onClick = {
+                                SentryNtfyWorker.enqueueManualPoll(ctx)
+                                snackbar(ctx.getString(R.string.sentry_ntfy_checking_toast))
+                            },
+                        )
                         StudioButton(
                             text = stringResource(R.string.usb_browser_btn),
                             modifier = Modifier.weight(1f),
@@ -400,6 +342,92 @@ fun SentryNtfySection(
                         spacing = 10.dp,
                     )
                 }
+
+                // ---- Set-and-forget drawers: ntfy connection & storage/retention ----
+                StudioDivider()
+                com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                    storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_SEC_NTFY_CONN,
+                    title = stringResource(R.string.sentry_ntfy_conn_drawer_title),
+                    summary = connDrawerSummary,
+                    defaultExpanded = !cfg.isConfigured,
+                    summaryColor = if (cfg.isConfigured) Brand.good else Brand.energy,
+                ) {
+                    StudioTextField(
+                        value = topicDraft,
+                        onValueChange = { v -> applyEndpoint(serverDraft, v) },
+                        label = stringResource(R.string.sentry_ntfy_topic_label),
+                        supportingText = stringResource(R.string.sentry_ntfy_topic_hint),
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StudioButton(
+                            text = stringResource(R.string.sentry_ntfy_scan_qr_btn),
+                            modifier = Modifier.weight(1f),
+                            style = StudioButtonStyle.Tonal,
+                            onClick = ::scanCarQr,
+                        )
+                        StudioButton(
+                            text = stringResource(R.string.sentry_ntfy_paste_btn),
+                            modifier = Modifier.weight(1f),
+                            style = StudioButtonStyle.Tonal,
+                            onClick = ::pasteFromClipboard,
+                        )
+                    }
+                    StudioTextField(
+                        value = serverDraft,
+                        onValueChange = { v ->
+                            serverDraft = v
+                            val norm = SentryNtfyStore.normalizeServer(v)
+                            if (norm.isNotEmpty()) store.update { it.copy(serverUrl = norm) }
+                        },
+                        label = stringResource(R.string.sentry_ntfy_server_label),
+                    )
+                    StudioNote(stringResource(R.string.sentry_ntfy_car_prereq_note), icon = Icons.Outlined.PhotoCamera)
+                }
+
+                com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                    storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_SEC_NTFY_STORAGE,
+                    title = stringResource(R.string.sentry_ntfy_storage_drawer_title),
+                    summary = storageDrawerSummary,
+                    defaultExpanded = false,
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            stringResource(R.string.sentry_ntfy_daily_cap_label),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Brand.muted,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            stringResource(R.string.sentry_ntfy_daily_usage_fmt, usageStr),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Brand.accent,
+                            maxLines = 1,
+                        )
+                    }
+                    DailyCapChipsRow(
+                        selectedCapMb = cfg.dailyCapMb,
+                        onSelect = { cap -> store.update { it.copy(dailyCapMb = cap) } },
+                    )
+                    StudioDivider()
+                    StudioSwitchRow(
+                        title = stringResource(R.string.sentry_ntfy_save_gallery_title),
+                        checked = cfg.saveToGallery,
+                        subtitle = stringResource(R.string.sentry_ntfy_save_gallery_sub),
+                        onCheckedChange = { on -> store.update { it.copy(saveToGallery = on) } },
+                    )
+                    if (cfg.saveToGallery) {
+                        AutoPruneDaysChipsRow(
+                            selectedDays = cfg.autoPruneGalleryDays,
+                            onSelect = { days -> store.update { it.copy(autoPruneGalleryDays = days) } },
+                        )
+                    }
+                }
             }
         }
     } else {
@@ -449,30 +477,6 @@ fun SentryNtfySection(
                             )
                         }
                     }
-                    StudioTextField(
-                        value = serverDraft,
-                        onValueChange = { v ->
-                            serverDraft = v
-                            if (SentryNtfyStore.normalizeServer(v).isNotEmpty()) {
-                                applyEndpoint(v, topicDraft)
-                            }
-                        },
-                        label = stringResource(R.string.sentry_ntfy_server_label),
-                    )
-                    StudioTextField(
-                        value = topicDraft,
-                        onValueChange = { v -> applyEndpoint(serverDraft, v) },
-                        label = stringResource(R.string.sentry_ntfy_topic_label),
-                        supportingText = stringResource(R.string.sentry_ntfy_topic_hint),
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GhostButton(stringResource(R.string.sentry_ntfy_scan_qr_btn), Modifier.weight(1f), tint = Brand.accent) {
-                            scanCarQr()
-                        }
-                        GhostButton(stringResource(R.string.sentry_ntfy_paste_btn), Modifier.weight(1f)) {
-                            pasteFromClipboard()
-                        }
-                    }
                     if (cfg.isConfigured) {
                         OnDemandSnapshotBlock(
                             selectedView = cfg.selectedView,
@@ -492,65 +496,11 @@ fun SentryNtfySection(
                             },
                             onArmAndRetry = { fireManualSnap(SentryNtfyWorker.CMD_SNAP, armFirst = true) },
                         )
-                    }
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            stringResource(R.string.sentry_ntfy_daily_cap_label),
-                            fontSize = 12.sp,
-                            color = Brand.muted,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            stringResource(R.string.sentry_ntfy_daily_usage_fmt, usageStr),
-                            fontSize = 11.5.sp,
-                            color = Brand.accent,
-                            maxLines = 1,
-                        )
-                    }
-                    DailyCapChipsRow(
-                        selectedCapMb = cfg.dailyCapMb,
-                        onSelect = { cap -> store.update { it.copy(dailyCapMb = cap) } },
-                    )
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                stringResource(R.string.sentry_ntfy_save_gallery_title),
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                stringResource(R.string.sentry_ntfy_save_gallery_sub),
-                                fontSize = 11.sp,
-                                color = Brand.muted,
-                            )
-                        }
-                        Switch(
-                            checked = cfg.saveToGallery,
-                            onCheckedChange = { on -> store.update { it.copy(saveToGallery = on) } },
-                            colors = brandSwitchColors(),
-                        )
-                    }
-                    if (cfg.saveToGallery) {
-                        AutoPruneDaysChipsRow(
-                            selectedDays = cfg.autoPruneGalleryDays,
-                            onSelect = { days -> store.update { it.copy(autoPruneGalleryDays = days) } },
-                        )
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GhostButton(stringResource(R.string.sentry_ntfy_check_now), Modifier.weight(1f)) {
-                            if (cfg.isConfigured) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            GhostButton(stringResource(R.string.sentry_ntfy_check_now), Modifier.weight(1f)) {
                                 SentryNtfyWorker.enqueueManualPoll(ctx)
                                 snackbar(ctx.getString(R.string.sentry_ntfy_checking_toast))
                             }
-                        }
-                        if (cfg.isConfigured) {
                             GhostButton(stringResource(R.string.usb_browser_btn), Modifier.weight(1f), tint = Brand.accent) {
                                 showUsbBrowser = true
                             }
@@ -581,23 +531,117 @@ fun SentryNtfySection(
                                     .padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }
+                        com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(
+                            items = cfg.events.take(8).map { ev ->
+                                {
+                                    SentryEventTile(
+                                        store = store,
+                                        event = ev,
+                                        onLoadPhoto = {
+                                            SentryNtfyWorker.enqueueDownloadOne(ctx, ev.id)
+                                            snackbar(ctx.getString(R.string.sentry_ntfy_loading_photo_toast))
+                                        },
+                                        onExpandPhoto = { expandedPhotoEventId = ev.id },
+                                    )
+                                }
+                            },
+                            spacing = 10.dp,
+                        )
                     }
-                    com.openzeekr.app.foldable.AdaptiveTwoColumnGrid(
-                        items = cfg.events.take(8).map { ev ->
-                            {
-                                SentryEventTile(
-                                    store = store,
-                                    event = ev,
-                                    onLoadPhoto = {
-                                        SentryNtfyWorker.enqueueDownloadOne(ctx, ev.id)
-                                        snackbar(ctx.getString(R.string.sentry_ntfy_loading_photo_toast))
-                                    },
-                                    onExpandPhoto = { expandedPhotoEventId = ev.id },
+                    com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                        storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_SEC_NTFY_CONN,
+                        title = stringResource(R.string.sentry_ntfy_conn_drawer_title),
+                        summary = connDrawerSummary,
+                        defaultExpanded = !cfg.isConfigured,
+                        summaryColor = if (cfg.isConfigured) Brand.good else Brand.energy,
+                    ) {
+                        StudioTextField(
+                            value = serverDraft,
+                            onValueChange = { v ->
+                                serverDraft = v
+                                if (SentryNtfyStore.normalizeServer(v).isNotEmpty()) {
+                                    applyEndpoint(v, topicDraft)
+                                }
+                            },
+                            label = stringResource(R.string.sentry_ntfy_server_label),
+                        )
+                        StudioTextField(
+                            value = topicDraft,
+                            onValueChange = { v -> applyEndpoint(serverDraft, v) },
+                            label = stringResource(R.string.sentry_ntfy_topic_label),
+                            supportingText = stringResource(R.string.sentry_ntfy_topic_hint),
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            GhostButton(stringResource(R.string.sentry_ntfy_scan_qr_btn), Modifier.weight(1f), tint = Brand.accent) {
+                                scanCarQr()
+                            }
+                            GhostButton(stringResource(R.string.sentry_ntfy_paste_btn), Modifier.weight(1f)) {
+                                pasteFromClipboard()
+                            }
+                        }
+                        Text(
+                            stringResource(R.string.sentry_ntfy_car_prereq_note),
+                            fontSize = 11.sp,
+                            color = Brand.faint,
+                        )
+                    }
+                    com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                        storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_SEC_NTFY_STORAGE,
+                        title = stringResource(R.string.sentry_ntfy_storage_drawer_title),
+                        summary = storageDrawerSummary,
+                        defaultExpanded = false,
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                stringResource(R.string.sentry_ntfy_daily_cap_label),
+                                fontSize = 12.sp,
+                                color = Brand.muted,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                stringResource(R.string.sentry_ntfy_daily_usage_fmt, usageStr),
+                                fontSize = 11.5.sp,
+                                color = Brand.accent,
+                                maxLines = 1,
+                            )
+                        }
+                        DailyCapChipsRow(
+                            selectedCapMb = cfg.dailyCapMb,
+                            onSelect = { cap -> store.update { it.copy(dailyCapMb = cap) } },
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.sentry_ntfy_save_gallery_title),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    stringResource(R.string.sentry_ntfy_save_gallery_sub),
+                                    fontSize = 11.sp,
+                                    color = Brand.muted,
                                 )
                             }
-                        },
-                        spacing = 10.dp,
-                    )
+                            Switch(
+                                checked = cfg.saveToGallery,
+                                onCheckedChange = { on -> store.update { it.copy(saveToGallery = on) } },
+                                colors = brandSwitchColors(),
+                            )
+                        }
+                        if (cfg.saveToGallery) {
+                            AutoPruneDaysChipsRow(
+                                selectedDays = cfg.autoPruneGalleryDays,
+                                onSelect = { days -> store.update { it.copy(autoPruneGalleryDays = days) } },
+                            )
+                        }
+                    }
                 }
             }
         }

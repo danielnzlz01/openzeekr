@@ -823,7 +823,7 @@
     <string name="sec_no_location_fix">Couldn\'t get a location fix - check location permission and that location is on.</string>
     <string name="sec_location_perm_needed">Location permission is needed to add an exclusion zone.</string>
     <string name="sec_auto_sentry_title">Auto-enable Sentry when the car locks</string>
-    <string name="sec_auto_sentry_sub">Arms Sentry on walk-away (and manual) lock. Skipped inside your exclusion zones below.</string>
+    <string name="sec_auto_sentry_sub">Arms Sentry on walk-away (and manual) lock via Digital Key BLE. Skipped inside your exclusion zones below.</string>
     <string name="sec_exclusion_zones_sentry">Exclusion zones (no Sentry here)</string>
     <string name="sec_no_zones_sentry">None yet. Add your home or other trusted spots so Sentry isn\'t armed there.</string>
     <string name="sec_unnamed_zone">Unnamed zone</string>
@@ -879,10 +879,10 @@
     <!-- Android Auto tab (AndroidAutoScreen) -->
     <string name="aa_heading">Android Auto Enhancement</string>
     <string name="aa_enable_feature">Enable Android Auto Enhancement</string>
-    <string name="aa_enable_feature_desc">Turn on EV routing and Waze police alerts in the car. Off by default.</string>
+    <string name="aa_enable_feature_desc">Enables EV routing, Windshield AR-HUD Waze map, passenger typing unlock, and wireless reconnect. Off by default.</string>
     <string name="aa_cert_error_desc">OpenZeekr could not read the certificate it needs from Android Auto. Make sure Android Auto is installed and up to date, then re-extract.</string>
     <string name="aa_what_header">What it does</string>
-    <string name="aa_what_ev_routing">Adds EV routing to Google Maps.</string>
+    <string name="aa_what_ev_routing">Adds live EV battery &amp; consumption telemetry to Google Maps and Waze via Android Auto.</string>
     <string name="aa_what_police_alerts">Shows police alerts from Waze on the dashboard, replacing the secondary map.</string>
     <string name="aa_setup_header">Setup</string>
     <string name="aa_setup_step1">Enable developer settings inside Android Auto: open its settings, tap \'Version\' 10 times, then confirm.</string>

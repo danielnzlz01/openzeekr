@@ -175,15 +175,27 @@ internal fun StudioSettingsPage(
 
         // ---- logs and diagnostics ----
         StudioCard {
-            StudioCardTitle(stringResource(R.string.settings_studio_diagnostics))
-            StudioSwitchRow(stringResource(R.string.settings_http_logging), s.logHttp,
-                subtitle = stringResource(R.string.settings_http_logging_desc), onCheckedChange = a.onHttpLogging)
-            StudioSwitchRow(stringResource(R.string.settings_ble_logging), s.logBle,
-                subtitle = stringResource(R.string.settings_ble_logging_desc), onCheckedChange = a.onBleLogging)
-            if (s.logHttp || s.logBle) logViewer()
-            StudioDivider()
-            StudioButton(stringResource(R.string.settings_ping_vehicle_btn), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, onClick = a.onPing)
-            StudioButton(stringResource(R.string.settings_ccc_btn), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, onClick = a.onCcc)
+            val diagSummary = stringResource(
+                R.string.settings_diag_drawer_summary_fmt,
+                stringResource(if (s.logHttp) R.string.telemetry_on else R.string.telemetry_off),
+                stringResource(if (s.logBle) R.string.telemetry_on else R.string.telemetry_off),
+            )
+            PersistentCollapsibleDrawer(
+                storageKey = UiCollapseStore.KEY_SETTINGS_DIAGNOSTICS,
+                title = stringResource(R.string.settings_studio_diagnostics),
+                summary = diagSummary,
+                defaultExpanded = s.logHttp || s.logBle,
+                summaryColor = if (s.logHttp || s.logBle) Brand.accent else Brand.muted,
+            ) {
+                StudioSwitchRow(stringResource(R.string.settings_http_logging), s.logHttp,
+                    subtitle = stringResource(R.string.settings_http_logging_desc), onCheckedChange = a.onHttpLogging)
+                StudioSwitchRow(stringResource(R.string.settings_ble_logging), s.logBle,
+                    subtitle = stringResource(R.string.settings_ble_logging_desc), onCheckedChange = a.onBleLogging)
+                if (s.logHttp || s.logBle) logViewer()
+                StudioDivider()
+                StudioButton(stringResource(R.string.settings_ping_vehicle_btn), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, onClick = a.onPing)
+                StudioButton(stringResource(R.string.settings_ccc_btn), Modifier.fillMaxWidth(), StudioButtonStyle.Tonal, onClick = a.onCcc)
+            }
             statusFor(SettingsStatusArea.Diagnostics)?.let { StatusNote(it) }
         }
 

@@ -189,6 +189,12 @@ fun SentryDeterrenceSection(
     }
 
     val (pillText, pillColor) = syncPillInfo(bridge)
+    val deterSummary = stringResource(
+        R.string.deter_drawer_summary_fmt,
+        bridge.voiceLang.uppercase(),
+        stringResource(if (bridge.tier4Deter.enabled) R.string.telemetry_on else R.string.telemetry_off),
+        stringResource(if (bridge.tier3Deter.enabled) R.string.telemetry_on else R.string.telemetry_off),
+    )
 
     if (Brand.isStudio) {
         StudioCard(modifier) {
@@ -199,89 +205,41 @@ fun SentryDeterrenceSection(
                 StudioPill(pillText, pillColor)
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(R.string.deter_lang_label), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = bridge.voiceLang == "es",
-                        onClick = { updateAndSync { it.copy(voiceLang = "es") } },
-                        label = { Text(stringResource(R.string.deter_lang_es), fontSize = 12.sp) },
-                    )
-                    FilterChip(
-                        selected = bridge.voiceLang == "en",
-                        onClick = { updateAndSync { it.copy(voiceLang = "en") } },
-                        label = { Text(stringResource(R.string.deter_lang_en), fontSize = 12.sp) },
-                    )
-                }
-            }
-
-            StudioDivider()
-            com.openzeekr.app.foldable.AdaptiveSideBySidePair(
-                divider = { StudioDivider() },
-                first = {
-                    DeterTierConfigBlock(
-                        isStudio = true,
-                        title = stringResource(R.string.deter_on_alarm_title),
-                        subtitle = stringResource(R.string.deter_on_alarm_sub),
-                        profile = bridge.tier4Deter,
-                        customLabel = bridge.tier4CustomAudioLabel,
-                        testing = testingTier == "tier4",
-                        anyTesting = testingTier != null,
-                        testResult = tierTestResults["tier4"],
-                        onProfileChange = { updated -> updateAndSync { it.copy(tier4Deter = updated) } },
-                        onManageCustomAudio = { customAudioDialogSlot = "tier4" },
-                        onTestTier = { testTierOnCar("tier4", bridge.tier4Deter) },
-                    )
-                },
-                second = {
-                    DeterTierConfigBlock(
-                        isStudio = true,
-                        title = stringResource(R.string.deter_on_alert_title),
-                        subtitle = stringResource(R.string.deter_on_alert_sub),
-                        profile = bridge.tier3Deter,
-                        customLabel = bridge.tier3CustomAudioLabel,
-                        testing = testingTier == "tier3",
-                        anyTesting = testingTier != null,
-                        testResult = tierTestResults["tier3"],
-                        onProfileChange = { updated -> updateAndSync { it.copy(tier3Deter = updated) } },
-                        onManageCustomAudio = { customAudioDialogSlot = "tier3" },
-                        onTestTier = { testTierOnCar("tier3", bridge.tier3Deter) },
-                    )
-                },
-            )
-
-            StudioDivider()
             StudioButton(
                 text = stringResource(R.string.deter_open_warn_btn),
                 modifier = Modifier.fillMaxWidth(),
                 style = StudioButtonStyle.Tonal,
                 onClick = { showWarnDialog = true },
             )
-        }
-    } else {
-        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SectionHeader(stringResource(R.string.deter_card_title))
-            CockpitCard {
-                Text(stringResource(R.string.deter_card_sub), fontSize = 12.sp, color = Brand.muted)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = bridge.voiceLang == "es",
-                        onClick = { updateAndSync { it.copy(voiceLang = "es") } },
-                        label = { Text(stringResource(R.string.deter_lang_es), fontSize = 12.sp) },
-                    )
-                    FilterChip(
-                        selected = bridge.voiceLang == "en",
-                        onClick = { updateAndSync { it.copy(voiceLang = "en") } },
-                        label = { Text(stringResource(R.string.deter_lang_en), fontSize = 12.sp) },
-                    )
+
+            com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_SEC_DETER_CFG,
+                title = stringResource(R.string.deter_drawer_title),
+                summary = deterSummary,
+                defaultExpanded = false,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(stringResource(R.string.deter_lang_label), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = bridge.voiceLang == "es",
+                            onClick = { updateAndSync { it.copy(voiceLang = "es") } },
+                            label = { Text(stringResource(R.string.deter_lang_es), fontSize = 12.sp) },
+                        )
+                        FilterChip(
+                            selected = bridge.voiceLang == "en",
+                            onClick = { updateAndSync { it.copy(voiceLang = "en") } },
+                            label = { Text(stringResource(R.string.deter_lang_en), fontSize = 12.sp) },
+                        )
+                    }
                 }
 
-                HorizontalDivider(color = Brand.line)
+                StudioDivider()
                 com.openzeekr.app.foldable.AdaptiveSideBySidePair(
-                    divider = { HorizontalDivider(color = Brand.line) },
+                    divider = { StudioDivider() },
                     first = {
                         DeterTierConfigBlock(
-                            isStudio = false,
+                            isStudio = true,
                             title = stringResource(R.string.deter_on_alarm_title),
                             subtitle = stringResource(R.string.deter_on_alarm_sub),
                             profile = bridge.tier4Deter,
@@ -296,7 +254,7 @@ fun SentryDeterrenceSection(
                     },
                     second = {
                         DeterTierConfigBlock(
-                            isStudio = false,
+                            isStudio = true,
                             title = stringResource(R.string.deter_on_alert_title),
                             subtitle = stringResource(R.string.deter_on_alert_sub),
                             profile = bridge.tier3Deter,
@@ -310,14 +268,74 @@ fun SentryDeterrenceSection(
                         )
                     },
                 )
-
-                HorizontalDivider(color = Brand.line)
+            }
+        }
+    } else {
+        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionHeader(stringResource(R.string.deter_card_title))
+            CockpitCard {
+                Text(stringResource(R.string.deter_card_sub), fontSize = 12.sp, color = Brand.muted)
                 GhostButton(
                     text = stringResource(R.string.deter_open_warn_btn),
                     modifier = Modifier.fillMaxWidth(),
                     tint = Brand.energy,
                     onClick = { showWarnDialog = true },
                 )
+
+                com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                    storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_SEC_DETER_CFG,
+                    title = stringResource(R.string.deter_drawer_title),
+                    summary = deterSummary,
+                    defaultExpanded = false,
+                ) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = bridge.voiceLang == "es",
+                            onClick = { updateAndSync { it.copy(voiceLang = "es") } },
+                            label = { Text(stringResource(R.string.deter_lang_es), fontSize = 12.sp) },
+                        )
+                        FilterChip(
+                            selected = bridge.voiceLang == "en",
+                            onClick = { updateAndSync { it.copy(voiceLang = "en") } },
+                            label = { Text(stringResource(R.string.deter_lang_en), fontSize = 12.sp) },
+                        )
+                    }
+
+                    HorizontalDivider(color = Brand.line)
+                    com.openzeekr.app.foldable.AdaptiveSideBySidePair(
+                        divider = { HorizontalDivider(color = Brand.line) },
+                        first = {
+                            DeterTierConfigBlock(
+                                isStudio = false,
+                                title = stringResource(R.string.deter_on_alarm_title),
+                                subtitle = stringResource(R.string.deter_on_alarm_sub),
+                                profile = bridge.tier4Deter,
+                                customLabel = bridge.tier4CustomAudioLabel,
+                                testing = testingTier == "tier4",
+                                anyTesting = testingTier != null,
+                                testResult = tierTestResults["tier4"],
+                                onProfileChange = { updated -> updateAndSync { it.copy(tier4Deter = updated) } },
+                                onManageCustomAudio = { customAudioDialogSlot = "tier4" },
+                                onTestTier = { testTierOnCar("tier4", bridge.tier4Deter) },
+                            )
+                        },
+                        second = {
+                            DeterTierConfigBlock(
+                                isStudio = false,
+                                title = stringResource(R.string.deter_on_alert_title),
+                                subtitle = stringResource(R.string.deter_on_alert_sub),
+                                profile = bridge.tier3Deter,
+                                customLabel = bridge.tier3CustomAudioLabel,
+                                testing = testingTier == "tier3",
+                                anyTesting = testingTier != null,
+                                testResult = tierTestResults["tier3"],
+                                onProfileChange = { updated -> updateAndSync { it.copy(tier3Deter = updated) } },
+                                onManageCustomAudio = { customAudioDialogSlot = "tier3" },
+                                onTestTier = { testTierOnCar("tier3", bridge.tier3Deter) },
+                            )
+                        },
+                    )
+                }
             }
         }
     }

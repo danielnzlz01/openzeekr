@@ -150,101 +150,114 @@ fun SmartClimateSection(
             )
         }
 
-        // Comfort target slider (18.0 .. 26.0 °C in 0.5 °C steps -> 15 intermediate steps)
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    stringResource(R.string.smart_climate_target_label),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Brand.text,
-                )
-                Text(
-                    "$targetStr °C",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Brand.accent,
-                )
-            }
-            Text(
-                stringResource(R.string.smart_climate_target_sub, targetStr),
-                fontSize = 11.5.sp,
-                color = Brand.muted,
-            )
-            StudioSlider(
-                value = cfg.targetTempC.toFloat(),
-                onValueChange = { v ->
-                    store.update { it.copy(targetTempC = v.toDouble()) }
-                },
-                onValueChangeFinished = {
-                    SmartClimateWorker.refreshSurfaces(context)
-                },
-                valueRange = 18f..26f,
-                steps = 15,
-            )
+        val holdSummary = if (caps.seatCool && cfg.driverSeatVentOnCool) {
+            stringResource(R.string.smart_climate_drawer_summary_vent_fmt, targetStr, cfg.maxHoldMinutes)
+        } else {
+            stringResource(R.string.smart_climate_drawer_summary_fmt, targetStr, cfg.maxHoldMinutes)
         }
 
-        // Max hold duration slider (15 .. 90 min in 15-min steps -> 4 intermediate steps)
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    stringResource(R.string.smart_climate_max_hold_label),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Brand.text,
-                )
-                Text(
-                    stringResource(R.string.smart_climate_max_hold_fmt, cfg.maxHoldMinutes),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Brand.muted,
-                )
-            }
-            StudioSlider(
-                value = cfg.maxHoldMinutes.toFloat(),
-                onValueChange = { v ->
-                    val snapped = ((v / 15f).roundToInt() * 15).coerceIn(15, 90)
-                    store.update { it.copy(maxHoldMinutes = snapped) }
-                },
-                valueRange = 15f..90f,
-                steps = 4,
-            )
-        }
-
-        if (caps.seatCool) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
+        com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+            storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_CLIMATE_HOLD_CFG,
+            title = stringResource(R.string.smart_climate_drawer_title),
+            summary = holdSummary,
+            defaultExpanded = false,
+        ) {
+            // Comfort target slider (18.0 .. 26.0 °C in 0.5 °C steps -> 15 intermediate steps)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(
-                        stringResource(R.string.smart_climate_seat_vent_label),
+                        stringResource(R.string.smart_climate_target_label),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Brand.text,
                     )
                     Text(
-                        stringResource(R.string.smart_climate_seat_vent_sub),
-                        fontSize = 11.5.sp,
+                        "$targetStr °C",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Brand.accent,
+                    )
+                }
+                Text(
+                    stringResource(R.string.smart_climate_target_sub, targetStr),
+                    fontSize = 11.5.sp,
+                    color = Brand.muted,
+                )
+                StudioSlider(
+                    value = cfg.targetTempC.toFloat(),
+                    onValueChange = { v ->
+                        store.update { it.copy(targetTempC = v.toDouble()) }
+                    },
+                    onValueChangeFinished = {
+                        SmartClimateWorker.refreshSurfaces(context)
+                    },
+                    valueRange = 18f..26f,
+                    steps = 15,
+                )
+            }
+
+            // Max hold duration slider (15 .. 90 min in 15-min steps -> 4 intermediate steps)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(
+                        stringResource(R.string.smart_climate_max_hold_label),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Brand.text,
+                    )
+                    Text(
+                        stringResource(R.string.smart_climate_max_hold_fmt, cfg.maxHoldMinutes),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = Brand.muted,
                     )
                 }
-                Switch(
-                    checked = cfg.driverSeatVentOnCool,
-                    onCheckedChange = { checked ->
-                        store.update { it.copy(driverSeatVentOnCool = checked) }
+                StudioSlider(
+                    value = cfg.maxHoldMinutes.toFloat(),
+                    onValueChange = { v ->
+                        val snapped = ((v / 15f).roundToInt() * 15).coerceIn(15, 90)
+                        store.update { it.copy(maxHoldMinutes = snapped) }
                     },
-                    colors = SwitchDefaults.colors(checkedTrackColor = Brand.accent),
+                    valueRange = 15f..90f,
+                    steps = 4,
                 )
             }
-        }
 
-        Text(
-            stringResource(R.string.smart_climate_lock_hint),
-            fontSize = 11.sp,
-            color = Brand.muted,
-        )
+            if (caps.seatCool) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.smart_climate_seat_vent_label),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Brand.text,
+                        )
+                        Text(
+                            stringResource(R.string.smart_climate_seat_vent_sub),
+                            fontSize = 11.5.sp,
+                            color = Brand.muted,
+                        )
+                    }
+                    Switch(
+                        checked = cfg.driverSeatVentOnCool,
+                        onCheckedChange = { checked ->
+                            store.update { it.copy(driverSeatVentOnCool = checked) }
+                        },
+                        colors = SwitchDefaults.colors(checkedTrackColor = Brand.accent),
+                    )
+                }
+            }
+
+            Text(
+                stringResource(R.string.smart_climate_lock_hint),
+                fontSize = 11.sp,
+                color = Brand.muted,
+            )
+        }
     }
 }
 
