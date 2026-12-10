@@ -1311,6 +1311,8 @@ data class VehicleStatusBean(
     val testCall: Boolean? = null,
     /** Epoch ms of this snapshot (freshness — compare with hb rvsVehicleStatusTs). */
     val updateTime: Long? = null,
+    /** Epoch ms when the car entered its current parked state (`parkTime.status`), or null when active/absent. */
+    val parkTimeMs: Long? = null,
 )
 
 @Serializable
@@ -1343,6 +1345,17 @@ data class AdditionalStatusVo(
     val maintenanceStatus: MaintenanceStatusVo? = null,
     val runningStatus: RunningStatusVo? = null,
     val drivingBehaviourStatus: DrivingBehaviourStatusVo? = null,
+    val pollutionStatus: PollutionStatusVo? = null,
+)
+
+@Serializable
+data class PollutionStatusVo(
+    /** Cabin PM2.5 concentration (µg/m³). */
+    val interiorPM25: Int? = null,
+    /** Cabin PM2.5 air quality rating: 0=Excellent, 1=Good, 2=Light, 3=Moderate, 4=Severe. */
+    val interiorPM25Level: Int? = null,
+    /** Cabin relative humidity (0..100%). */
+    val relHumSts: Int? = null,
 )
 
 @Serializable
@@ -1367,8 +1380,16 @@ data class DrivingSafetyStatusVo(
     val engineHoodOpenStatus: String? = null,
     val trunkOpenStatus: String? = null,
     val trunkLockStatus: String? = null,
-    /** Driver seatbelt fastened ("true"=fastened, "false"=unfastened). */
+    /** Seatbelt fastened states ("true"=fastened, "false"=unfastened). */
     val seatBeltStatusDriver: Boolean? = null,
+    val seatBeltStatusPassenger: Boolean? = null,
+    val seatBeltStatusDriverRear: Boolean? = null,
+    val seatBeltStatusMidRear: Boolean? = null,
+    val seatBeltStatusPassengerRear: Boolean? = null,
+    /** Vehicle alarm state (`vehicleAlarm.alrmSt` / `alrmTrgSrc`, "0" = normal). */
+    val alarmStatus: String? = null,
+    /** SRS crash flag ("0" = normal, non-zero = triggered). */
+    val srsCrashStatus: String? = null,
 )
 
 /** Climate + windows + sunroof. */
@@ -1379,6 +1400,12 @@ data class ClimateStatusVo(
     val preClimateActive: Boolean? = null,
     /** Windscreen defrost: "1" = on, "0"/blank = off. */
     val defrost: String? = null,
+    /** Steering wheel heating status ("1" = on, "0"/"2" = off). */
+    val steerWhlHeatingSts: String? = null,
+    /** Cabin air blower / ventilation active. */
+    val airBlowerActive: Boolean? = null,
+    /** Car-side proactive cabin overheat protection active. */
+    val climateOverHeatProActive: Boolean? = null,
     /** Per-seat HEAT level 0–3 (0 = off). driver/passenger/rear-left/rear-right. */
     val drvHeatSts: String? = null,
     val passHeatingSts: String? = null,
@@ -1410,7 +1437,7 @@ data class ClimateStatusVo(
 ) {
     /** A/C running — preClimateActive is the authoritative on/off flag. */
     val acOn: Boolean get() = preClimateActive == true
-    val defrostOn: Boolean get() = defrost == "1"
+    val defrostOn: Boolean get() = defrost == "1" || defrost.equals("true", ignoreCase = true)
     /** Any seat heater on (level > 0 on any seat). */
     val seatHeatOn: Boolean get() = listOf(drvHeatSts, passHeatingSts, rlHeatingSts, rrHeatingSts)
         .any { (it?.toIntOrNull() ?: 0) > 0 }
@@ -1476,6 +1503,10 @@ data class ElectricStatusVo(
     val dcChargePileUAct: String? = null,
     /** EV range on battery only. */
     val distanceToEmptyOnBatteryOnly: String? = null,
+    /** Estimated full-charge range at 100% SoC (km). */
+    val distanceToEmptyOnBattery100Soc: String? = null,
+    /** Scheduled charging status ("1" = booked/waiting). */
+    val bookChargeSts: String? = null,
     /** Battery temperature regulation / preconditioning active. */
     val hvBatteryPreHeatingActive: Boolean? = null,
     /** Average energy consumption (car-native unit, assume kWh/100km). Blank on some cars, so read
@@ -1513,6 +1544,9 @@ data class ElectricStatusVo(
             return if (v >= AC_3PHASE_MIN_V) kotlin.math.sqrt(3.0) * v * a else v * a
         }
 
+    /** True when the live session is DC fast-charging. */
+    val isDcCharging: Boolean get() = dcPower() != null
+
     /** Inferred AC phase count (1 or 3) for display; null on DC or when not AC-charging. */
     val chargePhases: Int?
         get() {
@@ -1543,7 +1577,7 @@ data class ElectricStatusVo(
      *  not charging or the car reports no estimate. */
     val timeToFullLabel: String?
         get() {
-            val m = timeToFullyCharged?.takeIf { it > 0 && chargingActive } ?: return null
+            val m = timeToFullyCharged?.takeIf { it in 1..2046 && chargingActive } ?: return null
             return if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m"
         }
 
@@ -1570,7 +1604,7 @@ data class ElectricStatusVo(
     }
 }
 
-/** Odometer / TPMS. */
+/** Odometer / TPMS / 12V / Service / Fluids. */
 @Serializable
 data class MaintenanceStatusVo(
     val odometer: Int? = null,
@@ -1578,12 +1612,30 @@ data class MaintenanceStatusVo(
     val tyreStatusDriverRear: String? = null,
     val tyreStatusPassenger: String? = null,
     val tyreStatusPassengerRear: String? = null,
+    val tyreTempDriver: Double? = null,
+    val tyreTempDriverRear: Double? = null,
+    val tyreTempPassenger: Double? = null,
+    val tyreTempPassengerRear: Double? = null,
+    val tyrePreWarningDriver: Boolean? = null,
+    val tyrePreWarningDriverRear: Boolean? = null,
+    val tyrePreWarningPassenger: Boolean? = null,
+    val tyrePreWarningPassengerRear: Boolean? = null,
+    val tyreTempWarningDriver: Boolean? = null,
+    val tyreTempWarningDriverRear: Boolean? = null,
+    val tyreTempWarningPassenger: Boolean? = null,
+    val tyreTempWarningPassengerRear: Boolean? = null,
     /** Kilometres until the next scheduled service (maintenanceStatus.distanceToService). */
     val distanceToService: Int? = null,
     /** Days until the next scheduled service (maintenanceStatus.daysToService). */
     val daysToService: Int? = null,
     /** 12 V auxiliary (low-voltage) battery, in volts (maintenanceStatus.mainBatteryStatus.voltage). */
     val lowVoltageBattery: Double? = null,
+    /** 12 V auxiliary battery charge level % (maintenanceStatus.mainBatteryStatus.chargeLevel). */
+    val lowVoltageBatteryPct: Double? = null,
+    /** Brake fluid level status ("3"/"1" = OK, "0"/"2" = low/warning depending on trim). */
+    val brakeFluidLevelStatus: String? = null,
+    /** Washer fluid level status ("1" = OK, "0"/"2" = low). */
+    val washerFluidLevelStatus: String? = null,
 )
 
 @Serializable
@@ -1608,6 +1660,8 @@ object VehicleStatus {
         if (root == null) return VehicleStatusBean()
         val basic = root.obj("basicVehicleStatus")
         val add = root.obj("additionalVehicleStatus")
+        val rawParkMs = root.obj("parkTime")?.str("status")?.toLongOrNull()?.takeIf { it > 0L }
+            ?.let { if (it in 1L..999_999_999_999L) it * 1000L else it }
         return VehicleStatusBean(
             basicVehicleStatus = basic?.let { b ->
                 BasicVehicleStatusVo(
@@ -1637,6 +1691,9 @@ object VehicleStatus {
                             exteriorTemp = c.str("exteriorTemp"),
                             preClimateActive = c.boolOf("preClimateActive"),
                             defrost = c.str("defrost"),
+                            steerWhlHeatingSts = c.str("steerWhlHeatingSts"),
+                            airBlowerActive = c.boolOf("airBlowerActive"),
+                            climateOverHeatProActive = c.boolOf("climateOverHeatProActive"),
                             drvHeatSts = c.str("drvHeatSts"),
                             passHeatingSts = c.str("passHeatingSts"),
                             rlHeatingSts = c.str("rlHeatingSts"),
@@ -1661,6 +1718,7 @@ object VehicleStatus {
                         )
                     },
                     drivingSafetyStatus = a.obj("drivingSafetyStatus")?.let { d ->
+                        val alarmObj = d.obj("vehicleAlarm")
                         DrivingSafetyStatusVo(
                             centralLockingStatus = d.str("centralLockingStatus"),
                             electricParkBrakeStatus = d.str("electricParkBrakeStatus"),
@@ -1676,6 +1734,12 @@ object VehicleStatus {
                             trunkOpenStatus = d.str("trunkOpenStatus"),
                             trunkLockStatus = d.str("trunkLockStatus"),
                             seatBeltStatusDriver = d.boolOf("seatBeltStatusDriver"),
+                            seatBeltStatusPassenger = d.boolOf("seatBeltStatusPassenger"),
+                            seatBeltStatusDriverRear = d.boolOf("seatBeltStatusDriverRear"),
+                            seatBeltStatusMidRear = d.boolOf("seatBeltStatusMidRear"),
+                            seatBeltStatusPassengerRear = d.boolOf("seatBeltStatusPassengerRear"),
+                            alarmStatus = alarmObj?.str("alrmSt") ?: alarmObj?.str("alrmTrgSrc"),
+                            srsCrashStatus = d.str("srsCrashStatus"),
                         )
                     },
                     electricVehicleStatus = a.obj("electricVehicleStatus")?.let { e ->
@@ -1698,6 +1762,8 @@ object VehicleStatus {
                             dcChargePileIAct = e.str("dcChargePileIAct"),
                             dcChargePileUAct = e.str("dcChargePileUAct"),
                             distanceToEmptyOnBatteryOnly = e.str("distanceToEmptyOnBatteryOnly"),
+                            distanceToEmptyOnBattery100Soc = e.str("distanceToEmptyOnBattery100Soc"),
+                            bookChargeSts = e.str("bookChargeSts"),
                             hvBatteryPreHeatingActive = e.boolOf("hvBatteryPreHeatingActive"),
                             averPowerConsumption = e.str("averPowerConsumption"),
                             averTraPowerConsumption = e.str("averTraPowerConsumption"),
@@ -1705,15 +1771,31 @@ object VehicleStatus {
                         )
                     },
                     maintenanceStatus = a.obj("maintenanceStatus")?.let { m ->
+                        val aux = m.obj("mainBatteryStatus")
                         MaintenanceStatusVo(
                             odometer = m.intOf("odometer"),
                             tyreStatusDriver = m.str("tyreStatusDriver"),
                             tyreStatusDriverRear = m.str("tyreStatusDriverRear"),
                             tyreStatusPassenger = m.str("tyreStatusPassenger"),
                             tyreStatusPassengerRear = m.str("tyreStatusPassengerRear"),
+                            tyreTempDriver = m.dblOf("tyreTempDriver"),
+                            tyreTempDriverRear = m.dblOf("tyreTempDriverRear"),
+                            tyreTempPassenger = m.dblOf("tyreTempPassenger"),
+                            tyreTempPassengerRear = m.dblOf("tyreTempPassengerRear"),
+                            tyrePreWarningDriver = m.warnOf("tyrePreWarningDriver"),
+                            tyrePreWarningDriverRear = m.warnOf("tyrePreWarningDriverRear"),
+                            tyrePreWarningPassenger = m.warnOf("tyrePreWarningPassenger"),
+                            tyrePreWarningPassengerRear = m.warnOf("tyrePreWarningPassengerRear"),
+                            tyreTempWarningDriver = m.warnOf("tyreTempWarningDriver"),
+                            tyreTempWarningDriverRear = m.warnOf("tyreTempWarningDriverRear"),
+                            tyreTempWarningPassenger = m.warnOf("tyreTempWarningPassenger"),
+                            tyreTempWarningPassengerRear = m.warnOf("tyreTempWarningPassengerRear"),
                             distanceToService = m.intOf("distanceToService"),
                             daysToService = m.intOf("daysToService"),
-                            lowVoltageBattery = m.obj("mainBatteryStatus")?.dblOf("voltage"),
+                            lowVoltageBattery = aux?.dblOf("voltage"),
+                            lowVoltageBatteryPct = aux?.dblOf("chargeLevel"),
+                            brakeFluidLevelStatus = m.str("brakeFluidLevelStatus"),
+                            washerFluidLevelStatus = m.str("washerFluidLevelStatus"),
                         )
                     },
                     runningStatus = a.obj("runningStatus")?.let { r ->
@@ -1731,10 +1813,18 @@ object VehicleStatus {
                             gearAutoStatus = db.str("gearAutoStatus"),
                         )
                     },
+                    pollutionStatus = a.obj("pollutionStatus")?.let { po ->
+                        PollutionStatusVo(
+                            interiorPM25 = po.intOf("interiorPM25"),
+                            interiorPM25Level = po.intOf("interiorPM25Level"),
+                            relHumSts = po.intOf("relHumSts"),
+                        )
+                    },
                 )
             },
             testCall = root.boolOf("testCall"),
             updateTime = root.str("updateTime")?.toLongOrNull(),
+            parkTimeMs = rawParkMs,
         )
     }
 
@@ -1756,5 +1846,12 @@ object VehicleStatus {
     private fun JsonObject.dblOf(key: String): Double? = str(key)?.toDoubleOrNull()
     private fun JsonObject.boolOf(key: String): Boolean? = str(key)?.let {
         when (it.lowercase()) { "true", "1" -> true; "false", "0" -> false; else -> null }
+    }
+    /** Warning flag where "0" / "false" = normal and any non-zero code = active warning. */
+    private fun JsonObject.warnOf(key: String): Boolean? = str(key)?.trim()?.takeIf { it.isNotEmpty() }?.let { s ->
+        when (s.lowercase()) {
+            "0", "false" -> false
+            else -> true
+        }
     }
 }

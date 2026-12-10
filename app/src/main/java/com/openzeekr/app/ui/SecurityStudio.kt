@@ -176,6 +176,7 @@ internal fun StudioSentryAutoArm(
                 title = stringResource(R.string.sec_exclusion_zones_sentry), emptyHint = stringResource(R.string.sec_no_zones_sentry),
                 zones = zones, message = message, onRemove = onRemove, onAddCurrent = onAddCurrent, onAddOnMap = onAddOnMap,
                 coveredZoneNames = coveredZoneNames, onToggleCovered = onToggleCovered,
+                collapseKey = UiCollapseStore.KEY_SEC_SENTRY_ZONES,
             )
         }
     }
@@ -200,9 +201,9 @@ internal fun StudioZoneList(
     note: String? = null,
     coveredZoneNames: Set<String>? = null,
     onToggleCovered: ((GeoZone) -> Unit)? = null,
+    collapseKey: String? = null,
 ) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Brand.muted)
+    val body: @Composable () -> Unit = {
         if (note != null) StudioNote(note, icon = Icons.Outlined.Info)
         if (zones.isEmpty()) Text(emptyHint, fontSize = 12.5.sp, color = Brand.muted)
         else zones.forEach { zone ->
@@ -224,6 +225,33 @@ internal fun StudioZoneList(
         if (message.isNotBlank()) Text(message, fontSize = 12.5.sp, color = Brand.muted,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
+
+    if (collapseKey != null) {
+        val summary = zoneDrawerSummary(zones)
+        PersistentCollapsibleDrawer(
+            storageKey = collapseKey,
+            title = title,
+            summary = summary,
+            defaultExpanded = zones.isEmpty(),
+            modifier = modifier,
+            summaryColor = if (zones.isEmpty()) Brand.muted else Brand.accent,
+        ) {
+            body()
+        }
+    } else {
+        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Brand.muted)
+            body()
+        }
+    }
+}
+
+@Composable
+internal fun zoneDrawerSummary(zones: List<GeoZone>): String {
+    if (zones.isEmpty()) return stringResource(R.string.ui_drawer_none_configured)
+    val names = zones.take(2).map { zoneTitle(it) }
+    val list = if (zones.size > 2) "${names.joinToString(", ")} +${zones.size - 2}" else names.joinToString(", ")
+    return stringResource(R.string.ui_drawer_zones_summary_fmt, zones.size, list)
 }
 
 @Composable

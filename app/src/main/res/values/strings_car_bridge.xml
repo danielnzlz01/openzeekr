@@ -35,7 +35,6 @@
     <!-- ===== Trackers Tab ===== -->
     <string name="trackers_charging_title">Charging Tracker</string>
     <string name="trackers_charging_sub">AC/DC charging session history, energy added &amp; cost log</string>
-    <string name="trackers_coming_soon">Coming soon</string>
 
     <!-- ===== Real-Time Cabin & Car Dashboard via ntfy ===== -->
     <string name="live_dash_pill_live">● Live (Car)</string>
@@ -163,7 +162,7 @@
 
     <!-- ===== Exact-Diff Manual Sync & Telemetry Tab ===== -->
     <string name="nav_tab_telemetry">Telemetry</string>
-    <string name="telemetry_subtitle">On-demand direct car signals from Zeekr Shortcut (BT / ntfy)</string>
+    <string name="telemetry_subtitle">Hybrid live Car (ECARX), Zeekr Cloud &amp; automatic Park Snapshots</string>
     <string name="live_dash_pill_telemetry">● Telemetry →</string>
     <string name="live_dash_pill_telemetry_live">● Live Telemetry →</string>
     <string name="car_bridge_sync_pill_outdated">Outdated</string>
@@ -175,15 +174,15 @@
     <string name="car_bridge_sec_valet">Valet</string>
     <string name="car_bridge_sec_autosentry">Auto-Sentry</string>
 
-    <string name="telemetry_source_title">Direct Car Telemetry</string>
-    <string name="telemetry_source_sub">On-demand ECARX snapshot (zero background ntfy calls)</string>
+    <string name="telemetry_source_title">Hybrid Car &amp; Cloud Telemetry</string>
+    <string name="telemetry_source_sub">Direct BT / ntfy when awake · Zeekr Cloud &amp; Park Snapshots while asleep</string>
     <string name="telemetry_pill_live">● Live</string>
     <string name="telemetry_pill_cached">Saved</string>
     <string name="telemetry_pill_idle">Not fetched</string>
     <string name="telemetry_last_updated_fmt">Last updated at %1$s (%2$s)</string>
     <string name="telemetry_age_min">%1$dm ago</string>
     <string name="telemetry_age_hr">%1$dh ago</string>
-    <string name="telemetry_empty_hint">Tap Refresh Telemetry while the car is awake or in Sentry Mode to fetch live local sensors.</string>
+    <string name="telemetry_empty_hint">Tap Refresh Telemetry to fetch Zeekr Cloud and live Car sensors (via Bluetooth or ntfy).</string>
     <string name="telemetry_refresh_btn">Refresh Telemetry</string>
     <string name="telemetry_cooldown_toast">Please wait a few seconds between telemetry pings</string>
 
@@ -361,7 +360,7 @@
     <string name="usb_browser_count_fmt">%1$d photos · via %2$s</string>
 
     <!-- Phase 3: Offline Trip & Charging Tracker + Tariff/Cost Calculator -->
-    <string name="car_logs_charging_sub">Recorded offline on the head unit — auto-syncs via Bluetooth, with ntfy fallback when away.</string>
+    <string name="car_logs_charging_sub">Recorded offline on the head unit — auto-syncs on BT connect/park, with ntfy fallback when away.</string>
     <string name="car_logs_pill_offline_ready">Offline-ready</string>
     <string name="car_logs_month_kwh">Month kWh</string>
     <string name="car_logs_month_cost">Month cost</string>
@@ -395,7 +394,7 @@
     <string name="car_logs_month_dist">Month km</string>
     <string name="car_logs_month_eff">Avg efficiency</string>
     <string name="car_logs_month_regen">Avg regen</string>
-    <string name="car_logs_trips_empty">No trips synced yet. Completed drives record locally on the head unit and sync automatically over Bluetooth.</string>
+    <string name="car_logs_trips_empty">No trips synced yet. Completed drives record locally on the head unit and sync automatically via Bluetooth or when you park.</string>
     <string name="car_logs_trip_from_fmt">From %1$s</string>
     <string name="car_logs_trip_to_fmt">To %1$s</string>
     <string name="bt_sentry_notif_armed_car_body">Confirmed active on %1$s (armed locally by car).</string>
@@ -431,4 +430,131 @@
     <string name="telemetry_refresh_cloud_cached_fmt">Car asleep — updated Cloud fields; car-only sensors show cached snapshot (%1$s)</string>
     <string name="telemetry_refresh_cloud_only">Updated from Zeekr Cloud</string>
     <string name="telemetry_refresh_both_offline">Car asleep &amp; Cloud unreachable — showing cached data</string>
+
+    <!-- Telemetry v2: 3-state doors/trunk, 4-state charge port, Tires & Health, Charging, Power Flow, Climate, Seatbelts -->
+    <string name="telemetry_card_tires_health">Tires &amp; Vehicle Health</string>
+    <string name="telemetry_closed_unlocked">Closed · Unlocked</string>
+    <string name="telemetry_win_vent_fmt">Vent · %1$d%%</string>
+    <string name="telemetry_lbl_alarm">Alarm</string>
+    <string name="telemetry_alarm_triggered">Triggered</string>
+    <string name="telemetry_lbl_park_brake">Park Brake</string>
+    <string name="telemetry_epb_engaged">Engaged</string>
+    <string name="telemetry_epb_released">Released</string>
+    <string name="telemetry_lbl_usage_mode">Vehicle Mode</string>
+    <string name="telemetry_mode_deep_sleep">Deep Sleep</string>
+    <string name="telemetry_mode_parked">Parked</string>
+    <string name="telemetry_mode_convenience">Convenience</string>
+    <string name="telemetry_mode_active">Active</string>
+    <string name="telemetry_mode_ready">Ready</string>
+    <string name="telemetry_lbl_parked_for">Parked For</string>
+    <string name="telemetry_dur_d_h_fmt">%1$dd %2$dh</string>
+    <string name="telemetry_dur_h_m_fmt">%1$dh %2$dm</string>
+    <string name="telemetry_lbl_defrost">Defrost</string>
+    <string name="telemetry_lbl_steer_heat">Steering Heat</string>
+    <string name="telemetry_lbl_seat_comfort">Seat Comfort</string>
+    <string name="telemetry_seat_comfort_drv">Driver Seat</string>
+    <string name="telemetry_seat_comfort_pas">Pass. Seat</string>
+    <string name="telemetry_seat_comfort_rl">Rear-L Seat</string>
+    <string name="telemetry_seat_comfort_rr">Rear-R Seat</string>
+    <string name="telemetry_seat_heat_lvl_fmt">Heat L%1$d</string>
+    <string name="telemetry_seat_vent_lvl_fmt">Vent L%1$d</string>
+    <string name="telemetry_lbl_pm25">Cabin PM2.5</string>
+    <string name="telemetry_pm25_good">Good</string>
+    <string name="telemetry_pm25_fair">Fair</string>
+    <string name="telemetry_pm25_moderate">Moderate</string>
+    <string name="telemetry_pm25_poor">Poor</string>
+    <string name="telemetry_pm25_severe">Severe</string>
+    <string name="telemetry_lbl_humidity">Humidity</string>
+    <string name="telemetry_lbl_overheat_prot">Overheat Prot.</string>
+    <string name="telemetry_active">Active</string>
+    <string name="telemetry_lbl_air_blower">Air Blower</string>
+    <string name="telemetry_lbl_charging">Charging</string>
+    <string name="telemetry_chg_charging">Charging</string>
+    <string name="telemetry_chg_scheduled">Scheduled</string>
+    <string name="telemetry_chg_complete">Complete</string>
+    <string name="telemetry_chg_plugged">Plugged in</string>
+    <string name="telemetry_chg_unplugged">Unplugged</string>
+    <string name="telemetry_lbl_chg_power">Charge Power</string>
+    <string name="telemetry_lbl_time_to_full">Time to Full</string>
+    <string name="telemetry_lbl_chg_volts">Charge Volts</string>
+    <string name="telemetry_lbl_chg_amps">Charge Current</string>
+    <string name="telemetry_lbl_ac_limit">AC Limit</string>
+    <string name="telemetry_lbl_batt_preheat">Batt Preheat</string>
+    <string name="telemetry_lbl_range_100">100%% Range</string>
+    <string name="telemetry_lbl_avg_cons">Avg Consumption</string>
+    <string name="telemetry_lbl_pwr_flow">Power Flow</string>
+    <string name="telemetry_pwr_drive">Drive</string>
+    <string name="telemetry_pwr_idle">Idle</string>
+    <string name="telemetry_pwr_regen">Regen</string>
+    <string name="telemetry_pwr_not_ready">Not Ready</string>
+    <string name="telemetry_tire_fl">Front Left Tire</string>
+    <string name="telemetry_tire_fr">Front Right Tire</string>
+    <string name="telemetry_tire_rl">Rear Left Tire</string>
+    <string name="telemetry_tire_rr">Rear Right Tire</string>
+    <string name="telemetry_lbl_12v_batt">12V Battery</string>
+    <string name="telemetry_lbl_next_service">Next Service</string>
+    <string name="telemetry_service_months_fmt">%1$d mo</string>
+    <string name="telemetry_service_days_fmt">%1$d d</string>
+    <string name="telemetry_lbl_brake_fluid">Brake Fluid</string>
+    <string name="telemetry_status_ok">OK</string>
+    <string name="telemetry_status_low">Low</string>
+    <string name="telemetry_lbl_pas_belt">Pass. Belt</string>
+    <string name="telemetry_lbl_rl_belt">Rear-L Belt</string>
+    <string name="telemetry_lbl_rc_belt">Rear-C Belt</string>
+    <string name="telemetry_lbl_rr_belt">Rear-R Belt</string>
+
+    <!-- Persistent Collapsible UI Drawers & Updated AA Bullets -->
+    <string name="ui_drawer_none_configured">None configured</string>
+    <string name="ui_drawer_zones_summary_fmt">%1$d zone(s) · %2$s</string>
+    <string name="ui_drawer_auto_short">Auto</string>
+
+    <string name="bt_sentry_drawer_title">Device &amp; timing</string>
+    <string name="bt_sentry_drawer_summary_fmt">%1$s · %2$ds delay · %3$dm wait</string>
+
+    <string name="deter_drawer_title">Auto-deterrence rules &amp; language</string>
+    <string name="deter_drawer_summary_fmt">%1$s · Alarm %2$s · Alert %3$s</string>
+
+    <string name="sentry_ntfy_conn_drawer_title">ntfy connection</string>
+    <string name="sentry_ntfy_conn_summary_paired_fmt">Paired · …%1$s · %2$s</string>
+    <string name="sentry_ntfy_conn_summary_unpaired">Not paired — tap to set up</string>
+    <string name="sentry_ntfy_storage_drawer_title">Storage &amp; daily cap</string>
+    <string name="sentry_ntfy_storage_summary_no_gal_fmt">%1$s · Gallery off</string>
+    <string name="sentry_ntfy_storage_summary_keep_fmt">%1$s · Gallery keep forever</string>
+    <string name="sentry_ntfy_storage_summary_prune_fmt">%1$s · Gallery %2$dd auto-delete</string>
+
+    <string name="valet_drawer_title">Valet rules &amp; Offline Car Guard</string>
+    <string name="valet_drawer_summary_fmt">%1$s · %2$dm · ≤%3$d km/h · %4$s</string>
+    <string name="valet_action_ask_short">Ask</string>
+    <string name="valet_action_auto_short">Auto-lock</string>
+
+    <string name="drain_cfg_drawer_title">High-drain alert &amp; battery size</string>
+    <string name="drain_cfg_drawer_summary_on_fmt">Alert ≥%1$s%%/h · %2$d kWh</string>
+    <string name="drain_cfg_drawer_summary_off_fmt">Alert off · %1$d kWh</string>
+
+    <string name="smart_climate_drawer_title">Hold tuning &amp; seat cooling</string>
+    <string name="smart_climate_drawer_summary_fmt">%1$s°C · %2$d min</string>
+    <string name="smart_climate_drawer_summary_vent_fmt">%1$s°C · %2$d min · Seat vent on</string>
+
+    <string name="aa_what_windshield_hud">Projects a live Waze navigation map onto the Zeekr 7X Windshield AR-HUD (Display 3).</string>
+    <string name="aa_what_passenger_unlock">Unlocks passenger keyboard input and unlimited list scrolling while driving.</string>
+    <string name="aa_what_reconnect">Handles wireless Android Auto handoff and automatic mid-drive reconnection.</string>
+    <string name="aa_setup_summary_done">Completed · tap to review steps</string>
+    <string name="aa_setup_summary_needed">Required once · 4 steps</string>
+
+    <string name="whud_geom_drawer_title">Position, size &amp; zoom</string>
+    <string name="whud_geom_drawer_summary_fmt">X %1$d%% · Y %2$s · %3$d×%4$d%% · %5$d%%</string>
+    <string name="whud_visual_drawer_title">Opacity, night &amp; appearance</string>
+    <string name="whud_visual_drawer_summary_fmt">Opacity %1$d%% · Night %2$d%% · Fade %3$d%%</string>
+
+    <string name="aa_diag_drawer_title">Live log &amp; export</string>
+    <string name="aa_diag_drawer_summary_fmt">%1$d events · tap to inspect</string>
+    <string name="aa_diag_drawer_summary_empty">No events yet</string>
+
+    <string name="car_assets_drawer_summary_installed_fmt">Installed · %1$s (%2$s MB)</string>
+
+    <string name="backup_drawer_title">File, schedule &amp; restore</string>
+    <string name="backup_drawer_summary_set_fmt">%1$s · Daily %2$s</string>
+    <string name="backup_drawer_summary_unset">Not set — tap to choose Drive file</string>
+
+    <string name="settings_diag_drawer_summary_fmt">HTTP %1$s · BLE %2$s</string>
 </resources>

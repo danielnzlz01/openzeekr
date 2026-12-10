@@ -2,7 +2,7 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <!-- Security Tab: Park Gate & Valet Mode -->
     <string name="valet_card_title">Valet Mode &amp; Park Gate</string>
-    <string name="valet_card_sub">Hand over the key safely: watches movement, waits until parked &amp; settled, locks if forgotten, arms Sentry, and summarizes moves when you return.</string>
+    <string name="valet_card_sub">Hand over the key safely: watches movement via Cloud + offline Car Guard (speed cap, geofence, Comfort lock, idle auto-lock), arms Sentry once settled, and summarizes moves when you return.</string>
     <string name="valet_active_sub_on">Active until car Bluetooth reconnects (max 12 h) · Phase: %1$s</string>
     <string name="valet_active_sub_off">Off · Turn on when handing the key to a valet or wash attendant</string>
     <string name="valet_live_stats">Moves: %1$d · Distance: %2$s km · Locked by app: %3$d · Alarms: %4$d</string>

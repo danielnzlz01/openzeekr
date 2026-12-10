@@ -404,42 +404,54 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
 
         // -------- app --------
         SettingsCard {
-            CardTitle(stringResource(R.string.settings_app))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.settings_http_logging), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text(stringResource(R.string.settings_http_logging_desc),
-                        color = Brand.muted, fontSize = 12.sp)
+            val diagSummaryClassic = stringResource(
+                R.string.settings_diag_drawer_summary_fmt,
+                stringResource(if (liveCfg.logHttp) R.string.telemetry_on else R.string.telemetry_off),
+                stringResource(if (liveCfg.logBle) R.string.telemetry_on else R.string.telemetry_off),
+            )
+            PersistentCollapsibleDrawer(
+                storageKey = UiCollapseStore.KEY_SETTINGS_DIAGNOSTICS,
+                title = stringResource(R.string.settings_studio_diagnostics),
+                summary = diagSummaryClassic,
+                defaultExpanded = liveCfg.logHttp || liveCfg.logBle,
+                summaryColor = if (liveCfg.logHttp || liveCfg.logBle) Brand.accent else Brand.muted,
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.settings_http_logging), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text(stringResource(R.string.settings_http_logging_desc),
+                            color = Brand.muted, fontSize = 12.sp)
+                    }
+                    Switch(
+                        checked = liveCfg.logHttp,
+                        onCheckedChange = ::setHttpLogging,
+                        colors = brandSwitchColors(),
+                    )
                 }
-                Switch(
-                    checked = liveCfg.logHttp,
-                    onCheckedChange = ::setHttpLogging,
-                    colors = brandSwitchColors(),
-                )
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.settings_ble_logging), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    Text(stringResource(R.string.settings_ble_logging_desc),
-                        color = Brand.muted, fontSize = 12.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.settings_ble_logging), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text(stringResource(R.string.settings_ble_logging_desc),
+                            color = Brand.muted, fontSize = 12.sp)
+                    }
+                    Switch(
+                        checked = liveCfg.logBle,
+                        onCheckedChange = ::setBleLogging,
+                        colors = brandSwitchColors(),
+                    )
                 }
-                Switch(
-                    checked = liveCfg.logBle,
-                    onCheckedChange = ::setBleLogging,
-                    colors = brandSwitchColors(),
-                )
-            }
-            if (liveCfg.logHttp || liveCfg.logBle) LogViewer()
-            // In-development tool: gated behind developer mode (tap the version 10x in About) so it
-            // isn't shown to normal users between releases.
-            if (liveCfg.devMode) OutlinedButton(onClick = { showHeroLab = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.settings_hero_lab))
-            }
-            OutlinedButton(onClick = ::pingVehicle, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.settings_ping_vehicle_btn))
-            }
-            OutlinedButton(onClick = ::fetchCcc, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.settings_ccc_btn))
+                if (liveCfg.logHttp || liveCfg.logBle) LogViewer()
+                // In-development tool: gated behind developer mode (tap the version 10x in About) so it
+                // isn't shown to normal users between releases.
+                if (liveCfg.devMode) OutlinedButton(onClick = { showHeroLab = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.settings_hero_lab))
+                }
+                OutlinedButton(onClick = ::pingVehicle, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.settings_ping_vehicle_btn))
+                }
+                OutlinedButton(onClick = ::fetchCcc, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.settings_ccc_btn))
+                }
             }
         }
 

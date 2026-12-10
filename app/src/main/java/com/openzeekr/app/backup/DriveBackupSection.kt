@@ -128,21 +128,19 @@ fun DriveBackupSection(
         else -> Brand.muted
     }
 
-    val body: @Composable () -> Unit = {
-        Text(
-            text = stringResource(R.string.backup_desc),
-            fontSize = 12.sp,
-            color = Brand.muted,
+    val fileName = state.displayName.ifBlank { BackupSerializer.DEFAULT_FILE_NAME }
+    val backupDrawerSummary = if (state.hasTarget) {
+        stringResource(
+            R.string.backup_drawer_summary_set_fmt,
+            fileName,
+            stringResource(if (state.autoDailyEnabled) R.string.telemetry_on else R.string.telemetry_off),
         )
+    } else {
+        stringResource(R.string.backup_drawer_summary_unset)
+    }
+
+    val body: @Composable () -> Unit = {
         if (state.hasTarget) {
-            val fileName = state.displayName.ifBlank { BackupSerializer.DEFAULT_FILE_NAME }
-            val sizeNote = if (state.lastBackupBytes > 0) " (${((state.lastBackupBytes + 1023) / 1024).coerceAtLeast(1)} KB)" else ""
-            Text(
-                text = stringResource(R.string.backup_file_fmt, fileName + sizeNote),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = Brand.text,
-            )
             if (state.lastBackupAtMs > 0L && !state.lastBackupOk && state.lastStatusText.isNotBlank()) {
                 Text(
                     text = state.lastStatusText,
@@ -151,96 +149,102 @@ fun DriveBackupSection(
                 )
             }
             if (Brand.isStudio) {
-                StudioSwitchRow(
-                    title = stringResource(R.string.backup_auto_daily_title),
-                    checked = state.autoDailyEnabled,
-                    subtitle = stringResource(R.string.backup_auto_daily_sub),
-                    onCheckedChange = { on ->
-                        store.update { it.copy(autoDailyEnabled = on) }
-                        BackupWorker.syncSchedule(ctx)
-                    },
+                StudioButton(
+                    text = stringResource(R.string.backup_now_btn),
+                    modifier = Modifier.fillMaxWidth(),
+                    busy = busy,
+                    onClick = ::triggerBackupNow,
                 )
             } else {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.backup_auto_daily_title), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text(stringResource(R.string.backup_auto_daily_sub), fontSize = 11.sp, color = Brand.muted)
-                    }
-                    Switch(
-                        checked = state.autoDailyEnabled,
-                        onCheckedChange = { on ->
-                            store.update { it.copy(autoDailyEnabled = on) }
-                            BackupWorker.syncSchedule(ctx)
-                        },
-                        colors = brandSwitchColors(),
-                    )
+                OutlinedButton(
+                    onClick = ::triggerBackupNow,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.backup_now_btn))
                 }
             }
         }
 
-        if (Brand.isStudio) {
-            if (!state.hasTarget) {
-                StudioButton(
-                    text = stringResource(R.string.backup_choose_file_btn),
-                    modifier = Modifier.fillMaxWidth(),
-                    busy = busy,
-                    onClick = { createLauncher.launch(BackupSerializer.DEFAULT_FILE_NAME) },
+        com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+            storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_SETTINGS_DRIVE_BACKUP,
+            title = stringResource(R.string.backup_drawer_title),
+            summary = backupDrawerSummary,
+            defaultExpanded = !state.hasTarget,
+            summaryColor = if (state.hasTarget) Brand.good else Brand.energy,
+        ) {
+            Text(
+                text = stringResource(R.string.backup_desc),
+                fontSize = 12.sp,
+                color = Brand.muted,
+            )
+            if (state.hasTarget) {
+                val sizeNote = if (state.lastBackupBytes > 0) " (${((state.lastBackupBytes + 1023) / 1024).coerceAtLeast(1)} KB)" else ""
+                Text(
+                    text = stringResource(R.string.backup_file_fmt, fileName + sizeNote),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Brand.text,
                 )
-            } else {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StudioButton(
-                        text = stringResource(R.string.backup_now_btn),
-                        modifier = Modifier.weight(1f),
-                        busy = busy,
-                        onClick = ::triggerBackupNow,
+                if (Brand.isStudio) {
+                    StudioSwitchRow(
+                        title = stringResource(R.string.backup_auto_daily_title),
+                        checked = state.autoDailyEnabled,
+                        subtitle = stringResource(R.string.backup_auto_daily_sub),
+                        onCheckedChange = { on ->
+                            store.update { it.copy(autoDailyEnabled = on) }
+                            BackupWorker.syncSchedule(ctx)
+                        },
                     )
-                    StudioButton(
-                        text = stringResource(R.string.backup_change_file_btn),
-                        style = StudioButtonStyle.Tonal,
-                        enabled = !busy,
-                        onClick = { createLauncher.launch(BackupSerializer.DEFAULT_FILE_NAME) },
-                    )
+                } else {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.backup_auto_daily_title), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Text(stringResource(R.string.backup_auto_daily_sub), fontSize = 11.sp, color = Brand.muted)
+                        }
+                        Switch(
+                            checked = state.autoDailyEnabled,
+                            onCheckedChange = { on ->
+                                store.update { it.copy(autoDailyEnabled = on) }
+                                BackupWorker.syncSchedule(ctx)
+                            },
+                            colors = brandSwitchColors(),
+                        )
+                    }
                 }
             }
-            StudioButton(
-                text = stringResource(R.string.backup_restore_btn),
-                modifier = Modifier.fillMaxWidth(),
-                style = StudioButtonStyle.Outline,
-                enabled = !busy,
-                onClick = { restoreLauncher.launch(arrayOf("application/json", "*/*")) },
-            )
-        } else {
-            if (!state.hasTarget) {
+
+            if (Brand.isStudio) {
+                StudioButton(
+                    text = stringResource(if (state.hasTarget) R.string.backup_change_file_btn else R.string.backup_choose_file_btn),
+                    modifier = Modifier.fillMaxWidth(),
+                    style = if (state.hasTarget) StudioButtonStyle.Tonal else StudioButtonStyle.Primary,
+                    busy = busy && !state.hasTarget,
+                    enabled = !busy,
+                    onClick = { createLauncher.launch(BackupSerializer.DEFAULT_FILE_NAME) },
+                )
+                StudioButton(
+                    text = stringResource(R.string.backup_restore_btn),
+                    modifier = Modifier.fillMaxWidth(),
+                    style = StudioButtonStyle.Outline,
+                    enabled = !busy,
+                    onClick = { restoreLauncher.launch(arrayOf("application/json", "*/*")) },
+                )
+            } else {
                 OutlinedButton(
                     onClick = { createLauncher.launch(BackupSerializer.DEFAULT_FILE_NAME) },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(stringResource(R.string.backup_choose_file_btn))
+                    Text(stringResource(if (state.hasTarget) R.string.backup_change_file_btn else R.string.backup_choose_file_btn))
                 }
-            } else {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = ::triggerBackupNow,
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(stringResource(R.string.backup_now_btn))
-                    }
-                    OutlinedButton(
-                        onClick = { createLauncher.launch(BackupSerializer.DEFAULT_FILE_NAME) },
-                        enabled = !busy,
-                    ) {
-                        Text(stringResource(R.string.backup_change_file_btn))
-                    }
+                OutlinedButton(
+                    onClick = { restoreLauncher.launch(arrayOf("application/json", "*/*")) },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.backup_restore_btn))
                 }
-            }
-            OutlinedButton(
-                onClick = { restoreLauncher.launch(arrayOf("application/json", "*/*")) },
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.backup_restore_btn))
             }
         }
     }

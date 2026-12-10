@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="bt_sentry_title">Auto-Sentry on Bluetooth disconnect (No DK)</string>
-    <string name="bt_sentry_sub">Waits for your car to lock on its own after Bluetooth disconnects, then arms Sentry via cloud. Skipped inside exclusion zones.</string>
+    <string name="bt_sentry_sub">Waits for your car to lock after Bluetooth disconnects, then arms Sentry via Zeekr Cloud (plus 100% offline underground arming when synced with Zeekr Shortcut). Skipped inside exclusion zones.</string>
     <string name="bt_sentry_device_label">Car Bluetooth device</string>
     <string name="bt_sentry_device_auto">Auto: any paired ZEEKR* device</string>
     <string name="bt_sentry_device_auto_matched">Auto: %1$s (%2$s)</string>

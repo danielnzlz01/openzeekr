@@ -4,8 +4,8 @@
     <string name="sentry_ntfy_sub">Downloads every Sentry alert photo automatically (folding wind/leaf bursts into one quiet banner) and takes on-demand 4-camera snapshots.</string>
     <string name="sentry_ntfy_toggle">Enable Sentry ntfy bridge</string>
     <string name="sentry_ntfy_topic_label">Topic or ntfy:// link</string>
-    <string name="sentry_ntfy_topic_hint">In Zeekr Shortcut → Settings → Recording → Sentry alerts, select ntfy, tap \"ntfy topic\", and scan the QR code below.</string>
-    <string name="sentry_ntfy_car_prereq_note">Works while the head unit is awake (you\'re in the car, or parked with Sentry + Keep recording when screen goes off active).</string>
+    <string name="sentry_ntfy_topic_hint">In Zeekr Shortcut → Settings → Recording → Sentry alerts, enable ntfy, tap \"ntfy topic\", and scan the QR code below. This same link also powers Live Telemetry, Car Sync, and USB Photos.</string>
+    <string name="sentry_ntfy_car_prereq_note">Live camera snapshots work while the head unit is awake (in the car, or parked with Sentry + Keep recording when screen goes off). Telemetry &amp; logs also auto-sync over Bluetooth and publish an automatic park snapshot when you park.</string>
     <string name="sentry_ntfy_scan_qr_btn">Scan car QR</string>
     <string name="sentry_ntfy_paste_btn">Paste link</string>
     <string name="sentry_ntfy_qr_paired_toast">Paired Sentry ntfy topic (…%1$s)</string>

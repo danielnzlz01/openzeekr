@@ -93,8 +93,15 @@ fun AutoSunshadeSection(
     var liveSky by remember { mutableStateOf<CloudySkyClient.SkySnapshot?>(null) }
     var liveSkyError by remember { mutableStateOf<String?>(null) }
     var exactAlarmAllowed by remember(ctx) { mutableStateOf(AutoSunshadeScheduler.canScheduleExactAlarms(ctx)) }
-    var cloudyExpanded by remember { mutableStateOf(false) }
-    var offsetsExpanded by remember { mutableStateOf(false) }
+    val collapseStore = remember(ctx) { com.openzeekr.app.ui.UiCollapseStore.get(ctx) }
+    val (cloudyExpanded, toggleCloudyExpanded) = com.openzeekr.app.ui.rememberPersistentExpanded(
+        com.openzeekr.app.ui.UiCollapseStore.KEY_AUTO_SUNSHADE_CLOUDY,
+        false,
+    )
+    val (offsetsExpanded, toggleOffsetsExpanded) = com.openzeekr.app.ui.rememberPersistentExpanded(
+        com.openzeekr.app.ui.UiCollapseStore.KEY_AUTO_SUNSHADE_OFFSETS,
+        false,
+    )
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     androidx.compose.runtime.DisposableEffect(lifecycleOwner, ctx) {
@@ -398,7 +405,7 @@ fun AutoSunshadeSection(
                     subtitle = stringResource(R.string.auto_sunshade_cloudy_sub),
                     onCheckedChange = { on ->
                         store.update { it.copy(cloudyDayOpenEnabled = on) }
-                        if (on) cloudyExpanded = true
+                        if (on) collapseStore.setExpanded(com.openzeekr.app.ui.UiCollapseStore.KEY_AUTO_SUNSHADE_CLOUDY, true)
                     },
                 )
                 if (cfg.cloudyDayOpenEnabled) {
@@ -406,7 +413,7 @@ fun AutoSunshadeSection(
                         title = stringResource(R.string.sunshade_cloudy_drawer_title),
                         summary = cloudySummary,
                         expanded = cloudyExpanded,
-                        onToggle = { cloudyExpanded = !cloudyExpanded },
+                        onToggle = toggleCloudyExpanded,
                     ) {
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -475,7 +482,7 @@ fun AutoSunshadeSection(
                     title = stringResource(R.string.sunshade_offsets_drawer_title),
                     summary = offsetsSummary,
                     expanded = offsetsExpanded,
-                    onToggle = { offsetsExpanded = !offsetsExpanded },
+                    onToggle = toggleOffsetsExpanded,
                 ) {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -697,7 +704,7 @@ fun AutoSunshadeSection(
                             checked = cfg.cloudyDayOpenEnabled,
                             onCheckedChange = { on ->
                                 store.update { it.copy(cloudyDayOpenEnabled = on) }
-                                if (on) cloudyExpanded = true
+                                if (on) collapseStore.setExpanded(com.openzeekr.app.ui.UiCollapseStore.KEY_AUTO_SUNSHADE_CLOUDY, true)
                             },
                             colors = brandSwitchColors(),
                         )
@@ -707,7 +714,7 @@ fun AutoSunshadeSection(
                             title = stringResource(R.string.sunshade_cloudy_drawer_title),
                             summary = cloudySummary,
                             expanded = cloudyExpanded,
-                            onToggle = { cloudyExpanded = !cloudyExpanded },
+                            onToggle = toggleCloudyExpanded,
                         ) {
                             Text(
                                 stringResource(R.string.auto_sunshade_cloudy_thresh_label, cfg.cloudyMinCoverPct),
@@ -778,7 +785,7 @@ fun AutoSunshadeSection(
                         title = stringResource(R.string.sunshade_offsets_drawer_title),
                         summary = offsetsSummary,
                         expanded = offsetsExpanded,
-                        onToggle = { offsetsExpanded = !offsetsExpanded },
+                        onToggle = toggleOffsetsExpanded,
                     ) {
                         Text(
                             stringResource(R.string.auto_sunshade_sunrise_offset_label, formatOffset(cfg.sunriseOffsetMin)),

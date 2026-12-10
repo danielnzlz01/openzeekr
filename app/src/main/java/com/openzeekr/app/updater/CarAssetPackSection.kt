@@ -42,22 +42,27 @@ fun CarAssetPackSection(modifier: Modifier = Modifier) {
         }
     }
 
-    Column(
-        modifier = modifier.fillMaxWidth().padding(top = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.car_assets_title),
-            color = Brand.text,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
+    val isBusyOrError = state !is CarAssetPack.State.Idle
+    val mbStr = String.format(Locale.US, "%.1f", info.totalBytes / (1024f * 1024f))
+    val summaryText = if (info.isInstalled) {
+        val models = if (info.models.isNotEmpty()) info.models.joinToString(", ") else "—"
+        stringResource(R.string.car_assets_drawer_summary_installed_fmt, models, mbStr)
+    } else {
+        stringResource(R.string.car_assets_not_installed)
+    }
 
+    com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+        storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_SETTINGS_CAR_ASSETS,
+        title = stringResource(R.string.car_assets_title),
+        summary = summaryText,
+        defaultExpanded = !info.isInstalled || isBusyOrError,
+        modifier = modifier.padding(top = 10.dp),
+        summaryColor = if (info.isInstalled) Brand.good else Brand.energy,
+    ) {
         val statusText = if (info.isInstalled) {
-            val mb = String.format(Locale.US, "%.1f", info.totalBytes / (1024f * 1024f))
             val models = if (info.models.isNotEmpty()) info.models.joinToString(", ") else "—"
             val tag = info.tag.ifBlank { "local" }
-            stringResource(R.string.car_assets_installed_fmt, models, mb, tag)
+            stringResource(R.string.car_assets_installed_fmt, models, mbStr, tag)
         } else {
             stringResource(R.string.car_assets_not_installed)
         }

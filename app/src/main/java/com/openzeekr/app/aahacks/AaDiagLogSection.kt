@@ -112,85 +112,98 @@ fun AaDiagLogSection(
             color = Brand.muted,
         )
 
-        val logShape = RoundedCornerShape(10.dp)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 84.dp, max = if (expanded) 340.dp else 160.dp)
-                .clip(logShape)
-                .background(Brand.surface2)
-                .border(0.7.dp, Brand.cardBorder, logShape)
-                .padding(10.dp)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            Text(
-                text = if (visibleLines.isEmpty()) {
-                    stringResource(R.string.aa_diag_empty)
-                } else {
-                    visibleLines.joinToString("\n")
-                },
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.5.sp,
-                lineHeight = 14.sp,
-                color = Brand.text,
-            )
+        val diagDrawerSummary = if (lines.isEmpty()) {
+            stringResource(R.string.aa_diag_drawer_summary_empty)
+        } else {
+            stringResource(R.string.aa_diag_drawer_summary_fmt, lines.size)
         }
-
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (Brand.isStudio) {
-                StudioButton(
-                    text = stringResource(R.string.aa_diag_copy_btn),
-                    modifier = Modifier.weight(1f),
-                    style = StudioButtonStyle.Tonal,
-                    onClick = ::copyLog,
-                )
-                StudioButton(
-                    text = stringResource(R.string.aa_diag_share_btn),
-                    modifier = Modifier.weight(1f),
-                    style = StudioButtonStyle.Outline,
-                    onClick = ::shareLog,
-                )
-                StudioButton(
-                    text = stringResource(if (expanded) R.string.aa_diag_less_btn else R.string.aa_diag_more_btn),
-                    style = StudioButtonStyle.Outline,
-                    onClick = { expanded = !expanded },
-                )
-                StudioButton(
-                    text = stringResource(R.string.aa_diag_clear_btn),
-                    style = StudioButtonStyle.Outline,
-                    onClick = {
-                        AaDiagLog.clear()
-                        feedback = null
+        com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+            storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_AA_DIAG_LOG,
+            title = stringResource(R.string.aa_diag_drawer_title),
+            summary = diagDrawerSummary,
+            defaultExpanded = false,
+            summaryColor = if (lines.isEmpty()) Brand.muted else Brand.accent,
+        ) {
+            val logShape = RoundedCornerShape(10.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 84.dp, max = if (expanded) 340.dp else 160.dp)
+                    .clip(logShape)
+                    .background(Brand.surface2)
+                    .border(0.7.dp, Brand.cardBorder, logShape)
+                    .padding(10.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = if (visibleLines.isEmpty()) {
+                        stringResource(R.string.aa_diag_empty)
+                    } else {
+                        visibleLines.joinToString("\n")
                     },
-                )
-            } else {
-                GhostButton(
-                    text = stringResource(R.string.aa_diag_copy_btn),
-                    modifier = Modifier.weight(1f),
-                    tint = Brand.accent,
-                    onClick = ::copyLog,
-                )
-                GhostButton(
-                    text = stringResource(R.string.aa_diag_share_btn),
-                    modifier = Modifier.weight(1f),
-                    onClick = ::shareLog,
-                )
-                GhostButton(
-                    text = stringResource(if (expanded) R.string.aa_diag_less_btn else R.string.aa_diag_more_btn),
-                    onClick = { expanded = !expanded },
-                )
-                GhostButton(
-                    text = stringResource(R.string.aa_diag_clear_btn),
-                    onClick = {
-                        AaDiagLog.clear()
-                        feedback = null
-                    },
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.5.sp,
+                    lineHeight = 14.sp,
+                    color = Brand.text,
                 )
             }
-        }
 
-        feedback?.let { msg ->
-            Text(text = msg, fontSize = 11.5.sp, color = Brand.good, fontWeight = FontWeight.Medium)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (Brand.isStudio) {
+                    StudioButton(
+                        text = stringResource(R.string.aa_diag_copy_btn),
+                        modifier = Modifier.weight(1f),
+                        style = StudioButtonStyle.Tonal,
+                        onClick = ::copyLog,
+                    )
+                    StudioButton(
+                        text = stringResource(R.string.aa_diag_share_btn),
+                        modifier = Modifier.weight(1f),
+                        style = StudioButtonStyle.Outline,
+                        onClick = ::shareLog,
+                    )
+                    StudioButton(
+                        text = stringResource(if (expanded) R.string.aa_diag_less_btn else R.string.aa_diag_more_btn),
+                        style = StudioButtonStyle.Outline,
+                        onClick = { expanded = !expanded },
+                    )
+                    StudioButton(
+                        text = stringResource(R.string.aa_diag_clear_btn),
+                        style = StudioButtonStyle.Outline,
+                        onClick = {
+                            AaDiagLog.clear()
+                            feedback = null
+                        },
+                    )
+                } else {
+                    GhostButton(
+                        text = stringResource(R.string.aa_diag_copy_btn),
+                        modifier = Modifier.weight(1f),
+                        tint = Brand.accent,
+                        onClick = ::copyLog,
+                    )
+                    GhostButton(
+                        text = stringResource(R.string.aa_diag_share_btn),
+                        modifier = Modifier.weight(1f),
+                        onClick = ::shareLog,
+                    )
+                    GhostButton(
+                        text = stringResource(if (expanded) R.string.aa_diag_less_btn else R.string.aa_diag_more_btn),
+                        onClick = { expanded = !expanded },
+                    )
+                    GhostButton(
+                        text = stringResource(R.string.aa_diag_clear_btn),
+                        onClick = {
+                            AaDiagLog.clear()
+                            feedback = null
+                        },
+                    )
+                }
+            }
+
+            feedback?.let { msg ->
+                Text(text = msg, fontSize = 11.5.sp, color = Brand.good, fontWeight = FontWeight.Medium)
+            }
         }
     }
 

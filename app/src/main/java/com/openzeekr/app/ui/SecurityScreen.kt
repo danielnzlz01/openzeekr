@@ -361,67 +361,74 @@ private fun SentryAutoArmSection(deps: Deps) {
             )
         }
         if (showZones) {
-            Text(stringResource(R.string.sec_exclusion_zones_sentry), color = Brand.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            if (cfg.sentryExclusionZones.isEmpty()) {
-                Text(stringResource(R.string.sec_no_zones_sentry),
-                    color = Brand.faint, fontSize = 11.5.sp)
-            } else {
-                cfg.sentryExclusionZones.forEach { zone ->
-                    val isCovered = com.openzeekr.app.autosunshade.AutoSunshadeStore.isZoneCovered(
-                        zone.name,
-                        sunshadeCfg.coveredZoneNames,
-                    )
-                    Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Brand.surface2)
-                            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            PersistentCollapsibleDrawer(
+                storageKey = UiCollapseStore.KEY_SEC_SENTRY_ZONES,
+                title = stringResource(R.string.sec_exclusion_zones_sentry),
+                summary = zoneDrawerSummary(cfg.sentryExclusionZones),
+                defaultExpanded = cfg.sentryExclusionZones.isEmpty(),
+                summaryColor = if (cfg.sentryExclusionZones.isEmpty()) Brand.muted else Brand.accent,
+            ) {
+                if (cfg.sentryExclusionZones.isEmpty()) {
+                    Text(stringResource(R.string.sec_no_zones_sentry),
+                        color = Brand.faint, fontSize = 11.5.sp)
+                } else {
+                    cfg.sentryExclusionZones.forEach { zone ->
+                        val isCovered = com.openzeekr.app.autosunshade.AutoSunshadeStore.isZoneCovered(
+                            zone.name,
+                            sunshadeCfg.coveredZoneNames,
+                        )
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Brand.surface2)
+                                .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            Icon(Icons.Filled.Shield, null, tint = Brand.muted, modifier = Modifier.size(16.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(zoneTitle(zone), fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                                Text(zoneSummary(zone), color = Brand.muted, fontSize = 11.sp)
-                            }
-                            IconButton(onClick = { onRemoveZone(zone) }) {
-                                Icon(Icons.Filled.Delete, stringResource(R.string.sec_remove_zone), tint = Brand.crit, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                        if (zone.name.isNotBlank()) {
                             Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onToggleCovered(zone) }
-                                    .padding(start = 20.dp, top = 2.dp, bottom = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                androidx.compose.material3.Checkbox(
-                                    checked = isCovered,
-                                    onCheckedChange = { onToggleCovered(zone) },
-                                    modifier = Modifier.size(26.dp),
-                                )
-                                Text(
-                                    stringResource(R.string.auto_sunshade_covered_checkbox),
-                                    fontSize = 11.5.sp,
-                                    color = if (isCovered) Brand.good else Brand.muted,
-                                )
+                                Icon(Icons.Filled.Shield, null, tint = Brand.muted, modifier = Modifier.size(16.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(zoneTitle(zone), fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                                    Text(zoneSummary(zone), color = Brand.muted, fontSize = 11.sp)
+                                }
+                                IconButton(onClick = { onRemoveZone(zone) }) {
+                                    Icon(Icons.Filled.Delete, stringResource(R.string.sec_remove_zone), tint = Brand.crit, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            if (zone.name.isNotBlank()) {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onToggleCovered(zone) }
+                                        .padding(start = 20.dp, top = 2.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    androidx.compose.material3.Checkbox(
+                                        checked = isCovered,
+                                        onCheckedChange = { onToggleCovered(zone) },
+                                        modifier = Modifier.size(26.dp),
+                                    )
+                                    Text(
+                                        stringResource(R.string.auto_sunshade_covered_checkbox),
+                                        fontSize = 11.5.sp,
+                                        color = if (isCovered) Brand.good else Brand.muted,
+                                    )
+                                }
                             }
                         }
                     }
                 }
+                OutlinedButton(onClick = onAddCurrent, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
+                    Text(stringResource(R.string.sec_add_current_location))
+                }
+                OutlinedButton(onClick = onAddOnMap, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Place, null, modifier = Modifier.size(18.dp))
+                    Text(stringResource(R.string.sec_add_on_map))
+                }
+                if (msg.isNotBlank()) Text(msg, color = Brand.muted, fontSize = 11.5.sp)
             }
-            OutlinedButton(onClick = onAddCurrent, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
-                Text(stringResource(R.string.sec_add_current_location))
-            }
-            OutlinedButton(onClick = onAddOnMap, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Filled.Place, null, modifier = Modifier.size(18.dp))
-                Text(stringResource(R.string.sec_add_on_map))
-            }
-            if (msg.isNotBlank()) Text(msg, color = Brand.muted, fontSize = 11.5.sp)
         }
     }
 
@@ -510,9 +517,16 @@ fun ProximityExclusionSection(config: com.openzeekr.app.config.ConfigStore, sent
             zones = cfg.proximityExclusionZones, message = msg,
             onRemove = onRemoveZone, onAddCurrent = onAddCurrent, onAddOnMap = onAddOnMap,
             note = stringResource(R.string.sec_exclusion_zones_prox_note),
+            collapseKey = UiCollapseStore.KEY_PROX_ZONES,
         )
-    } else Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(R.string.sec_exclusion_zones_prox), color = Brand.muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    } else PersistentCollapsibleDrawer(
+        storageKey = UiCollapseStore.KEY_PROX_ZONES,
+        title = stringResource(R.string.sec_exclusion_zones_prox),
+        summary = zoneDrawerSummary(cfg.proximityExclusionZones),
+        defaultExpanded = cfg.proximityExclusionZones.isEmpty(),
+        modifier = Modifier.padding(vertical = 4.dp),
+        summaryColor = if (cfg.proximityExclusionZones.isEmpty()) Brand.muted else Brand.accent,
+    ) {
         // #42: make the scope explicit - these zones only gate OpenZeekr's OWN proximity actions, not the
         // car's built-in passive entry (which the car runs itself, ignoring these zones).
         Text(stringResource(R.string.sec_exclusion_zones_prox_note), color = Brand.faint, fontSize = 11.sp)

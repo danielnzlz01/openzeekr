@@ -3,6 +3,9 @@ package com.openzeekr.app
 import com.openzeekr.app.carbridge.CarBridgeStore
 import com.openzeekr.app.carbridge.CarLiveStatus
 import com.openzeekr.app.carbridge.CardSourceState
+import com.openzeekr.app.carbridge.ChargePortState
+import com.openzeekr.app.carbridge.ChargingStatusKind
+import com.openzeekr.app.carbridge.DoorLatchState
 import com.openzeekr.app.carbridge.FieldSource
 import com.openzeekr.app.carbridge.TelemetryMerger
 import com.openzeekr.app.carlogs.CarLogsSyncWorker
@@ -12,6 +15,7 @@ import com.openzeekr.app.net.model.ClimateStatusVo
 import com.openzeekr.app.net.model.DrivingSafetyStatusVo
 import com.openzeekr.app.net.model.ElectricStatusVo
 import com.openzeekr.app.net.model.MaintenanceStatusVo
+import com.openzeekr.app.net.model.PollutionStatusVo
 import com.openzeekr.app.net.model.PositionVo
 import com.openzeekr.app.net.model.VehicleStatusBean
 import com.openzeekr.app.sentryntfy.SentryNtfyClient
@@ -359,5 +363,155 @@ class TelemetryMergerTest {
         )
         assertEquals(FieldSource.CAR_LIVE, mergedLive.sentry?.source)
         assertEquals(3, mergedLive.sentry?.value)
+    }
+
+    @Test
+    fun doorLatchStatesAndChargePortStatesAndNewTelemetryCardsMergeCorrectly() {
+        val nowMs = 1_765_010_000_000L
+        val cloud = VehicleStatusBean(
+            updateTime = nowMs - 10_000L,
+            parkTimeMs = nowMs - 3_600_000L,
+            basicVehicleStatus = BasicVehicleStatusVo(
+                usageMode = "1",
+                engineStatus = "engine-off",
+                speed = 0,
+            ),
+            additionalVehicleStatus = AdditionalStatusVo(
+                drivingSafetyStatus = DrivingSafetyStatusVo(
+                    centralLockingStatus = "0",
+                    doorOpenStatusDriver = "1",
+                    doorLockStatusDriver = "0",
+                    doorOpenStatusPassenger = "0",
+                    doorLockStatusPassenger = "0",
+                    doorOpenStatusDriverRear = "0",
+                    doorLockStatusDriverRear = "1",
+                    doorOpenStatusPassengerRear = "0",
+                    doorLockStatusPassengerRear = "2",
+                    engineHoodOpenStatus = "0",
+                    trunkOpenStatus = "0",
+                    trunkLockStatus = "1",
+                    electricParkBrakeStatus = "1",
+                    seatBeltStatusDriver = true,
+                    seatBeltStatusPassenger = true,
+                    seatBeltStatusDriverRear = false,
+                    seatBeltStatusMidRear = false,
+                    seatBeltStatusPassengerRear = true,
+                    alarmStatus = "0",
+                ),
+                climateStatus = ClimateStatusVo(
+                    interiorTemp = "23.0",
+                    defrost = "1",
+                    steerWhlHeatingSts = "1",
+                    drvHeatSts = "2",
+                    passVentDetail = "3",
+                    airBlowerActive = true,
+                    climateOverHeatProActive = false,
+                ),
+                pollutionStatus = PollutionStatusVo(
+                    interiorPM25 = 14,
+                    interiorPM25Level = 1,
+                    relHumSts = 44,
+                ),
+                electricVehicleStatus = ElectricStatusVo(
+                    stateOfCharge = "65",
+                    distanceToEmptyOnBatteryOnly = "340",
+                    distanceToEmptyOnBattery100Soc = "520",
+                    averPowerConsumption = "17.2",
+                    chargerState = "2",
+                    statusOfChargerConnection = "1",
+                    chargeLidAcStatus = "1",
+                    chargeUAct = "400.0",
+                    chargeIAct = "16.0",
+                    acSettingCurrent = "16",
+                    timeToFullyCharged = 110,
+                    hvBatteryPreHeatingActive = true,
+                ),
+                maintenanceStatus = MaintenanceStatusVo(
+                    odometer = 14000,
+                    tyreStatusDriver = "250.0",
+                    tyreTempDriver = 28.0,
+                    tyrePreWarningDriver = false,
+                    tyreStatusPassenger = "200.0",
+                    tyreTempPassenger = 30.0,
+                    tyrePreWarningPassenger = true,
+                    lowVoltageBattery = 11.8,
+                    lowVoltageBatteryPct = 62.0,
+                    distanceToService = 14500,
+                    daysToService = 260,
+                    brakeFluidLevelStatus = "3", // Not monitored -> should map to null
+                ),
+            ),
+        )
+        val liveCar = sampleCar(
+            tsSec = (nowMs - 120_000L) / 1000L,
+            receivedAtMs = nowMs - 120_000L,
+            transport = "park_snap",
+        ).copy(pwrFlow = 0x24010115) // Regen
+
+        val mLhd = TelemetryMerger.merge(car = liveCar, cloud = cloud, nowMs = nowMs, rightHandDrive = false)
+
+        // 3-state doors + trunk
+        assertEquals(DoorLatchState.OPEN, mLhd.doorDriverState?.value)
+        assertEquals(DoorLatchState.CLOSED_UNLOCKED, mLhd.doorPassengerState?.value)
+        assertEquals(DoorLatchState.CLOSED_LOCKED, mLhd.doorRearLeftState?.value)
+        assertEquals(DoorLatchState.CLOSED_LOCKED, mLhd.doorRearRightState?.value)
+        assertEquals(DoorLatchState.CLOSED_LOCKED, mLhd.trunkState?.value)
+
+        // 4-state charge port & charging session
+        assertEquals(ChargePortState.CHARGING, mLhd.chargePortState?.value)
+        assertEquals(ChargingStatusKind.CHARGING, mLhd.chargingState?.value)
+        assertEquals(3, mLhd.chargePhases)
+        assertFalse(mLhd.chargeIsDc)
+        assertEquals(16, mLhd.acCurrentLimitA?.value)
+        assertEquals("1h 50m", mLhd.timeToFullLabel?.value)
+        assertEquals(520, mLhd.range100SocKm?.value)
+        assertEquals(17.2, mLhd.avgConsumption!!.value, 0.01)
+        assertEquals(true, mLhd.hvBattPreheat?.value)
+        assertEquals(0x24010115, mLhd.pwrFlow?.value)
+
+        // Security extras
+        assertEquals(true, mLhd.parkBrakeEngaged?.value)
+        assertEquals("PARKED", mLhd.usageMode?.value)
+        assertEquals(nowMs - 3_600_000L, mLhd.parkedSinceMs?.value)
+        assertNull("normal alarmStatus=0 stays null so no alarm chip is shown", mLhd.alarmTriggered)
+        val cloudAlarm = cloud.copy(
+            additionalVehicleStatus = cloud.additionalVehicleStatus?.copy(
+                drivingSafetyStatus = cloud.additionalVehicleStatus?.drivingSafetyStatus?.copy(alarmStatus = "1"),
+            ),
+        )
+        assertEquals(true, TelemetryMerger.merge(car = liveCar, cloud = cloudAlarm, nowMs = nowMs).alarmTriggered?.value)
+
+        // Climate & Air Quality
+        assertEquals(true, mLhd.defrostOn?.value)
+        assertEquals(true, mLhd.steerHeatOn?.value)
+        assertEquals(2, mLhd.seatDriverComfort?.value?.heatLevel)
+        assertEquals(3, mLhd.seatPassengerComfort?.value?.ventLevel)
+        assertEquals(14, mLhd.pm25?.value)
+        assertEquals(1, mLhd.pm25Level?.value)
+        assertEquals(44, mLhd.humidityPct?.value)
+        assertEquals(true, mLhd.airBlowerActive?.value)
+        assertEquals(false, mLhd.overheatProtActive?.value)
+
+        // Tires & Vehicle Health (LHD vs RHD swap + brake fluid "3" hidden)
+        assertTrue(mLhd.hasTiresHealthCard)
+        assertEquals(250.0, mLhd.tireFL!!.value.pressureKpa!!, 0.01)
+        assertEquals(200.0, mLhd.tireFR!!.value.pressureKpa!!, 0.01)
+        assertTrue(mLhd.tireFR!!.value.pressureWarn)
+        assertEquals(11.8, mLhd.aux12vVolts!!.value, 0.01)
+        assertEquals(62, mLhd.aux12vPct?.value)
+        assertEquals(14500, mLhd.serviceKm?.value)
+        assertEquals(260, mLhd.serviceDays?.value)
+        assertNull("brakeFluidLevelStatus=3 must not show a bogus chip", mLhd.brakeFluidOk)
+
+        val mRhd = TelemetryMerger.merge(car = liveCar, cloud = cloud, nowMs = nowMs, rightHandDrive = true)
+        assertEquals(200.0, mRhd.tireFL!!.value.pressureKpa!!, 0.01)
+        assertEquals(250.0, mRhd.tireFR!!.value.pressureKpa!!, 0.01)
+
+        // All 5 seatbelts
+        assertEquals(true, mLhd.drvBelt?.value)
+        assertEquals(true, mLhd.pasBelt?.value)
+        assertEquals(false, mLhd.rlBelt?.value)
+        assertEquals(false, mLhd.rcBelt?.value)
+        assertEquals(true, mLhd.rrBelt?.value)
     }
 }

@@ -231,50 +231,67 @@ fun ParkedDrainSection(
             }
         }
 
-        val settingsBody: @Composable () -> Unit = {
-            StudioSwitchRow(
-                title = stringResource(R.string.drain_alert_toggle),
-                checked = cfg.highDrainAlertEnabled,
-                subtitle = stringResource(R.string.drain_alert_sub),
-                onCheckedChange = { on -> store.update { it.copy(highDrainAlertEnabled = on) } },
+        val drainCfgSummary = if (cfg.highDrainAlertEnabled) {
+            stringResource(
+                R.string.drain_cfg_drawer_summary_on_fmt,
+                String.format(Locale.US, "%.1f", cfg.highDrainPctPerHour),
+                cfg.batteryCapacityKwh,
             )
-            if (cfg.highDrainAlertEnabled) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(stringResource(R.string.drain_alert_thresh_label), fontSize = 12.5.sp, color = Brand.muted)
-                        Text(
-                            String.format(Locale.US, "%.1f%%/h", cfg.highDrainPctPerHour),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Brand.text,
+        } else {
+            stringResource(R.string.drain_cfg_drawer_summary_off_fmt, cfg.batteryCapacityKwh)
+        }
+
+        val settingsBody: @Composable () -> Unit = {
+            com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_TRACK_DRAIN_CFG,
+                title = stringResource(R.string.drain_cfg_drawer_title),
+                summary = drainCfgSummary,
+                defaultExpanded = false,
+            ) {
+                StudioSwitchRow(
+                    title = stringResource(R.string.drain_alert_toggle),
+                    checked = cfg.highDrainAlertEnabled,
+                    subtitle = stringResource(R.string.drain_alert_sub),
+                    onCheckedChange = { on -> store.update { it.copy(highDrainAlertEnabled = on) } },
+                )
+                if (cfg.highDrainAlertEnabled) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(stringResource(R.string.drain_alert_thresh_label), fontSize = 12.5.sp, color = Brand.muted)
+                            Text(
+                                String.format(Locale.US, "%.1f%%/h", cfg.highDrainPctPerHour),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Brand.text,
+                            )
+                        }
+                        StudioSlider(
+                            value = cfg.highDrainPctPerHour.toFloat(),
+                            onValueChange = { v ->
+                                val snapped = ((v * 2f).roundToInt() / 2.0)
+                                store.update { it.copy(highDrainPctPerHour = snapped) }
+                            },
+                            valueRange = ParkedDrainStore.MIN_ALERT_PCT_PER_HR.toFloat()..ParkedDrainStore.MAX_ALERT_PCT_PER_HR.toFloat(),
+                            steps = 8,
                         )
                     }
+                }
+
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(stringResource(R.string.drain_battery_size_label), fontSize = 12.5.sp, color = Brand.muted)
+                        Text("${cfg.batteryCapacityKwh} kWh", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
+                    }
                     StudioSlider(
-                        value = cfg.highDrainPctPerHour.toFloat(),
+                        value = cfg.batteryCapacityKwh.toFloat(),
                         onValueChange = { v ->
-                            val snapped = ((v * 2f).roundToInt() / 2.0)
-                            store.update { it.copy(highDrainPctPerHour = snapped) }
+                            val snapped = (v / 5f).roundToInt() * 5
+                            store.update { it.copy(batteryCapacityKwh = snapped) }
                         },
-                        valueRange = ParkedDrainStore.MIN_ALERT_PCT_PER_HR.toFloat()..ParkedDrainStore.MAX_ALERT_PCT_PER_HR.toFloat(),
-                        steps = 8,
+                        valueRange = ParkedDrainStore.MIN_BATTERY_KWH.toFloat()..ParkedDrainStore.MAX_BATTERY_KWH.toFloat(),
+                        steps = 12,
                     )
                 }
-            }
-
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(stringResource(R.string.drain_battery_size_label), fontSize = 12.5.sp, color = Brand.muted)
-                    Text("${cfg.batteryCapacityKwh} kWh", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
-                }
-                StudioSlider(
-                    value = cfg.batteryCapacityKwh.toFloat(),
-                    onValueChange = { v ->
-                        val snapped = (v / 5f).roundToInt() * 5
-                        store.update { it.copy(batteryCapacityKwh = snapped) }
-                    },
-                    valueRange = ParkedDrainStore.MIN_BATTERY_KWH.toFloat()..ParkedDrainStore.MAX_BATTERY_KWH.toFloat(),
-                    steps = 12,
-                )
             }
         }
 
@@ -440,44 +457,60 @@ fun ParkedDrainSection(
                             GhostButton(stringResource(R.string.drain_clear), Modifier.weight(0.6f)) { showClearConfirm = true }
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.drain_alert_toggle), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                            Text(stringResource(R.string.drain_alert_sub), color = Brand.muted, fontSize = 11.sp)
-                        }
-                        Switch(
-                            checked = cfg.highDrainAlertEnabled,
-                            onCheckedChange = { on -> store.update { it.copy(highDrainAlertEnabled = on) } },
-                            colors = brandSwitchColors(),
+                    val drainCfgSummaryClassic = if (cfg.highDrainAlertEnabled) {
+                        stringResource(
+                            R.string.drain_cfg_drawer_summary_on_fmt,
+                            String.format(Locale.US, "%.1f", cfg.highDrainPctPerHour),
+                            cfg.batteryCapacityKwh,
                         )
+                    } else {
+                        stringResource(R.string.drain_cfg_drawer_summary_off_fmt, cfg.batteryCapacityKwh)
                     }
-                    if (cfg.highDrainAlertEnabled) {
+                    com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                        storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_TRACK_DRAIN_CFG,
+                        title = stringResource(R.string.drain_cfg_drawer_title),
+                        summary = drainCfgSummaryClassic,
+                        defaultExpanded = false,
+                    ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(stringResource(R.string.drain_alert_toggle), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                Text(stringResource(R.string.drain_alert_sub), color = Brand.muted, fontSize = 11.sp)
+                            }
+                            Switch(
+                                checked = cfg.highDrainAlertEnabled,
+                                onCheckedChange = { on -> store.update { it.copy(highDrainAlertEnabled = on) } },
+                                colors = brandSwitchColors(),
+                            )
+                        }
+                        if (cfg.highDrainAlertEnabled) {
+                            Text(
+                                "${stringResource(R.string.drain_alert_thresh_label)}: ${String.format(Locale.US, "%.1f%%/h", cfg.highDrainPctPerHour)}",
+                                fontSize = 12.sp,
+                                color = Brand.muted,
+                            )
+                            Slider(
+                                value = cfg.highDrainPctPerHour.toFloat(),
+                                onValueChange = { v ->
+                                    val snapped = ((v * 2f).roundToInt() / 2.0)
+                                    store.update { it.copy(highDrainPctPerHour = snapped) }
+                                },
+                                valueRange = ParkedDrainStore.MIN_ALERT_PCT_PER_HR.toFloat()..ParkedDrainStore.MAX_ALERT_PCT_PER_HR.toFloat(),
+                                steps = 8,
+                            )
+                        }
                         Text(
-                            "${stringResource(R.string.drain_alert_thresh_label)}: ${String.format(Locale.US, "%.1f%%/h", cfg.highDrainPctPerHour)}",
+                            "${stringResource(R.string.drain_battery_size_label)}: ${cfg.batteryCapacityKwh} kWh",
                             fontSize = 12.sp,
                             color = Brand.muted,
                         )
                         Slider(
-                            value = cfg.highDrainPctPerHour.toFloat(),
-                            onValueChange = { v ->
-                                val snapped = ((v * 2f).roundToInt() / 2.0)
-                                store.update { it.copy(highDrainPctPerHour = snapped) }
-                            },
-                            valueRange = ParkedDrainStore.MIN_ALERT_PCT_PER_HR.toFloat()..ParkedDrainStore.MAX_ALERT_PCT_PER_HR.toFloat(),
-                            steps = 8,
+                            value = cfg.batteryCapacityKwh.toFloat(),
+                            onValueChange = { v -> store.update { it.copy(batteryCapacityKwh = (v / 5f).roundToInt() * 5) } },
+                            valueRange = ParkedDrainStore.MIN_BATTERY_KWH.toFloat()..ParkedDrainStore.MAX_BATTERY_KWH.toFloat(),
+                            steps = 12,
                         )
                     }
-                    Text(
-                        "${stringResource(R.string.drain_battery_size_label)}: ${cfg.batteryCapacityKwh} kWh",
-                        fontSize = 12.sp,
-                        color = Brand.muted,
-                    )
-                    Slider(
-                        value = cfg.batteryCapacityKwh.toFloat(),
-                        onValueChange = { v -> store.update { it.copy(batteryCapacityKwh = (v / 5f).roundToInt() * 5) } },
-                        valueRange = ParkedDrainStore.MIN_BATTERY_KWH.toFloat()..ParkedDrainStore.MAX_BATTERY_KWH.toFloat(),
-                        steps = 12,
-                    )
                 }
             }
         }

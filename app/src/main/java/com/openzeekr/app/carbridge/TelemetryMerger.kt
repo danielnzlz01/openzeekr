@@ -2,6 +2,7 @@ package com.openzeekr.app.carbridge
 
 import com.openzeekr.app.net.model.VehicleStatusBean
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -26,6 +27,49 @@ enum class CardSourceState {
     EMPTY,
 }
 
+/** Combined open + lock state for side doors and trunk. */
+enum class DoorLatchState {
+    OPEN,
+    CLOSED_UNLOCKED,
+    CLOSED_LOCKED,
+    CLOSED,
+}
+
+/** Rich charge port flap + cable + charging state. */
+enum class ChargePortState {
+    CHARGING,
+    PLUGGED_IN,
+    OPEN,
+    CLOSED,
+}
+
+/** Normalized high-voltage charging state. */
+enum class ChargingStatusKind {
+    CHARGING,
+    SCHEDULED,
+    COMPLETE,
+    PLUGGED_IN,
+    UNPLUGGED,
+}
+
+/** Single-corner TPMS reading from Zeekr Cloud. */
+data class TireReading(
+    val pressureKpa: Double?,
+    val tempC: Double?,
+    val pressureWarn: Boolean = false,
+    val tempWarn: Boolean = false,
+) {
+    val hasWarning: Boolean get() = pressureWarn || tempWarn
+}
+
+/** Single-seat thermal comfort reading (heat level 0..3, vent level 0..3). */
+data class SeatComfortReading(
+    val heatLevel: Int = 0,
+    val ventLevel: Int = 0,
+) {
+    val isActive: Boolean get() = heatLevel > 0 || ventLevel > 0
+}
+
 data class SourcedValue<T>(
     val value: T,
     val source: FieldSource,
@@ -46,19 +90,29 @@ data class MergedTelemetry(
     val cloudStatus: VehicleStatusBean?,
     val cloudTimestampMs: Long,
     val cloudAvailable: Boolean,
-    // Security
+    // Security & Access
     val locked: SourcedValue<Boolean>?,
     val sentry: SourcedValue<Int>?,
     val valetActive: SourcedValue<Boolean>?,
     val ign: SourcedValue<String>?,
+    val parkBrakeEngaged: SourcedValue<Boolean>? = null,
+    val usageMode: SourcedValue<String>? = null,
+    val parkedSinceMs: SourcedValue<Long>? = null,
+    val alarmTriggered: SourcedValue<Boolean>? = null,
     // Exterior & Doors
     val doorDriverOpen: SourcedValue<Boolean>?,
     val doorPassengerOpen: SourcedValue<Boolean>?,
     val doorRearLeftOpen: SourcedValue<Boolean>?,
     val doorRearRightOpen: SourcedValue<Boolean>?,
+    val doorDriverState: SourcedValue<DoorLatchState>? = null,
+    val doorPassengerState: SourcedValue<DoorLatchState>? = null,
+    val doorRearLeftState: SourcedValue<DoorLatchState>? = null,
+    val doorRearRightState: SourcedValue<DoorLatchState>? = null,
     val frunkOpen: SourcedValue<Boolean>?,
     val trunkOpen: SourcedValue<Boolean>?,
+    val trunkState: SourcedValue<DoorLatchState>? = null,
     val chargePortOpen: SourcedValue<Boolean>?,
+    val chargePortState: SourcedValue<ChargePortState>? = null,
     val mirrorsFolded: SourcedValue<Boolean>?,
     // Windows & Sunshade
     val shadePct: SourcedValue<Int>?,
@@ -66,7 +120,7 @@ data class MergedTelemetry(
     val winFR: SourcedValue<Int>?,
     val winRL: SourcedValue<Int>?,
     val winRR: SourcedValue<Int>?,
-    // Climate & Temps
+    // Climate & Air Quality (no fragrance)
     val cabinC: SourcedValue<Double>?,
     val outC: SourcedValue<Double>?,
     val battC: SourcedValue<Double>?,
@@ -74,16 +128,53 @@ data class MergedTelemetry(
     val hvacDrvC: SourcedValue<Double>?,
     val hvacPasC: SourcedValue<Double>?,
     val circ: SourcedValue<Int>?,
-    // Powertrain
+    val defrostOn: SourcedValue<Boolean>? = null,
+    val steerHeatOn: SourcedValue<Boolean>? = null,
+    val seatDriverComfort: SourcedValue<SeatComfortReading>? = null,
+    val seatPassengerComfort: SourcedValue<SeatComfortReading>? = null,
+    val seatRearLeftComfort: SourcedValue<SeatComfortReading>? = null,
+    val seatRearRightComfort: SourcedValue<SeatComfortReading>? = null,
+    val pm25: SourcedValue<Int>? = null,
+    val pm25Level: SourcedValue<Int>? = null,
+    val humidityPct: SourcedValue<Int>? = null,
+    val overheatProtActive: SourcedValue<Boolean>? = null,
+    val airBlowerActive: SourcedValue<Boolean>? = null,
+    // Powertrain & Charging
     val soc: SourcedValue<Int>?,
     val rangeKm: SourcedValue<Int>?,
+    val range100SocKm: SourcedValue<Int>? = null,
     val odoKm: SourcedValue<Int>?,
     val gear: SourcedValue<String>?,
     val speedKmh: SourcedValue<Int>?,
     val driveMode: SourcedValue<Int>?,
-    // Cabin & Lights (Car-only)
+    val pwrFlow: SourcedValue<Int>? = null,
+    val avgConsumption: SourcedValue<Double>? = null,
+    val chargingState: SourcedValue<ChargingStatusKind>? = null,
+    val chargePowerKw: SourcedValue<Double>? = null,
+    val chargePhases: Int? = null,
+    val chargeIsDc: Boolean = false,
+    val chargeVolts: SourcedValue<Int>? = null,
+    val chargeAmps: SourcedValue<Double>? = null,
+    val acCurrentLimitA: SourcedValue<Int>? = null,
+    val timeToFullLabel: SourcedValue<String>? = null,
+    val hvBattPreheat: SourcedValue<Boolean>? = null,
+    // Tires & Vehicle Health
+    val tireFL: SourcedValue<TireReading>? = null,
+    val tireFR: SourcedValue<TireReading>? = null,
+    val tireRL: SourcedValue<TireReading>? = null,
+    val tireRR: SourcedValue<TireReading>? = null,
+    val aux12vVolts: SourcedValue<Double>? = null,
+    val aux12vPct: SourcedValue<Int>? = null,
+    val serviceKm: SourcedValue<Int>? = null,
+    val serviceDays: SourcedValue<Int>? = null,
+    val brakeFluidOk: SourcedValue<Boolean>? = null,
+    // Cabin & Lights
     val seatsMask: SourcedValue<Int>?,
     val drvBelt: SourcedValue<Boolean>?,
+    val pasBelt: SourcedValue<Boolean>? = null,
+    val rlBelt: SourcedValue<Boolean>? = null,
+    val rcBelt: SourcedValue<Boolean>? = null,
+    val rrBelt: SourcedValue<Boolean>? = null,
     val lightsMask: SourcedValue<Int>?,
     // Head Unit
     val screenOn: SourcedValue<Boolean>?,
@@ -99,11 +190,14 @@ data class MergedTelemetry(
         get() = carStatus != null || cloudStatus != null
 
     val hasSecurityCard: Boolean
-        get() = locked != null || sentry != null || valetActive != null || ign != null
+        get() = locked != null || sentry != null || valetActive != null || ign != null ||
+            parkBrakeEngaged != null || usageMode != null || parkedSinceMs != null || alarmTriggered != null
 
     val hasDoorsCard: Boolean
-        get() = doorDriverOpen != null || doorPassengerOpen != null || doorRearLeftOpen != null ||
-            doorRearRightOpen != null || frunkOpen != null || trunkOpen != null ||
+        get() = doorDriverState != null || doorPassengerState != null || doorRearLeftState != null ||
+            doorRearRightState != null || doorDriverOpen != null || doorPassengerOpen != null ||
+            doorRearLeftOpen != null || doorRearRightOpen != null || frunkOpen != null ||
+            trunkState != null || trunkOpen != null || chargePortState != null ||
             chargePortOpen != null || mirrorsFolded != null
 
     val hasWindowsCard: Boolean
@@ -111,14 +205,24 @@ data class MergedTelemetry(
 
     val hasClimateCard: Boolean
         get() = cabinC != null || outC != null || battC != null || hvacOn != null ||
-            hvacDrvC != null || hvacPasC != null || circ != null
+            hvacDrvC != null || hvacPasC != null || circ != null || defrostOn != null ||
+            steerHeatOn != null || seatDriverComfort != null || seatPassengerComfort != null ||
+            seatRearLeftComfort != null || seatRearRightComfort != null || pm25 != null ||
+            humidityPct != null || overheatProtActive != null || airBlowerActive != null
 
     val hasPowertrainCard: Boolean
-        get() = soc != null || rangeKm != null || odoKm != null || gear != null ||
-            speedKmh != null || driveMode != null
+        get() = soc != null || rangeKm != null || range100SocKm != null || odoKm != null ||
+            gear != null || speedKmh != null || driveMode != null || pwrFlow != null ||
+            avgConsumption != null || chargingState != null || chargePowerKw != null ||
+            hvBattPreheat != null
+
+    val hasTiresHealthCard: Boolean
+        get() = tireFL != null || tireFR != null || tireRL != null || tireRR != null ||
+            aux12vVolts != null || serviceKm != null || serviceDays != null || brakeFluidOk != null
 
     val hasCabinLightsCard: Boolean
-        get() = seatsMask != null || drvBelt != null || lightsMask != null
+        get() = seatsMask != null || drvBelt != null || pasBelt != null || rlBelt != null ||
+            rcBelt != null || rrBelt != null || lightsMask != null
 
     val hasHeadUnitCard: Boolean
         get() = screenOn != null || recording != null || btBridge != null ||
@@ -201,6 +305,7 @@ object TelemetryMerger {
         nowMs: Long = System.currentTimeMillis(),
         cloudControlState: Map<String, String>? = null,
         cloudControlStateTsMs: Long = 0L,
+        rightHandDrive: Boolean = false,
     ): MergedTelemetry {
         val carTsMs = car?.let { CarBridgeStore.effectiveTimestampMs(it) } ?: 0L
         val carIsLive = car != null && car.isFresh(nowMs) && car.transport != "park_snap"
@@ -221,15 +326,40 @@ object TelemetryMerger {
         val maint = add?.maintenanceStatus
         val running = add?.runningStatus
         val behaviour = add?.drivingBehaviourStatus
+        val pollution = add?.pollutionStatus
 
         fun <T> carOnly(value: T?): SourcedValue<T>? =
             value?.let { SourcedValue(it, if (carIsLive) FieldSource.CAR_LIVE else FieldSource.CAR_CACHED, carTsMs) }
 
+        fun <T> cloudOnly(value: T?): SourcedValue<T>? =
+            value?.let { SourcedValue(it, FieldSource.CLOUD_LIVE, cloudTsMs) }
+
         fun <T> hybrid(carVal: T?, cloudVal: T?): SourcedValue<T>? =
             resolveField(carVal, cloudVal, carTsMs, cloudTsMs, carIsLive)
 
-        // Cloud field extractors
-        val cloudLocked = safety?.centralLockingStatus?.trim()?.takeIf { it.isNotEmpty() }?.let { it == "1" }
+        fun parseCloudLock(raw: String?): Boolean? = raw?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            when (it) {
+                "1", "2" -> true
+                "0" -> false
+                else -> null
+            }
+        }
+
+        fun parseCloudDoorOpen(raw: String?): Boolean? =
+            raw?.trim()?.takeIf { it.isNotEmpty() }?.let { it != "0" }
+
+        fun buildLatchState(open: Boolean?, locked: Boolean?): DoorLatchState? {
+            if (open == null && locked == null) return null
+            return when {
+                open == true -> DoorLatchState.OPEN
+                locked == true -> DoorLatchState.CLOSED_LOCKED
+                locked == false -> DoorLatchState.CLOSED_UNLOCKED
+                else -> DoorLatchState.CLOSED
+            }
+        }
+
+        // Security & Access
+        val cloudLocked = parseCloudLock(safety?.centralLockingStatus)
         val cloudSentry = cloudControlState?.get("vstdModeState")?.trim()?.let { raw ->
             when {
                 raw == "1" || raw.equals("true", ignoreCase = true) -> 2
@@ -239,21 +369,81 @@ object TelemetryMerger {
         }
         val cloudIgn = basic?.engineStatus?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
             when (raw.lowercase(Locale.ROOT)) {
-                "engine-off", "off", "0" -> "OFF"
+                "engine-off", "engine_off", "off", "0" -> "OFF"
                 "acc" -> "ACC"
-                "engine-on", "running", "on", "driving", "1" -> if ((basic.speed ?: 0) > 0) "DRIVING" else "ON"
+                "engine-on", "engine_running", "running", "on", "driving", "1" ->
+                    if ((basic.speed ?: 0) > 0) "DRIVING" else "ON"
                 else -> raw.uppercase(Locale.ROOT)
             }
         }
-        fun parseCloudDoor(raw: String?): Boolean? =
-            raw?.trim()?.takeIf { it.isNotEmpty() }?.let { it != "0" }
+        val cloudParkBrake = safety?.electricParkBrakeStatus?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            when (it) {
+                "1" -> true
+                "0" -> false
+                else -> null
+            }
+        }
+        val cloudUsageMode = basic?.usageMode?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+            when (raw.uppercase(Locale.ROOT)) {
+                "0" -> "DEEP_SLEEP"
+                "1" -> "PARKED"
+                "2" -> "CONVENIENCE"
+                "3" -> "ACTIVE"
+                "4" -> "READY"
+                "13", "DRIVING" -> "DRIVING"
+                else -> raw
+            }
+        }
+        val isDrivingNow = (carIsLive && ((car?.speedKmh ?: 0) > 0 || car?.gear?.let { it != "P" && it.isNotBlank() } == true)) ||
+            (!carIsLive && ((basic?.speed ?: 0) > 0 || cloudUsageMode == "DRIVING"))
+        val cloudParkedSince = cloud?.parkTimeMs?.takeIf { it > 0L && it <= nowMs && !isDrivingNow }
+        val cloudAlarmTriggered = run {
+            val alrm = safety?.alarmStatus?.trim()?.takeIf { it.isNotEmpty() }
+            val crash = safety?.srsCrashStatus?.trim()?.takeIf { it.isNotEmpty() }
+            when {
+                (alrm != null && alrm != "0") || (crash != null && crash != "0") -> true
+                else -> null
+            }
+        }
 
-        val cloudChargePort = if (elec != null && (elec.chargeLidAcStatus != null || elec.chargeLidDcAcStatus != null)) {
+        // Doors & Trunk (3-state: Open / Closed · Unlocked / Locked)
+        val cloudDrvOpen = parseCloudDoorOpen(safety?.doorOpenStatusDriver)
+        val cloudPasOpen = parseCloudDoorOpen(safety?.doorOpenStatusPassenger)
+        val cloudRlOpen = parseCloudDoorOpen(safety?.doorOpenStatusDriverRear)
+        val cloudRrOpen = parseCloudDoorOpen(safety?.doorOpenStatusPassengerRear)
+        val cloudFrunkOpen = parseCloudDoorOpen(safety?.engineHoodOpenStatus)
+        val cloudTrunkOpen = parseCloudDoorOpen(safety?.trunkOpenStatus)
+
+        val cloudDrvLatch = buildLatchState(cloudDrvOpen, parseCloudLock(safety?.doorLockStatusDriver) ?: cloudLocked)
+        val cloudPasLatch = buildLatchState(cloudPasOpen, parseCloudLock(safety?.doorLockStatusPassenger) ?: cloudLocked)
+        val cloudRlLatch = buildLatchState(cloudRlOpen, parseCloudLock(safety?.doorLockStatusDriverRear) ?: cloudLocked)
+        val cloudRrLatch = buildLatchState(cloudRrOpen, parseCloudLock(safety?.doorLockStatusPassengerRear) ?: cloudLocked)
+        val cloudTrunkLatch = buildLatchState(cloudTrunkOpen, parseCloudLock(safety?.trunkLockStatus) ?: cloudLocked)
+
+        val carDrvLatch = car?.let { buildLatchState(it.doorDriverOpen, it.locked) }
+        val carPasLatch = car?.let { buildLatchState(it.doorPassengerOpen, it.locked) }
+        val carRlLatch = car?.let { buildLatchState(it.doorRearLeftOpen, it.locked) }
+        val carRrLatch = car?.let { buildLatchState(it.doorRearRightOpen, it.locked) }
+        val carTrunkLatch = car?.let { buildLatchState(it.trunkOpen, it.locked) }
+
+        val cloudChargePortOpen = if (elec != null && (elec.chargeLidAcStatus != null || elec.chargeLidDcAcStatus != null)) {
             elec.chargePortOpen
         } else {
             null
         }
-        // Zeekr 7X reports electric sunshade via curtainPos (0..100; 101 = not reported) / curtainOpenStatus ("1"=closed, "2"=open)
+        val cloudChargePortState: ChargePortState? = when {
+            elec == null -> null
+            elec.chargingActive -> ChargePortState.CHARGING
+            elec.pluggedIn -> ChargePortState.PLUGGED_IN
+            cloudChargePortOpen == true -> ChargePortState.OPEN
+            cloudChargePortOpen == false -> ChargePortState.CLOSED
+            else -> null
+        }
+        val carChargePortState: ChargePortState? = car?.chargePortOpen?.let { isOpen ->
+            if (isOpen) ChargePortState.OPEN else ChargePortState.CLOSED
+        }
+
+        // Windows & Sunshade
         val rawCurtainPos = climate?.curtainPos?.trim()
         val cloudShadePct = rawCurtainPos?.toIntOrNull()?.takeIf { it in 0..100 }
             ?: (if (rawCurtainPos != "101") {
@@ -272,15 +462,42 @@ object TelemetryMerger {
         val cloudWinRL = climate?.winPosDriverRear?.trim()?.toIntOrNull()?.takeIf { it in 0..100 }
         val cloudWinRR = climate?.winPosPassengerRear?.trim()?.toIntOrNull()?.takeIf { it in 0..100 }
 
+        // Climate & Air Quality (no fragrance)
         val cloudCabinC = climate?.interiorTemp?.trim()?.toDoubleOrNull()?.takeIf { it in -50.0..95.0 }
         val cloudOutC = climate?.exteriorTemp?.trim()?.toDoubleOrNull()?.takeIf { it in -50.0..95.0 }
         val cloudHvacOn = climate?.preClimateActive
         val cloudSetTemp = climate?.crSetTemp?.trim()?.toDoubleOrNull()?.takeIf { it in 14.0..35.0 }
+        val cloudDefrostOn = climate?.defrost?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            it == "1" || it.equals("true", ignoreCase = true)
+        }
+        val cloudSteerHeatOn = climate?.steerWhlHeatingSts?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            when (it.lowercase(Locale.ROOT)) {
+                "1", "true" -> true
+                "0", "2", "false" -> false
+                else -> null
+            }
+        }
+        fun seatComfort(heatRaw: String?, ventRaw: String?): SeatComfortReading? {
+            val h = heatRaw?.trim()?.toIntOrNull()?.takeIf { it in 0..3 }
+            val v = ventRaw?.trim()?.toIntOrNull()?.takeIf { it in 0..3 }
+            if (h == null && v == null) return null
+            return SeatComfortReading(heatLevel = h ?: 0, ventLevel = v ?: 0)
+        }
+        val cloudSeatDrv = seatComfort(climate?.drvHeatSts, climate?.drvVentDetail)
+        val cloudSeatPas = seatComfort(climate?.passHeatingSts, climate?.passVentDetail)
+        val cloudSeatRl = seatComfort(climate?.rlHeatingSts, climate?.rlVentDetail)
+        val cloudSeatRr = seatComfort(climate?.rrHeatingSts, climate?.rrVentDetail)
+        val cloudPm25 = pollution?.interiorPM25?.takeIf { it in 0..999 }
+        val cloudPm25Level = pollution?.interiorPM25Level?.takeIf { it in 0..4 }
+        val cloudHumidity = pollution?.relHumSts?.takeIf { it in 0..100 }
 
+        // Powertrain & Charging
         val cloudSoc = (elec?.stateOfCharge?.takeIf { it.isNotBlank() } ?: elec?.chargeLevel)
             ?.trim()?.toDoubleOrNull()?.roundToInt()?.takeIf { it in 0..100 }
         val cloudRange = (elec?.distanceToEmptyOnBatteryOnly?.takeIf { it.isNotBlank() && it != "0" }
             ?: basic?.distanceToEmpty)
+            ?.trim()?.toDoubleOrNull()?.roundToInt()?.takeIf { it > 0 }
+        val cloudRange100 = elec?.distanceToEmptyOnBattery100Soc
             ?.trim()?.toDoubleOrNull()?.roundToInt()?.takeIf { it > 0 }
         val cloudOdo = maint?.odometer?.takeIf { it > 0 }
         val cloudSpeed = basic?.speed?.takeIf { it >= 0 }
@@ -293,6 +510,84 @@ object TelemetryMerger {
                 else -> null
             }
         }
+        val cloudChargingState: ChargingStatusKind? = elec?.let { e ->
+            val cs = e.chargerState?.trim()?.toIntOrNull()
+            when {
+                e.chargingActive -> ChargingStatusKind.CHARGING
+                cs == 6 || e.bookChargeSts == "1" -> ChargingStatusKind.SCHEDULED
+                cs == 4 || cs == 26 -> ChargingStatusKind.COMPLETE
+                e.pluggedIn -> ChargingStatusKind.PLUGGED_IN
+                e.chargerState != null || e.statusOfChargerConnection != null || e.dcDcConnectStatus != null ->
+                    ChargingStatusKind.UNPLUGGED
+                else -> null
+            }
+        }
+        val cloudChargePowerKw = elec?.chargePowerW?.takeIf { it > 0.0 }?.let { it / 1000.0 }
+        val cloudChargeVolts = elec?.let { e ->
+            val rawV = if (e.isDcCharging) e.dcChargePileUAct else e.chargeUAct
+            rawV?.trim()?.toDoubleOrNull()?.let { abs(it).roundToInt() }?.takeIf { it > 0 }
+        }
+        val cloudChargeAmps = elec?.let { e ->
+            val rawA = if (e.isDcCharging) e.dcChargePileIAct else e.chargeIAct
+            rawA?.trim()?.toDoubleOrNull()?.let { abs(it) }?.takeIf { it > 0.0 }
+        }
+        val cloudAcLimit = elec?.acSettingCurrent?.trim()?.toDoubleOrNull()?.roundToInt()?.takeIf { it in 1..64 }
+
+        // Tires & Vehicle Health
+        fun buildTire(pressRaw: String?, temp: Double?, pWarn: Boolean?, tWarn: Boolean?): TireReading? {
+            val kpa = pressRaw?.trim()?.toDoubleOrNull()?.takeIf { it in 50.0..600.0 }
+            val tempValid = temp?.takeIf { it in -40.0..120.0 }
+            if (kpa == null && tempValid == null) return null
+            return TireReading(
+                pressureKpa = kpa,
+                tempC = tempValid,
+                pressureWarn = pWarn == true,
+                tempWarn = tWarn == true,
+            )
+        }
+        val tireDriver = buildTire(
+            maint?.tyreStatusDriver,
+            maint?.tyreTempDriver,
+            maint?.tyrePreWarningDriver,
+            maint?.tyreTempWarningDriver,
+        )
+        val tirePassenger = buildTire(
+            maint?.tyreStatusPassenger,
+            maint?.tyreTempPassenger,
+            maint?.tyrePreWarningPassenger,
+            maint?.tyreTempWarningPassenger,
+        )
+        val tireDriverRear = buildTire(
+            maint?.tyreStatusDriverRear,
+            maint?.tyreTempDriverRear,
+            maint?.tyrePreWarningDriverRear,
+            maint?.tyreTempWarningDriverRear,
+        )
+        val tirePassengerRear = buildTire(
+            maint?.tyreStatusPassengerRear,
+            maint?.tyreTempPassengerRear,
+            maint?.tyrePreWarningPassengerRear,
+            maint?.tyreTempWarningPassengerRear,
+        )
+        // Map Driver/Passenger onto Left/Right corners respecting vehicle drive side
+        val cloudTireFL = if (rightHandDrive) tirePassenger else tireDriver
+        val cloudTireFR = if (rightHandDrive) tireDriver else tirePassenger
+        val cloudTireRL = if (rightHandDrive) tirePassengerRear else tireDriverRear
+        val cloudTireRR = if (rightHandDrive) tireDriverRear else tirePassengerRear
+
+        val cloudAux12vV = maint?.lowVoltageBattery?.takeIf { it in 5.0..18.0 }
+        val cloudAux12vPct = maint?.lowVoltageBatteryPct?.roundToInt()?.takeIf { it in 0..100 }
+        val cloudServiceKm = maint?.distanceToService?.takeIf { it >= 0 }
+        val cloudServiceDays = maint?.daysToService?.takeIf { it >= 0 }
+        val cloudBrakeFluidOk = maint?.brakeFluidLevelStatus?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            when (it) {
+                "0" -> true
+                "1", "2" -> false
+                else -> null // "3" = not monitored on SEA EVs
+            }
+        }
+
+        // Cabin & Lights
         val cloudDrvBelt = safety?.seatBeltStatusDriver
         val cloudLightsMask = if (running != null &&
             (running.loBeam != null || running.hiBeam != null || running.drl != null || running.reFog != null)
@@ -311,7 +606,6 @@ object TelemetryMerger {
             val lon = p.longitude
             if (lat != null && lon != null && (lat != 0.0 || lon != 0.0)) lat to lon else null
         }
-
         val carGps = if (car?.lat != null && car.lon != null) car.lat to car.lon else null
 
         return MergedTelemetry(
@@ -323,19 +617,34 @@ object TelemetryMerger {
             cloudStatus = cloud,
             cloudTimestampMs = cloudTsMs,
             cloudAvailable = cloud != null,
-            // Security
+            // Security & Access
             locked = hybrid(car?.locked, cloudLocked),
             sentry = resolveField(car?.sentry, cloudSentry, carTsMs, sentryCloudTsMs, carIsLive),
             valetActive = carOnly(car?.valetActive),
             ign = hybrid(car?.ign, cloudIgn),
+            parkBrakeEngaged = cloudOnly(cloudParkBrake),
+            usageMode = cloudOnly(cloudUsageMode),
+            parkedSinceMs = cloudOnly(cloudParkedSince),
+            alarmTriggered = cloudOnly(cloudAlarmTriggered),
             // Exterior & Doors
-            doorDriverOpen = hybrid(car?.doorDriverOpen, parseCloudDoor(safety?.doorOpenStatusDriver)),
-            doorPassengerOpen = hybrid(car?.doorPassengerOpen, parseCloudDoor(safety?.doorOpenStatusPassenger)),
-            doorRearLeftOpen = hybrid(car?.doorRearLeftOpen, parseCloudDoor(safety?.doorOpenStatusDriverRear)),
-            doorRearRightOpen = hybrid(car?.doorRearRightOpen, parseCloudDoor(safety?.doorOpenStatusPassengerRear)),
-            frunkOpen = hybrid(car?.frunkOpen, parseCloudDoor(safety?.engineHoodOpenStatus)),
-            trunkOpen = hybrid(car?.trunkOpen, parseCloudDoor(safety?.trunkOpenStatus)),
-            chargePortOpen = hybrid(car?.chargePortOpen, cloudChargePort),
+            doorDriverOpen = hybrid(car?.doorDriverOpen, cloudDrvOpen),
+            doorPassengerOpen = hybrid(car?.doorPassengerOpen, cloudPasOpen),
+            doorRearLeftOpen = hybrid(car?.doorRearLeftOpen, cloudRlOpen),
+            doorRearRightOpen = hybrid(car?.doorRearRightOpen, cloudRrOpen),
+            doorDriverState = hybrid(carDrvLatch, cloudDrvLatch),
+            doorPassengerState = hybrid(carPasLatch, cloudPasLatch),
+            doorRearLeftState = hybrid(carRlLatch, cloudRlLatch),
+            doorRearRightState = hybrid(carRrLatch, cloudRrLatch),
+            frunkOpen = hybrid(car?.frunkOpen, cloudFrunkOpen),
+            trunkOpen = hybrid(car?.trunkOpen, cloudTrunkOpen),
+            trunkState = hybrid(carTrunkLatch, cloudTrunkLatch),
+            chargePortOpen = hybrid(car?.chargePortOpen, cloudChargePortOpen),
+            chargePortState = if (cloudChargePortState == ChargePortState.CHARGING || cloudChargePortState == ChargePortState.PLUGGED_IN) {
+                // Cloud carries cable/charging state that ECARX flap-only boolean lacks
+                cloudOnly(cloudChargePortState)
+            } else {
+                hybrid(carChargePortState, cloudChargePortState)
+            },
             mirrorsFolded = carOnly(car?.mirrorsFolded),
             // Windows & Sunshade
             shadePct = hybrid(car?.shadePct, cloudShadePct),
@@ -343,7 +652,7 @@ object TelemetryMerger {
             winFR = hybrid(car?.winFR, cloudWinFR),
             winRL = hybrid(car?.winRL, cloudWinRL),
             winRR = hybrid(car?.winRR, cloudWinRR),
-            // Climate & Temps
+            // Climate & Air Quality
             cabinC = hybrid(car?.cabinC, cloudCabinC),
             outC = hybrid(car?.outC, cloudOutC),
             battC = carOnly(car?.battC),
@@ -351,16 +660,53 @@ object TelemetryMerger {
             hvacDrvC = hybrid(car?.hvacDrvC, cloudSetTemp),
             hvacPasC = carOnly(car?.hvacPasC),
             circ = carOnly(car?.circ),
-            // Powertrain
+            defrostOn = cloudOnly(cloudDefrostOn),
+            steerHeatOn = cloudOnly(cloudSteerHeatOn),
+            seatDriverComfort = cloudOnly(cloudSeatDrv),
+            seatPassengerComfort = cloudOnly(cloudSeatPas),
+            seatRearLeftComfort = cloudOnly(cloudSeatRl),
+            seatRearRightComfort = cloudOnly(cloudSeatRr),
+            pm25 = cloudOnly(cloudPm25),
+            pm25Level = cloudOnly(cloudPm25Level),
+            humidityPct = cloudOnly(cloudHumidity),
+            overheatProtActive = cloudOnly(climate?.climateOverHeatProActive),
+            airBlowerActive = cloudOnly(climate?.airBlowerActive),
+            // Powertrain & Charging
             soc = hybrid(car?.soc, cloudSoc),
             rangeKm = hybrid(car?.rangeKm?.takeIf { it > 0 }, cloudRange),
+            range100SocKm = cloudOnly(cloudRange100),
             odoKm = hybrid(car?.odoKm?.takeIf { it > 0 }, cloudOdo),
             gear = hybrid(car?.gear, cloudGear),
             speedKmh = hybrid(car?.speedKmh, cloudSpeed),
             driveMode = carOnly(car?.driveMode),
+            pwrFlow = carOnly(car?.pwrFlow),
+            avgConsumption = cloudOnly(elec?.avgConsumption),
+            chargingState = cloudOnly(cloudChargingState),
+            chargePowerKw = cloudOnly(cloudChargePowerKw),
+            chargePhases = elec?.chargePhases,
+            chargeIsDc = elec?.isDcCharging == true,
+            chargeVolts = cloudOnly(cloudChargeVolts),
+            chargeAmps = cloudOnly(cloudChargeAmps),
+            acCurrentLimitA = cloudOnly(cloudAcLimit),
+            timeToFullLabel = cloudOnly(elec?.timeToFullLabel),
+            hvBattPreheat = cloudOnly(elec?.hvBatteryPreHeatingActive),
+            // Tires & Vehicle Health
+            tireFL = cloudOnly(cloudTireFL),
+            tireFR = cloudOnly(cloudTireFR),
+            tireRL = cloudOnly(cloudTireRL),
+            tireRR = cloudOnly(cloudTireRR),
+            aux12vVolts = cloudOnly(cloudAux12vV),
+            aux12vPct = cloudOnly(cloudAux12vPct),
+            serviceKm = cloudOnly(cloudServiceKm),
+            serviceDays = cloudOnly(cloudServiceDays),
+            brakeFluidOk = cloudOnly(cloudBrakeFluidOk),
             // Cabin & Lights
             seatsMask = carOnly(car?.seatsMask),
             drvBelt = hybrid(car?.drvBelt, cloudDrvBelt),
+            pasBelt = cloudOnly(safety?.seatBeltStatusPassenger),
+            rlBelt = cloudOnly(safety?.seatBeltStatusDriverRear),
+            rcBelt = cloudOnly(safety?.seatBeltStatusMidRear),
+            rrBelt = cloudOnly(safety?.seatBeltStatusPassengerRear),
             lightsMask = hybrid(car?.lightsMask, cloudLightsMask),
             // Head Unit
             screenOn = carOnly(car?.screenOn),
