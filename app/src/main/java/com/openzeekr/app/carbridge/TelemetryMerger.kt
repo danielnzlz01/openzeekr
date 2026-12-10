@@ -199,11 +199,19 @@ object TelemetryMerger {
         car: CarLiveStatus?,
         cloud: VehicleStatusBean?,
         nowMs: Long = System.currentTimeMillis(),
+        cloudControlState: Map<String, String>? = null,
+        cloudControlStateTsMs: Long = 0L,
     ): MergedTelemetry {
         val carTsMs = car?.let { CarBridgeStore.effectiveTimestampMs(it) } ?: 0L
         val carIsLive = car != null && car.isFresh(nowMs) && car.transport != "park_snap"
         val carIsParkSnap = car?.transport == "park_snap"
         val cloudTsMs = if (cloud != null) normalizeCloudTimestampMs(cloud.updateTime, nowMs) else 0L
+        val sentryCloudTsMs = when {
+            cloudControlStateTsMs > 0L -> cloudControlStateTsMs
+            cloudTsMs > 0L -> cloudTsMs
+            cloudControlState != null -> nowMs
+            else -> 0L
+        }
 
         val basic = cloud?.basicVehicleStatus
         val add = cloud?.additionalVehicleStatus
@@ -211,6 +219,8 @@ object TelemetryMerger {
         val climate = add?.climateStatus
         val elec = add?.electricVehicleStatus
         val maint = add?.maintenanceStatus
+        val running = add?.runningStatus
+        val behaviour = add?.drivingBehaviourStatus
 
         fun <T> carOnly(value: T?): SourcedValue<T>? =
             value?.let { SourcedValue(it, if (carIsLive) FieldSource.CAR_LIVE else FieldSource.CAR_CACHED, carTsMs) }
@@ -220,6 +230,13 @@ object TelemetryMerger {
 
         // Cloud field extractors
         val cloudLocked = safety?.centralLockingStatus?.trim()?.takeIf { it.isNotEmpty() }?.let { it == "1" }
+        val cloudSentry = cloudControlState?.get("vstdModeState")?.trim()?.let { raw ->
+            when {
+                raw == "1" || raw.equals("true", ignoreCase = true) -> 2
+                raw == "0" || raw.equals("false", ignoreCase = true) -> 0
+                else -> null
+            }
+        }
         val cloudIgn = basic?.engineStatus?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
             when (raw.lowercase(Locale.ROOT)) {
                 "engine-off", "off", "0" -> "OFF"
@@ -236,7 +253,20 @@ object TelemetryMerger {
         } else {
             null
         }
-        val cloudShadePct = climate?.sunroofPos?.trim()?.toIntOrNull()?.takeIf { it in 0..100 }
+        // Zeekr 7X reports electric sunshade via curtainPos (0..100; 101 = not reported) / curtainOpenStatus ("1"=closed, "2"=open)
+        val rawCurtainPos = climate?.curtainPos?.trim()
+        val cloudShadePct = rawCurtainPos?.toIntOrNull()?.takeIf { it in 0..100 }
+            ?: (if (rawCurtainPos != "101") {
+                when (climate?.curtainOpenStatus?.trim()) {
+                    "1" -> 0
+                    "2" -> 100
+                    else -> null
+                }
+            } else {
+                null
+            })
+            ?: climate?.sunroofPos?.trim()?.toIntOrNull()?.takeIf { it in 0..100 }
+
         val cloudWinFL = climate?.winPosDriver?.trim()?.toIntOrNull()?.takeIf { it in 0..100 }
         val cloudWinFR = climate?.winPosPassenger?.trim()?.toIntOrNull()?.takeIf { it in 0..100 }
         val cloudWinRL = climate?.winPosDriverRear?.trim()?.toIntOrNull()?.takeIf { it in 0..100 }
@@ -254,6 +284,28 @@ object TelemetryMerger {
             ?.trim()?.toDoubleOrNull()?.roundToInt()?.takeIf { it > 0 }
         val cloudOdo = maint?.odometer?.takeIf { it > 0 }
         val cloudSpeed = basic?.speed?.takeIf { it >= 0 }
+        val cloudGear = behaviour?.gearAutoStatus?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+            when (raw.uppercase(Locale.ROOT)) {
+                "0", "P" -> "P"
+                "1", "R" -> "R"
+                "2", "N" -> "N"
+                "3", "D" -> "D"
+                else -> null
+            }
+        }
+        val cloudDrvBelt = safety?.seatBeltStatusDriver
+        val cloudLightsMask = if (running != null &&
+            (running.loBeam != null || running.hiBeam != null || running.drl != null || running.reFog != null)
+        ) {
+            var mask = 0
+            if (running.loBeam == true) mask = mask or 1
+            if (running.hiBeam == true) mask = mask or 2
+            if (running.drl == true) mask = mask or 4
+            if (running.reFog == true) mask = mask or 8
+            mask
+        } else {
+            null
+        }
         val cloudGps = basic?.position?.let { p ->
             val lat = p.latitude
             val lon = p.longitude
@@ -273,7 +325,7 @@ object TelemetryMerger {
             cloudAvailable = cloud != null,
             // Security
             locked = hybrid(car?.locked, cloudLocked),
-            sentry = carOnly(car?.sentry),
+            sentry = resolveField(car?.sentry, cloudSentry, carTsMs, sentryCloudTsMs, carIsLive),
             valetActive = carOnly(car?.valetActive),
             ign = hybrid(car?.ign, cloudIgn),
             // Exterior & Doors
@@ -303,13 +355,13 @@ object TelemetryMerger {
             soc = hybrid(car?.soc, cloudSoc),
             rangeKm = hybrid(car?.rangeKm?.takeIf { it > 0 }, cloudRange),
             odoKm = hybrid(car?.odoKm?.takeIf { it > 0 }, cloudOdo),
-            gear = carOnly(car?.gear),
+            gear = hybrid(car?.gear, cloudGear),
             speedKmh = hybrid(car?.speedKmh, cloudSpeed),
             driveMode = carOnly(car?.driveMode),
             // Cabin & Lights
             seatsMask = carOnly(car?.seatsMask),
-            drvBelt = carOnly(car?.drvBelt),
-            lightsMask = carOnly(car?.lightsMask),
+            drvBelt = hybrid(car?.drvBelt, cloudDrvBelt),
+            lightsMask = hybrid(car?.lightsMask, cloudLightsMask),
             // Head Unit
             screenOn = carOnly(car?.screenOn),
             recording = carOnly(car?.recording),

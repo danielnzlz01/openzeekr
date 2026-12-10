@@ -134,9 +134,11 @@ class CarLogsSyncWorker(
             }
         }
 
-        // 4. Refresh Zeekr Cloud so both Cloud and Car-Local telemetry timestamps are fresh.
+        // 4. Refresh Zeekr Cloud (status + Sentry controlState) so both Cloud and Car-Local timestamps are fresh.
         runCatching {
-            (appCtx as? com.openzeekr.app.DepsHolder)?.deps?.vehicleState?.refresh()
+            val vs = (appCtx as? com.openzeekr.app.DepsHolder)?.deps?.vehicleState
+            vs?.refresh()
+            vs?.refreshControlState()
         }
         Result.success()
     }

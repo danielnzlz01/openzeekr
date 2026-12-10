@@ -92,6 +92,8 @@ fun FoldableCarGlancePane(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val status by deps.vehicleState.state.collectAsState()
+    val cloudCtrl by deps.vehicleState.controlState.collectAsState()
+    val cloudCtrlTsMs by deps.vehicleState.controlStateUpdatedAtMs.collectAsState()
     val appCfg by deps.config.config.collectAsState()
     val bridgeStore = remember(ctx) { CarBridgeStore.get(ctx) }
     val bridge by bridgeStore.state.collectAsState()
@@ -99,10 +101,24 @@ fun FoldableCarGlancePane(
     val ntfyCfg by remember(ctx) { SentryNtfyStore.get(ctx).state }.collectAsState()
     val drainCfg by remember(ctx) { ParkedDrainStore.get(ctx).state }.collectAsState()
 
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            runCatching { deps.vehicleState.refreshControlState() }
+        }
+    }
+
     var refreshing by remember { mutableStateOf(false) }
 
     val nowMs = System.currentTimeMillis()
-    val merged = remember(live, status, nowMs) { TelemetryMerger.merge(car = live, cloud = status, nowMs = nowMs) }
+    val merged = remember(live, status, cloudCtrl, cloudCtrlTsMs, nowMs) {
+        TelemetryMerger.merge(
+            car = live,
+            cloud = status,
+            nowMs = nowMs,
+            cloudControlState = cloudCtrl,
+            cloudControlStateTsMs = cloudCtrlTsMs,
+        )
+    }
     val elec = status?.additionalVehicleStatus?.electricVehicleStatus
     val basic = status?.basicVehicleStatus
 
@@ -140,7 +156,11 @@ fun FoldableCarGlancePane(
         scope.launch {
             if (!ntfyCfg.isConfigured) {
                 val cloudOk = withContext(Dispatchers.IO) {
-                    runCatching { deps.vehicleState.refresh() }
+                    coroutineScope {
+                        val sJob = async { runCatching { deps.vehicleState.refresh() } }
+                        val cJob = async { runCatching { deps.vehicleState.refreshControlState() } }
+                        sJob.await(); cJob.await()
+                    }
                     deps.vehicleState.lastError == null && deps.vehicleState.state.value != null
                 }
                 bridgeStore.lastTelemetryRefreshTapMs = System.currentTimeMillis()
@@ -162,7 +182,10 @@ fun FoldableCarGlancePane(
                 if (bridgeStore.current().syncRequested) {
                     CarBridgeSyncWorker.flushIfPendingOnCarAwake(ctx)
                 }
-                launch(Dispatchers.IO) { runCatching { deps.vehicleState.refresh() } }
+                launch(Dispatchers.IO) {
+                    runCatching { deps.vehicleState.refresh() }
+                    runCatching { deps.vehicleState.refreshControlState() }
+                }
                 bridgeStore.lastTelemetryRefreshTapMs = System.currentTimeMillis()
                 refreshing = false
                 snackbar(ctx.getString(R.string.telemetry_refresh_live_fmt, "BT"))
@@ -180,7 +203,13 @@ fun FoldableCarGlancePane(
                         runCatching { deps.vehicleState.refresh() }
                         deps.vehicleState.lastError == null && deps.vehicleState.state.value != null
                     }
-                    carJob.await() to cloudJob.await()
+                    val ctrlJob = async {
+                        runCatching { deps.vehicleState.refreshControlState() }
+                    }
+                    val carRes = carJob.await()
+                    val cOk = cloudJob.await()
+                    ctrlJob.await()
+                    carRes to cOk
                 }
             }
             if (ntfyReply != null) {
