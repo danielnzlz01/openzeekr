@@ -65,14 +65,14 @@ public final class GearheadSettings {
     }
 
     /**
-     * Encode the first two dotted components of the versionName as {@code major*1000+minor}
-     * (so 17.2 -> 17002, 17.3 -> 17003, 17.4 -> 17004). Returns -1 if unknown/unparseable.
+     * Pure parser encoding the first two dotted components of a Gearhead versionName as
+     * {@code major*1000+minor} (so {@code 17.3.662874-release} -> {@code 17003},
+     * {@code 18.3.165004-release.daily} -> {@code 18003}). Returns -1 if unknown/unparseable.
      */
-    public static int getMajorMinor(Context ctx) {
-        String v = getVersionName(ctx);
-        if (v == null) return -1;
+    public static int parseMajorMinor(String versionName) {
+        if (versionName == null) return -1;
         try {
-            String[] parts = v.split("\\.");
+            String[] parts = versionName.split("\\.");
             if (parts.length < 2) return -1;
             int major = Integer.parseInt(parts[0].trim());
             // minor may carry trailing non-digits on odd builds; strip to leading digits.
@@ -80,9 +80,28 @@ public final class GearheadSettings {
             int minor = minorDigits.isEmpty() ? 0 : Integer.parseInt(minorDigits);
             return major * 1000 + Math.min(minor, 999);
         } catch (Exception e) {
-            Log.w(TAG, "Could not parse gearhead versionName '" + v + "'", e);
             return -1;
         }
+    }
+
+    /** Pure decision helper for unit tests: {@code true} only for AA strictly above 17.3. */
+    public static boolean needsHeadUnitServerForVersion(String versionName) {
+        int mm = parseMajorMinor(versionName);
+        if (mm < 0) return false;
+        return mm > 17003;
+    }
+
+    /**
+     * Encode the first two dotted components of the versionName as {@code major*1000+minor}
+     * (so 17.2 -> 17002, 17.3 -> 17003, 17.4 -> 17004). Returns -1 if unknown/unparseable.
+     */
+    public static int getMajorMinor(Context ctx) {
+        String v = getVersionName(ctx);
+        int mm = parseMajorMinor(v);
+        if (mm < 0 && v != null) {
+            Log.w(TAG, "Could not parse gearhead versionName '" + v + "'");
+        }
+        return mm;
     }
 
     /**
@@ -93,9 +112,7 @@ public final class GearheadSettings {
      * Unknown version -> false (keep the legacy broadcast behavior rather than guess).
      */
     public static boolean needsHeadUnitServer(Context ctx) {
-        int mm = getMajorMinor(ctx);
-        if (mm < 0) return false;
-        return mm > 17003; // strictly above 17.3
+        return needsHeadUnitServerForVersion(getVersionName(ctx));
     }
 
     public static boolean isInstalled(Context ctx) {

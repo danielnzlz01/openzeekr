@@ -46,6 +46,21 @@ object SentryNtfyClient {
             .build()
     }
 
+    /** Bounded client for snapshot downloads so weak cellular never stalls subsequent workers. */
+    private val downloadHttp: OkHttpClient by lazy {
+        http.newBuilder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(35, TimeUnit.SECONDS)
+            .build()
+    }
+
+    sealed interface SnapshotReplyOutcome {
+        data class Matched(val message: RawNtfyMessage) : SnapshotReplyOutcome
+        data class NetworkError(val reason: String, val rateLimited: Boolean = false) : SnapshotReplyOutcome
+        data object TimedOutCarNoReply : SnapshotReplyOutcome
+    }
+
     data class RawNtfyMessage(
         val id: String,
         val timeSec: Long,
@@ -60,6 +75,12 @@ object SentryNtfyClient {
 
         val isErrorReply: Boolean
             get() = tags.any { it.equals("error", ignoreCase = true) }
+
+        val isNoPhotoAlert: Boolean
+            get() = tags.any { it.equals("no_photo", ignoreCase = true) || it.equals("dark_rec_off", ignoreCase = true) }
+
+        val isDarkRecOff: Boolean
+            get() = tags.any { it.equals("dark_rec_off", ignoreCase = true) }
 
         val isSunshadeAck: Boolean
             get() = tags.any { it.equals("sunshade", ignoreCase = true) } &&
@@ -305,7 +326,34 @@ object SentryNtfyClient {
     internal data class StreamReplyResult(
         val message: RawNtfyMessage? = null,
         val rateLimited: Boolean = false,
+        val networkError: String? = null,
     )
+
+    /** Pure classifier distinguishing a real phone/ntfy network drop from a normal stream wait timeout. */
+    internal fun classifyStreamFailure(t: Throwable, elapsedMs: Long, maxWaitMs: Long): String? {
+        if (t is java.net.UnknownHostException ||
+            t is java.net.ConnectException ||
+            t is java.net.NoRouteToHostException ||
+            t is javax.net.ssl.SSLException ||
+            t is java.net.ProtocolException ||
+            t is java.io.EOFException
+        ) {
+            return t.message?.take(120)?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+        }
+        // If an IOException/timeout happened well before our full wait window (e.g., dropped cellular TCP),
+        // treat it as a phone-side network error rather than "head unit asleep".
+        if (t is java.io.IOException && elapsedMs < (maxWaitMs - 3_000L).coerceAtLeast(1_500L)) {
+            return t.message?.take(120)?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+        }
+        return null
+    }
+
+    internal fun toSnapshotReplyOutcome(res: StreamReplyResult): SnapshotReplyOutcome = when {
+        res.message != null -> SnapshotReplyOutcome.Matched(res.message)
+        res.rateLimited -> SnapshotReplyOutcome.NetworkError(reason = "ntfy HTTP 429 rate limited", rateLimited = true)
+        !res.networkError.isNullOrBlank() -> SnapshotReplyOutcome.NetworkError(reason = res.networkError)
+        else -> SnapshotReplyOutcome.TimedOutCarNoReply
+    }
 
     /**
      * Opens a SINGLE streaming NDJSON GET (`/<topic>/json?since=...`) with a bounded [maxWaitMs]
@@ -340,11 +388,16 @@ object SentryNtfyClient {
             ?.invokeOnCompletion { call.cancel() }
         var matched: RawNtfyMessage? = null
         var rateLimited = false
+        var networkError: String? = null
+        val startedAtMs = System.currentTimeMillis()
         try {
             call.execute().use { resp ->
                 if (resp.code == 429) {
                     rateLimited = true
-                } else if (resp.isSuccessful) {
+                    networkError = "HTTP 429"
+                } else if (!resp.isSuccessful) {
+                    networkError = "HTTP ${resp.code}"
+                } else {
                     val reader = resp.body?.charStream()?.buffered()
                     if (reader != null) {
                         while (true) {
@@ -361,19 +414,28 @@ object SentryNtfyClient {
                     }
                 }
             }
-            StreamReplyResult(message = matched, rateLimited = rateLimited)
+            StreamReplyResult(message = matched, rateLimited = rateLimited, networkError = networkError)
         } catch (ce: kotlinx.coroutines.CancellationException) {
             call.cancel()
             throw ce
-        } catch (t: Throwable) {
+        } catch (err: Throwable) {
             // If we already captured the matching reply before call.cancel() aborted resp.close(), return it!
             if (matched != null) {
                 StreamReplyResult(message = matched)
             } else {
-                if (t !is java.io.InterruptedIOException && !call.isCanceled()) {
-                    runCatching { com.openzeekr.app.util.Logx.w("sentryntfy", "stream wait failed: ${t.javaClass.simpleName}") }
+                val elapsed = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L)
+                val classifiedErr = if (!call.isCanceled()) {
+                    classifyStreamFailure(err, elapsed, maxWaitMs)
+                } else {
+                    null
                 }
-                StreamReplyResult(rateLimited = rateLimited)
+                if (err !is java.io.InterruptedIOException && !call.isCanceled()) {
+                    runCatching { com.openzeekr.app.util.Logx.w("sentryntfy", "stream wait failed: ${err.javaClass.simpleName}") }
+                }
+                StreamReplyResult(
+                    rateLimited = rateLimited,
+                    networkError = networkError ?: classifiedErr,
+                )
             }
         } finally {
             runCatching { call.cancel() }
@@ -389,6 +451,23 @@ object SentryNtfyClient {
         predicate: (RawNtfyMessage) -> Boolean,
     ): RawNtfyMessage? = awaitReplyStreamingDetailed(serverUrl, topic, maxWaitMs, since, predicate).message
 
+    /** Typed streaming wait separating phone network failures from true car-no-reply timeouts. */
+    suspend fun awaitSnapshotReplyOutcome(
+        serverUrl: String,
+        topic: String,
+        reqId: String,
+        targetEventId: String? = null,
+        minTimeSec: Long = 0L,
+        maxWaitMs: Long = 55_000L,
+        since: String = "1m",
+    ): SnapshotReplyOutcome {
+        val res = awaitReplyStreamingDetailed(serverUrl, topic, maxWaitMs = maxWaitMs, since = since) {
+            it.requestIdTag == reqId ||
+                (!targetEventId.isNullOrBlank() && it.targetEventIdTag == targetEventId && !it.isErrorReply && it.timeSec >= minTimeSec)
+        }
+        return toSnapshotReplyOutcome(res)
+    }
+
     /** Streams `<topic>` for a manual snapshot / USB recovery reply matching [reqId] (1 HTTP GET). */
     suspend fun awaitSnapshotReply(
         serverUrl: String,
@@ -398,9 +477,11 @@ object SentryNtfyClient {
         minTimeSec: Long = 0L,
         maxWaitMs: Long = 55_000L,
         since: String = "1m",
-    ): RawNtfyMessage? = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = since) {
-        it.requestIdTag == reqId ||
-            (!targetEventId.isNullOrBlank() && it.targetEventIdTag == targetEventId && !it.isErrorReply && it.timeSec >= minTimeSec)
+    ): RawNtfyMessage? = when (
+        val outcome = awaitSnapshotReplyOutcome(serverUrl, topic, reqId, targetEventId, minTimeSec, maxWaitMs, since)
+    ) {
+        is SnapshotReplyOutcome.Matched -> outcome.message
+        else -> null
     }
 
     /** Streams `<topic>` for `zeekr-shortcut-car`'s `car,cfg,ack,req_<id>,ok|error` confirmation (1 HTTP GET). */
@@ -888,7 +969,7 @@ object SentryNtfyClient {
     fun downloadSnapshotBytes(attachmentUrl: String): Result<ByteArray> = runCatching {
         require(attachmentUrl.startsWith("https://", ignoreCase = true)) { "Attachment URL must use HTTPS" }
         val req = Request.Builder().url(attachmentUrl).get().build()
-        http.newCall(req).execute().use { resp ->
+        downloadHttp.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("Snapshot HTTP ${resp.code}")
             val contentLen = resp.body?.contentLength() ?: -1L
             if (contentLen > MAX_SNAPSHOT_BYTES) error("Snapshot exceeds budget")
@@ -1006,7 +1087,7 @@ object SentryNtfyClient {
     fun downloadSnapshot(attachmentUrl: String, destFile: File): Result<Long> = runCatching {
         require(attachmentUrl.startsWith("https://", ignoreCase = true)) { "Attachment URL must use HTTPS" }
         val req = Request.Builder().url(attachmentUrl).get().build()
-        http.newCall(req).execute().use { resp ->
+        downloadHttp.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("Snapshot HTTP ${resp.code}")
             val contentLen = resp.body?.contentLength() ?: -1L
             if (contentLen > MAX_SNAPSHOT_BYTES) {

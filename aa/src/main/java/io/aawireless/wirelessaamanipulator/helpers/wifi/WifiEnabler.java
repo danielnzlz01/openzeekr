@@ -1,7 +1,8 @@
 package io.aawireless.wirelessaamanipulator.helpers.wifi;
 
-import android.app.ActivityManager;
-import android.app.KeyguardManager;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.net.wifi.WifiManager;
@@ -9,105 +10,115 @@ import android.os.Build;
 import android.provider.Settings;
 import android.util.Log;
 
-import java.util.List;
+import androidx.core.app.NotificationCompat;
+
+import io.aawireless.wirelessaamanipulator.status.AaDiagLog;
 
 /**
- * Ensures Wi-Fi is ON when the BT handshake starts. The AA BT handshake exists to hand
- * off to the car's Wi-Fi hotspot, so if the user's Wi-Fi is off the {@link WifiConnector}
- * request can never succeed.
+ * Checks whether Wi-Fi is ON once the car's RFCOMM handshake has actually delivered AP credentials
+ * ({@code WifiInfoResponse}).
  *
- * Platform reality (this app is minSdk 33): since Android 10 (API 29) Google made
- * {@code setWifiEnabled} a no-op for ordinary apps - no root/privileged path is used
- * here - so on 10+ we can only surface the toggle to the user:
- *   - App in FOREGROUND, or screen UNLOCKED: open the Wi-Fi settings panel directly.
- *   - App in BACKGROUND with the screen LOCKED: start {@link WifiEnableActivity}, which
- *     (thanks to SYSTEM_ALERT_WINDOW allowing a background start) wakes the screen over
- *     the keyguard and shows the panel there.
+ * <p>On Android 10+ normal apps cannot call {@code setWifiEnabled(true)}, and unexpectedly popping
+ * {@link Settings.Panel#ACTION_WIFI} over the user's active app on a brief BT connection is jarring.
+ * Instead, this posts a single clickable notification per BT session that opens the Wi-Fi panel
+ * only when the user taps it, and dismisses the notification automatically once car Wi-Fi joins.</p>
  */
 public final class WifiEnabler {
 
     private static final String TAG = "WifiEnabler";
+    private static final String CHANNEL_ID = "aa_wifi_prompt";
+    private static final int NOTIF_ID = 42_611;
 
     private WifiEnabler() {}
 
+    /** @return true if Wi-Fi is currently enabled (or WifiManager is unavailable). */
+    public static boolean isWifiEnabled(Context ctx) {
+        if (ctx == null) return true;
+        WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+        return wm == null || wm.isWifiEnabled();
+    }
+
     /**
-     * Turn Wi-Fi on if it's off. Safe to call repeatedly - no-ops when already on.
+     * Checks Wi-Fi state and, if OFF, posts a single clickable notification to open the Wi-Fi
+     * panel instead of popping {@link Settings.Panel#ACTION_WIFI} unexpectedly over the screen.
      *
-     * @return true if Wi-Fi is already on or we enabled it silently; false if we could
-     *         only prompt the user (or couldn't act at all).
+     * @return true if Wi-Fi is already on; false if OFF and notification was posted.
      */
     public static boolean ensureEnabled(Context ctx) {
+        return promptUserToEnableWifi(ctx);
+    }
+
+    public static boolean promptUserToEnableWifi(Context ctx) {
         Context app = ctx.getApplicationContext();
         WifiManager wm = (WifiManager) app.getSystemService(Context.WIFI_SERVICE);
         if (wm == null) {
             Log.w(TAG, "No WifiManager");
             return false;
         }
-        if (wm.isWifiEnabled()) return true;
+        if (wm.isWifiEnabled()) {
+            dismissPrompt(app);
+            return true;
+        }
 
-        Log.d(TAG, "Wi-Fi is OFF at BT handshake -> enabling");
+        Log.d(TAG, "Wi-Fi is OFF after car creds -> posting clickable notification");
+        AaDiagLog.log("WiFi", "Wi-Fi is OFF after car creds -> prompting via notification");
 
-        // Pre-Android 10: normal apps may still toggle Wi-Fi directly (unreachable on
-        // minSdk 33, kept for correctness if the floor ever drops).
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             try {
                 if (wm.setWifiEnabled(true)) {
                     Log.d(TAG, "setWifiEnabled(true) OK");
                     return true;
                 }
-                Log.w(TAG, "setWifiEnabled(true) returned false");
             } catch (Exception e) {
                 Log.w(TAG, "setWifiEnabled threw", e);
             }
         }
 
-        boolean locked = isScreenLocked(app);
-        boolean background = !isAppForeground(app);
-
-        // Background + locked: we can't show a panel from the background over the
-        // keyguard directly. Launch our showWhenLocked activity (allowed because we hold
-        // SYSTEM_ALERT_WINDOW) to wake the screen and present the toggle over the lock.
-        if (background && locked) {
-            Log.d(TAG, "Background + screen locked -> launching WifiEnableActivity over lock screen");
-            try {
-                WifiEnableActivity.launch(app);
-            } catch (Exception e) {
-                Log.w(TAG, "Failed to launch WifiEnableActivity", e);
-            }
-            return false;
-        }
-
-        // Foreground or unlocked: show the Wi-Fi panel directly.
         try {
-            Intent i = new Intent(Settings.Panel.ACTION_WIFI)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            app.startActivity(i);
-            Log.d(TAG, "Opened Wi-Fi panel for the user to enable Wi-Fi");
-        } catch (Exception e) {
-            Log.w(TAG, "Could not open Wi-Fi panel", e);
-        }
-        return false;
-    }
-
-    /** True if the keyguard is up (screen locked). */
-    private static boolean isScreenLocked(Context ctx) {
-        KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
-        return km != null && km.isKeyguardLocked();
-    }
-
-    /** True if this app has a visible (foreground) activity - not merely a FGS. */
-    private static boolean isAppForeground(Context ctx) {
-        ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
-        if (am == null) return false;
-        List<ActivityManager.RunningAppProcessInfo> procs = am.getRunningAppProcesses();
-        if (procs == null) return false;
-        String pkg = ctx.getPackageName();
-        for (ActivityManager.RunningAppProcessInfo p : procs) {
-            if (p.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
-                    && p.processName != null && p.processName.equals(pkg)) {
-                return true;
+            NotificationManager nm = app.getSystemService(NotificationManager.class);
+            if (nm != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    NotificationChannel ch = new NotificationChannel(
+                            CHANNEL_ID,
+                            "Android Auto Wi-Fi",
+                            NotificationManager.IMPORTANCE_HIGH
+                    );
+                    ch.setDescription("Prompts to enable Wi-Fi when the car starts Android Auto");
+                    nm.createNotificationChannel(ch);
+                }
+                Intent panelIntent = new Intent(Settings.Panel.ACTION_WIFI)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                PendingIntent pi = PendingIntent.getActivity(
+                        app,
+                        NOTIF_ID,
+                        panelIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                );
+                NotificationCompat.Builder b = new NotificationCompat.Builder(app, CHANNEL_ID)
+                        .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                        .setContentTitle("Turn on Wi-Fi for Android Auto")
+                        .setContentText("Your car is ready for Wireless Android Auto. Tap to turn on Wi-Fi.")
+                        .setPriority(NotificationCompat.PRIORITY_HIGH)
+                        .setCategory(NotificationCompat.CATEGORY_STATUS)
+                        .setAutoCancel(true)
+                        .setContentIntent(pi);
+                nm.notify(NOTIF_ID, b.build());
             }
+        } catch (Throwable t) {
+            Log.w(TAG, "Could not post Wi-Fi enable notification", t);
         }
         return false;
+    }
+
+    /** Dismisses any active Wi-Fi enable prompt once Wi-Fi is ON or connected to the car AP. */
+    public static void dismissPrompt(Context ctx) {
+        if (ctx == null) return;
+        try {
+            NotificationManager nm = ctx.getApplicationContext().getSystemService(NotificationManager.class);
+            if (nm != null) {
+                nm.cancel(NOTIF_ID);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 }

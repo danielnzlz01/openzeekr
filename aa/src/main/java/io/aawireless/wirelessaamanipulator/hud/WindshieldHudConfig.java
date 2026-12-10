@@ -35,22 +35,24 @@ public final class WindshieldHudConfig {
     public static final String KEY_SHOW_ARRIVAL = "aa_whud_show_arrival";
     public static final String KEY_SHOW_CAMERAS = "aa_whud_show_cameras";
     public static final String KEY_PREVIEW_PILLS = "aa_whud_preview_pills";
+    public static final String KEY_POS_Y_SIGNED_V2 = "aa_whud_pos_y_signed_v2";
     /** Derived 32-hex SHA-256 auth token (never stores raw ntfy topic). */
     public static final String KEY_AUTH_TOKEN = "aa_whud_auth_token";
 
     public static final int DEFAULT_POS_X_PCT = 50;
-    public static final int DEFAULT_POS_Y_PCT = 50;
+    public static final int DEFAULT_POS_Y_PCT = 0;
     public static final int DEFAULT_WIDTH_PCT = 64;
     public static final int DEFAULT_HEIGHT_PCT = 78;
     public static final int DEFAULT_MAP_ZOOM_PCT = 100;
-    /** Lower DPI tells Waze the cluster screen is physically wider -> renders way more side streets. */
-    public static final int DEFAULT_CLUSTER_DPI = 100;
-    public static final int[] CLUSTER_DPI_OPTIONS = {85, 100, 120, 0};
+    /** Disabled: always preserve Zeekr's native svc#21 DPI (154/193). */
+    public static final int DEFAULT_CLUSTER_DPI = 0;
+    /** Exact 3.02:1 widescreen vertical letterbox margin (148px top + 148px bottom -> 1280x424). */
+    public static final int WIDESCREEN_HEIGHT_MARGIN = 296;
     public static final int DEFAULT_CROP_FOCUS_Y_PCT = 68;
     public static final int DEFAULT_OPACITY_PCT = 85;
     public static final int DEFAULT_NIGHT_PCT = 60;
     public static final int DEFAULT_BLACK_CRUSH = 55;
-    public static final int DEFAULT_EDGE_FADE_PCT = 14;
+    public static final int DEFAULT_EDGE_FADE_PCT = 8;
 
     public static final String CROP_SPLIT_LEFT_RAIL = "split_left_rail";
     public static final String CROP_SPLIT_BOTTOM_DOCK = "split_bottom_dock";
@@ -109,10 +111,26 @@ public final class WindshieldHudConfig {
         return VERT_MIDDLE;
     }
 
+    public static int clampPosXPct(int v) {
+        return Math.max(0, Math.min(100, v));
+    }
+
+    public static int clampPosYPct(int v) {
+        return Math.max(-100, Math.min(100, v));
+    }
+
+    public static int clampWidthPct(int v) {
+        return Math.max(20, Math.min(100, v));
+    }
+
+    public static int clampHeightPct(int v) {
+        return Math.max(30, Math.min(100, v));
+    }
+
     public static int getPosXPct(Context ctx) {
         SharedPreferences p = prefs(ctx);
         if (p.contains(KEY_POS_X_PCT)) {
-            return Math.max(0, Math.min(100, p.getInt(KEY_POS_X_PCT, DEFAULT_POS_X_PCT)));
+            return clampPosXPct(p.getInt(KEY_POS_X_PCT, DEFAULT_POS_X_PCT));
         }
         String pos = getPosition(ctx);
         if (POS_LEFT.equals(pos)) return 16;
@@ -123,18 +141,27 @@ public final class WindshieldHudConfig {
     public static int getPosYPct(Context ctx) {
         SharedPreferences p = prefs(ctx);
         if (p.contains(KEY_POS_Y_PCT)) {
-            return Math.max(0, Math.min(100, p.getInt(KEY_POS_Y_PCT, DEFAULT_POS_Y_PCT)));
+            if (!p.getBoolean(KEY_POS_Y_SIGNED_V2, false)) {
+                int legacy = p.getInt(KEY_POS_Y_PCT, 50);
+                int migrated = clampPosYPct((legacy - 50) * 2);
+                p.edit()
+                        .putInt(KEY_POS_Y_PCT, migrated)
+                        .putBoolean(KEY_POS_Y_SIGNED_V2, true)
+                        .apply();
+                return migrated;
+            }
+            return clampPosYPct(p.getInt(KEY_POS_Y_PCT, DEFAULT_POS_Y_PCT));
         }
         String vert = getVertical(ctx);
-        if (VERT_TOP.equals(vert)) return 8;
-        if (VERT_LOW.equals(vert)) return 92;
+        if (VERT_TOP.equals(vert)) return -35;
+        if (VERT_LOW.equals(vert)) return 35;
         return DEFAULT_POS_Y_PCT;
     }
 
     public static int getWidthPct(Context ctx) {
         SharedPreferences p = prefs(ctx);
         if (p.contains(KEY_WIDTH_PCT)) {
-            return Math.max(20, Math.min(95, p.getInt(KEY_WIDTH_PCT, DEFAULT_WIDTH_PCT)));
+            return clampWidthPct(p.getInt(KEY_WIDTH_PCT, DEFAULT_WIDTH_PCT));
         }
         String sz = getSize(ctx);
         if (SIZE_COMPACT.equals(sz)) return 26;
@@ -145,7 +172,7 @@ public final class WindshieldHudConfig {
     public static int getHeightPct(Context ctx) {
         SharedPreferences p = prefs(ctx);
         if (p.contains(KEY_HEIGHT_PCT)) {
-            return Math.max(30, Math.min(98, p.getInt(KEY_HEIGHT_PCT, DEFAULT_HEIGHT_PCT)));
+            return clampHeightPct(p.getInt(KEY_HEIGHT_PCT, DEFAULT_HEIGHT_PCT));
         }
         String sz = getSize(ctx);
         if (SIZE_COMPACT.equals(sz)) return 52;
@@ -157,14 +184,12 @@ public final class WindshieldHudConfig {
         return Math.max(60, Math.min(220, prefs(ctx).getInt(KEY_MAP_ZOOM_PCT, DEFAULT_MAP_ZOOM_PCT)));
     }
 
-    /** Cluster map DPI override (0 = car default, 85..140 = wider Waze FOV with more side streets). */
+    /** Always disabled (0 = native Zeekr svc#21 DPI 154/193). */
     public static int getClusterDpi(Context ctx) {
-        int v = prefs(ctx).getInt(KEY_CLUSTER_DPI, DEFAULT_CLUSTER_DPI);
-        if (v <= 0) return 0;
-        return Math.max(70, Math.min(240, v));
+        return 0;
     }
 
-    /** Opt-in experimental 1280x480 panoramic cluster stream (VIDEO_1280x720 + height_margin=240). */
+    /** Opt-in 3.0:1 panoramic cluster stream (VIDEO_1280x720 + height_margin=296 -> 1280x424). */
     public static boolean isWidescreenClusterEnabled(Context ctx) {
         return prefs(ctx).getBoolean(KEY_WIDESCREEN_CLUSTER, false);
     }
@@ -189,8 +214,9 @@ public final class WindshieldHudConfig {
         return Math.max(0, Math.min(30, prefs(ctx).getInt(KEY_EDGE_FADE_PCT, DEFAULT_EDGE_FADE_PCT)));
     }
 
+    /** Disabled: SideView blind-spot cameras now render strictly in front of the Waze HUD. */
     public static boolean isAutoFadeOnBlindSpot(Context ctx) {
-        return prefs(ctx).getBoolean(KEY_AUTO_FADE_BLINDSPOT, true);
+        return false;
     }
 
     public static boolean isOnlyWhileNavigating(Context ctx) {
@@ -224,6 +250,7 @@ public final class WindshieldHudConfig {
                 .putString(KEY_CROP_PRESET, CROP_SPLIT_LEFT_RAIL)
                 .putInt(KEY_POS_X_PCT, DEFAULT_POS_X_PCT)
                 .putInt(KEY_POS_Y_PCT, DEFAULT_POS_Y_PCT)
+                .putBoolean(KEY_POS_Y_SIGNED_V2, true)
                 .putInt(KEY_WIDTH_PCT, DEFAULT_WIDTH_PCT)
                 .putInt(KEY_HEIGHT_PCT, DEFAULT_HEIGHT_PCT)
                 .putInt(KEY_MAP_ZOOM_PCT, DEFAULT_MAP_ZOOM_PCT)
@@ -350,10 +377,10 @@ public final class WindshieldHudConfig {
                 + ",\"position\":\"" + escapeJson(position) + "\""
                 + ",\"size\":\"" + escapeJson(size) + "\""
                 + ",\"vertical\":\"" + escapeJson(vertical) + "\""
-                + ",\"posXPct\":" + posXPct
-                + ",\"posYPct\":" + posYPct
-                + ",\"widthPct\":" + widthPct
-                + ",\"heightPct\":" + heightPct
+                + ",\"posXPct\":" + clampPosXPct(posXPct)
+                + ",\"posYPct\":" + clampPosYPct(posYPct)
+                + ",\"widthPct\":" + clampWidthPct(widthPct)
+                + ",\"heightPct\":" + clampHeightPct(heightPct)
                 + ",\"mapZoomPct\":" + mapZoomPct
                 + ",\"cropFocusYPct\":" + cropFocusYPct
                 + ",\"opacityPct\":" + opacityPct
@@ -365,6 +392,7 @@ public final class WindshieldHudConfig {
                 + ",\"showArrivalPill\":" + showArrivalPill
                 + ",\"showCameraAlerts\":" + showCameraAlerts
                 + ",\"previewPills\":" + previewPills
+                + ",\"widescreenMarginH\":" + WIDESCREEN_HEIGHT_MARGIN
                 + "}";
     }
 
@@ -385,7 +413,7 @@ public final class WindshieldHudConfig {
                 getNightBrightnessPct(ctx),
                 getBlackCrush(ctx),
                 getEdgeFadePct(ctx),
-                isAutoFadeOnBlindSpot(ctx),
+                false,
                 false,
                 false,
                 false,

@@ -27,6 +27,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -103,6 +104,12 @@ fun SentryPhotoViewerDialog(
 ) {
     var bmp by remember(event.id, event.localFileName) { mutableStateOf<ImageBitmap?>(null) }
     var loadingBitmap by remember(event.id, event.localFileName) { mutableStateOf(event.localFileName != null) }
+    val downloadingIds by store.downloadingEventIds.collectAsState()
+    val downloadStatuses by store.eventDownloadStatus.collectAsState()
+    val downloadErrors by store.eventDownloadErrors.collectAsState()
+    val isDownloading = event.id in downloadingIds
+    val dlStatus = downloadStatuses[event.id]
+    val dlError = downloadErrors[event.id]
 
     LaunchedEffect(event.id, event.localFileName) {
         val fileName = event.localFileName
@@ -207,8 +214,29 @@ fun SentryPhotoViewerDialog(
                                 ),
                         )
                     }
-                    loadingBitmap -> {
-                        CircularProgressIndicator(color = Brand.accent)
+                    loadingBitmap || isDownloading -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(24.dp),
+                        ) {
+                            CircularProgressIndicator(color = Brand.accent)
+                            if (!dlStatus.isNullOrBlank()) {
+                                Text(
+                                    text = dlStatus,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontSize = 13.sp,
+                                )
+                            }
+                        }
+                    }
+                    event.isNoPhoto && !event.hasRemotePhoto -> {
+                        Text(
+                            text = stringResource(R.string.sentry_ntfy_text_only_badge),
+                            color = Color.White.copy(alpha = 0.8f),
+                            fontSize = 13.5.sp,
+                            modifier = Modifier.padding(24.dp),
+                        )
                     }
                     else -> {
                         Column(
@@ -217,8 +245,8 @@ fun SentryPhotoViewerDialog(
                             modifier = Modifier.padding(24.dp),
                         ) {
                             Text(
-                                text = stringResource(R.string.sentry_ntfy_viewer_loading_hint),
-                                color = Color.White.copy(alpha = 0.8f),
+                                text = dlError ?: stringResource(R.string.sentry_ntfy_viewer_loading_hint),
+                                color = if (dlError != null) Brand.energy else Color.White.copy(alpha = 0.8f),
                                 fontSize = 13.5.sp,
                             )
                             Box(

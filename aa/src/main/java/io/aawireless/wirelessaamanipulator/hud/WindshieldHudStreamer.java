@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import io.aawireless.wirelessaamanipulator.helpers.AAMessage;
 import io.aawireless.wirelessaamanipulator.helpers.interfaces.ServiceThreadPair;
@@ -32,7 +33,9 @@ import io.aawireless.wirelessaamanipulator.status.AaDiagLog;
  * {@code zeekr-shortcut-car}'s {@code HudNavServer} on port {@value #PORT}.
  *
  * <p>Never blocks {@code CarSimulator}: video frames are copied into a bounded queue that drops
- * non-keyframe P-frames under congestion while always preserving SPS/PPS and IDR keyframes.</p>
+ * non-keyframe P-frames under congestion while always preserving SPS/PPS and IDR keyframes.
+ * Live config updates coalesce in an {@link AtomicReference} so rapid slider drags never flood
+ * or evict video frames.</p>
  */
 public final class WindshieldHudStreamer {
 
@@ -46,12 +49,16 @@ public final class WindshieldHudStreamer {
     private static final byte TYPE_VIDEO_CONFIG = 2;
     private static final byte TYPE_VIDEO_FRAME = 3;
     private static final byte TYPE_TELEMETRY = 4;
-    private static final byte TYPE_CONFIG = 5;
+    public static final byte TYPE_CONFIG = 5;
     public static final byte TYPE_STATUS = 6;
+    /** Clean stop packet sent right before closing the socket so Display 3 detaches immediately. */
+    public static final byte TYPE_STOP = 7;
     private static final int MAX_STATUS_BYTES = 16 * 1024;
 
     private static final int QUEUE_CAPACITY = 24;
     private static final long TELEMETRY_INTERVAL_MS = 500L;
+    /** Stop sending TYPE_TELEMETRY heartbeats if no video frame has been tapped for 3 s. */
+    static final long VIDEO_ACTIVE_WINDOW_MS = 3_000L;
 
     /** Live status codes exposed to OpenZeekr's Android Auto tab. */
     public static final String STATUS_OFF = "off";
@@ -100,6 +107,9 @@ public final class WindshieldHudStreamer {
     private final AaVideoReassembler mainReassembler = new AaVideoReassembler();
     private final AaVideoReassembler clusterReassembler = new AaVideoReassembler();
     private final ArrayBlockingQueue<OutPacket> queue = new ArrayBlockingQueue<>(QUEUE_CAPACITY);
+    /** Coalesced pending TYPE_CONFIG JSON; drained ahead of video frames without touching the video queue. */
+    private final AtomicReference<byte[]> pendingConfigJson = new AtomicReference<>();
+    private final Object outWriteLock = new Object();
 
     private volatile boolean running;
     private volatile boolean connected;
@@ -107,12 +117,14 @@ public final class WindshieldHudStreamer {
     private volatile boolean loggedFirstTap;
     private volatile boolean loggedFirstConfig;
     private volatile boolean loggedFirstKeyframe;
+    private volatile long lastVideoTapMs;
     private volatile byte[] latestCodecConfigPacket;
     private volatile Thread senderThread;
     private volatile Socket socket;
+    private volatile DataOutputStream activeOut;
 
     public WindshieldHudStreamer(Context ctx, ServiceThreadPair service, String carIp, HudState hudState) {
-        this.ctx = ctx.getApplicationContext();
+        this.ctx = ctx != null ? ctx.getApplicationContext() : null;
         this.service = service;
         this.carIp = carIp;
         this.hudState = hudState;
@@ -143,9 +155,25 @@ public final class WindshieldHudStreamer {
         s.enqueueConfig();
     }
 
+    /** Sends a best-effort TYPE_STOP packet on the active output stream before closing. */
+    private void sendStopBestEffort() {
+        DataOutputStream out = activeOut;
+        if (out == null) return;
+        try {
+            synchronized (outWriteLock) {
+                if (activeOut == out) {
+                    writeStopPacket(out);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** Closes any active HUD TCP link when car Wi-Fi drops so we pause instead of retrying over cellular. */
     public void onCarWifiLost() {
         connected = false;
+        sendStopBestEffort();
+        activeOut = null;
         Socket s = socket;
         socket = null;
         if (s != null) {
@@ -170,8 +198,14 @@ public final class WindshieldHudStreamer {
         if (activeInstance == this) {
             activeInstance = null;
         }
-        statusCode = WindshieldHudConfig.isEnabled(ctx) ? STATUS_WAITING_AA : STATUS_OFF;
+        if (ctx != null) {
+            statusCode = WindshieldHudConfig.isEnabled(ctx) ? STATUS_WAITING_AA : STATUS_OFF;
+        } else {
+            statusCode = STATUS_OFF;
+        }
         statusSource = "";
+        sendStopBestEffort();
+        activeOut = null;
         Socket s = socket;
         socket = null;
         if (s != null) {
@@ -181,6 +215,7 @@ public final class WindshieldHudStreamer {
         senderThread = null;
         if (t != null) t.interrupt();
         queue.clear();
+        pendingConfigJson.set(null);
         mainReassembler.reset();
         clusterReassembler.reset();
     }
@@ -190,7 +225,7 @@ public final class WindshieldHudStreamer {
      * Must return immediately without mutating {@code msg} or performing I/O.
      */
     public void onPhoneMessage(AAMessage msg) {
-        if (!running || msg == null) return;
+        if (!running || msg == null || ctx == null) return;
 
         int ch = msg.getChannel() & 0xFF;
         int clusterCh = ClusterInfo.getVideoClusterServiceId();
@@ -242,6 +277,7 @@ public final class WindshieldHudStreamer {
         int msgId = complete.messageId;
         byte[] payload = complete.payload;
         if (msgId == MediaMessageId.MEDIA_MESSAGE_CODEC_CONFIG_VALUE && payload.length > 0) {
+            lastVideoTapMs = System.currentTimeMillis();
             int w = isCluster ? ClusterInfo.getVideoClusterWidth() : ClusterInfo.getVideoMainWidth();
             int h = isCluster ? ClusterInfo.getVideoClusterHeight() : ClusterInfo.getVideoMainHeight();
             if (w <= 0 || h <= 0) { w = 1280; h = 720; }
@@ -261,6 +297,7 @@ public final class WindshieldHudStreamer {
                 enqueuePacket(new OutPacket(TYPE_VIDEO_CONFIG, cfgPkt, true));
             }
         } else if (enabled && msgId == MediaMessageId.MEDIA_MESSAGE_DATA_VALUE && payload.length > 8) {
+            lastVideoTapMs = System.currentTimeMillis();
             // AA MEDIA_MESSAGE_DATA already has [8-byte BE ptsUs][Annex-B H.264 AU] — exact wire match!
             boolean isKey = containsIdrOrSps(payload, 8);
             if (isKey && !loggedFirstKeyframe) {
@@ -272,8 +309,45 @@ public final class WindshieldHudStreamer {
     }
 
     private void enqueueConfig() {
-        byte[] json = WindshieldHudConfig.toConfigJson(ctx).getBytes(StandardCharsets.UTF_8);
-        enqueuePacket(new OutPacket(TYPE_CONFIG, json, true));
+        if (ctx == null) return;
+        enqueueConfigPayload(WindshieldHudConfig.toConfigJson(ctx).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Coalesces rapid live-config pushes into a single latest payload without touching the video queue. */
+    public void enqueueConfigPayload(byte[] jsonBytes) {
+        if (jsonBytes != null) {
+            pendingConfigJson.set(jsonBytes);
+        }
+    }
+
+    /** Pure helper for unit tests: drains any coalesced pending config payload ahead of video frames. */
+    public byte[] drainPendingConfigPayload() {
+        return pendingConfigJson.getAndSet(null);
+    }
+
+    /** Pure helper for unit tests: enqueues a synthetic video frame into the bounded video queue. */
+    public boolean enqueueVideoFrameForTest(byte[] payload, boolean keyframe) {
+        return queue.offer(new OutPacket(TYPE_VIDEO_FRAME, payload, keyframe));
+    }
+
+    /** Pure helper for unit tests: returns current number of queued video packets. */
+    public int videoQueueSizeForTest() {
+        return queue.size();
+    }
+
+    /** Pure helper for unit tests: attaches an output stream so {@link #stop()} emits {@link #TYPE_STOP}. */
+    public void attachOutputForTest(DataOutputStream out) {
+        this.activeOut = out;
+    }
+
+    /** Pure helper verifying whether telemetry heartbeats should be emitted right now. */
+    public static boolean shouldSendTelemetryHeartbeat(long lastVideoTapMs, long nowMs) {
+        return lastVideoTapMs > 0L && (nowMs - lastVideoTapMs) >= 0L && (nowMs - lastVideoTapMs) <= VIDEO_ACTIVE_WINDOW_MS;
+    }
+
+    /** Writes a clean {@link #TYPE_STOP} packet (zero-length payload) onto the stream. */
+    public static void writeStopPacket(DataOutputStream out) throws IOException {
+        writePacket(out, TYPE_STOP, new byte[0]);
     }
 
     private void enqueuePacket(OutPacket pkt) {
@@ -286,10 +360,16 @@ public final class WindshieldHudStreamer {
         }
     }
 
+    private void writePacketLocked(DataOutputStream out, byte type, byte[] payload) throws IOException {
+        synchronized (outWriteLock) {
+            writePacket(out, type, payload);
+        }
+    }
+
     private void senderLoop() {
         long backoffMs = 1500L;
         while (running && !Thread.currentThread().isInterrupted()) {
-            if (!WindshieldHudConfig.isEnabled(ctx)) {
+            if (ctx == null || !WindshieldHudConfig.isEnabled(ctx)) {
                 statusCode = STATUS_OFF;
                 sleepQuietly(1000L);
                 continue;
@@ -320,19 +400,23 @@ public final class WindshieldHudStreamer {
                 statusReader.start();
 
                 DataOutputStream out = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 64 * 1024));
-                out.write(MAGIC);
-                out.writeByte(VERSION);
+                activeOut = out;
+                synchronized (outWriteLock) {
+                    out.write(MAGIC);
+                    out.writeByte(VERSION);
 
-                byte[] authJson = ("{\"token\":\"" + WindshieldHudConfig.escapeJson(token) + "\"}")
-                        .getBytes(StandardCharsets.UTF_8);
-                writePacket(out, TYPE_AUTH, authJson);
+                    byte[] authJson = ("{\"token\":\"" + WindshieldHudConfig.escapeJson(token) + "\"}")
+                            .getBytes(StandardCharsets.UTF_8);
+                    writePacket(out, TYPE_AUTH, authJson);
 
-                // Push live config + cached SPS/PPS immediately on connect.
-                writePacket(out, TYPE_CONFIG,
-                        WindshieldHudConfig.toConfigJson(ctx).getBytes(StandardCharsets.UTF_8));
-                byte[] csd = latestCodecConfigPacket;
-                if (csd != null) {
-                    writePacket(out, TYPE_VIDEO_CONFIG, csd);
+                    // Push live config + cached SPS/PPS immediately on connect.
+                    pendingConfigJson.set(null);
+                    writePacket(out, TYPE_CONFIG,
+                            WindshieldHudConfig.toConfigJson(ctx).getBytes(StandardCharsets.UTF_8));
+                    byte[] csd = latestCodecConfigPacket;
+                    if (csd != null) {
+                        writePacket(out, TYPE_VIDEO_CONFIG, csd);
+                    }
                 }
 
                 connected = true;
@@ -343,15 +427,24 @@ public final class WindshieldHudStreamer {
 
                 long lastTelemetryMs = 0L;
                 while (running && !Thread.currentThread().isInterrupted() && !s.isClosed()) {
+                    // Drain any coalesced TYPE_CONFIG update ahead of video frames (zero queue flooding).
+                    byte[] cfgPayload = pendingConfigJson.getAndSet(null);
+                    if (cfgPayload != null) {
+                        writePacketLocked(out, TYPE_CONFIG, cfgPayload);
+                    }
+
                     long now = System.currentTimeMillis();
-                    if (now - lastTelemetryMs >= TELEMETRY_INTERVAL_MS) {
+                    // Only emit TYPE_TELEMETRY while video frames are actively flowing so silent AA
+                    // stops let HudNavServer's 4.5 s SO_TIMEOUT detach cleanly instead of freezing.
+                    if (shouldSendTelemetryHeartbeat(lastVideoTapMs, now)
+                            && (now - lastTelemetryMs >= TELEMETRY_INTERVAL_MS)) {
                         lastTelemetryMs = now;
                         byte[] tel = buildCurrentTelemetryJson().getBytes(StandardCharsets.UTF_8);
-                        writePacket(out, TYPE_TELEMETRY, tel);
+                        writePacketLocked(out, TYPE_TELEMETRY, tel);
                     }
-                    OutPacket pkt = queue.poll(120, TimeUnit.MILLISECONDS);
+                    OutPacket pkt = queue.poll(60, TimeUnit.MILLISECONDS);
                     if (pkt != null) {
-                        writePacket(out, pkt.type, pkt.payload);
+                        writePacketLocked(out, pkt.type, pkt.payload);
                     }
                 }
             } catch (IOException e) {
@@ -371,6 +464,7 @@ public final class WindshieldHudStreamer {
                 break;
             } finally {
                 connected = false;
+                activeOut = null;
                 socket = null;
                 if (s != null) {
                     try { s.close(); } catch (Exception ignored) {}

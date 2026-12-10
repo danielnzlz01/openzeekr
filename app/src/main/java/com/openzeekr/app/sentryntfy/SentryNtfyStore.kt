@@ -75,6 +75,7 @@ data class SentryNtfyEvent(
     val isManualSnapshot: Boolean = false,
     val viewWire: String = "all",
     val qualityWire: String = "standard",
+    val isNoPhoto: Boolean = false,
 ) {
     val hasRemotePhoto: Boolean get() = !attachmentUrl.isNullOrBlank()
     val hasLocalPhoto: Boolean get() = !localFileName.isNullOrBlank()
@@ -165,10 +166,49 @@ class SentryNtfyStore private constructor(
     private val _manualStatus = MutableStateFlow<ManualSnapshotStatus>(ManualSnapshotStatus.Idle)
     val manualStatus: StateFlow<ManualSnapshotStatus> = _manualStatus.asStateFlow()
 
+    private val _downloadingEventIds = MutableStateFlow<Set<String>>(emptySet())
+    val downloadingEventIds: StateFlow<Set<String>> = _downloadingEventIds.asStateFlow()
+
+    private val _eventDownloadStatus = MutableStateFlow<Map<String, String>>(emptyMap())
+    val eventDownloadStatus: StateFlow<Map<String, String>> = _eventDownloadStatus.asStateFlow()
+
+    private val _eventDownloadErrors = MutableStateFlow<Map<String, String>>(emptyMap())
+    val eventDownloadErrors: StateFlow<Map<String, String>> = _eventDownloadErrors.asStateFlow()
+
     fun current(): SentryNtfyConfig = _state.value
 
     fun setManualStatus(status: ManualSnapshotStatus) {
         _manualStatus.value = status
+    }
+
+    @Synchronized
+    fun markEventDownloadStarted(eventId: String, statusLabel: String = "") {
+        if (eventId.isBlank()) return
+        _downloadingEventIds.value = _downloadingEventIds.value + eventId
+        _eventDownloadErrors.value = _eventDownloadErrors.value - eventId
+        if (statusLabel.isNotBlank()) {
+            _eventDownloadStatus.value = _eventDownloadStatus.value + (eventId to statusLabel)
+        }
+    }
+
+    @Synchronized
+    fun updateEventDownloadStatus(eventId: String, statusLabel: String) {
+        if (eventId.isBlank()) return
+        if (eventId in _downloadingEventIds.value) {
+            _eventDownloadStatus.value = _eventDownloadStatus.value + (eventId to statusLabel)
+        }
+    }
+
+    @Synchronized
+    fun markEventDownloadFinished(eventId: String, errorMessage: String? = null) {
+        if (eventId.isBlank()) return
+        _downloadingEventIds.value = _downloadingEventIds.value - eventId
+        _eventDownloadStatus.value = _eventDownloadStatus.value - eventId
+        _eventDownloadErrors.value = if (errorMessage.isNullOrBlank()) {
+            _eventDownloadErrors.value - eventId
+        } else {
+            _eventDownloadErrors.value + (eventId to errorMessage)
+        }
     }
 
     fun photoFile(fileName: String): File = File(photoDir.apply { mkdirs() }, File(fileName).name)
@@ -245,12 +285,16 @@ class SentryNtfyStore private constructor(
                 events = mapped,
             )
         }
+        markEventDownloadFinished(eventId, errorMessage = null)
         return updatedEvent
     }
 
     @Synchronized
     fun clearEvents() {
         photoDir.listFiles()?.forEach { runCatching { it.delete() } }
+        _downloadingEventIds.value = emptySet()
+        _eventDownloadStatus.value = emptyMap()
+        _eventDownloadErrors.value = emptyMap()
         update { it.copy(events = emptyList(), lastSyncSummary = "") }
     }
 
@@ -366,6 +410,7 @@ class SentryNtfyStore private constructor(
                         put("isManualSnapshot", ev.isManualSnapshot)
                         put("viewWire", ev.viewWire)
                         put("qualityWire", ev.qualityWire)
+                        put("isNoPhoto", ev.isNoPhoto)
                     },
                 )
             }
@@ -392,6 +437,7 @@ class SentryNtfyStore private constructor(
                         isManualSnapshot = o["isManualSnapshot"]?.jsonPrimitive?.booleanOrNull ?: false,
                         viewWire = o["viewWire"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "all",
                         qualityWire = o["qualityWire"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "standard",
+                        isNoPhoto = o["isNoPhoto"]?.jsonPrimitive?.booleanOrNull ?: false,
                     )
                 }
             }.getOrDefault(emptyList())

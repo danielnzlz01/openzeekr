@@ -508,15 +508,24 @@ public final class EnergyModelTranslator {
     }
 
     /**
-     * Windshield AR-HUD: patches {@code DISPLAY_TYPE_CLUSTER} ({@code svc#21}) VideoConfiguration
-     * density (DPI) so Waze natively renders a wider field of view with more side streets, and
-     * optionally switches to experimental {@code 1280x480} panoramic mode ({@code VIDEO_1280x720}
-     * with {@code height_margin=240}).
+     * Windshield AR-HUD: optionally switches {@code DISPLAY_TYPE_CLUSTER} ({@code svc#21}) to
+     * exact {@code 3.02:1} panoramic mode ({@code VIDEO_1280x720}, {@code width_margin=0},
+     * {@code height_margin=296} -> active {@code 1280x424}) while preserving Zeekr's native
+     * {@code density} and {@code real_density} ({@code 154/193}).
      */
     private void applyClusterHudOverrides(ServiceDiscoveryResponse.Builder sdrB, Context ctx) {
-        if (!io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.isEnabled(ctx)) return;
-        int targetDpi = io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.getClusterDpi(ctx);
+        boolean enabled = io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.isEnabled(ctx);
         boolean widescreen = io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.isWidescreenClusterEnabled(ctx);
+        patchClusterHudVideoConfig(sdrB, enabled, widescreen);
+    }
+
+    /** Pure SDR patcher exposed for unit testing. */
+    public static void patchClusterHudVideoConfig(
+            ServiceDiscoveryResponse.Builder sdrB,
+            boolean enabled,
+            boolean widescreen
+    ) {
+        if (!enabled || sdrB == null) return;
         for (int i = 0; i < sdrB.getServicesCount(); i++) {
             Service svc = sdrB.getServices(i);
             if (!svc.hasMediaSinkService()) continue;
@@ -531,7 +540,7 @@ public final class EnergyModelTranslator {
                     + (orig.hasRealDensity() ? "/" + orig.getRealDensity() : "")
                     + " margin=" + orig.getWidthMargin() + "x" + orig.getHeightMargin();
 
-            if (targetDpi <= 0 && !widescreen) {
+            if (!widescreen) {
                 io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("SDR", origSummary + " (unchanged)");
                 continue;
             }
@@ -539,25 +548,67 @@ public final class EnergyModelTranslator {
             MediaSinkService.Builder sinkB = sink.toBuilder();
             for (int c = 0; c < sinkB.getVideoConfigsCount(); c++) {
                 VideoConfiguration.Builder vcB = sinkB.getVideoConfigs(c).toBuilder();
-                if (targetDpi > 0) {
-                    vcB.setDensity(targetDpi);
-                    if (vcB.hasRealDensity()) vcB.setRealDensity(targetDpi);
-                }
-                if (widescreen) {
-                    vcB.setCodecResolution(VideoCodecResolutionType.VIDEO_1280x720);
-                    vcB.setWidthMargin(0);
-                    vcB.setHeightMargin(240); // 120px top + 120px bottom -> active 1280x480 (2.67:1)
-                }
+                // Always preserve Zeekr's native density / real_density (154/193).
+                vcB.setCodecResolution(VideoCodecResolutionType.VIDEO_1280x720);
+                vcB.setWidthMargin(0);
+                vcB.setHeightMargin(io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.WIDESCREEN_HEIGHT_MARGIN);
                 sinkB.setVideoConfigs(c, vcB.build());
             }
-            if (widescreen) {
-                io.aawireless.wirelessaamanipulator.hud.ClusterInfo.setVideoCluster(svc.getId(), 1280, 720);
-            }
+            io.aawireless.wirelessaamanipulator.hud.ClusterInfo.setVideoCluster(svc.getId(), 1280, 720);
             sdrB.setServices(i, svc.toBuilder().setMediaSinkService(sinkB.build()).build());
             io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("SDR",
-                    origSummary + " -> patched dpi=" + (targetDpi > 0 ? targetDpi : orig.getDensity())
-                            + (widescreen ? " wide=1280x480" : ""));
+                    origSummary + " -> wide=1280x424 (3.0:1, margin=0x296, native dpi preserved)");
         }
+    }
+
+    /** Protobuf-free snapshot of a patched cluster VideoConfiguration for :app JVM tests. */
+    public static final class ClusterPatchResult {
+        public final String codecResolution;
+        public final int widthMargin;
+        public final int heightMargin;
+        public final int density;
+        public final int realDensity;
+
+        public ClusterPatchResult(String codecResolution, int widthMargin, int heightMargin, int density, int realDensity) {
+            this.codecResolution = codecResolution;
+            this.widthMargin = widthMargin;
+            this.heightMargin = heightMargin;
+            this.density = density;
+            this.realDensity = realDensity;
+        }
+    }
+
+    /** Builds a synthetic svc#21 DISPLAY_TYPE_CLUSTER SDR, runs {@link #patchClusterHudVideoConfig}, and returns the result. */
+    public static ClusterPatchResult runClusterHudPatchForTest(
+            int origDensity,
+            int origRealDensity,
+            boolean enabled,
+            boolean widescreen
+    ) {
+        VideoConfiguration vcOrig = VideoConfiguration.newBuilder()
+                .setCodecResolution(VideoCodecResolutionType.VIDEO_800x480)
+                .setDensity(origDensity)
+                .setRealDensity(origRealDensity)
+                .setWidthMargin(0)
+                .setHeightMargin(0)
+                .build();
+        Service clusterSvc = Service.newBuilder()
+                .setId(21)
+                .setMediaSinkService(
+                        MediaSinkService.newBuilder()
+                                .setDisplayType(DisplayType.DISPLAY_TYPE_CLUSTER)
+                                .addVideoConfigs(vcOrig))
+                .build();
+        ServiceDiscoveryResponse.Builder sdrB = ServiceDiscoveryResponse.newBuilder()
+                .addServices(clusterSvc);
+        patchClusterHudVideoConfig(sdrB, enabled, widescreen);
+        VideoConfiguration out = sdrB.getServices(0).getMediaSinkService().getVideoConfigs(0);
+        return new ClusterPatchResult(
+                out.getCodecResolution().name(),
+                out.getWidthMargin(),
+                out.getHeightMargin(),
+                out.getDensity(),
+                out.getRealDensity());
     }
 
     // ----------------------------
