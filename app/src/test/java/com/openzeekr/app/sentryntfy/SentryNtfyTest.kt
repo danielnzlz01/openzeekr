@@ -213,4 +213,104 @@ class SentryNtfyTest {
         SentryDeepLink.markSecurityTabOpened(tok2)
         assertNull(SentryDeepLink.pending.value)
     }
+
+    @Test fun parsesNoPhotoAndDarkRecOffTagsAndRoundTripsIsNoPhotoDomJson() {
+        val sample = """{"id":"evNoPhoto","time":1765000200,"event":"message","topic":"secret","title":"Sentry Alert",""" +
+            """"tags":["car","warning","no_photo","dark_rec_off"],"message":"Motion detected (text-only)"}"""
+        val parsed = SentryNtfyClient.parseNdjson(sample)
+        assertEquals(1, parsed.size)
+        assertTrue(parsed[0].isNoPhotoAlert)
+        assertTrue(parsed[0].isDarkRecOff)
+        assertNull(parsed[0].attachmentUrl)
+
+        val ev = SentryNtfyEvent(
+            id = parsed[0].id,
+            timeSec = parsed[0].timeSec,
+            title = parsed[0].title,
+            message = parsed[0].message,
+            isNoPhoto = parsed[0].isNoPhotoAlert,
+        )
+        val decoded = SentryNtfyStore.decodeEventsDom(SentryNtfyStore.encodeEventsDom(listOf(ev)))
+        assertEquals(1, decoded.size)
+        assertTrue(decoded[0].isNoPhoto)
+        assertFalse(decoded[0].hasRemotePhoto)
+    }
+
+    @Test fun classifiesNetworkErrorsSeparatelyFromCarNoReplyTimeout() {
+        // Explicit DNS / connection / SSL / early IO drop -> NetworkError (NEVER "Head unit asleep")
+        val dnsErr = SentryNtfyClient.classifyStreamFailure(
+            java.net.UnknownHostException("Unable to resolve host"),
+            elapsedMs = 400L,
+            maxWaitMs = 55_000L,
+        )
+        assertNotNull(dnsErr)
+
+        val earlyIoDrop = SentryNtfyClient.classifyStreamFailure(
+            java.net.SocketTimeoutException("Read timed out"),
+            elapsedMs = 12_000L,
+            maxWaitMs = 55_000L,
+        )
+        assertNotNull(earlyIoDrop)
+
+        // Full 55 s stream timeout -> null networkError -> TimedOutCarNoReply
+        val fullWait = SentryNtfyClient.classifyStreamFailure(
+            java.io.InterruptedIOException("timeout"),
+            elapsedMs = 54_800L,
+            maxWaitMs = 55_000L,
+        )
+        assertNull(fullWait)
+
+        assertTrue(
+            SentryNtfyClient.toSnapshotReplyOutcome(
+                SentryNtfyClient.StreamReplyResult(networkError = "Unable to resolve host"),
+            ) is SentryNtfyClient.SnapshotReplyOutcome.NetworkError,
+        )
+        assertTrue(
+            SentryNtfyClient.toSnapshotReplyOutcome(
+                SentryNtfyClient.StreamReplyResult(rateLimited = true),
+            ).let { it is SentryNtfyClient.SnapshotReplyOutcome.NetworkError && it.rateLimited },
+        )
+        assertEquals(
+            SentryNtfyClient.SnapshotReplyOutcome.TimedOutCarNoReply,
+            SentryNtfyClient.toSnapshotReplyOutcome(SentryNtfyClient.StreamReplyResult()),
+        )
+    }
+
+    @Test fun resolveManualTimeoutStatusNeverClaimsAsleepWhenSentryKnownArmed() {
+        val nowMs = 1_765_000_000_000L
+        val armedStatus = com.openzeekr.app.carbridge.CarLiveStatus(
+            carTsSec = nowMs / 1000L,
+            receivedAtMs = nowMs - 60_000L,
+            sentry = 2,
+            screenOn = false,
+            recording = true,
+        )
+        val resArmed = SentryNtfyWorker.resolveManualTimeoutStatus(
+            liveStatus = armedStatus,
+            view = SnapshotView.ALL,
+            quality = SnapshotQuality.STANDARD,
+            sentryArmedTimeoutMsg = "Car is armed but did not reply in time",
+            nowMs = nowMs,
+        )
+        assertTrue(resArmed is ManualSnapshotStatus.Error)
+
+        // When Sentry is off (0) or status is null -> TimeoutHeadUnitAsleep is allowed
+        val disarmedStatus = armedStatus.copy(sentry = 0)
+        val resDisarmed = SentryNtfyWorker.resolveManualTimeoutStatus(
+            liveStatus = disarmedStatus,
+            view = SnapshotView.ALL,
+            quality = SnapshotQuality.STANDARD,
+            sentryArmedTimeoutMsg = "Car is armed but did not reply in time",
+            nowMs = nowMs,
+        )
+        assertTrue(resDisarmed is ManualSnapshotStatus.TimeoutHeadUnitAsleep)
+    }
+
+    @Test fun selectBatchRetryIdsRetriesAllFailedUpToFive() {
+        val failed = listOf("e1", "e2", "e3", "e4", "e5", "e6", "e7", "e6")
+        val selected = SentryNtfyWorker.selectBatchRetryIds(failed)
+        // Retains the 5 latest unique IDs in chronological order
+        assertEquals(listOf("e3", "e4", "e5", "e7", "e6"), selected)
+    }
 }
+

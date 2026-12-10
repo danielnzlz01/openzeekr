@@ -167,18 +167,12 @@ public class CarHandshakeClient extends Thread {
         return device.getAddress().equals(other.getAddress());
     }
 
+    private final java.util.concurrent.atomic.AtomicBoolean wifiPromptedThisSession =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     @Override
     public void run() {
-
-        // The BT handshake exists to hand off to the car's Wi-Fi hotspot, so Wi-Fi must
-        // be on. Turn it on now if the user has it off (silent pre-Q; prompts on 10+).
-        try {
-            io.aawireless.wirelessaamanipulator.helpers.wifi.WifiEnabler.ensureEnabled(mContext);
-        } catch (Exception e) {
-            Log.w(TAG, "WifiEnabler.ensureEnabled failed", e);
-        }
-
         long backoff = BACKOFF_START_MS;
 
         while (!stop) {
@@ -651,6 +645,16 @@ public class CarHandshakeClient extends Thread {
         final String key  = lastKey;
         if (ssid == null || ssid.isEmpty()) return;
 
+        // Only prompt if Wi-Fi is actually OFF after RFCOMM delivered real car AP creds,
+        // rate-limited to once per BT session (never repeatedly on endpoint retry ticks!).
+        if (!io.aawireless.wirelessaamanipulator.helpers.wifi.WifiEnabler.isWifiEnabled(mContext)) {
+            if (wifiPromptedThisSession.compareAndSet(false, true)) {
+                io.aawireless.wirelessaamanipulator.helpers.wifi.WifiEnabler.promptUserToEnableWifi(mContext);
+            }
+            return;
+        }
+        io.aawireless.wirelessaamanipulator.helpers.wifi.WifiEnabler.dismissPrompt(mContext);
+
         try {
             WifiConnector connector = new WifiConnector();
             // Drop the cached Network the moment the car's AP goes away. Without
@@ -681,6 +685,7 @@ public class CarHandshakeClient extends Thread {
                 return;
             }
             wifiNetwork = joined;
+            io.aawireless.wirelessaamanipulator.helpers.wifi.WifiEnabler.dismissPrompt(mContext);
 
             Log.d(TAG, "Connected to WiFi. network=" + wifiNetwork);
 

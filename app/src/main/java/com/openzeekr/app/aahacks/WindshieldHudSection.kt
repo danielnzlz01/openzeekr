@@ -64,18 +64,17 @@ fun WindshieldHudSection(
     var widthPct by remember { mutableIntStateOf(WindshieldHudConfig.getWidthPct(ctx)) }
     var heightPct by remember { mutableIntStateOf(WindshieldHudConfig.getHeightPct(ctx)) }
     var mapZoomPct by remember { mutableIntStateOf(WindshieldHudConfig.getMapZoomPct(ctx)) }
-    var clusterDpi by remember { mutableIntStateOf(WindshieldHudConfig.getClusterDpi(ctx)) }
     var widescreenCluster by remember { mutableStateOf(WindshieldHudConfig.isWidescreenClusterEnabled(ctx)) }
     var cropFocusYPct by remember { mutableIntStateOf(WindshieldHudConfig.getCropFocusYPct(ctx)) }
     var opacityPct by remember { mutableIntStateOf(WindshieldHudConfig.getOpacityPct(ctx)) }
     var nightPct by remember { mutableIntStateOf(WindshieldHudConfig.getNightBrightnessPct(ctx)) }
     var blackCrush by remember { mutableIntStateOf(WindshieldHudConfig.getBlackCrush(ctx)) }
     var edgeFadePct by remember { mutableIntStateOf(WindshieldHudConfig.getEdgeFadePct(ctx)) }
-    var autoFadeBlindSpot by remember { mutableStateOf(WindshieldHudConfig.isAutoFadeOnBlindSpot(ctx)) }
 
     var hasToken by remember { mutableStateOf(AaHacksBridge.syncWindshieldAuthToken(ctx)) }
     var statusCode by remember { mutableStateOf(WindshieldHudStreamer.getStatusCode()) }
     var statusSource by remember { mutableStateOf(WindshieldHudStreamer.getStatusSource()) }
+    val lastPushAtMs = remember { longArrayOf(0L) }
 
     LaunchedEffect(enabled) {
         hasToken = AaHacksBridge.syncWindshieldAuthToken(ctx)
@@ -86,10 +85,19 @@ fun WindshieldHudSection(
         }
     }
 
-    fun applyAndPush(edit: android.content.SharedPreferences.Editor.() -> Unit) {
+    fun applyAndPushImmediate(edit: android.content.SharedPreferences.Editor.() -> Unit) {
         prefs.edit().apply(edit).apply()
-        hasToken = AaHacksBridge.syncWindshieldAuthToken(ctx)
+        lastPushAtMs[0] = android.os.SystemClock.elapsedRealtime()
         WindshieldHudStreamer.pushLiveConfig(ctx)
+    }
+
+    fun applyAndPushThrottled(edit: android.content.SharedPreferences.Editor.() -> Unit) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastPushAtMs[0] >= 100L) {
+            lastPushAtMs[0] = now
+            prefs.edit().apply(edit).apply()
+            WindshieldHudStreamer.pushLiveConfig(ctx)
+        }
     }
 
     val (pillLabel, pillColor) = when {
@@ -112,7 +120,10 @@ fun WindshieldHudSection(
             checked = enabled,
             onCheckedChange = { on ->
                 enabled = on
-                applyAndPush { putBoolean(WindshieldHudConfig.KEY_ENABLED, on) }
+                if (on) {
+                    hasToken = AaHacksBridge.syncWindshieldAuthToken(ctx)
+                }
+                applyAndPushImmediate { putBoolean(WindshieldHudConfig.KEY_ENABLED, on) }
             },
         )
 
@@ -127,32 +138,6 @@ fun WindshieldHudSection(
             }
 
             if (Brand.isStudio) StudioDivider()
-
-            // Waze Map Field of View (svc#21 DPI override -> shows way more side streets natively)
-            Text(
-                text = stringResource(R.string.whud_fov_dpi_label),
-                fontSize = 11.5.sp,
-                color = Brand.muted,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                text = stringResource(R.string.whud_fov_dpi_sub),
-                fontSize = 11.sp,
-                color = Brand.muted,
-            )
-            WhudDpiChipRow(
-                items = listOf(
-                    85 to stringResource(R.string.whud_fov_ultra),
-                    100 to stringResource(R.string.whud_fov_wide),
-                    120 to stringResource(R.string.whud_fov_balanced),
-                    0 to stringResource(R.string.whud_fov_default),
-                ),
-                selected = clusterDpi,
-                onSelect = { dpi ->
-                    clusterDpi = dpi
-                    prefs.edit().putInt(WindshieldHudConfig.KEY_CLUSTER_DPI, dpi).apply()
-                },
-            )
 
             WhudSwitchRow(
                 title = stringResource(R.string.whud_widescreen_title),
@@ -175,44 +160,62 @@ fun WindshieldHudSection(
                 onValueChange = { v ->
                     if (v != posXPct) {
                         posXPct = v
-                        applyAndPush { putInt(WindshieldHudConfig.KEY_POS_X_PCT, v) }
+                        applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_POS_X_PCT, v) }
                     }
+                },
+                onValueChangeFinished = {
+                    applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_POS_X_PCT, posXPct) }
                 },
             )
             WhudSliderRow(
                 label = stringResource(R.string.whud_pos_y_label),
                 value = posYPct,
-                range = 0..100,
-                valueText = "$posYPct%",
+                range = -100..100,
+                valueText = "${if (posYPct > 0) "+" else ""}$posYPct%",
                 onValueChange = { v ->
                     if (v != posYPct) {
                         posYPct = v
-                        applyAndPush { putInt(WindshieldHudConfig.KEY_POS_Y_PCT, v) }
+                        applyAndPushThrottled {
+                            putInt(WindshieldHudConfig.KEY_POS_Y_PCT, v)
+                            putBoolean(WindshieldHudConfig.KEY_POS_Y_SIGNED_V2, true)
+                        }
+                    }
+                },
+                onValueChangeFinished = {
+                    applyAndPushImmediate {
+                        putInt(WindshieldHudConfig.KEY_POS_Y_PCT, posYPct)
+                        putBoolean(WindshieldHudConfig.KEY_POS_Y_SIGNED_V2, true)
                     }
                 },
             )
             WhudSliderRow(
                 label = stringResource(R.string.whud_width_label),
                 value = widthPct,
-                range = 20..95,
+                range = 20..100,
                 valueText = "$widthPct%",
                 onValueChange = { v ->
                     if (v != widthPct) {
                         widthPct = v
-                        applyAndPush { putInt(WindshieldHudConfig.KEY_WIDTH_PCT, v) }
+                        applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_WIDTH_PCT, v) }
                     }
+                },
+                onValueChangeFinished = {
+                    applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_WIDTH_PCT, widthPct) }
                 },
             )
             WhudSliderRow(
                 label = stringResource(R.string.whud_height_label),
                 value = heightPct,
-                range = 30..98,
+                range = 30..100,
                 valueText = "$heightPct%",
                 onValueChange = { v ->
                     if (v != heightPct) {
                         heightPct = v
-                        applyAndPush { putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, v) }
+                        applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, v) }
                     }
+                },
+                onValueChangeFinished = {
+                    applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, heightPct) }
                 },
             )
             WhudSliderRow(
@@ -223,8 +226,11 @@ fun WindshieldHudSection(
                 onValueChange = { v ->
                     if (v != mapZoomPct) {
                         mapZoomPct = v
-                        applyAndPush { putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, v) }
+                        applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, v) }
                     }
+                },
+                onValueChangeFinished = {
+                    applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, mapZoomPct) }
                 },
             )
             WhudSliderRow(
@@ -235,8 +241,11 @@ fun WindshieldHudSection(
                 onValueChange = { v ->
                     if (v != cropFocusYPct) {
                         cropFocusYPct = v
-                        applyAndPush { putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, v) }
+                        applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, v) }
                     }
+                },
+                onValueChangeFinished = {
+                    applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, cropFocusYPct) }
                 },
             )
 
@@ -251,8 +260,11 @@ fun WindshieldHudSection(
                 onValueChange = { v ->
                     if (v != opacityPct) {
                         opacityPct = v
-                        applyAndPush { putInt(WindshieldHudConfig.KEY_OPACITY_PCT, v) }
+                        applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_OPACITY_PCT, v) }
                     }
+                },
+                onValueChangeFinished = {
+                    applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_OPACITY_PCT, opacityPct) }
                 },
             )
             WhudSliderRow(
@@ -263,8 +275,11 @@ fun WindshieldHudSection(
                 onValueChange = { v ->
                     if (v != nightPct) {
                         nightPct = v
-                        applyAndPush { putInt(WindshieldHudConfig.KEY_NIGHT_PCT, v) }
+                        applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_NIGHT_PCT, v) }
                     }
+                },
+                onValueChangeFinished = {
+                    applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_NIGHT_PCT, nightPct) }
                 },
             )
             WhudSliderRow(
@@ -275,8 +290,11 @@ fun WindshieldHudSection(
                 onValueChange = { v ->
                     if (v != blackCrush) {
                         blackCrush = v
-                        applyAndPush { putInt(WindshieldHudConfig.KEY_BLACK_CRUSH, v) }
+                        applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_BLACK_CRUSH, v) }
                     }
+                },
+                onValueChangeFinished = {
+                    applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_BLACK_CRUSH, blackCrush) }
                 },
             )
             WhudSliderRow(
@@ -287,8 +305,11 @@ fun WindshieldHudSection(
                 onValueChange = { v ->
                     if (v != edgeFadePct) {
                         edgeFadePct = v
-                        applyAndPush { putInt(WindshieldHudConfig.KEY_EDGE_FADE_PCT, v) }
+                        applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_EDGE_FADE_PCT, v) }
                     }
+                },
+                onValueChangeFinished = {
+                    applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_EDGE_FADE_PCT, edgeFadePct) }
                 },
             )
 
@@ -324,18 +345,6 @@ fun WindshieldHudSection(
                     color = Brand.muted,
                 )
             }
-
-            if (Brand.isStudio) StudioDivider()
-
-            WhudSwitchRow(
-                title = stringResource(R.string.whud_autofade_blindspot_title),
-                subtitle = stringResource(R.string.whud_autofade_blindspot_sub),
-                checked = autoFadeBlindSpot,
-                onCheckedChange = { on ->
-                    autoFadeBlindSpot = on
-                    applyAndPush { putBoolean(WindshieldHudConfig.KEY_AUTO_FADE_BLINDSPOT, on) }
-                },
-            )
         }
     }
 
@@ -384,6 +393,7 @@ private fun WhudSliderRow(
     range: IntRange,
     valueText: String,
     onValueChange: (Int) -> Unit,
+    onValueChangeFinished: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -407,6 +417,7 @@ private fun WhudSliderRow(
         Slider(
             value = value.toFloat(),
             onValueChange = { onValueChange(it.roundToInt().coerceIn(range.first, range.last)) },
+            onValueChangeFinished = onValueChangeFinished,
             valueRange = range.first.toFloat()..range.last.toFloat(),
             colors = SliderDefaults.colors(
                 thumbColor = Brand.accent,
@@ -433,42 +444,6 @@ private fun WhudSwitchRow(
                 Text(subtitle, fontSize = 11.sp, color = Brand.muted)
             }
             Switch(checked = checked, onCheckedChange = onCheckedChange, colors = brandSwitchColors())
-        }
-    }
-}
-
-@Composable
-private fun WhudDpiChipRow(
-    items: List<Pair<Int, String>>,
-    selected: Int,
-    onSelect: (Int) -> Unit,
-) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items.forEach { (value, label) ->
-            val active = value == selected
-            val shape = RoundedCornerShape(10.dp)
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(shape)
-                    .background(if (active) Brand.tint(Brand.accent) else Brand.surface2)
-                    .border(
-                        width = if (active) 1.2.dp else 0.7.dp,
-                        color = if (active) Brand.accent else Brand.cardBorder,
-                        shape = shape,
-                    )
-                    .clickable { onSelect(value) }
-                    .padding(vertical = 7.dp, horizontal = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    fontSize = 11.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    color = if (active) Brand.accent else Brand.text,
-                    maxLines = 1,
-                )
-            }
         }
     }
 }

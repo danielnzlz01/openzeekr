@@ -94,14 +94,8 @@
     <string name="whud_width_label">Ancho de proyección (1:1 panorámico)</string>
     <string name="whud_height_label">Alto de proyección</string>
     <string name="whud_zoom_label">Zoom del mapa</string>
-    <string name="whud_fov_dpi_label">Campo de visión Waze (más calles laterales)</string>
-    <string name="whud_fov_dpi_sub">Reduce el DPI del mapa de Waze para mostrar más calles a los lados. Aplica al reconectar AA.</string>
-    <string name="whud_fov_ultra">Ultra (85)</string>
-    <string name="whud_fov_wide">Amplio (100)</string>
-    <string name="whud_fov_balanced">Medio (120)</string>
-    <string name="whud_fov_default">Auto</string>
-    <string name="whud_widescreen_title">Mapa panorámico 1280×480 (experimental)</string>
-    <string name="whud_widescreen_sub">Pide a Waze un flujo panorámico 2.67:1 en lugar de 800×480 (al reconectar AA). Desactívalo si AA se desconecta.</string>
+    <string name="whud_widescreen_title">Mapa panorámico 3.0:1 (1280×424)</string>
+    <string name="whud_widescreen_sub">Ajusta borde a borde en Display 3 (1440×480) al 100% de zoom preservando el DPI nativo (al reconectar AA).</string>
     <string name="whud_crop_focus_label">Desplazamiento vertical (flecha del auto)</string>
     <string name="whud_edge_fade_label">Difuminado de bordes</string>
     <string name="whud_opacity_label">Opacidad de día</string>
@@ -112,8 +106,6 @@
     <string name="whud_crush_med">Medio</string>
     <string name="whud_crush_high">Alto</string>
     <string name="whud_reset_layout_btn">Restablecer controles</string>
-    <string name="whud_autofade_blindspot_title">Ocultar con cámara de punto ciego</string>
-    <string name="whud_autofade_blindspot_sub">Oculta temporalmente el HUD de Waze mientras la cámara lateral está activa en Display 3.</string>
     <string name="whud_only_nav_title">Mostrar solo al navegar</string>
     <string name="whud_only_nav_sub">Mantiene limpio el parabrisas cuando manejas sin una ruta activa en Waze.</string>
     <string name="whud_show_arrival_title" formatted="false">Mostrar batería al llegar (%) y ETA</string>
@@ -134,4 +126,12 @@
     <string name="aa_diag_less_btn">Menos</string>
     <string name="aa_diag_clear_btn">Limpiar</string>
     <string name="aa_diag_copied">Registro de diagnóstico AA copiado</string>
+
+    <!-- Sentry Weak-Data Resilience & Text-Only Badges -->
+    <string name="sentry_ntfy_snap_network_err">Datos móviles débiles — no se pudo conectar con ntfy (%1$s). Toca para reintentar.</string>
+    <string name="sentry_ntfy_snap_timeout_sentry_armed">El auto no respondió (señal débil — Centinela está armado). Toca para reintentar.</string>
+    <string name="sentry_ntfy_dl_downloading">Descargando foto…</string>
+    <string name="sentry_ntfy_dl_recovering_usb">Recuperando del USB del auto…</string>
+    <string name="sentry_ntfy_dl_weak_signal_err">Señal débil (%1$s) — toca para reintentar</string>
+    <string name="sentry_ntfy_text_only_badge">Alerta solo de texto (grabación en reposo inactiva)</string>
 </resources>

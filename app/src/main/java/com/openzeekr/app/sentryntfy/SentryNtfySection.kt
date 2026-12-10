@@ -884,25 +884,21 @@ private fun SentryEventTile(
     val timeStr = remember(event.timeSec) {
         SimpleDateFormat("MMM d, HH:mm:ss", Locale.getDefault()).format(Date(event.timeSec * 1000L))
     }
+    val downloadingIds by store.downloadingEventIds.collectAsState()
+    val downloadStatuses by store.eventDownloadStatus.collectAsState()
+    val downloadErrors by store.eventDownloadErrors.collectAsState()
+    val isDownloading = event.id in downloadingIds
+    val statusText = downloadStatuses[event.id]
+    val errorText = downloadErrors[event.id]
+
     var bmp by remember(event.id, event.localFileName) { mutableStateOf<ImageBitmap?>(null) }
-    var loadingRequested by remember(event.id, event.localFileName) { mutableStateOf(false) }
-    var loadTick by remember(event.id) { mutableStateOf(0) }
-    LaunchedEffect(event.id, event.localFileName, event.attachmentBytes, loadTick) {
-        val loaded = withContext(Dispatchers.IO) {
+    LaunchedEffect(event.id, event.localFileName, event.attachmentBytes) {
+        bmp = withContext(Dispatchers.IO) {
             event.localFileName
                 ?.let { store.photoFile(it) }
                 ?.takeIf { it.exists() && it.length() > 0L }
                 ?.let { f -> decodeSampledBitmap(f.absolutePath, maxDimPx = 960) }
         }
-        bmp = loaded
-        if (loaded != null) loadingRequested = false
-    }
-    LaunchedEffect(loadingRequested) {
-        if (!loadingRequested) return@LaunchedEffect
-        // Auto-clear loading indicator if the background download fails or times out without updating state.
-        kotlinx.coroutines.delay(15_000L)
-        loadTick++
-        loadingRequested = false
     }
     Column(
         Modifier
@@ -948,22 +944,42 @@ private fun SentryEventTile(
                     contentScale = ContentScale.Crop,
                 )
             }
+            event.isNoPhoto && !event.hasRemotePhoto -> {
+                Text(
+                    text = stringResource(R.string.sentry_ntfy_text_only_badge),
+                    fontSize = 11.sp,
+                    color = Brand.muted,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Brand.surface)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
             event.hasRemotePhoto -> {
                 val ageHours = ((System.currentTimeMillis() / 1000L) - event.timeSec) / 3600L
                 val label = when {
-                    loadingRequested -> stringResource(R.string.sentry_ntfy_loading_photo_btn)
+                    isDownloading -> statusText ?: stringResource(R.string.sentry_ntfy_dl_downloading)
                     ageHours >= 3L -> stringResource(R.string.sentry_ntfy_action_load_usb)
                     else -> {
                         val kb = ((event.attachmentBytes ?: 95_000L) + 1023L) / 1024L
                         stringResource(R.string.sentry_ntfy_action_load_photo, kb)
                     }
                 }
+                if (!errorText.isNullOrBlank() && !isDownloading) {
+                    Text(
+                        text = errorText,
+                        fontSize = 11.sp,
+                        color = Brand.energy,
+                    )
+                }
                 GhostButton(
                     text = label,
                     modifier = Modifier.fillMaxWidth(),
+                    tint = if (isDownloading) Brand.muted else Brand.accent,
                     onClick = {
-                        if (!loadingRequested) {
-                            loadingRequested = true
+                        if (!isDownloading) {
                             onLoadPhoto()
                         }
                     },

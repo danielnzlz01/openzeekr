@@ -717,11 +717,13 @@ public class MainTaskService extends Service implements ServiceThreadPair {
             // CRITICAL: only broadcast to gearhead once port 6288 is bound. Otherwise gearhead's
             // connect() races our bind()/accept() and is refused, so projection never fires up.
             Log.d(TAG, "CarSimulator bound on 6288 -> broadcasting AA start");
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Bound 127.0.0.1:6288 -> broadcasting AA start");
             AAStarter.startself(MainTaskService.this);
             nudgeGearheadUntilConnected(carSim);
             return true;
         } else {
             Log.e(TAG, "CarSimulator failed to bind 6288 in time - not broadcasting");
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Failed to bind 127.0.0.1:6288 in time");
             updateNotification("Failed to open projection port 6288");
             return false;
         }
@@ -747,11 +749,13 @@ public class MainTaskService extends Service implements ServiceThreadPair {
                     return;
                 }
                 Log.w(TAG, "gearhead not connected to 6288 yet - re-broadcasting AA start (retry " + attempt + ")");
+                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Re-nudging AA start attempt " + attempt);
                 AAStarter.startself(MainTaskService.this);
             }
             if (!carSim.hasAccepted()) {
                 Log.e(TAG, "gearhead never connected to 6288 after retries - "
                         + "is native Wireless Android Auto ON, or is AA busy in another session?");
+                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Gearhead never connected to 6288 after 4 retries");
                 updateNotification("Android Auto didn't start - check it isn't already projecting / native wireless is off");
             }
         }, "aa-gearhead-nudge");

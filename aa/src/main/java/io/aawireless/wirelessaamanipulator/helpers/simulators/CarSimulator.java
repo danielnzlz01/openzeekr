@@ -242,6 +242,7 @@ public class CarSimulator extends AASimulator{
                 Log.d(TAG,"CarSimulator listening on port 6288 (bound)");
                 socket = serverSocket.accept();
                 accepted = true; // gearhead connected - stop any re-broadcast nudging
+                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Accepted Gearhead on 6288");
             }
 
             Log.d(TAG,"CarSimulator accepted connection, socket is: "+socket);

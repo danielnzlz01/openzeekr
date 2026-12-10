@@ -406,4 +406,108 @@ class RoadmapEnhancementsTest {
         assertTrue(json.contains("\"cropFocusYPct\":72"))
         assertFalse(io.aawireless.wirelessaamanipulator.hud.HudConfig.ownCluster)
     }
+
+    @Test
+    fun windshieldHudConfigClampsSignedYWidthHeightAndWidescreenDefaults() {
+        assertEquals(0, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_POS_Y_PCT)
+        assertEquals(8, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_EDGE_FADE_PCT)
+        assertEquals(0, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_CLUSTER_DPI)
+        assertEquals(296, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.WIDESCREEN_HEIGHT_MARGIN)
+
+        assertEquals(-100, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.clampPosYPct(-180))
+        assertEquals(100, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.clampPosYPct(180))
+        assertEquals(-35, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.clampPosYPct(-35))
+
+        assertEquals(20, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.clampWidthPct(10))
+        assertEquals(100, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.clampWidthPct(140))
+        assertEquals(25, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.clampWidthPct(25))
+
+        assertEquals(30, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.clampHeightPct(12))
+        assertEquals(100, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.clampHeightPct(140))
+        assertEquals(38, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.clampHeightPct(38))
+
+        val json = io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.buildConfigJson(
+            true,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.CROP_SPLIT_LEFT_RAIL,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.POS_CENTER,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.SIZE_MEDIUM,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.VERT_MIDDLE,
+            50, -25, 24, 36, 100, 68, 85, 60, 55, 8, false, false, true, true, false,
+        )
+        assertTrue(json.contains("\"posYPct\":-25"))
+        assertTrue(json.contains("\"widthPct\":24"))
+        assertTrue(json.contains("\"heightPct\":36"))
+        assertTrue(json.contains("\"widescreenMarginH\":296"))
+        assertTrue(json.contains("\"autoFadeOnBlindSpot\":false"))
+    }
+
+    @Test
+    fun windshieldHudStreamerCoalescesConfigEmitsStopAndGatesTelemetry() {
+        val streamer = io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer(null, null, null, null)
+        for (i in 1..5) {
+            assertTrue(streamer.enqueueVideoFrameForTest(byteArrayOf(i.toByte()), i == 1))
+        }
+        assertEquals(5, streamer.videoQueueSizeForTest())
+
+        // 100 rapid slider TYPE_CONFIG updates coalesce to latest without dropping any video frames!
+        for (i in 1..100) {
+            streamer.enqueueConfigPayload("{\"posYPct\":$i}".toByteArray(Charsets.UTF_8))
+        }
+        assertEquals(5, streamer.videoQueueSizeForTest())
+        val drained = streamer.drainPendingConfigPayload()
+        assertNotNull(drained)
+        assertEquals("{\"posYPct\":100}", String(drained!!, Charsets.UTF_8))
+        assertNull(streamer.drainPendingConfigPayload())
+
+        // Telemetry heartbeat stops after 3 s of video silence
+        val now = 1_765_000_000_000L
+        assertTrue(io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.shouldSendTelemetryHeartbeat(now - 1_000L, now))
+        assertTrue(io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.shouldSendTelemetryHeartbeat(now - 3_000L, now))
+        assertFalse(io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.shouldSendTelemetryHeartbeat(now - 3_500L, now))
+        assertFalse(io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.shouldSendTelemetryHeartbeat(0L, now))
+
+        // stop() writes TYPE_STOP = 7 with 0-byte payload
+        val baos = java.io.ByteArrayOutputStream()
+        streamer.attachOutputForTest(java.io.DataOutputStream(baos))
+        streamer.stop()
+        val raw = baos.toByteArray()
+        assertEquals(5, raw.size)
+        assertEquals(io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.TYPE_STOP, raw[0])
+        assertEquals(0, raw[1].toInt())
+        assertEquals(0, raw[2].toInt())
+        assertEquals(0, raw[3].toInt())
+        assertEquals(0, raw[4].toInt())
+    }
+
+    @Test
+    fun energyModelTranslatorPatchesCluster3x1PanoramicAndPreservesNativeDpi() {
+        // Widescreen ON -> 1280x720 + height_margin=296 (1280x424 = 3.02:1), native DPI 154/193 untouched!
+        val patchedVc = io.aawireless.wirelessaamanipulator.helpers.messageprocessors.EnergyModelTranslator
+            .runClusterHudPatchForTest(154, 193, true, true)
+        assertEquals("VIDEO_1280x720", patchedVc.codecResolution)
+        assertEquals(0, patchedVc.widthMargin)
+        assertEquals(296, patchedVc.heightMargin)
+        assertEquals(154, patchedVc.density)
+        assertEquals(193, patchedVc.realDensity)
+
+        // Widescreen OFF -> preserves original 800x480 and 0x0 margin
+        val unchangedVc = io.aawireless.wirelessaamanipulator.helpers.messageprocessors.EnergyModelTranslator
+            .runClusterHudPatchForTest(154, 193, true, false)
+        assertEquals("VIDEO_800x480", unchangedVc.codecResolution)
+        assertEquals(0, unchangedVc.heightMargin)
+        assertEquals(154, unchangedVc.density)
+        assertEquals(193, unchangedVc.realDensity)
+    }
+
+    @Test
+    fun gearheadVersionDecisionUsesLegacy6288For173And5277For183() {
+        assertEquals(17003, io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.parseMajorMinor("17.3.662874-release"))
+        assertEquals(18003, io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.parseMajorMinor("18.3.165004-release.daily"))
+        assertFalse(io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.needsHeadUnitServerForVersion("17.3.662874-release"))
+        assertFalse(io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.needsHeadUnitServerForVersion("17.2.138344.release"))
+        assertTrue(io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.needsHeadUnitServerForVersion("17.4.000001-release"))
+        assertTrue(io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.needsHeadUnitServerForVersion("18.3.165004-release.daily"))
+        assertFalse(io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.needsHeadUnitServerForVersion(null))
+    }
 }
+

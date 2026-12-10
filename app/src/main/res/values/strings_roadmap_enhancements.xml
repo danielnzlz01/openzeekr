@@ -94,14 +94,8 @@
     <string name="whud_width_label">Projection width (1:1 panoramic)</string>
     <string name="whud_height_label">Projection height</string>
     <string name="whud_zoom_label">Map zoom</string>
-    <string name="whud_fov_dpi_label">Waze map field of view (more side streets)</string>
-    <string name="whud_fov_dpi_sub">Lowers Waze cluster DPI so more surrounding streets fit in view. Applies on next AA connect.</string>
-    <string name="whud_fov_ultra">Ultra (85)</string>
-    <string name="whud_fov_wide">Wide (100)</string>
-    <string name="whud_fov_balanced">Mid (120)</string>
-    <string name="whud_fov_default">Car</string>
-    <string name="whud_widescreen_title">Widescreen 1280×480 map stream (experimental)</string>
-    <string name="whud_widescreen_sub">Requests a wider 2.67:1 panoramic Waze stream instead of 800×480 (next AA connect). Turn off if AA disconnects.</string>
+    <string name="whud_widescreen_title">Widescreen 3.0:1 panoramic stream (1280×424)</string>
+    <string name="whud_widescreen_sub">Matches Display 3 (1440×480) edge-to-edge at 100% zoom with native DPI preserved (applies on next AA connect).</string>
     <string name="whud_crop_focus_label">Vertical map pan (car arrow)</string>
     <string name="whud_edge_fade_label">Edge feather fade</string>
     <string name="whud_opacity_label">Day opacity</string>
@@ -112,8 +106,6 @@
     <string name="whud_crush_med">Med</string>
     <string name="whud_crush_high">High</string>
     <string name="whud_reset_layout_btn">Reset sliders to defaults</string>
-    <string name="whud_autofade_blindspot_title">Auto-fade during blind-spot camera</string>
-    <string name="whud_autofade_blindspot_sub">Temporarily hides the Waze HUD while turn-signal / blind-spot camera is active on Display 3.</string>
     <string name="whud_only_nav_title">Only show while navigating</string>
     <string name="whud_only_nav_sub">Keeps the windshield clear when cruising without an active Waze route.</string>
     <string name="whud_show_arrival_title" formatted="false">Show Arrival SoC % &amp; ETA strip</string>
@@ -134,4 +126,12 @@
     <string name="aa_diag_less_btn">Less</string>
     <string name="aa_diag_clear_btn">Clear</string>
     <string name="aa_diag_copied">AA diagnostic log copied to clipboard</string>
+
+    <!-- Sentry Weak-Data Resilience & Text-Only Badges -->
+    <string name="sentry_ntfy_snap_network_err">Weak mobile data — could not reach ntfy (%1$s). Tap Retry.</string>
+    <string name="sentry_ntfy_snap_timeout_sentry_armed">Car did not reply (weak car/phone signal — Sentry is armed). Tap Retry.</string>
+    <string name="sentry_ntfy_dl_downloading">Downloading photo…</string>
+    <string name="sentry_ntfy_dl_recovering_usb">Recovering from car USB…</string>
+    <string name="sentry_ntfy_dl_weak_signal_err">Weak signal (%1$s) — tap to retry</string>
+    <string name="sentry_ntfy_text_only_badge">Text-only alert (dark recording was inactive)</string>
 </resources>
