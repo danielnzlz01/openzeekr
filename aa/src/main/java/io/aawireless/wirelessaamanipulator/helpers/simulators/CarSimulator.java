@@ -66,9 +66,13 @@ public class CarSimulator extends AASimulator{
      * is reversed. We keep the loopback link self-clearing via a proactive close on drop/silence.
      */
     private final boolean useHeadUnitServer;
+    private final boolean experimentalAa18Probe;
+    private volatile boolean activeDhu5277;
     /** How long to keep trying to reach 5277 (the user may start the server after us). */
     private static final long HUS_CONNECT_TIMEOUT_MS = 90_000;
     private static final long HUS_RETRY_INTERVAL_MS  = 1_000;
+    /** Probe window (ms) on 127.0.0.1:6288 before automatically falling back to DHU 5277. */
+    private static final int EXP_6288_PROBE_TIMEOUT_MS = 8_000;
 
     public boolean hasAccepted() { return accepted; }
     public boolean isHeadUnitServerMode() { return useHeadUnitServer; }
@@ -80,8 +84,13 @@ public class CarSimulator extends AASimulator{
         isDummyBattery=prefs.getBoolean("dummy_battery",false);
         this.useHeadUnitServer =
                 io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.needsHeadUnitServer(other.getContext());
+        this.experimentalAa18Probe = this.useHeadUnitServer
+                && io.aawireless.wirelessaamanipulator.hud.AaHacksConfig.isExperimentalAa18ProbeEnabled(other.getContext());
+        this.activeDhu5277 = this.useHeadUnitServer && !this.experimentalAa18Probe;
         String ghVer = io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.getVersionName(other.getContext());
-        String modeDesc = useHeadUnitServer ? "DHU 5277" : "Legacy 6288";
+        String modeDesc = !useHeadUnitServer
+                ? "Legacy 6288"
+                : (experimentalAa18Probe ? "Exp 6288->5277" : "DHU 5277");
         Log.d(TAG, "gearhead versionName=" + ghVer + " -> " + modeDesc);
         io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Gearhead " + ghVer + " -> " + modeDesc);
     }
@@ -104,7 +113,82 @@ public class CarSimulator extends AASimulator{
         return bound;
     }
 
+    /**
+     * Experimental AA >17.3 workaround: binds 127.0.0.1:6288 for up to 8s and fires Gearhead's
+     * still-exported {@code WifiBluetoothReceiver} ({@code START_WIRELESS_PROJECTION} with the
+     * actively connected ZEEKR Bluetooth device) + {@code WirelessStartupReceiver}. If Gearhead
+     * ignores it, cleanly closes 6288 and returns null so caller falls back to DHU 5277.
+     */
+    private java.net.Socket tryExperimental6288Probe() {
+        long readyDeadline = System.currentTimeMillis() + 15_000;
+        while (MainTaskService.running && !isInterrupted() && System.currentTimeMillis() < readyDeadline) {
+            if (other.getCarNetwork() != null && other.isPhoneready()) {
+                break;
+            }
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+        }
+        if (!MainTaskService.running || isInterrupted()) return null;
 
+        ServerSocket probeSrv = null;
+        try {
+            probeSrv = new ServerSocket();
+            probeSrv.setReuseAddress(true);
+            probeSrv.setSoTimeout(EXP_6288_PROBE_TIMEOUT_MS);
+            probeSrv.bind(new InetSocketAddress(6288));
+            serverSocket = probeSrv;
+            bound = true;
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim",
+                    "Exp probe: bound 127.0.0.1:6288 (8s window)");
+
+            final android.content.Context appCtx = other.getContext();
+            final android.bluetooth.BluetoothDevice carDev = other.getTargetBluetoothDevice();
+            final android.net.Network carNet = other.getCarNetwork();
+            io.aawireless.wirelessaamanipulator.helpers.AAStarter.probeAa18Broadcasts(
+                    appCtx, carDev, carNet, true);
+
+            Thread retryNudge = new Thread(() -> {
+                try {
+                    Thread.sleep(2_500);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                if (!accepted && MainTaskService.running && serverSocket != null && !serverSocket.isClosed()) {
+                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim",
+                            "Exp probe: re-sending AA 18.x broadcast (2.5s)");
+                    io.aawireless.wirelessaamanipulator.helpers.AAStarter.probeAa18Broadcasts(
+                            appCtx, carDev, carNet, false);
+                }
+            }, "aa-exp-probe-nudge");
+            retryNudge.setDaemon(true);
+            retryNudge.start();
+
+            java.net.Socket s = probeSrv.accept();
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim",
+                    "Exp probe ACCEPTED Gearhead on 127.0.0.1:6288!");
+            return s;
+        } catch (java.net.SocketTimeoutException ste) {
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim",
+                    "Exp probe timed out (8s) on 6288 -> falling back to DHU 5277");
+            return null;
+        } catch (Exception e) {
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("CarSim",
+                    "Exp probe error on 6288 -> falling back to DHU 5277", e);
+            return null;
+        } finally {
+            if (probeSrv != null) {
+                try { probeSrv.close(); } catch (Exception ignored) {}
+            }
+            if (serverSocket == probeSrv) {
+                serverSocket = null;
+            }
+        }
+    }
 
     /**
      * Connect to gearhead's DHU head-unit server on 127.0.0.1:5277, but only once the car Wi-Fi is
@@ -182,7 +266,7 @@ public class CarSimulator extends AASimulator{
 
     @Override
     protected boolean alwaysAbortiveClose() {
-        return useHeadUnitServer;
+        return activeDhu5277;
     }
 
     @Override
@@ -190,7 +274,7 @@ public class CarSimulator extends AASimulator{
         try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
         try {
             if (inoutstream != null) {
-                if (useHeadUnitServer) inoutstream.closeAbortive(); else inoutstream.close();
+                if (activeDhu5277) inoutstream.closeAbortive(); else inoutstream.close();
             }
         } catch (Exception ignored) {}
         super.stopself();
@@ -202,9 +286,9 @@ public class CarSimulator extends AASimulator{
      */
     public void closeGearheadLink() {
         if (inoutstream != null) {
-            Log.d(TAG, "closeGearheadLink: proactively RST-closing the 5277 link to free gearhead");
+            Log.d(TAG, "closeGearheadLink: proactively closing gearhead link");
             try {
-                if (useHeadUnitServer) inoutstream.closeAbortive(); else inoutstream.close();
+                if (activeDhu5277) inoutstream.closeAbortive(); else inoutstream.close();
             } catch (Exception ignored) {}
         }
     }
@@ -220,16 +304,28 @@ public class CarSimulator extends AASimulator{
         java.net.Socket socket = null;
         try {
             if (useHeadUnitServer) {
-                // AA > 17.3: connect OUT to gearhead's DHU head-unit server on 5277.
-                socket = connectHeadUnitServer();
-                if (socket == null) {
-                    bindFailed = true; // release awaitBound()
-                    throw new java.io.IOException("head unit server (5277) not reachable");
+                if (experimentalAa18Probe) {
+                    socket = tryExperimental6288Probe();
                 }
-                bound = true;
-                accepted = true; // we're in - treat as accepted (no broadcast/nudge needed)
-                io.aawireless.wirelessaamanipulator.status.AppStatus.clearAdvice();
+                if (socket != null) {
+                    activeDhu5277 = false;
+                    bound = true;
+                    accepted = true;
+                    io.aawireless.wirelessaamanipulator.status.AppStatus.clearAdvice();
+                } else {
+                    activeDhu5277 = true;
+                    // AA > 17.3: connect OUT to gearhead's DHU head-unit server on 5277.
+                    socket = connectHeadUnitServer();
+                    if (socket == null) {
+                        bindFailed = true; // release awaitBound()
+                        throw new java.io.IOException("head unit server (5277) not reachable");
+                    }
+                    bound = true;
+                    accepted = true; // we're in - treat as accepted (no broadcast/nudge needed)
+                    io.aawireless.wirelessaamanipulator.status.AppStatus.clearAdvice();
+                }
             } else {
+                activeDhu5277 = false;
                 serverSocket = new ServerSocket();
                 serverSocket.setReuseAddress(true);
                 try {
@@ -252,7 +348,7 @@ public class CarSimulator extends AASimulator{
             SSLEngine engine = sslEngineBuilder.Builder(other.getContext(),"keystore");
             Log.w(TAG, "Send Car hello: ");
             io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Sending Car Hello to Gearhead");
-            if (useHeadUnitServer) {
+            if (activeDhu5277) {
                 try { socket.setSoTimeout(6000); } catch (Exception ignored) {}
             }
             inoutstream.write(new byte[]{0, 3, 0, 6, 0, 1, 0, 4, 0, 1}, 500);
@@ -262,13 +358,13 @@ public class CarSimulator extends AASimulator{
             try {
                 data = inoutstream.readraw();
             } catch (java.net.SocketTimeoutException ste) {
-                if (useHeadUnitServer) {
+                if (activeDhu5277) {
                     io.aawireless.wirelessaamanipulator.status.AppStatus.setAdvice(
                             "Head unit server (5277) accepted TCP but did not reply — in Android Auto Developer settings tap Stop then Start head unit server (and set Android Auto battery to Unrestricted).");
                 }
                 throw ste;
             }
-            if (useHeadUnitServer) {
+            if (activeDhu5277) {
                 try { socket.setSoTimeout(10000); } catch (Exception ignored) {}
             }
             Log.w(TAG, "Read phone hello: "+ Util.bytesToHex(data));

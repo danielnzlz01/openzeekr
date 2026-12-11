@@ -25,6 +25,8 @@ public final class AaHacksConfig {
     public static final String KEY_DPI_OVERRIDE = "aa_dpi_override";
     /** D4: Opt-in unlock of AA driving restrictions (passenger typing + full list scrolling). */
     public static final String KEY_UNLOCK_DRIVING = "aa_unlock_driving_restrictions";
+    /** Experimental: probe WifiBluetoothReceiver + WirelessStartupReceiver on 6288 for 8s on AA >17.3 before DHU 5277 fallback. */
+    public static final String KEY_EXPERIMENTAL_AA18_PROBE = "aa_experimental_aa18_bt_probe";
     /** Vehicle battery capacity (kWh) & consumption (Wh/km) synced from OpenZeekr. */
     public static final String KEY_BATTERY_KWH = "aa_battery_kwh";
     public static final String KEY_WH_PER_KM = "aa_wh_per_km";
@@ -74,6 +76,10 @@ public final class AaHacksConfig {
 
     public static boolean isUnlockDrivingEnabled(Context ctx) {
         return prefs(ctx).getBoolean(KEY_UNLOCK_DRIVING, false);
+    }
+
+    public static boolean isExperimentalAa18ProbeEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_EXPERIMENTAL_AA18_PROBE, false);
     }
 
     public static double getBatteryKwh(Context ctx) {
