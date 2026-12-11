@@ -85,9 +85,22 @@ import java.util.Locale
  * Classic BT RFCOMM or `ntfy`, including automatic `park_snap` snapshots) with **Zeekr Cloud**
  * (`deps.vehicleState`), displaying crystal-clear per-source and per-field provenance.
  *
- * Never polls `ntfy` automatically on tab switch; enforces a 5-second refresh cooldown to protect
- * `ntfy` rate limits while refreshing Zeekr Cloud in parallel when the car head unit is asleep.
+ * Enforces a 5-second active refresh cooldown to protect `ntfy` rate limits while refreshing
+ * Zeekr Cloud in parallel and passively checking cached `park_snap` messages (`poll=1`, zero car
+ * wake) when cached car data is stale (>2 min).
  */
+internal const val TELEMETRY_PASSIVE_POLL_STALE_MS = 2 * 60_000L
+
+internal fun shouldPassivePollOnTelemetryOpen(
+    live: CarLiveStatus?,
+    nowMs: Long,
+): Boolean {
+    if (live == null) return true
+    val ts = CarBridgeStore.effectiveTimestampMs(live)
+    if (ts <= 0L || nowMs < ts) return true
+    return (nowMs - ts) >= TELEMETRY_PASSIVE_POLL_STALE_MS
+}
+
 @Composable
 fun TelemetryScreen(
     snackbar: (String) -> Unit,
@@ -117,6 +130,14 @@ fun TelemetryScreen(
         bridgeStore.recomputeDirtyState(ctx)
         withContext(Dispatchers.IO) {
             runCatching { deps?.vehicleState?.refreshControlState() }
+            if (ntfyCfg.isConfigured && shouldPassivePollOnTelemetryOpen(bridgeStore.currentLiveStatus(), System.currentTimeMillis())) {
+                val polled = runCatching {
+                    SentryNtfyClient.pollMessages(ntfyCfg.serverUrl, ntfyCfg.topic, "12h").getOrNull()
+                }.getOrNull()
+                if (!polled.isNullOrEmpty()) {
+                    SentryNtfyWorker.ingestSilentCarMessages(ctx, polled)
+                }
+            }
         }
     }
 
@@ -276,6 +297,19 @@ fun TelemetryScreen(
         bridgeStore.markDirty(requestSync = true)
         CarBridgeSyncWorker.syncNow(ctx, force = true)
         snackbar(ctx.getString(R.string.car_bridge_sync_triggered))
+        // Also refresh Zeekr Cloud in parallel so Telemetry stays fresh even if the car is asleep/offline
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                val vs = deps?.vehicleState ?: return@withContext
+                coroutineScope {
+                    val sJob = async { runCatching { vs.refresh() } }
+                    val cJob = async { runCatching { vs.refreshControlState() } }
+                    sJob.await()
+                    cJob.await()
+                }
+            }
+            nowMs = System.currentTimeMillis()
+        }
     }
 
     if (showQuickActions) {
@@ -572,38 +606,46 @@ private fun TelemetryHeaderCard(
         return
     }
 
-    TelemetryCardShell(
-        title = stringResource(R.string.telemetry_source_title),
-        subtitle = stringResource(R.string.telemetry_source_sub),
-        badge = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val showDualBadges = showSyncStrip && !bridge.syncingNow
+        val stackBadgesBelow = maxWidth < 460.dp || (showDualBadges && maxWidth < 520.dp)
+        val badgeContent: @Composable () -> Unit = {
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (showSyncStrip && !bridge.syncingNow) {
+                if (showDualBadges) {
                     if (Brand.isStudio) StudioPill(syncPillText, syncPillColor)
                     else Text(syncPillText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = syncPillColor)
                 }
                 if (Brand.isStudio) StudioPill(badgeText, badgeColor)
                 else Text(badgeText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = badgeColor)
             }
-        },
-    ) {
-        val btnLabel = stringResource(
-            if (needsConfigSync) R.string.car_bridge_sync_now_btn else R.string.telemetry_refresh_btn,
-        )
-        val classicBusyLabel = stringResource(
-            if (bridge.syncingNow) R.string.car_bridge_sync_pill_syncing else R.string.live_dash_pill_pinging,
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (!ntfyConfigured) {
-                if (Brand.isStudio) {
-                    StudioNote(stringResource(R.string.car_bridge_sync_not_configured), icon = Icons.Outlined.Info)
-                } else {
-                    Text(stringResource(R.string.car_bridge_sync_not_configured), fontSize = 12.sp, color = Brand.muted)
+        }
+        TelemetryCardShell(
+            title = stringResource(R.string.telemetry_source_title),
+            subtitle = stringResource(R.string.telemetry_source_sub),
+            badge = if (stackBadgesBelow) null else badgeContent,
+        ) {
+            val btnLabel = stringResource(
+                if (needsConfigSync) R.string.car_bridge_sync_now_btn else R.string.telemetry_refresh_btn,
+            )
+            val classicBusyLabel = stringResource(
+                if (bridge.syncingNow) R.string.car_bridge_sync_pill_syncing else R.string.live_dash_pill_pinging,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (stackBadgesBelow) {
+                    badgeContent()
                 }
-            }
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                if (!ntfyConfigured) {
+                    if (Brand.isStudio) {
+                        StudioNote(stringResource(R.string.car_bridge_sync_not_configured), icon = Icons.Outlined.Info)
+                    } else {
+                        Text(stringResource(R.string.car_bridge_sync_not_configured), fontSize = 12.sp, color = Brand.muted)
+                    }
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val inlineWide = maxWidth.value.toInt() >= com.openzeekr.app.foldable.FoldableMetrics.TWO_COLUMN_PANE_DP
                 if (inlineWide) {
                     Row(
@@ -717,6 +759,7 @@ private fun TelemetryHeaderCard(
                 }
             }
         }
+    }
     }
 }
 
