@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -519,34 +521,33 @@ private fun TelemetryHeaderCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        @OptIn(ExperimentalLayoutApi::class)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            if (Brand.isStudio) {
-                                StudioPill(badgeText, badgeColor)
-                                if (showSyncStrip && !bridge.syncingNow) {
-                                    StudioPill(syncPillText, syncPillColor)
-                                }
-                            } else {
-                                Text(badgeText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = badgeColor)
-                                if (showSyncStrip && !bridge.syncingNow) {
-                                    Text("· $syncPillText", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = syncPillColor)
-                                }
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (Brand.isStudio) {
+                            StudioPill(badgeText, badgeColor)
+                            if (showSyncStrip && !bridge.syncingNow) {
+                                StudioPill(syncPillText, syncPillColor)
+                            }
+                        } else {
+                            Text(badgeText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = badgeColor)
+                            if (showSyncStrip && !bridge.syncingNow) {
+                                Text("· $syncPillText", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = syncPillColor)
                             }
                         }
-                        DualSourceLegendRows(
-                            carText = carLineText,
-                            carColor = carLineColor,
-                            cloudText = cloudLineText,
-                            cloudColor = cloudLineColor,
-                            compact = true,
-                        )
                     }
                     actionPill()
                 }
+                DualSourceLegendRows(
+                    carText = carLineText,
+                    carColor = carLineColor,
+                    cloudText = cloudLineText,
+                    cloudColor = cloudLineColor,
+                    compact = true,
+                )
                 if (showSyncStrip && syncDetail.isNotBlank()) {
                     Text(
                         text = syncDetail,
@@ -749,9 +750,10 @@ private fun DualSourceLegendRows(
             Text(
                 text = carText,
                 fontSize = valueSize,
+                lineHeight = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = carColor,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -775,9 +777,10 @@ private fun DualSourceLegendRows(
             Text(
                 text = cloudText,
                 fontSize = valueSize,
+                lineHeight = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = cloudColor,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -1745,21 +1748,23 @@ private fun MetricChipGrid(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         cells.chunked(2).forEach { pair ->
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 MetricChip(
                     cell = pair[0],
                     carIsParkSnap = carIsParkSnap,
                     nowMs = nowMs,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
                 if (pair.size == 2) {
                     MetricChip(
                         cell = pair[1],
                         carIsParkSnap = carIsParkSnap,
                         nowMs = nowMs,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
                 } else {
                     Spacer(Modifier.weight(1f))
@@ -1788,40 +1793,39 @@ private fun MetricChip(
             .background(cell.color.copy(alpha = bgAlpha))
             .border(0.5.dp, cell.color.copy(alpha = borderAlpha), shape)
             .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = cell.label,
                 fontSize = 10.5.sp,
+                lineHeight = 13.sp,
                 color = Brand.muted,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
             )
-            if (microTag != null) {
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = microTag.first,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = microTag.second.copy(alpha = if (isCached) 0.85f else 0.95f),
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
+            Text(
+                text = cell.value,
+                fontSize = 13.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = valColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        Text(
-            text = cell.value,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = valColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (microTag != null) {
+            Text(
+                text = microTag.first,
+                fontSize = 9.sp,
+                lineHeight = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = microTag.second.copy(alpha = if (isCached) 0.85f else 0.95f),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(top = 3.dp),
+            )
+        }
     }
 }
 

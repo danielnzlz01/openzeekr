@@ -6,11 +6,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -412,10 +415,15 @@ fun FoldableCarGlancePane(
             if (chips.isNotEmpty()) {
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     chips.chunked(2).forEach { pair ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            GlanceMiniChip(pair[0], Modifier.weight(1f))
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            GlanceMiniChip(pair[0], Modifier.weight(1f).fillMaxHeight())
                             if (pair.size == 2) {
-                                GlanceMiniChip(pair[1], Modifier.weight(1f))
+                                GlanceMiniChip(pair[1], Modifier.weight(1f).fillMaxHeight())
                             } else {
                                 Spacer(Modifier.weight(1f))
                             }
@@ -445,7 +453,8 @@ fun FoldableCarGlancePane(
                     text = srcParts.joinToString("  ·  "),
                     fontSize = 10.5.sp,
                     color = Brand.muted,
-                    maxLines = 1,
+                    maxLines = 2,
+                    lineHeight = 14.sp,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -472,9 +481,10 @@ fun FoldableCarGlancePane(
                         Text(
                             stringResource(R.string.car_bridge_sync_title),
                             fontSize = 12.sp,
+                            lineHeight = 15.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Brand.text,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f).padding(end = 6.dp),
                         )
@@ -501,9 +511,10 @@ fun FoldableCarGlancePane(
                     Text(
                         text = "${stringResource(R.string.drain_pill_parked, elapsed)}$lossText",
                         fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
                         fontWeight = FontWeight.Medium,
                         color = Brand.muted,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -586,33 +597,39 @@ private fun GlanceMiniChip(data: GlanceChipData, modifier: Modifier = Modifier) 
             .background(data.color.copy(alpha = bgAlpha))
             .border(0.5.dp, data.color.copy(alpha = borderAlpha), shape)
             .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
                 data.label,
                 fontSize = 10.sp,
+                lineHeight = 12.5.sp,
                 color = Brand.muted,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
             )
-            if (!data.sourceTag.isNullOrBlank()) {
-                Text(
-                    data.sourceTag,
-                    fontSize = 8.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = (data.sourceTagColor ?: Brand.muted).copy(alpha = 0.9f),
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(start = 3.dp),
-                )
-            }
+            Text(
+                data.value,
+                fontSize = 12.sp,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = valColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        Text(data.value, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = valColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!data.sourceTag.isNullOrBlank()) {
+            Text(
+                data.sourceTag,
+                fontSize = 8.5.sp,
+                lineHeight = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = (data.sourceTagColor ?: Brand.muted).copy(alpha = 0.9f),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
     }
 }
 

@@ -498,7 +498,8 @@ object TelemetryMerger {
             ?: basic?.distanceToEmpty)
             ?.trim()?.toDoubleOrNull()?.roundToInt()?.takeIf { it > 0 }
         val cloudRange100 = elec?.distanceToEmptyOnBattery100Soc
-            ?.trim()?.toDoubleOrNull()?.roundToInt()?.takeIf { it > 0 }
+            ?.trim()?.toDoubleOrNull()?.roundToInt()
+            ?.takeIf { r100 -> r100 > 0 && (cloudRange == null || r100 >= cloudRange) }
         val cloudOdo = maint?.odometer?.takeIf { it > 0 }
         val cloudSpeed = basic?.speed?.takeIf { it >= 0 }
         val cloudGear = behaviour?.gearAutoStatus?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
