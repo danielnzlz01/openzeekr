@@ -68,6 +68,16 @@ object AaHacksBridge {
         AaNavHudStore.setLowArrivalListener { arrivalSocPct, remainingMeters, etaDisplay ->
             postLowArrivalNotification(appCtx, arrivalSocPct, remainingMeters, etaDisplay)
         }
+        io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.setCarStatusListener { msg ->
+            when (msg.trim()) {
+                "auto_sentry=standby" ->
+                    CarBridgeStore.get(appCtx).recordOfflineAutoSentryHint(CarBridgeStore.HINT_SENTRY_STANDBY)
+                "auto_sentry=manual_off" ->
+                    CarBridgeStore.get(appCtx).recordOfflineAutoSentryHint(CarBridgeStore.HINT_SENTRY_MANUAL_OFF)
+                "auto_sentry=trusted_skip" ->
+                    CarBridgeStore.get(appCtx).recordOfflineAutoSentryHint(CarBridgeStore.HINT_SENTRY_TRUSTED_SKIP)
+            }
+        }
         io.aawireless.wirelessaamanipulator.services.MainTaskService.setProjectionEndedListener { btAclStillConnected ->
             if (btAclStillConnected) {
                 com.openzeekr.app.carlogs.CarLogsSyncWorker.enqueueBtExitSync(appCtx)

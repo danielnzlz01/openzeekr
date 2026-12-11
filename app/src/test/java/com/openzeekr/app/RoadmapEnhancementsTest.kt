@@ -675,5 +675,105 @@ class RoadmapEnhancementsTest {
             io.aawireless.wirelessaamanipulator.hud.AaHacksConfig.KEY_EXPERIMENTAL_AA18_PROBE,
         )
     }
+
+    @Test
+    fun offlineAutoSentryHintsAndManualOffOverrideWorkCorrectly() {
+        val nowMs = 1_765_000_000_000L
+        val recentSec = (nowMs - 30_000L) / 1000L
+        val staleSec = (nowMs - 20L * 60_000L) / 1000L
+
+        // 1. JSON parser reads autoSentryManualOff flag cleanly (defaults to false when absent)
+        val parsedManualOff = com.openzeekr.app.carbridge.CarBridgeStore.parseLiveStatusJson(
+            """{"ts":$recentSec,"gear":"P","sentry":0,"autoSentryManualOff":true}""",
+            receivedAtMs = nowMs - 30_000L,
+        )
+        assertNotNull(parsedManualOff)
+        assertTrue(parsedManualOff!!.autoSentryManualOff)
+        assertEquals(0, parsedManualOff.sentry)
+
+        val parsedStandby = com.openzeekr.app.carbridge.CarBridgeStore.parseLiveStatusJson(
+            """{"ts":$recentSec,"gear":"P","sentry":1}""",
+            receivedAtMs = nowMs - 30_000L,
+        )
+        assertNotNull(parsedStandby)
+        assertFalse(parsedStandby!!.autoSentryManualOff)
+        assertEquals(1, parsedStandby.sentry)
+
+        // 2. Fresh HUD standby hint marks Sentry pre-armed offline even without liveStatus
+        assertTrue(
+            com.openzeekr.app.carbridge.CarBridgeStore.isOfflineSentryPreArmed(
+                hint = com.openzeekr.app.carbridge.CarBridgeStore.HINT_SENTRY_STANDBY,
+                hintAtMs = nowMs - 60_000L,
+                liveStatus = null,
+                nowMs = nowMs,
+            ),
+        )
+
+        // 3. Fresh BT/live snapshot with sentry >= 1 also counts as pre-armed offline
+        assertTrue(
+            com.openzeekr.app.carbridge.CarBridgeStore.isOfflineSentryPreArmed(
+                hint = null,
+                hintAtMs = 0L,
+                liveStatus = parsedStandby,
+                nowMs = nowMs,
+            ),
+        )
+
+        // 4. Trusted-zone skip hint suppresses pre-armed claim even if an older snapshot had sentry=1
+        assertFalse(
+            com.openzeekr.app.carbridge.CarBridgeStore.isOfflineSentryPreArmed(
+                hint = com.openzeekr.app.carbridge.CarBridgeStore.HINT_SENTRY_TRUSTED_SKIP,
+                hintAtMs = nowMs - 15_000L,
+                liveStatus = parsedStandby,
+                nowMs = nowMs,
+            ),
+        )
+
+        // 5. Explicit manual OFF (via HUD hint or BT status flag) blocks both offline pre-arm and Cloud re-arm
+        assertTrue(
+            com.openzeekr.app.carbridge.CarBridgeStore.isManualSentryOffRecent(
+                hint = com.openzeekr.app.carbridge.CarBridgeStore.HINT_SENTRY_MANUAL_OFF,
+                hintAtMs = nowMs - 20_000L,
+                liveStatus = parsedStandby,
+                nowMs = nowMs,
+            ),
+        )
+        assertFalse(
+            com.openzeekr.app.carbridge.CarBridgeStore.isOfflineSentryPreArmed(
+                hint = com.openzeekr.app.carbridge.CarBridgeStore.HINT_SENTRY_MANUAL_OFF,
+                hintAtMs = nowMs - 20_000L,
+                liveStatus = parsedStandby,
+                nowMs = nowMs,
+            ),
+        )
+        assertTrue(
+            com.openzeekr.app.carbridge.CarBridgeStore.isManualSentryOffRecent(
+                hint = com.openzeekr.app.carbridge.CarBridgeStore.HINT_SENTRY_STANDBY,
+                hintAtMs = nowMs - 40_000L,
+                liveStatus = parsedManualOff,
+                nowMs = nowMs,
+            ),
+        )
+        assertFalse(
+            com.openzeekr.app.carbridge.CarBridgeStore.isOfflineSentryPreArmed(
+                hint = com.openzeekr.app.carbridge.CarBridgeStore.HINT_SENTRY_STANDBY,
+                hintAtMs = nowMs - 40_000L,
+                liveStatus = parsedManualOff,
+                nowMs = nowMs,
+            ),
+        )
+
+        // 6. Stale hints/snapshots (> 15 min) expire cleanly so they never leak into later parks
+        val staleSnap = parsedManualOff.copy(carTsSec = staleSec, receivedAtMs = staleSec * 1000L)
+        assertFalse(
+            com.openzeekr.app.carbridge.CarBridgeStore.isManualSentryOffRecent(
+                hint = com.openzeekr.app.carbridge.CarBridgeStore.HINT_SENTRY_MANUAL_OFF,
+                hintAtMs = nowMs - 20L * 60_000L,
+                liveStatus = staleSnap,
+                nowMs = nowMs,
+            ),
+        )
+    }
 }
+
 

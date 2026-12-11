@@ -70,6 +70,7 @@ data class CarLiveStatus(
     val circ: Int? = null,
     val btBridge: String? = null,
     val transport: String? = null,
+    val autoSentryManualOff: Boolean = false,
 ) {
     fun isFresh(nowMs: Long = System.currentTimeMillis(), maxAgeMs: Long = FRESH_WINDOW_MS): Boolean =
         receivedAtMs > 0L && (nowMs - receivedAtMs) in 0L..maxAgeMs
@@ -543,6 +544,76 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
     }
 
     /**
+     * Records a local pre-disconnect Auto-Sentry hint pushed by `zeekr-shortcut-car` over the
+     * HUD TCP link (`auto_sentry=standby|manual_off|trusted_skip`) so zero-signal underground
+     * garages show an accurate offline Sentry Standby state instead of a false offline warning.
+     */
+    fun recordOfflineAutoSentryHint(hint: String, atMs: Long = System.currentTimeMillis()) {
+        val clean = hint.trim()
+        prefs.edit()
+            .putString(K_OFFLINE_SENTRY_HINT, clean)
+            .putLong(K_OFFLINE_SENTRY_HINT_MS, atMs)
+            .apply()
+        val cur = _liveStatus.value
+        val updated = when (clean) {
+            HINT_SENTRY_STANDBY -> (cur ?: CarLiveStatus(carTsSec = atMs / 1000L, receivedAtMs = atMs, transport = "hud")).let {
+                if (it.sentry == null || it.sentry == 0) {
+                    it.copy(sentry = 1, autoSentryManualOff = false, receivedAtMs = maxOf(it.receivedAtMs, atMs))
+                } else {
+                    it.copy(autoSentryManualOff = false)
+                }
+            }
+            HINT_SENTRY_MANUAL_OFF -> cur?.copy(sentry = 0, autoSentryManualOff = true)
+            else -> null
+        }
+        if (updated != null) {
+            _liveStatus.value = updated
+        }
+    }
+
+    /** Clears prior park-session offline Auto-Sentry hints when Bluetooth reconnects for a new drive. */
+    fun clearOfflineAutoSentryHint() {
+        prefs.edit()
+            .remove(K_OFFLINE_SENTRY_HINT)
+            .remove(K_OFFLINE_SENTRY_HINT_MS)
+            .apply()
+    }
+
+    /** True when the car recently confirmed Sentry Standby/Armed locally before signal/BT dropped. */
+    fun hasRecentOfflineSentryStandby(
+        nowMs: Long = System.currentTimeMillis(),
+        maxAgeMs: Long = OFFLINE_SENTRY_HINT_MAX_AGE_MS,
+    ): Boolean = isOfflineSentryPreArmed(
+        hint = prefs.getString(K_OFFLINE_SENTRY_HINT, null),
+        hintAtMs = prefs.getLong(K_OFFLINE_SENTRY_HINT_MS, 0L),
+        liveStatus = _liveStatus.value,
+        nowMs = nowMs,
+        maxAgeMs = maxAgeMs,
+    )
+
+    /** True when the driver explicitly turned Sentry OFF while in P during the current park session. */
+    fun hasRecentManualSentryOff(
+        nowMs: Long = System.currentTimeMillis(),
+        maxAgeMs: Long = OFFLINE_SENTRY_HINT_MAX_AGE_MS,
+    ): Boolean = isManualSentryOffRecent(
+        hint = prefs.getString(K_OFFLINE_SENTRY_HINT, null),
+        hintAtMs = prefs.getLong(K_OFFLINE_SENTRY_HINT_MS, 0L),
+        liveStatus = _liveStatus.value,
+        nowMs = nowMs,
+        maxAgeMs = maxAgeMs,
+    )
+
+    /** True when the car recently confirmed we parked inside a Trusted Zone (Sentry intentionally skipped). */
+    fun hasRecentTrustedZoneSkip(
+        nowMs: Long = System.currentTimeMillis(),
+        maxAgeMs: Long = OFFLINE_SENTRY_HINT_MAX_AGE_MS,
+    ): Boolean {
+        val hintAtMs = prefs.getLong(K_OFFLINE_SENTRY_HINT_MS, 0L)
+        return hintAtMs > 0L && (nowMs - hintAtMs) in 0L..maxAgeMs &&
+            prefs.getString(K_OFFLINE_SENTRY_HINT, null) == HINT_SENTRY_TRUSTED_SKIP
+    }
+
+    /**
      * Builds the unified `cmd: "car_cfg"` JSON payload combining `CarBridgeStore`,
      * `AutoSunshadeStore`, `ValetModeStore`, and Auto-Sentry Trusted Areas.
      */
@@ -847,6 +918,12 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         private const val K_LAST_LIVE_JSON = "last_live_status_json"
         private const val K_LAST_LIVE_AT_MS = "last_live_status_at_ms"
         private const val K_LAST_LIVE_TRANSPORT = "last_live_status_transport"
+        private const val K_OFFLINE_SENTRY_HINT = "offline_sentry_hint"
+        private const val K_OFFLINE_SENTRY_HINT_MS = "offline_sentry_hint_ms"
+        const val HINT_SENTRY_STANDBY = "standby"
+        const val HINT_SENTRY_MANUAL_OFF = "manual_off"
+        const val HINT_SENTRY_TRUSTED_SKIP = "trusted_skip"
+        const val OFFLINE_SENTRY_HINT_MAX_AGE_MS = 15 * 60_000L
         private const val K_COMFORT_DEFAULT = "rtd_comfort_default"
         private const val K_CLIMATE_HANDOFF = "rtd_climate_handoff"
         private const val K_KEEP_RECIRC_AC_OFF = "rtd_keep_recirc_ac_off"
@@ -1283,7 +1360,45 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 mirrorFold = obj.intOf("mirrorFold"),
                 circ = obj.intOf("circ"),
                 btBridge = obj.strOf("btBridge"),
+                autoSentryManualOff = obj.boolOf("autoSentryManualOff") ?: false,
             )
+        }
+
+        /** Pure evaluator: true when the car recently confirmed Sentry Standby/Armed locally and was not manually turned OFF. */
+        fun isOfflineSentryPreArmed(
+            hint: String?,
+            hintAtMs: Long,
+            liveStatus: CarLiveStatus?,
+            nowMs: Long,
+            maxAgeMs: Long = OFFLINE_SENTRY_HINT_MAX_AGE_MS,
+        ): Boolean {
+            if (isManualSentryOffRecent(hint, hintAtMs, liveStatus, nowMs, maxAgeMs)) return false
+            val hintFresh = hintAtMs > 0L && (nowMs - hintAtMs) in 0L..maxAgeMs
+            if (hintFresh && hint == HINT_SENTRY_TRUSTED_SKIP) return false
+            if (hintFresh && hint == HINT_SENTRY_STANDBY) return true
+            if (liveStatus != null) {
+                val snapAt = effectiveTimestampMs(liveStatus)
+                val snapFresh = snapAt > 0L && (nowMs - snapAt) in 0L..maxAgeMs
+                if (snapFresh && (liveStatus.sentry ?: 0) >= 1) return true
+            }
+            return false
+        }
+
+        /** Pure evaluator: true when the driver explicitly turned Sentry OFF while in P within [maxAgeMs]. */
+        fun isManualSentryOffRecent(
+            hint: String?,
+            hintAtMs: Long,
+            liveStatus: CarLiveStatus?,
+            nowMs: Long,
+            maxAgeMs: Long = OFFLINE_SENTRY_HINT_MAX_AGE_MS,
+        ): Boolean {
+            val hintFresh = hintAtMs > 0L && (nowMs - hintAtMs) in 0L..maxAgeMs
+            if (hintFresh && hint == HINT_SENTRY_MANUAL_OFF) return true
+            if (liveStatus != null && liveStatus.autoSentryManualOff) {
+                val snapAt = effectiveTimestampMs(liveStatus)
+                if (snapAt > 0L && (nowMs - snapAt) in 0L..maxAgeMs) return true
+            }
+            return false
         }
 
         /**

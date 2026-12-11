@@ -403,6 +403,8 @@
     <string name="car_logs_trip_from_fmt">Desde %1$s</string>
     <string name="car_logs_trip_to_fmt">Hacia %1$s</string>
     <string name="bt_sentry_notif_armed_car_body">Confirmado activo en %1$s (activado localmente por el coche).</string>
+    <string name="bt_sentry_notif_offline_prearmed_title">Centinela preactivado sin señal</string>
+    <string name="bt_sentry_notif_offline_prearmed_body">El coche activó Centinela en espera al poner P antes de perder señal — se arma automáticamente al cerrar %1$s.</string>
 
     <!-- Procedencia híbrida Coche + Nube Zeekr -->
     <string name="telemetry_src_car_lbl">Coche (ECARX)</string>
