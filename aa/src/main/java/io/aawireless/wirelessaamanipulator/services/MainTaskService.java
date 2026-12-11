@@ -829,6 +829,11 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
     @Override
     public boolean onCarClusterMessage(AAMessage msg) {
+        EnergyModelTranslator tr = this.t;
+        if (tr != null && !io.aawireless.wirelessaamanipulator.hud.HudConfig.ownCluster) {
+            tr.observeCarClusterControl(msg);
+        }
+
         io.aawireless.wirelessaamanipulator.hud.ClusterVideoSession s = clusterVideoSession;
         if (s == null) return false;
 
