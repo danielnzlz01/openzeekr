@@ -25,6 +25,8 @@ public final class WindshieldHudConfig {
     public static final String KEY_MAP_ZOOM_PCT = "aa_whud_map_zoom_pct";
     public static final String KEY_CLUSTER_DPI = "aa_whud_cluster_dpi";
     public static final String KEY_WIDESCREEN_CLUSTER = "aa_whud_widescreen_cluster";
+    /** Keep Zeekr cluster mini-map active on svc#21 even when no route is set in Waze. */
+    public static final String KEY_ALWAYS_CLUSTER_MAP = "aa_whud_always_cluster_map";
     public static final String KEY_CROP_FOCUS_Y_PCT = "aa_whud_crop_focus_y_pct";
     public static final String KEY_OPACITY_PCT = "aa_whud_opacity_pct";
     public static final String KEY_NIGHT_PCT = "aa_whud_night_pct";
@@ -192,6 +194,11 @@ public final class WindshieldHudConfig {
     /** Opt-in 3.0:1 panoramic cluster stream (VIDEO_1280x720 + height_margin=296 -> 1280x424). */
     public static boolean isWidescreenClusterEnabled(Context ctx) {
         return prefs(ctx).getBoolean(KEY_WIDESCREEN_CLUSTER, false);
+    }
+
+    /** Keep Waze mini-map active on Zeekr's instrument cluster even when no route is set (default ON). */
+    public static boolean isAlwaysClusterMapEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_ALWAYS_CLUSTER_MAP, true);
     }
 
     public static int getCropFocusYPct(Context ctx) {

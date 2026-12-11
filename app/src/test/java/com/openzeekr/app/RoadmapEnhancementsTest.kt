@@ -459,8 +459,10 @@ class RoadmapEnhancementsTest {
         assertEquals("{\"posYPct\":100}", String(drained!!, Charsets.UTF_8))
         assertNull(streamer.drainPendingConfigPayload())
 
-        // Telemetry heartbeat stops after 3 s of video silence
+        // Telemetry heartbeat: live session stays alive across VFR stillness; offline/stale check still bounded at 3s
         val now = 1_765_000_000_000L
+        assertTrue(io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.shouldSendTelemetryHeartbeat(true, 0L, now))
+        assertTrue(io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.shouldSendTelemetryHeartbeat(true, now - 30_000L, now))
         assertTrue(io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.shouldSendTelemetryHeartbeat(now - 1_000L, now))
         assertTrue(io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.shouldSendTelemetryHeartbeat(now - 3_000L, now))
         assertFalse(io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.shouldSendTelemetryHeartbeat(now - 3_500L, now))
@@ -477,6 +479,83 @@ class RoadmapEnhancementsTest {
         assertEquals(0, raw[2].toInt())
         assertEquals(0, raw[3].toInt())
         assertEquals(0, raw[4].toInt())
+    }
+
+    @Test
+    fun windshieldHudStreamerIgnoresClusterControlFramesAndCachesKeyframe() {
+        io.aawireless.wirelessaamanipulator.hud.ClusterInfo.reset()
+        io.aawireless.wirelessaamanipulator.hud.HudConfig.ownCluster = false
+        io.aawireless.wirelessaamanipulator.hud.ClusterInfo.setVideoMain(1, 1920, 1080, arrayOf(intArrayOf(1920, 1080)))
+        io.aawireless.wirelessaamanipulator.hud.ClusterInfo.setVideoCluster(21, 1280, 720)
+
+        val streamer = io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer(null, null, null, null)
+        // Control msg (CHANNEL_OPEN_REQUEST id=7) on cluster ch=21 must NOT mark clusterVideoActive
+        val openMsg = io.aawireless.wirelessaamanipulator.helpers.AAMessage(
+            21.toByte(),
+            io.aawireless.wirelessaamanipulator.helpers.Constants.FLAG_ALL,
+            7,
+            byteArrayOf(0, 1, 2, 3),
+        )
+        streamer.feedFrameForTest(openMsg, true)
+        assertFalse(streamer.isClusterVideoActiveForTest())
+
+        // Main IDR keyframe is cached while cluster is inactive
+        val idrPayload = byteArrayOf(0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0x65, 0x11, 0x22)
+        val mainKeyMsg = io.aawireless.wirelessaamanipulator.helpers.AAMessage(
+            1.toByte(),
+            io.aawireless.wirelessaamanipulator.helpers.Constants.FLAG_ALL,
+            0, // MEDIA_MESSAGE_DATA
+            idrPayload,
+        )
+        streamer.feedFrameForTest(mainKeyMsg, true)
+        assertFalse(streamer.isClusterVideoActiveForTest())
+        assertNotNull(streamer.cachedKeyframeForTest())
+
+        // Cluster CODEC_CONFIG (id=1) flips to cluster and clears stale main keyframe
+        val clusterCfg = io.aawireless.wirelessaamanipulator.helpers.AAMessage(
+            21.toByte(),
+            io.aawireless.wirelessaamanipulator.helpers.Constants.FLAG_ALL,
+            1, // MEDIA_MESSAGE_CODEC_CONFIG
+            byteArrayOf(0, 0, 0, 1, 0x67, 0x42, 0x00),
+        )
+        streamer.feedFrameForTest(clusterCfg, true)
+        assertTrue(streamer.isClusterVideoActiveForTest())
+        assertNull(streamer.cachedKeyframeForTest())
+
+        // Cluster IDR keyframe is cached for instant reconnect replay
+        val clusterKeyMsg = io.aawireless.wirelessaamanipulator.helpers.AAMessage(
+            21.toByte(),
+            io.aawireless.wirelessaamanipulator.helpers.Constants.FLAG_ALL,
+            0, // MEDIA_MESSAGE_DATA
+            idrPayload,
+        )
+        streamer.feedFrameForTest(clusterKeyMsg, true)
+        assertNotNull(streamer.cachedKeyframeForTest())
+        assertEquals(idrPayload.size, streamer.cachedKeyframeForTest()!!.size)
+    }
+
+    @Test
+    fun energyModelTranslatorRewritesInactiveNavStatusForAlwaysClusterMap() {
+        // Proto3/proto2 NavigationStatus { status = 2 (INACTIVE) } is bytes [0x08, 0x02]
+        val inactiveBytes = byteArrayOf(0x08, 0x02)
+        val activeBytes = byteArrayOf(0x08, 0x01)
+
+        // Disabled -> no rewrite
+        assertNull(
+            io.aawireless.wirelessaamanipulator.helpers.messageprocessors.EnergyModelTranslator
+                .rewriteInactiveNavStatusToActive(inactiveBytes, false),
+        )
+        // Enabled + INACTIVE -> rewritten to ACTIVE ([0x08, 0x01])
+        val rewritten = io.aawireless.wirelessaamanipulator.helpers.messageprocessors.EnergyModelTranslator
+            .rewriteInactiveNavStatusToActive(inactiveBytes, true)
+        assertNotNull(rewritten)
+        assertEquals(0x01, rewritten!![1].toInt())
+
+        // Enabled + already ACTIVE -> untouched (returns null)
+        assertNull(
+            io.aawireless.wirelessaamanipulator.helpers.messageprocessors.EnergyModelTranslator
+                .rewriteInactiveNavStatusToActive(activeBytes, true),
+        )
     }
 
     @Test

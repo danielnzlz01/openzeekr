@@ -28,11 +28,21 @@ public final class EnergyModelTranslator {
     public static int sensorIdx;
     private boolean hasFuelSensor;
 
+    private final Context context;
+    private final io.aawireless.wirelessaamanipulator.helpers.interfaces.ServiceThreadPair service;
+    private volatile boolean clusterFocusProjected = false;
+    private volatile boolean clusterKickScheduled = false;
+    private volatile boolean navStatusSentToCar = false;
+    private volatile String lastNavStatusLogged = "";
+    private volatile String lastClusterFocusLogged = "";
+    private volatile int sessionGen = 0;
+
     public EnergyModelTranslator(Context context) {
         this.context = context;
+        this.service = (context instanceof io.aawireless.wirelessaamanipulator.helpers.interfaces.ServiceThreadPair)
+                ? (io.aawireless.wirelessaamanipulator.helpers.interfaces.ServiceThreadPair) context
+                : null;
     }
-
-    private Context context;
 
     // We only translate responses if we previously converted an EnergyModel request into Fuel
 
@@ -43,6 +53,23 @@ public final class EnergyModelTranslator {
             if (isServiceDiscoveryResponse(in)) {
                 return patchServiceDiscoveryResponse(in,context);
                 //return in;
+            }
+
+            // 1b) Observe Waze/Maps navigation channel (ch=9) for live destination/ETA/Arrival SoC
+            // AND optionally keep NavigationStatus = ACTIVE so Zeekr's instrument cluster keeps
+            // showing the Waze mini-map even when no route is set.
+            int navCh = io.aawireless.wirelessaamanipulator.hud.ClusterInfo.getNavServiceId();
+            if (navCh > 0 && (in.getChannel() & 0xFF) == (navCh & 0xFF)) {
+                observeNavigationMessage(in);
+                return maybeKeepClusterNavActive(in);
+            }
+
+            // 1c) Non-spammy diagnostic logging of Gearhead->Car cluster video control frames.
+            int clusterCh = io.aawireless.wirelessaamanipulator.hud.ClusterInfo.getVideoClusterServiceId();
+            if (clusterCh > 0 && (in.getChannel() & 0xFF) == (clusterCh & 0xFF)
+                    && !io.aawireless.wirelessaamanipulator.hud.HudConfig.ownCluster) {
+                observePhoneClusterControl(in);
+                return in;
             }
 
             // Nothing to do until we know the sensor channel
@@ -82,6 +109,161 @@ public final class EnergyModelTranslator {
             // fail-safe: do not break AA
             return in;
         }
+    }
+
+    /**
+     * Pure helper: when {@code keepClusterActive} is true and Gearhead sends
+     * {@code NavigationStatus(INACTIVE/UNAVAILABLE)}, rewrites the outgoing protobuf payload to
+     * {@code NavigationStatus(ACTIVE)} so Zeekr's instrument cluster keeps showing Waze even with
+     * no active route. Returns {@code null} when no rewrite is needed.
+     */
+    public static byte[] rewriteInactiveNavStatusToActive(byte[] rawNavStatus, boolean keepClusterActive) {
+        if (!keepClusterActive || rawNavStatus == null || rawNavStatus.length == 0) return null;
+        try {
+            NavigationStatus st = NavigationStatus.parseFrom(rawNavStatus);
+            NavigationStatus.NavigationStatusEnum e = st.getStatus();
+            if (e == NavigationStatus.NavigationStatusEnum.INACTIVE
+                    || e == NavigationStatus.NavigationStatusEnum.UNAVAILABLE) {
+                return st.toBuilder()
+                        .setStatus(NavigationStatus.NavigationStatusEnum.ACTIVE)
+                        .build()
+                        .toByteArray();
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private AAMessage maybeKeepClusterNavActive(AAMessage in) {
+        if (in.getMessageID() != NavigationStatusMessageId.INSTRUMENT_CLUSTER_NAVIGATION_STATUS_VALUE) {
+            return in;
+        }
+        navStatusSentToCar = true;
+        boolean alwaysCluster = context != null
+                && !io.aawireless.wirelessaamanipulator.hud.HudConfig.ownCluster
+                && io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.isAlwaysClusterMapEnabled(context);
+        try {
+            NavigationStatus st = NavigationStatus.parseFrom(in.getData());
+            String stName = st.getStatus().name();
+            if (!stName.equals(lastNavStatusLogged)) {
+                lastNavStatusLogged = stName;
+                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Nav",
+                        "phone->car NavigationStatus=" + stName + (alwaysCluster ? " (alwaysCluster=on)" : ""));
+            }
+            byte[] rewritten = rewriteInactiveNavStatusToActive(in.getData(), alwaysCluster);
+            if (rewritten != null) {
+                in.setData(rewritten);
+                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Cluster",
+                        "Rewrote NavStatus " + stName + " -> ACTIVE for no-route cluster mini-map");
+            }
+        } catch (Throwable ignored) {
+        }
+        return in;
+    }
+
+    private void observePhoneClusterControl(AAMessage in) {
+        int id = in.getMessageID();
+        try {
+            if (id == MediaMessageId.MEDIA_MESSAGE_VIDEO_FOCUS_REQUEST_VALUE) {
+                VideoFocusRequestNotification req = VideoFocusRequestNotification.parseFrom(in.getData());
+                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Cluster",
+                        "phone->car VideoFocusReq mode=" + req.getMode());
+            } else if (id == MediaMessageId.MEDIA_MESSAGE_START_VALUE) {
+                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Cluster",
+                        "phone->car MediaStart ch=" + (in.getChannel() & 0xFF));
+            } else if (id == MediaMessageId.MEDIA_MESSAGE_STOP_VALUE) {
+                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Cluster",
+                        "phone->car MediaStop ch=" + (in.getChannel() & 0xFF));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Passive observer of Car->Phone cluster (svc#21) and nav (svc#9) control messages when
+     * Gearhead owns the cluster. Logs focus transitions and, if "Always show Waze on cluster"
+     * is enabled and the car hasn't granted VIDEO_FOCUS_PROJECTED shortly after Config, sends
+     * NavigationStatus(ACTIVE) + VideoFocusRequest(PROJECTED) so Waze renders even with no route.
+     */
+    public void observeCarClusterControl(AAMessage in) {
+        if (in == null) return;
+        int ch = in.getChannel() & 0xFF;
+        int id = in.getMessageID();
+        int clusterCh = io.aawireless.wirelessaamanipulator.hud.ClusterInfo.getVideoClusterServiceId();
+        int navCh = io.aawireless.wirelessaamanipulator.hud.ClusterInfo.getNavServiceId();
+
+        if (navCh > 0 && ch == (navCh & 0xFF)
+                && id == ControlMessageType.MESSAGE_CHANNEL_OPEN_RESPONSE_VALUE) {
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Nav", "car->phone ch=" + navCh + " opened");
+            return;
+        }
+
+        if (clusterCh <= 0 || ch != (clusterCh & 0xFF)) return;
+        try {
+            if (id == MediaMessageId.MEDIA_MESSAGE_CONFIG_VALUE) {
+                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Cluster",
+                        "car->phone Config ch=" + clusterCh);
+                scheduleClusterFocusKickIfNeeded(clusterCh, navCh);
+            } else if (id == MediaMessageId.MEDIA_MESSAGE_VIDEO_FOCUS_NOTIFICATION_VALUE) {
+                VideoFocusNotification f = VideoFocusNotification.parseFrom(in.getData());
+                boolean projected = f.getFocus() == VideoFocusMode.VIDEO_FOCUS_PROJECTED;
+                clusterFocusProjected = projected;
+                String tag = f.getFocus().name() + "/" + f.getUnsolicited();
+                if (!tag.equals(lastClusterFocusLogged)) {
+                    lastClusterFocusLogged = tag;
+                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Cluster",
+                            "car->phone VideoFocus=" + f.getFocus().name() + " unsolicited=" + f.getUnsolicited());
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void scheduleClusterFocusKickIfNeeded(final int clusterCh, final int navCh) {
+        if (clusterKickScheduled || service == null || context == null) return;
+        if (!io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.isAlwaysClusterMapEnabled(context)) {
+            return;
+        }
+        clusterKickScheduled = true;
+        final int gen = sessionGen;
+        Thread t = new Thread(() -> {
+            try {
+                Thread.sleep(1_800L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            if (gen != sessionGen || clusterFocusProjected || !service.isPhoneready()) {
+                return;
+            }
+            try {
+                if (navCh > 0 && !navStatusSentToCar) {
+                    byte[] activeNav = NavigationStatus.newBuilder()
+                            .setStatus(NavigationStatus.NavigationStatusEnum.ACTIVE)
+                            .build()
+                            .toByteArray();
+                    service.sendToCarFragmented(
+                            navCh,
+                            NavigationStatusMessageId.INSTRUMENT_CLUSTER_NAVIGATION_STATUS_VALUE,
+                            activeNav,
+                            false);
+                }
+                byte[] focusReq = VideoFocusRequestNotification.newBuilder()
+                        .setMode(VideoFocusMode.VIDEO_FOCUS_PROJECTED)
+                        .build()
+                        .toByteArray();
+                service.sendToCarFragmented(
+                        clusterCh,
+                        MediaMessageId.MEDIA_MESSAGE_VIDEO_FOCUS_REQUEST_VALUE,
+                        focusReq,
+                        false);
+                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Cluster",
+                        "Sent ACTIVE nav + VideoFocusReq(PROJECTED) for no-route cluster map");
+            } catch (Throwable ignored) {
+            }
+        }, "aa-cluster-focus-kick");
+        t.setDaemon(true);
+        t.start();
     }
 
     private volatile boolean loggedFirstNavProgress = false;
@@ -186,6 +368,13 @@ public final class EnergyModelTranslator {
         // (static state survives across connections in the same process) BEFORE we
         // decide what to strip / which channel is the sensor channel.
         sensorChannel = null;
+        sessionGen++;
+        clusterFocusProjected = false;
+        clusterKickScheduled = false;
+        navStatusSentToCar = false;
+        lastNavStatusLogged = "";
+        lastClusterFocusLogged = "";
+        loggedFirstNavProgress = false;
         io.aawireless.wirelessaamanipulator.hud.ClusterInfo.reset();
         io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.resetSession();
         io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateVehicleTelemetry(
