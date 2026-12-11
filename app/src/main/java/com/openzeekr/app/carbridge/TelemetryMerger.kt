@@ -609,6 +609,33 @@ object TelemetryMerger {
         }
         val carGps = if (car?.lat != null && car.lon != null) car.lat to car.lon else null
 
+        val resolvedSentry = resolveField(car?.sentry, cloudSentry, carTsMs, sentryCloudTsMs, carIsLive)
+        val sentryArmed = (resolvedSentry?.value ?: 0) >= 2
+        // When car is NOT live (park_snap / cached) and Cloud confirms Deep Sleep (head unit
+        // powered down) or parked dark with Sentry explicitly OFF (e.g. covered trusted zone),
+        // park-exit snapshots captured right as the screen turned off would otherwise stay stuck
+        // showing "Recording" + "Ready". Reconcile them from Cloud instead.
+        val headUnitAsleepByCloud = !carIsLive && !sentryArmed && cloud != null && (
+            cloudUsageMode == "DEEP_SLEEP" ||
+                (carIsParkSnap && car?.screenOn == false && resolvedSentry?.value == 0 &&
+                    (cloudIgn == "OFF" || cloudLocked == true))
+            )
+        val resolvedScreenOn = if (headUnitAsleepByCloud) {
+            SourcedValue(false, FieldSource.CLOUD_LIVE, cloudTsMs)
+        } else {
+            carOnly(car?.screenOn)
+        }
+        val resolvedRecording = if (headUnitAsleepByCloud) {
+            SourcedValue(false, FieldSource.CLOUD_LIVE, cloudTsMs)
+        } else {
+            carOnly(car?.recording)
+        }
+        val resolvedBtBridge = if (headUnitAsleepByCloud) {
+            SourcedValue("stopped", FieldSource.CLOUD_LIVE, cloudTsMs)
+        } else {
+            carOnly(car?.btBridge)
+        }
+
         return MergedTelemetry(
             carStatus = car,
             carTimestampMs = carTsMs,
@@ -620,7 +647,7 @@ object TelemetryMerger {
             cloudAvailable = cloud != null,
             // Security & Access
             locked = hybrid(car?.locked, cloudLocked),
-            sentry = resolveField(car?.sentry, cloudSentry, carTsMs, sentryCloudTsMs, carIsLive),
+            sentry = resolvedSentry,
             valetActive = carOnly(car?.valetActive),
             ign = hybrid(car?.ign, cloudIgn),
             parkBrakeEngaged = cloudOnly(cloudParkBrake),
@@ -710,9 +737,9 @@ object TelemetryMerger {
             rrBelt = cloudOnly(safety?.seatBeltStatusPassengerRear),
             lightsMask = hybrid(car?.lightsMask, cloudLightsMask),
             // Head Unit
-            screenOn = carOnly(car?.screenOn),
-            recording = carOnly(car?.recording),
-            btBridge = carOnly(car?.btBridge),
+            screenOn = resolvedScreenOn,
+            recording = resolvedRecording,
+            btBridge = resolvedBtBridge,
             usbFreeGb = carOnly(car?.usbFreeGb),
             usbTotalGb = carOnly(car?.usbTotalGb),
             gps = hybrid(carGps, cloudGps),
