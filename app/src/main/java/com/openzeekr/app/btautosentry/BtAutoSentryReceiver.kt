@@ -44,6 +44,7 @@ class BtAutoSentryReceiver : BroadcastReceiver() {
         if (action == BluetoothDevice.ACTION_ACL_CONNECTED) {
             store.onAclConnected(mac)
             if (BtAutoSentryStore.matchesTargetDevice(cfg.deviceMac, mac, name, isBonded = bonded)) {
+                com.openzeekr.app.carbridge.CarBridgeStore.get(appCtx).clearOfflineAutoSentryHint()
                 com.openzeekr.app.energy.PhoneDriveSensorTracker.startDriveCapture(appCtx)
                 com.openzeekr.app.carbridge.CarBtBridgeClient.resetFailureCooldown()
                 com.openzeekr.app.carlogs.CarLogsSyncWorker.enqueueBtAutoSync(appCtx)

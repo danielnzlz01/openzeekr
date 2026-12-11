@@ -94,10 +94,20 @@ public final class WindshieldHudStreamer {
         }
     }
 
+    /** Listener notified when the car HUD receiver emits a status line over TCP. */
+    public interface CarStatusListener {
+        void onCarStatus(String msg);
+    }
+
     private static volatile WindshieldHudStreamer activeInstance;
+    private static volatile CarStatusListener carStatusListener;
     private static volatile String statusCode = STATUS_OFF;
     private static volatile String statusSource = "";
     private static volatile String lastCarStatus = "";
+
+    public static void setCarStatusListener(CarStatusListener listener) {
+        carStatusListener = listener;
+    }
 
     private final Context ctx;
     private final ServiceThreadPair service;
@@ -749,6 +759,12 @@ public final class WindshieldHudStreamer {
                 if (msg != null && !msg.isEmpty()) {
                     lastCarStatus = msg;
                     AaDiagLog.log("HUD-Car", msg);
+                    CarStatusListener l = carStatusListener;
+                    if (l != null) {
+                        try {
+                            l.onCarStatus(msg);
+                        } catch (Throwable ignored) {}
+                    }
                 }
             }
         } catch (EOFException ignored) {

@@ -403,6 +403,8 @@
     <string name="car_logs_trip_from_fmt">From %1$s</string>
     <string name="car_logs_trip_to_fmt">To %1$s</string>
     <string name="bt_sentry_notif_armed_car_body">Confirmed active on %1$s (armed locally by car).</string>
+    <string name="bt_sentry_notif_offline_prearmed_title">Sentry pre-armed offline</string>
+    <string name="bt_sentry_notif_offline_prearmed_body">Car enabled Sentry Standby on Park before signal dropped — activates automatically when %1$s locks.</string>
 
     <!-- Hybrid Car + Zeekr Cloud Telemetry Provenance -->
     <string name="telemetry_src_car_lbl">Car (ECARX)</string>

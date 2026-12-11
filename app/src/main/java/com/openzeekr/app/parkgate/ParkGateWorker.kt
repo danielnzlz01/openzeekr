@@ -442,12 +442,35 @@ class ParkGateWorker(
                         lastOpen = lastOpenPart,
                     )
                 } else if (btCfg.enabled) {
-                    Logx.w("parkgate", "automatic ParkGate cloud status timed out (${st.message}) -> notifying user")
-                    postAutoSentrySkippedWithAction(
-                        deviceLabel = deviceLabel,
-                        title = applicationContext.getString(R.string.bt_sentry_notif_skipped_offline),
-                        body = applicationContext.getString(R.string.bt_sentry_notif_skipped_offline_body, deviceLabel),
-                    )
+                    val bridgeStore = com.openzeekr.app.carbridge.CarBridgeStore.get(applicationContext)
+                    when {
+                        bridgeStore.hasRecentOfflineSentryStandby() -> {
+                            Logx.d("parkgate", "cloud unreachable but car pre-armed Sentry Standby locally -> posting offline confirmation")
+                            SentryLockWidget.updateState(applicationContext, armed = true)
+                            AutomationStatusNotifier.postCompleted(
+                                context = applicationContext,
+                                notificationId = NOTIF_ID_ALERT,
+                                category = CarNotificationCategory.SECURITY,
+                                title = applicationContext.getString(R.string.bt_sentry_notif_offline_prearmed_title),
+                                body = applicationContext.getString(R.string.bt_sentry_notif_offline_prearmed_body, deviceLabel),
+                                silent = false,
+                            )
+                        }
+                        bridgeStore.hasRecentManualSentryOff() -> {
+                            Logx.d("parkgate", "cloud unreachable and driver manually turned Sentry OFF in P -> staying silent")
+                        }
+                        bridgeStore.hasRecentTrustedZoneSkip() -> {
+                            Logx.d("parkgate", "cloud unreachable and car confirmed Trusted Zone skip -> staying silent")
+                        }
+                        else -> {
+                            Logx.w("parkgate", "automatic ParkGate cloud status timed out (${st.message}) -> notifying user")
+                            postAutoSentrySkippedWithAction(
+                                deviceLabel = deviceLabel,
+                                title = applicationContext.getString(R.string.bt_sentry_notif_skipped_offline),
+                                body = applicationContext.getString(R.string.bt_sentry_notif_skipped_offline_body, deviceLabel),
+                            )
+                        }
+                    }
                 }
                 return Result.success()
             }
@@ -617,7 +640,12 @@ class ParkGateWorker(
         }
 
         val insideTrustedZone = zoneVerdict is BtAutoSentryLocation.ZoneVerdict.InsideZone
-        val shouldArmSentry = !sentryArmed && (forceArmSentry || (btCfg.enabled && outsideZones))
+        val manualOffOverride = !forceArmSentry &&
+            com.openzeekr.app.carbridge.CarBridgeStore.get(applicationContext).hasRecentManualSentryOff()
+        val shouldArmSentry = !sentryArmed && !manualOffOverride && (forceArmSentry || (btCfg.enabled && outsideZones))
+        if (manualOffOverride) {
+            Logx.d("parkgate", "Skipping Cloud SENTINEL_ON: driver manually turned Sentry OFF in P")
+        }
         if (shouldArmSentry) {
             when (val res = com.openzeekr.app.resilience.CloudCommandChain.sendCommand(deps.control, Command.SENTINEL_ON)) {
                 is CallResult.Ok -> {
