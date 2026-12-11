@@ -96,6 +96,8 @@
     <string name="whud_zoom_label">Map zoom</string>
     <string name="whud_widescreen_title">Widescreen 3.0:1 panoramic stream (1280×424)</string>
     <string name="whud_widescreen_sub">Matches Display 3 (1440×480) edge-to-edge at 100% zoom with native DPI preserved (applies on next AA connect).</string>
+    <string name="whud_preset_full_hud">Full HUD (100×100%)</string>
+    <string name="whud_preset_top_strip">Top Strip (100×70%)</string>
     <string name="whud_crop_focus_label">Vertical map pan (car arrow)</string>
     <string name="whud_edge_fade_label">Edge feather fade</string>
     <string name="whud_opacity_label">Day opacity</string>

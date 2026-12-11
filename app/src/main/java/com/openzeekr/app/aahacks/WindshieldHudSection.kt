@@ -164,6 +164,55 @@ fun WindshieldHudSection(
                     },
                 )
 
+                // Quick 1-tap Display 3 geometry presets
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val fullActive = posXPct == 50 && posYPct == 0 && widthPct == 100 && heightPct == 100 && mapZoomPct == 100
+                    val stripActive = posXPct == 50 && posYPct == -30 && widthPct == 100 && heightPct == 70 && mapZoomPct == 100
+                    WhudPresetChip(
+                        label = stringResource(R.string.whud_preset_full_hud),
+                        selected = fullActive,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            posXPct = 50
+                            posYPct = 0
+                            widthPct = 100
+                            heightPct = 100
+                            mapZoomPct = 100
+                            applyAndPushImmediate {
+                                putInt(WindshieldHudConfig.KEY_POS_X_PCT, 50)
+                                putInt(WindshieldHudConfig.KEY_POS_Y_PCT, 0)
+                                putBoolean(WindshieldHudConfig.KEY_POS_Y_SIGNED_V2, true)
+                                putInt(WindshieldHudConfig.KEY_WIDTH_PCT, 100)
+                                putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, 100)
+                                putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, 100)
+                            }
+                        },
+                    )
+                    WhudPresetChip(
+                        label = stringResource(R.string.whud_preset_top_strip),
+                        selected = stripActive,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            posXPct = 50
+                            posYPct = -30
+                            widthPct = 100
+                            heightPct = 70
+                            mapZoomPct = 100
+                            applyAndPushImmediate {
+                                putInt(WindshieldHudConfig.KEY_POS_X_PCT, 50)
+                                putInt(WindshieldHudConfig.KEY_POS_Y_PCT, -30)
+                                putBoolean(WindshieldHudConfig.KEY_POS_Y_SIGNED_V2, true)
+                                putInt(WindshieldHudConfig.KEY_WIDTH_PCT, 100)
+                                putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, 70)
+                                putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, 100)
+                            }
+                        },
+                    )
+                }
+
                 // Granular 1:1 Panoramic Geometry & Zoom Sliders across full Display 3 (1440x480)
                 WhudSliderRow(
                     label = stringResource(R.string.whud_pos_x_label),
@@ -470,5 +519,33 @@ private fun WhudSwitchRow(
             }
             Switch(checked = checked, onCheckedChange = onCheckedChange, colors = brandSwitchColors())
         }
+    }
+}
+
+@Composable
+private fun WhudPresetChip(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(10.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(if (selected) Brand.accent.copy(alpha = 0.16f) else Brand.surface2)
+            .border(if (selected) 1.dp else 0.7.dp, if (selected) Brand.accent else Brand.cardBorder, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected) Brand.accent else Brand.text,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            maxLines = 2,
+        )
     }
 }
