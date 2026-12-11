@@ -514,4 +514,56 @@ class TelemetryMergerTest {
         assertEquals(false, mLhd.rcBelt?.value)
         assertEquals(true, mLhd.rrBelt?.value)
     }
+
+    @Test
+    fun deepSleepAndTrustedZoneParkReconcileHeadUnitStatus() {
+        val nowMs = 1_765_000_000_000L
+        val parkSnap = sampleCar(
+            tsSec = (nowMs - 300_000L) / 1000L,
+            receivedAtMs = nowMs - 300_000L,
+            transport = "park_snap",
+        ).copy(
+            screenOn = false,
+            recording = true,
+            btBridge = "listening",
+            sentry = 0,
+        )
+
+        // 1) Cloud reports Deep Sleep + Sentry OFF -> Dashcam=Idle (false), BT=stopped, Screen=Dark (Cloud)
+        val cloudDeepSleep = VehicleStatusBean(
+            updateTime = nowMs - 10_000L,
+            basicVehicleStatus = BasicVehicleStatusVo(
+                engineStatus = "engine-off",
+                usageMode = "0", // DEEP_SLEEP
+            ),
+            additionalVehicleStatus = AdditionalStatusVo(
+                drivingSafetyStatus = DrivingSafetyStatusVo(centralLockingStatus = "1"),
+            ),
+        )
+        val mSleep = TelemetryMerger.merge(
+            car = parkSnap,
+            cloud = cloudDeepSleep,
+            cloudControlState = mapOf("vstdModeState" to "0"),
+            cloudControlStateTsMs = nowMs - 10_000L,
+            nowMs = nowMs,
+        )
+        assertEquals(false, mSleep.recording?.value)
+        assertEquals(FieldSource.CLOUD_LIVE, mSleep.recording?.source)
+        assertEquals("stopped", mSleep.btBridge?.value)
+        assertEquals(FieldSource.CLOUD_LIVE, mSleep.btBridge?.source)
+        assertEquals(false, mSleep.screenOn?.value)
+
+        // 2) Sentry ARMED (public parking) -> Dashcam stays Recording!
+        val mSentryOn = TelemetryMerger.merge(
+            car = parkSnap.copy(sentry = 2),
+            cloud = cloudDeepSleep.copy(
+                basicVehicleStatus = cloudDeepSleep.basicVehicleStatus?.copy(usageMode = "1"),
+            ),
+            cloudControlState = mapOf("vstdModeState" to "1"),
+            cloudControlStateTsMs = nowMs - 10_000L,
+            nowMs = nowMs,
+        )
+        assertEquals(true, mSentryOn.recording?.value)
+        assertEquals("listening", mSentryOn.btBridge?.value)
+    }
 }
