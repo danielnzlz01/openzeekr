@@ -111,12 +111,21 @@ public final class WindshieldHudStreamer {
     private final AtomicReference<byte[]> pendingConfigJson = new AtomicReference<>();
     private final Object outWriteLock = new Object();
 
+    /**
+     * Minimum Annex-B IDR payload size (bytes) on ch=21 treated as real free-drive map content
+     * when no navigation route is active. Waze emits a solid-black 3617..4171B placeholder IDR on
+     * ch=21 with no route, whereas a rendered free-drive map (e.g. Google Maps) exceeds 12 KB.
+     */
+    static final int CLUSTER_LIVE_CONTENT_MIN_BYTES = 12_000;
+
     private volatile boolean running;
     private volatile boolean connected;
     private volatile boolean clusterVideoActive;
+    private volatile boolean clusterHasLiveContent;
     private volatile boolean loggedFirstTap;
     private volatile boolean loggedFirstConfig;
     private volatile boolean loggedFirstKeyframe;
+    private volatile boolean loggedBlankClusterHold;
     private volatile long lastVideoTapMs;
     private volatile byte[] latestCodecConfigPacket;
     private volatile boolean latestCodecFromCluster;
@@ -124,11 +133,16 @@ public final class WindshieldHudStreamer {
     private volatile int latestCodecH;
     /** Cached newest Annex-B IDR/SPS access unit (with 8-byte ptsUs prefix) for instant reconnect replay. */
     private volatile byte[] latestKeyframePacket;
-    /** Passive standby cache of main-display SPS/PPS + IDR so HUD instantly falls back if cluster stops. */
+    /** Passive standby cache of main-display SPS/PPS + IDR so HUD instantly falls back if cluster stops or has no route. */
     private volatile byte[] latestMainCodecConfigPacket;
     private volatile byte[] latestMainKeyframePacket;
     private volatile int latestMainW;
     private volatile int latestMainH;
+    /** Passive standby cache of cluster SPS/PPS + IDR so HUD promotes to cluster instantly when a route starts. */
+    private volatile byte[] latestClusterCodecConfigPacket;
+    private volatile byte[] latestClusterKeyframePacket;
+    private volatile int latestClusterW;
+    private volatile int latestClusterH;
     private volatile boolean forceTelemetryNow;
     private volatile Thread senderThread;
     private volatile Socket socket;
@@ -164,6 +178,23 @@ public final class WindshieldHudStreamer {
             return;
         }
         s.enqueueConfig();
+    }
+
+    /**
+     * Called when the phone's real {@code NavigationStatus} toggles (ACTIVE/REROUTING vs INACTIVE).
+     * Keeps the HUD on live main-screen Waze while no route is active (avoiding Waze's solid-black
+     * 4171B cluster placeholder) and switches seamlessly to cluster when navigation begins.
+     */
+    public static void onNavigationActiveChanged(boolean navActive) {
+        WindshieldHudStreamer s = activeInstance;
+        if (s == null || !s.running) return;
+        boolean enabled = s.ctx != null && WindshieldHudConfig.isEnabled(s.ctx);
+        s.reconcileClusterPreference(navActive, enabled);
+    }
+
+    /** Pure gate deciding whether cluster ch=21 should supersede main ch=1 on the HUD. */
+    static boolean shouldPreferClusterForHud(boolean navActive, boolean clusterHasLiveContent) {
+        return navActive || clusterHasLiveContent;
     }
 
     /** Sends a best-effort TYPE_STOP packet on the active output stream before closing. */
@@ -231,7 +262,11 @@ public final class WindshieldHudStreamer {
         latestKeyframePacket = null;
         latestMainCodecConfigPacket = null;
         latestMainKeyframePacket = null;
+        latestClusterCodecConfigPacket = null;
+        latestClusterKeyframePacket = null;
         clusterVideoActive = false;
+        clusterHasLiveContent = false;
+        loggedBlankClusterHold = false;
         mainReassembler.reset();
         clusterReassembler.reset();
     }
@@ -271,27 +306,12 @@ public final class WindshieldHudStreamer {
         // If cluster video stops (e.g. Waze ends cluster projection), immediately fall back to
         // main display Waze so the Windshield AR-HUD stays continuously live even with no route!
         if (isCluster && msg.getMessageID() == MediaMessageId.MEDIA_MESSAGE_STOP_VALUE) {
+            clusterHasLiveContent = false;
+            loggedBlankClusterHold = false;
+            latestClusterCodecConfigPacket = null;
+            latestClusterKeyframePacket = null;
             if (clusterVideoActive) {
-                clusterVideoActive = false;
-                queue.clear();
-                byte[] mainCsd = latestMainCodecConfigPacket;
-                byte[] mainKey = latestMainKeyframePacket;
-                latestCodecFromCluster = false;
-                latestCodecConfigPacket = mainCsd;
-                latestKeyframePacket = mainKey;
-                latestCodecW = latestMainW;
-                latestCodecH = latestMainH;
-                forceTelemetryNow = true;
-                if (mainCsd != null) {
-                    statusSource = "main · " + latestMainW + "x" + latestMainH;
-                    if (enabled) {
-                        enqueuePacket(new OutPacket(TYPE_VIDEO_CONFIG, mainCsd, true));
-                        if (mainKey != null && mainKey.length > 8) {
-                            enqueuePacket(new OutPacket(TYPE_VIDEO_FRAME, mainKey, true));
-                        }
-                    }
-                }
-                AaDiagLog.log("HUD", "Cluster stopped -> falling back to main display Waze");
+                switchToMainFallback(enabled, "Cluster stopped -> falling back to main display Waze");
             }
             return;
         }
@@ -323,7 +343,8 @@ public final class WindshieldHudStreamer {
             return;
         }
 
-        // Always keep main-display SPS/PPS + latest IDR cached passively so cluster->main fallback is instant.
+        // Always keep main-display AND cluster SPS/PPS + latest IDR cached passively so
+        // main <-> cluster switches (no-route free drive <-> active route) are instantaneous.
         if (isMain) {
             if (msgId == MediaMessageId.MEDIA_MESSAGE_CODEC_CONFIG_VALUE && payload.length > 0) {
                 int mw = ClusterInfo.getVideoMainWidth();
@@ -341,9 +362,42 @@ public final class WindshieldHudStreamer {
                     && containsIdrOrSps(payload, 8)) {
                 latestMainKeyframePacket = payload;
             }
+        } else {
+            if (msgId == MediaMessageId.MEDIA_MESSAGE_CODEC_CONFIG_VALUE && payload.length > 0) {
+                int cw = ClusterInfo.getVideoClusterWidth();
+                int chH = ClusterInfo.getVideoClusterHeight();
+                if (cw <= 0 || chH <= 0) { cw = 1280; chH = 720; }
+                ByteBuffer cbb = ByteBuffer.allocate(8 + payload.length).order(ByteOrder.BIG_ENDIAN);
+                cbb.putInt(cw);
+                cbb.putInt(chH);
+                cbb.put(payload);
+                latestClusterW = cw;
+                latestClusterH = chH;
+                latestClusterCodecConfigPacket = cbb.array();
+                latestClusterKeyframePacket = null;
+            } else if (msgId == MediaMessageId.MEDIA_MESSAGE_DATA_VALUE && payload.length > 8
+                    && containsIdrOrSps(payload, 8)) {
+                latestClusterKeyframePacket = payload;
+                if ((payload.length - 8) >= CLUSTER_LIVE_CONTENT_MIN_BYTES) {
+                    clusterHasLiveContent = true;
+                }
+            }
         }
 
         if (isCluster) {
+            boolean preferCluster = shouldPreferClusterForHud(
+                    AaNavHudStore.isNavActiveFresh(), clusterHasLiveContent);
+            if (!preferCluster) {
+                if (msgId == MediaMessageId.MEDIA_MESSAGE_DATA_VALUE && payload.length > 8 && !loggedBlankClusterHold) {
+                    loggedBlankClusterHold = true;
+                    AaDiagLog.log("HUD", "Cluster frame looks blank (" + (payload.length - 8)
+                            + "B, no route) -> keeping main display map on HUD");
+                }
+                if (clusterVideoActive) {
+                    switchToMainFallback(enabled, "No active route -> falling back to main display Waze");
+                }
+                return;
+            }
             if (!clusterVideoActive) {
                 clusterVideoActive = true;
                 latestKeyframePacket = null;
@@ -351,6 +405,18 @@ public final class WindshieldHudStreamer {
                 queue.clear();
                 forceTelemetryNow = true;
                 AaDiagLog.log("HUD", "Video source -> cluster (ch=" + ch + ")");
+                // If promoting on a DATA frame after CSD was cached during no-route hold,
+                // replay cluster CSD first so Display 3's decoder switches to cluster dimensions.
+                if (msgId == MediaMessageId.MEDIA_MESSAGE_DATA_VALUE && latestClusterCodecConfigPacket != null) {
+                    latestCodecFromCluster = true;
+                    latestCodecW = latestClusterW;
+                    latestCodecH = latestClusterH;
+                    latestCodecConfigPacket = latestClusterCodecConfigPacket;
+                    statusSource = "cluster · " + latestClusterW + "x" + latestClusterH;
+                    if (enabled) {
+                        enqueuePacket(new OutPacket(TYPE_VIDEO_CONFIG, latestClusterCodecConfigPacket, true));
+                    }
+                }
             }
         } else if (clusterVideoActive) {
             // Clean cluster video stream is active -> skip forwarding main display frames.
@@ -401,6 +467,65 @@ public final class WindshieldHudStreamer {
         }
     }
 
+    /** Reconciles main vs cluster HUD video immediately when NavigationStatus transitions. */
+    void reconcileClusterPreference(boolean navActive, boolean enabled) {
+        if (!navActive) {
+            // Re-evaluate live cluster content once route stops (Waze clears ch=21 back to black).
+            clusterHasLiveContent = false;
+            loggedBlankClusterHold = false;
+        }
+        boolean preferCluster = shouldPreferClusterForHud(navActive, clusterHasLiveContent);
+        if (preferCluster) {
+            byte[] clusterCsd = latestClusterCodecConfigPacket;
+            if (!clusterVideoActive && clusterCsd != null) {
+                clusterVideoActive = true;
+                queue.clear();
+                byte[] clusterKey = latestClusterKeyframePacket;
+                latestCodecFromCluster = true;
+                latestCodecConfigPacket = clusterCsd;
+                latestKeyframePacket = clusterKey;
+                latestCodecW = latestClusterW;
+                latestCodecH = latestClusterH;
+                loggedFirstKeyframe = clusterKey != null;
+                forceTelemetryNow = true;
+                statusSource = "cluster · " + latestClusterW + "x" + latestClusterH;
+                if (enabled) {
+                    enqueuePacket(new OutPacket(TYPE_VIDEO_CONFIG, clusterCsd, true));
+                    if (clusterKey != null && clusterKey.length > 8) {
+                        enqueuePacket(new OutPacket(TYPE_VIDEO_FRAME, clusterKey, true));
+                    }
+                }
+                AaDiagLog.log("HUD", "Nav active -> switching HUD video to cluster ("
+                        + latestClusterW + "x" + latestClusterH + ")");
+            }
+        } else if (clusterVideoActive) {
+            switchToMainFallback(enabled, "No active route -> falling back to main display Waze");
+        }
+    }
+
+    private void switchToMainFallback(boolean enabled, String reason) {
+        clusterVideoActive = false;
+        queue.clear();
+        byte[] mainCsd = latestMainCodecConfigPacket;
+        byte[] mainKey = latestMainKeyframePacket;
+        latestCodecFromCluster = false;
+        latestCodecConfigPacket = mainCsd;
+        latestKeyframePacket = mainKey;
+        latestCodecW = latestMainW;
+        latestCodecH = latestMainH;
+        forceTelemetryNow = true;
+        if (mainCsd != null) {
+            statusSource = "main · " + latestMainW + "x" + latestMainH;
+            if (enabled) {
+                enqueuePacket(new OutPacket(TYPE_VIDEO_CONFIG, mainCsd, true));
+                if (mainKey != null && mainKey.length > 8) {
+                    enqueuePacket(new OutPacket(TYPE_VIDEO_FRAME, mainKey, true));
+                }
+            }
+        }
+        AaDiagLog.log("HUD", reason);
+    }
+
     private void enqueueConfig() {
         if (ctx == null) return;
         enqueueConfigPayload(WindshieldHudConfig.toConfigJson(ctx).getBytes(StandardCharsets.UTF_8));
@@ -442,6 +567,12 @@ public final class WindshieldHudStreamer {
     public void feedFrameForTest(AAMessage msg, boolean enabled) {
         this.running = true;
         onPhoneMessageInternal(msg, enabled);
+    }
+
+    /** Pure helper for unit tests: triggers navigation active/inactive HUD source reconciliation. */
+    public void onNavActiveChangedForTest(boolean navActive, boolean enabled) {
+        this.running = true;
+        reconcileClusterPreference(navActive, enabled);
     }
 
     /** Pure helper for unit tests: attaches an output stream so {@link #stop()} emits {@link #TYPE_STOP}. */
