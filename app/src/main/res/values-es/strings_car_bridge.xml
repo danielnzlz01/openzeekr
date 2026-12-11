@@ -193,6 +193,11 @@
     <string name="telemetry_card_powertrain">Tren motriz y conducción</string>
     <string name="telemetry_card_cabin_lights">Asientos y luces exteriores</string>
     <string name="telemetry_card_headunit">Pantalla y almacenamiento</string>
+    <string name="telemetry_cloud_diag_title">Diagnóstico de campos Nube (sin PII)</string>
+    <string name="telemetry_cloud_diag_summary">Códigos crudos y claves de esquema (sin VIN/GPS)</string>
+    <string name="telemetry_cloud_diag_empty">Toca Actualizar telemetría arriba para capturar los códigos crudos de la Nube.</string>
+    <string name="telemetry_cloud_diag_copy">Copiar códigos Nube</string>
+    <string name="telemetry_cloud_diag_copied">Copiado al portapapeles</string>
 
     <string name="telemetry_lbl_lock">Seguro central</string>
     <string name="telemetry_lbl_sentry">Modo Centinela</string>

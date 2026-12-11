@@ -75,6 +75,7 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
 
     /** Last status key-structure we logged; used to dump the schema only when it changes (not per poll). */
     private var lastStatusKeyTree: String? = null
+    private var lastStatusRawDiag: String? = null
 
     /** Process-wide cache of the azure vehicle-config lookup per VIN (one fetch yields both the real
      *  exterior paint AND the model series name). A cached entry with both fields blank = looked up, none. */
@@ -195,6 +196,11 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
             if (keyTree != lastStatusKeyTree) {
                 lastStatusKeyTree = keyTree
                 com.openzeekr.app.util.Logx.d("status", "keys=$keyTree")
+            }
+            val rawDiag = VehicleStatus.recordRawFieldDiag(obj)
+            if (rawDiag != lastStatusRawDiag) {
+                lastStatusRawDiag = rawDiag
+                com.openzeekr.app.util.Logx.d("status", "rawDiag=${rawDiag.replace('\n', ' ')}")
             }
             // `data` is a raw JsonObject; map it tolerantly (never throws on shape).
             VehicleStatus.parse(obj)

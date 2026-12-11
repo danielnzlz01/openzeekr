@@ -1839,6 +1839,120 @@ object VehicleStatus {
             if (v is JsonObject && depth > 0) "$k{${keyTree(v, depth - 1)}}" else k
         }
 
+    private val _latestRawFieldDiag = kotlinx.coroutines.flow.MutableStateFlow("")
+    /** Latest PII-safe raw Cloud enum/schema diagnostic string (zero VIN, GPS, or tokens). */
+    val latestRawFieldDiag: kotlinx.coroutines.flow.StateFlow<String> = _latestRawFieldDiag
+
+    fun recordRawFieldDiag(root: JsonObject): String {
+        val diag = rawFieldDiag(root)
+        _latestRawFieldDiag.value = diag
+        return diag
+    }
+
+    /**
+     * Builds a compact, 100% PII-safe diagnostic dump of non-identifying Cloud enum/status codes
+     * (seatbelts, fluids, pollution/PM2.5, climate flags, EV flags, running lights, and schema keys)
+     * so regional trim differences (e.g. Mexico 7X numeric codes vs null/absent fields) can be
+     * verified without ever exposing VIN, GPS coordinates, phone numbers, or tokens.
+     */
+    fun rawFieldDiag(root: JsonObject): String {
+        fun fmtPrim(v: kotlinx.serialization.json.JsonElement?): String = when (v) {
+            null, is kotlinx.serialization.json.JsonNull -> "null"
+            is JsonPrimitive -> v.contentOrNull ?: "null"
+            is JsonObject -> "{" + v.entries.sortedBy { it.key }.joinToString(",") { (k, iv) ->
+                "$k=${if (iv is JsonPrimitive) iv.contentOrNull ?: "null" else iv.javaClass.simpleName}"
+            } + "}"
+            else -> v.javaClass.simpleName
+        }
+
+        fun pickFields(obj: JsonObject?, keys: List<String>): String {
+            if (obj == null) return "absent"
+            return keys.joinToString(" ") { k -> "$k=${fmtPrim(obj[k])}" }
+        }
+
+        val sb = StringBuilder()
+        val basic = root.obj("basicVehicleStatus")
+        val add = root.obj("additionalVehicleStatus")
+        val parkPresent = root.obj("parkTime")?.str("status")?.isNotBlank() == true
+        sb.appendLine("basic: ${pickFields(basic, listOf("usageMode", "carMode", "engineStatus", "keyStatus"))} parkTime=${if (parkPresent) "present" else "absent"}")
+        sb.appendLine("addKeys: ${add?.keys?.sorted()?.joinToString(",") ?: "absent"}")
+
+        val safety = add?.obj("drivingSafetyStatus")
+        if (safety == null) {
+            sb.appendLine("safety: absent")
+        } else {
+            val beltKeys = safety.keys.filter { it.contains("belt", ignoreCase = true) }.sorted()
+            val belts = if (beltKeys.isEmpty()) "none" else beltKeys.joinToString(" ") { "$it=${fmtPrim(safety[it])}" }
+            val extraSafety = pickFields(
+                safety,
+                listOf(
+                    "centralLockingStatus", "electricParkBrakeStatus",
+                    "doorLockStatusDriver", "doorLockStatusPassenger",
+                    "doorLockStatusDriverRear", "doorLockStatusPassengerRear",
+                    "trunkLockStatus", "vehicleAlarm", "srsCrashStatus",
+                ),
+            )
+            sb.appendLine("safety.belts: $belts")
+            sb.appendLine("safety.other: $extraSafety")
+            sb.appendLine("safetyKeys: ${safety.keys.sorted().joinToString(",")}")
+        }
+
+        val maint = add?.obj("maintenanceStatus")
+        if (maint == null) {
+            sb.appendLine("maint: absent")
+        } else {
+            val aux = maint.obj("mainBatteryStatus")
+            val auxStr = aux?.entries?.sortedBy { it.key }
+                ?.filterNot { it.key.contains("id", ignoreCase = true) || it.key.contains("vin", ignoreCase = true) }
+                ?.joinToString(" ") { (k, v) -> "$k=${fmtPrim(v)}" } ?: "absent"
+            sb.appendLine("maint.fluids: ${pickFields(maint, listOf("brakeFluidLevelStatus", "washerFluidLevelStatus"))}")
+            sb.appendLine("maint.aux12v: $auxStr")
+            sb.appendLine("maint.tpms: ${pickFields(maint, listOf("tyreTempDriver", "tyreTempPassenger", "tyreTempDriverRear", "tyreTempPassengerRear", "tyrePreWarningDriver", "tyreTempWarningDriver"))}")
+        }
+
+        val poll = add?.obj("pollutionStatus")
+        val pollStr = poll?.entries?.sortedBy { it.key }
+            ?.joinToString(" ") { (k, v) -> "$k=${fmtPrim(v)}" } ?: "absent"
+        sb.appendLine("poll: $pollStr")
+
+        val clim = add?.obj("climateStatus")
+        if (clim == null) {
+            sb.appendLine("clim: absent")
+        } else {
+            sb.appendLine(
+                "clim: " + pickFields(
+                    clim,
+                    listOf(
+                        "defrost", "steerWhlHeatingSts", "airBlowerActive", "climateOverHeatProActive",
+                        "preClimateActive", "drvHeatSts", "passHeatingSts", "rlHeatingSts", "rrHeatingSts",
+                        "drvVentDetail", "passVentDetail", "rlVentDetail", "rrVentDetail",
+                    ),
+                ),
+            )
+            sb.appendLine("climKeys: ${clim.keys.sorted().joinToString(",")}")
+        }
+
+        val ev = add?.obj("electricVehicleStatus")
+        sb.appendLine(
+            "ev: " + pickFields(
+                ev,
+                listOf(
+                    "chargerState", "isCharging", "isPluggedIn", "statusOfChargerConnection",
+                    "dcDcConnectStatus", "chargeLidAcStatus", "chargeLidDcAcStatus",
+                    "distanceToEmptyOnBattery100Soc", "bookChargeSts", "hvBatteryPreHeatingActive",
+                    "averPowerConsumption", "averTraPowerConsumption", "timeToFullyCharged",
+                ),
+            ),
+        )
+
+        val run = add?.obj("runningStatus")
+        val runStr = run?.entries?.sortedBy { it.key }
+            ?.filter { (_, v) -> v is JsonPrimitive || v is kotlinx.serialization.json.JsonNull }
+            ?.joinToString(" ") { (k, v) -> "$k=${fmtPrim(v)}" } ?: "absent"
+        sb.append("run: $runStr")
+        return sb.toString()
+    }
+
     private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
     private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.intOf(key: String): Int? =

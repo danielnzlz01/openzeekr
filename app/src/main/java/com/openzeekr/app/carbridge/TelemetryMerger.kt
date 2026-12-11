@@ -730,7 +730,18 @@ object TelemetryMerger {
             brakeFluidOk = cloudOnly(cloudBrakeFluidOk),
             // Cabin & Lights
             seatsMask = carOnly(car?.seatsMask),
-            drvBelt = hybrid(car?.drvBelt, cloudDrvBelt),
+            drvBelt = run {
+                val driverSeatEmpty = car?.seatsMask != null && (car.seatsMask and 1) == 0
+                val parkedOff = headUnitAsleepByCloud || cloudIgn == "OFF" || cloudLocked == true || cloudGear == "P"
+                if (!carIsLive && car?.drvBelt == true && cloudDrvBelt == null && driverSeatEmpty && parkedOff) {
+                    // Zeekr 7X ECARX BELT_DRIVER (0x00201200) intermittently glitches to 1 ("buckled")
+                    // during sleep/wake with nobody in the seat; reconcile to unfastened when parked empty.
+                    if (cloud != null) SourcedValue(false, FieldSource.CLOUD_LIVE, cloudTsMs)
+                    else carOnly(false)
+                } else {
+                    hybrid(car?.drvBelt, cloudDrvBelt)
+                }
+            },
             pasBelt = cloudOnly(safety?.seatBeltStatusPassenger),
             rlBelt = cloudOnly(safety?.seatBeltStatusDriverRear),
             rcBelt = cloudOnly(safety?.seatBeltStatusMidRear),

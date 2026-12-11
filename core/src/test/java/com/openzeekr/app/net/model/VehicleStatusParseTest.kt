@@ -156,4 +156,41 @@ class VehicleStatusParseTest {
         assertNotNull(elec.chargePowerW)
         assertEquals("22m", elec.timeToFullLabel)
     }
+
+    @Test
+    fun rawFieldDiagCapturesEnumCodesAndExcludesPii() {
+        val raw = """
+            {
+              "vin": "L6T799999SECRET123",
+              "basicVehicleStatus": {
+                "usageMode": "0",
+                "engineStatus": "engine_off",
+                "position": {"latitude": "19.3681", "longitude": "-99.1400"}
+              },
+              "additionalVehicleStatus": {
+                "drivingSafetyStatus": {
+                  "centralLockingStatus": "1",
+                  "seatBeltStatusDriver": "2",
+                  "seatBeltStatusPassenger": "3"
+                },
+                "maintenanceStatus": {
+                  "brakeFluidLevelStatus": "3",
+                  "washerFluidLevelStatus": "1",
+                  "mainBatteryStatus": {"voltage": "13.4", "chargeLevel": "88"}
+                },
+                "pollutionStatus": {"interiorPM25": "14", "relHumSts": "42"}
+              }
+            }
+        """.trimIndent()
+        val obj = Json.parseToJsonElement(raw).jsonObject
+        val diag = VehicleStatus.rawFieldDiag(obj)
+        assertTrue(diag.contains("seatBeltStatusDriver=2"))
+        assertTrue(diag.contains("seatBeltStatusPassenger=3"))
+        assertTrue(diag.contains("brakeFluidLevelStatus=3"))
+        assertTrue(diag.contains("washerFluidLevelStatus=1"))
+        assertTrue(diag.contains("interiorPM25=14"))
+        assertFalse("VIN must never appear in rawFieldDiag", diag.contains("SECRET123"))
+        assertFalse("GPS lat must never appear in rawFieldDiag", diag.contains("19.3681"))
+        assertFalse("GPS lon must never appear in rawFieldDiag", diag.contains("-99.1400"))
+    }
 }
