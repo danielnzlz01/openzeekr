@@ -34,10 +34,71 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Runs full unit tests + full Android Lint in parallel with the release APK build.
+  # No secrets or version overrides are injected here so Gradle's build cache stays hot
+  # across releases, and the publish job below requires BOTH verify AND build-apk to pass.
+  verify:
+    name: Unit Tests & Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_call' && inputs.release_tag || github.ref }}
+          fetch-depth: 1
+
+      - name: Set up JDK 17 (Temurin with jlink)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Ensure required Android SDK packages
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          NDK_VER=$(grep '^openzeekr.ndkVersion=' gradle.properties | cut -d= -f2 | tr -d '\r')
+          MISSING=()
+          [ -d "${SDK_ROOT}/platforms/android-35" ] || MISSING+=("platforms;android-35")
+          [ -d "${SDK_ROOT}/build-tools/35.0.0" ] || MISSING+=("build-tools;35.0.0")
+          [ -d "${SDK_ROOT}/ndk/${NDK_VER}" ] || MISSING+=("ndk;${NDK_VER}")
+          [ -d "${SDK_ROOT}/cmake/3.22.1" ] || MISSING+=("cmake;3.22.1")
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            SDKMANAGER=$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)
+            if [ -z "${SDKMANAGER}" ]; then
+              echo "::error::sdkmanager not found under ${SDK_ROOT}/cmdline-tools"
+              exit 1
+            fi
+            echo "Installing missing SDK packages: ${MISSING[*]}"
+            yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null || true
+            "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install "${MISSING[@]}"
+          else
+            echo "All required SDK/NDK/CMake packages already preinstalled."
+          fi
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Run unit tests & full Android Lint
+        run: |
+          ./gradlew verifyTest :app:lintDebug \
+            --parallel --build-cache \
+            -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8"
+
   build-apk:
     name: Build Signed APK
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 25
+    outputs:
+      version_name: ${{ steps.meta.outputs.version_name }}
+      should_release: ${{ steps.meta.outputs.should_release }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      signed: ${{ steps.signing.outputs.signed }}
+      artifact_name: ${{ steps.meta.outputs.artifact_name }}
 
     steps:
       - name: Checkout repository
@@ -52,26 +113,33 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Install Android SDK packages (pinned NDK & CMake)
+      - name: Ensure required Android SDK packages
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
-          SDKMANAGER=$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)
-          if [ -z "${SDKMANAGER}" ]; then
-            echo "::error::sdkmanager not found under ${SDK_ROOT}/cmdline-tools"
-            exit 1
-          fi
           NDK_VER=$(grep '^openzeekr.ndkVersion=' gradle.properties | cut -d= -f2 | tr -d '\r')
-          echo "Using ${SDKMANAGER} to install platforms;android-35, build-tools;35.0.0, ndk;${NDK_VER}, cmake;3.22.1..."
-          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null || true
-          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "ndk;${NDK_VER}" \
-            "cmake;3.22.1"
+          MISSING=()
+          [ -d "${SDK_ROOT}/platforms/android-35" ] || MISSING+=("platforms;android-35")
+          [ -d "${SDK_ROOT}/build-tools/35.0.0" ] || MISSING+=("build-tools;35.0.0")
+          [ -d "${SDK_ROOT}/ndk/${NDK_VER}" ] || MISSING+=("ndk;${NDK_VER}")
+          [ -d "${SDK_ROOT}/cmake/3.22.1" ] || MISSING+=("cmake;3.22.1")
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            SDKMANAGER=$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)
+            if [ -z "${SDKMANAGER}" ]; then
+              echo "::error::sdkmanager not found under ${SDK_ROOT}/cmdline-tools"
+              exit 1
+            fi
+            echo "Installing missing SDK packages: ${MISSING[*]}"
+            yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null || true
+            "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install "${MISSING[@]}"
+          else
+            echo "All required SDK/NDK/CMake packages already preinstalled."
+          fi
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - name: Decode secrets.properties (and optional Firebase config)
         env:
@@ -142,6 +210,7 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           EVENT_NAME: ${{ github.event_name }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
           python3 - <<'PY'
           import os, pathlib, re, subprocess
@@ -155,6 +224,7 @@ jobs:
           ref_name = os.environ["REF_NAME"]
           input_tag = os.environ.get("INPUT_TAG", "").strip()
           input_publish = os.environ.get("INPUT_PUBLISH", "true").lower() == "true"
+          signed = os.environ.get("SIGNED", "false") == "true"
 
           def next_auto_tag() -> str:
               raw = subprocess.check_output(
@@ -180,9 +250,6 @@ jobs:
 
           if tag:
               clean_ver = tag.lstrip("vV")
-              # Derive a strictly monotonic versionCode (baseCode * 1000 + optional 4th numeric segment)
-              # so fork hotfixes (v0.3.0.17 -> 22017) always install cleanly over older tags (2216)
-              # while staying below the next upstream bump (versionCode 23 -> 23000).
               nums = [int(p) for p in re.split(r"[-+]", clean_ver)[0].split(".") if p.isdigit()]
               sub_patch = min(nums[3], 999) if len(nums) >= 4 else 0
               eff_code = base_code * 1000 + sub_patch
@@ -191,28 +258,37 @@ jobs:
               eff_code = base_code * 1000
               eff_name = base_name
 
+          suffix = "release" if signed else "debug"
+          artifact_name = f"OpenZeekr-v{eff_name}-{suffix}"
+
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"version_name={eff_name}\n")
               out.write(f"version_code={eff_code}\n")
               out.write(f"should_release={'true' if should_release else 'false'}\n")
               out.write(f"release_tag={tag}\n")
+              out.write(f"artifact_name={artifact_name}\n")
 
           print(f"Resolved versionName={eff_name}, versionCode={eff_code}, should_release={should_release}, tag={tag}")
           PY
 
-      - name: Run unit tests, lint & build APK
+      - name: Build & sign APK
         id: gradle_build
         env:
           SIGNED: ${{ steps.signing.outputs.signed }}
           VER_CODE: ${{ steps.meta.outputs.version_code }}
           VER_NAME: ${{ steps.meta.outputs.version_name }}
         run: |
+          # Full lintDebug (strict superset of lintVitalRelease) runs in the parallel `verify` job
+          # and gates `publish`, so excluding lintVitalRelease here eliminates duplicate lint work
+          # without weakening any check.
           GRADLE_ARGS=(
-            "-Dorg.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8"
+            "--parallel"
+            "--build-cache"
+            "-x" "lintVitalRelease"
+            "-Dorg.gradle.jvmargs=-Xmx5120m -Dfile.encoding=UTF-8"
             "-PforkVersionCode=${VER_CODE}"
             "-PforkVersionName=${VER_NAME}"
           )
-          ./gradlew verifyTest :app:lintDebug "${GRADLE_ARGS[@]}"
 
           mkdir -p dist
           if [ "${SIGNED}" = "true" ]; then
@@ -240,30 +316,43 @@ jobs:
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OpenZeekr-v${{ steps.meta.outputs.version_name }}-${{ steps.signing.outputs.signed == 'true' && 'release' || 'debug' }}
+          name: ${{ steps.meta.outputs.artifact_name }}
           path: |
             dist/*.apk
             dist/*.sha256
           if-no-files-found: error
           retention-days: 30
 
+  publish:
+    name: Publish GitHub Release
+    needs: [verify, build-apk]
+    if: needs.build-apk.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Download built APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build-apk.outputs.artifact_name }}
+          path: dist
+
       - name: Publish GitHub Release (on v* tag or workflow_dispatch)
-        if: steps.meta.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.meta.outputs.release_tag }}
-          VER_NAME: ${{ steps.meta.outputs.version_name }}
-          SIGNED: ${{ steps.signing.outputs.signed }}
+          TAG: ${{ needs.build-apk.outputs.release_tag }}
+          SIGNED: ${{ needs.build-apk.outputs.signed }}
         run: |
-          NOTES="Automated fork build for **OpenZeekr ${TAG}** (ParkGate & Valet Mode, BT Auto-Sentry, Auto Sunshade + Cloudy Watch & Covered Zones, Cabin Overheat Protection + MET Norway Rain Guard, Parked Drain Tracker, Smart Climate Hold, Grouped Lock Widgets + QS Tiles + Pocket Guard, Sentry ntfy Bridge + DCIM/Sentry Export, Command Confirmation Tracker & App Language Override)."
+          NOTES="Automated fork build for **OpenZeekr ${TAG}** (ParkGate & Valet Mode, BT Auto-Sentry, Auto Sunshade + Cloudy Watch & Covered Zones, Cabin Overheat Protection + MET Norway Rain Guard, Parked Drain Tracker, Smart Climate Hold, Grouped Lock Widgets + QS Tiles + Pocket Guard, Sentry ntfy Bridge + DCIM/Sentry Export, Command Confirmation Tracker, Personalized EV Range Model & Windshield AR-HUD)."
           if [ "${SIGNED}" != "true" ]; then
             NOTES="${NOTES}"$'\n\n'"> ⚠️ **Note:** Built with debug signing key because release keystore secrets were not configured."
           fi
 
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" dist/*.apk dist/*.sha256 --clobber
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/*.apk dist/*.sha256 --repo "${GITHUB_REPOSITORY}" --clobber
           else
             gh release create "${TAG}" dist/*.apk dist/*.sha256 \
+              --repo "${GITHUB_REPOSITORY}" \
               --title "OpenZeekr ${TAG}" \
               --notes "${NOTES}" \
               --generate-notes
