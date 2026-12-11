@@ -566,4 +566,42 @@ class TelemetryMergerTest {
         assertEquals(true, mSentryOn.recording?.value)
         assertEquals("listening", mSentryOn.btBridge?.value)
     }
+
+    @Test
+    fun parkedEmptyDriverSeatReconcilesGlitchedDriverBeltToUnfastened() {
+        val nowMs = 1_750_000_000_000L
+        val parkSnap = sampleCar(
+            tsSec = (nowMs - 45 * 60_000L) / 1000L,
+            receivedAtMs = nowMs - 45 * 60_000L,
+            transport = "park_snap",
+        ).copy(
+            seatsMask = 0, // Driver seat Empty
+            drvBelt = true, // ECARX BELT_DRIVER sleep/wake glitch
+            locked = true,
+            screenOn = false,
+            sentry = 0,
+        )
+        val cloudParked = VehicleStatusBean(
+            updateTime = nowMs - 10_000L,
+            basicVehicleStatus = BasicVehicleStatusVo(usageMode = "0", engineStatus = "engine_off"),
+            additionalVehicleStatus = AdditionalStatusVo(
+                drivingSafetyStatus = DrivingSafetyStatusVo(centralLockingStatus = "1"), // seatBeltStatusDriver = null
+            ),
+        )
+        val mergedParked = TelemetryMerger.merge(car = parkSnap, cloud = cloudParked, nowMs = nowMs)
+        assertEquals(false, mergedParked.drvBelt?.value)
+
+        // While live & driving with driver seat occupied, drvBelt=true stays Fastened!
+        val liveDriving = sampleCar(
+            tsSec = (nowMs - 5_000L) / 1000L,
+            receivedAtMs = nowMs - 5_000L,
+            transport = "bt",
+        ).copy(
+            seatsMask = 1, // Driver seat Occupied
+            drvBelt = true,
+            gear = "D",
+        )
+        val mergedLive = TelemetryMerger.merge(car = liveDriving, cloud = cloudParked, nowMs = nowMs)
+        assertEquals(true, mergedLive.drvBelt?.value)
+    }
 }

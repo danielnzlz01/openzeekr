@@ -193,6 +193,11 @@
     <string name="telemetry_card_powertrain">Powertrain &amp; Driving</string>
     <string name="telemetry_card_cabin_lights">Cabin Seats &amp; Exterior Lights</string>
     <string name="telemetry_card_headunit">Head Unit &amp; Storage</string>
+    <string name="telemetry_cloud_diag_title">Cloud Field Diagnostics (PII-safe)</string>
+    <string name="telemetry_cloud_diag_summary">Raw enum codes &amp; schema keys (zero VIN/GPS)</string>
+    <string name="telemetry_cloud_diag_empty">Tap Refresh Telemetry above to capture raw Cloud field codes.</string>
+    <string name="telemetry_cloud_diag_copy">Copy Cloud Codes</string>
+    <string name="telemetry_cloud_diag_copied">Copied to clipboard</string>
 
     <string name="telemetry_lbl_lock">Central Lock</string>
     <string name="telemetry_lbl_sentry">Sentry Mode</string>

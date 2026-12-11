@@ -336,6 +336,7 @@ fun TelemetryScreen(
                 items = cards,
                 spacing = if (Brand.isStudio) 12.dp else 14.dp,
             )
+            TelemetryCloudDiagCard()
         }
     }
 
@@ -1924,6 +1925,78 @@ private fun fmtTemp(celsius: Double, unit: String): String =
     } else {
         String.format(Locale.US, "%.1f°C", celsius)
     }
+
+@Composable
+private fun TelemetryCloudDiagCard() {
+    val rawDiag by com.openzeekr.app.net.model.VehicleStatus.latestRawFieldDiag.collectAsState()
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+
+    com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+        storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_TELEMETRY_CLOUD_DIAG,
+        title = stringResource(R.string.telemetry_cloud_diag_title),
+        summary = stringResource(R.string.telemetry_cloud_diag_summary),
+        defaultExpanded = false,
+    ) {
+        if (rawDiag.isBlank()) {
+            Text(
+                text = stringResource(R.string.telemetry_cloud_diag_empty),
+                fontSize = 11.5.sp,
+                color = Brand.muted,
+            )
+        } else {
+            val copyShape = RoundedCornerShape(10.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(copyShape)
+                        .background(Brand.accent.copy(alpha = 0.16f))
+                        .border(0.8.dp, Brand.accent, copyShape)
+                        .clickable {
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(rawDiag))
+                            copied = true
+                        }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.telemetry_cloud_diag_copy),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Brand.accent,
+                    )
+                }
+                if (copied) {
+                    Text(
+                        text = stringResource(R.string.telemetry_cloud_diag_copied),
+                        fontSize = 11.sp,
+                        color = Brand.good,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Brand.surface2)
+                    .border(0.6.dp, Brand.cardBorder, RoundedCornerShape(10.dp))
+                    .padding(10.dp),
+            ) {
+                Text(
+                    text = rawDiag,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                    color = Brand.muted,
+                )
+            }
+        }
+    }
+}
 
 private val TELEMETRY_RHD_COUNTRIES = setOf(
     "AU", "GB", "UK", "IE", "NZ", "JP", "SG", "HK", "TH", "MY", "ZA", "IN", "ID", "CY", "MT",
