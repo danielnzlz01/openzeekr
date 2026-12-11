@@ -52,6 +52,8 @@
     <string name="aa_hacks_dpi_default">Car</string>
     <string name="aa_hacks_unlock_driving_title">Unlock passenger typing &amp; full list scroll</string>
     <string name="aa_hacks_unlock_driving_sub">Opt-in: removes AA\'s 6-tap scroll lockout and keyboard lock while moving. Passenger use only.</string>
+    <string name="aa_hacks_exp_aa18_probe_title">Experimental AA 18.x Auto-Start (6288 Probe)</string>
+    <string name="aa_hacks_exp_aa18_probe_sub">Tries WifiBluetoothReceiver (START_WIRELESS_PROJECTION) + WirelessStartupReceiver on port 6288 for 8s using ZEEKR BT before falling back to DHU 5277.</string>
     <string name="aa_hacks_mark_cam_title">Mark camera GPS (manual_mx.csv)</string>
     <string name="aa_hacks_mark_cam_sub">%1$d marked · exports ready-to-PR rows for danielnzlz01/mexico-open-streetcameras.</string>
     <string name="aa_hacks_cam_type_speed">Speed cam</string>

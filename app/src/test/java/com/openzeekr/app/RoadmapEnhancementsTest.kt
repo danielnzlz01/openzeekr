@@ -647,5 +647,33 @@ class RoadmapEnhancementsTest {
         assertTrue(io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.needsHeadUnitServerForVersion("18.3.165004-release.daily"))
         assertFalse(io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.needsHeadUnitServerForVersion(null))
     }
+
+    @Test
+    fun aaStarterExperimentalProbeIntentConstantsAreValid() {
+        assertEquals(
+            "com.google.android.projection.gearhead",
+            io.aawireless.wirelessaamanipulator.helpers.AAStarter.GEARHEAD_PKG,
+        )
+        assertEquals(
+            "com.google.android.projection.gearhead.START_WIRELESS_PROJECTION",
+            io.aawireless.wirelessaamanipulator.helpers.AAStarter.ACTION_START_WIRELESS_PROJECTION,
+        )
+        assertEquals(
+            "com.google.android.apps.auto.wireless.bluetooth.WifiBluetoothReceiver",
+            io.aawireless.wirelessaamanipulator.helpers.AAStarter.CLS_WIFI_BT_RECEIVER,
+        )
+        assertEquals(
+            "com.google.android.apps.auto.wireless.setup.receiver.wirelessstartup.START",
+            io.aawireless.wirelessaamanipulator.helpers.AAStarter.ACTION_LEGACY_START,
+        )
+        assertEquals(
+            "com.google.android.apps.auto.wireless.setup.receiver.WirelessStartupReceiver",
+            io.aawireless.wirelessaamanipulator.helpers.AAStarter.CLS_LEGACY_RECEIVER,
+        )
+        assertEquals(
+            "aa_experimental_aa18_bt_probe",
+            io.aawireless.wirelessaamanipulator.hud.AaHacksConfig.KEY_EXPERIMENTAL_AA18_PROBE,
+        )
+    }
 }
 

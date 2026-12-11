@@ -52,6 +52,8 @@
     <string name="aa_hacks_dpi_default">Auto</string>
     <string name="aa_hacks_unlock_driving_title">Desbloquear teclado y listas en movimiento</string>
     <string name="aa_hacks_unlock_driving_sub">Opcional: quita el límite de 6 toques y desbloquea el teclado de Waze. Solo para pasajero.</string>
+    <string name="aa_hacks_exp_aa18_probe_title">Auto-inicio experimental AA 18.x (Sonda 6288)</string>
+    <string name="aa_hacks_exp_aa18_probe_sub">Prueba WifiBluetoothReceiver (START_WIRELESS_PROJECTION) + WirelessStartupReceiver en puerto 6288 por 8 s usando el BT de ZEEKR antes de volver a DHU 5277.</string>
     <string name="aa_hacks_mark_cam_title">Marcar cámara GPS (manual_mx.csv)</string>
     <string name="aa_hacks_mark_cam_sub">%1$d marcadas · exporta filas listas para danielnzlz01/mexico-open-streetcameras.</string>
     <string name="aa_hacks_cam_type_speed">Velocidad</string>
