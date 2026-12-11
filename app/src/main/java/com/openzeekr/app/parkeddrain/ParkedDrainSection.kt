@@ -592,12 +592,18 @@ private fun ActiveParkBox(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             Text(
                 stringResource(R.string.drain_active_header, ParkedDrainStore.formatDuration(active.elapsedMs(nowMs))),
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Brand.accent,
+                maxLines = 1,
+                softWrap = false,
             )
             if (active.startSocPct != null && active.lastSocPct != null) {
                 val drop = active.currentDrainSocPct()?.roundToInt() ?: 0
@@ -611,6 +617,8 @@ private fun ActiveParkBox(
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = Brand.text,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -743,10 +751,10 @@ private fun DrainSessionRow(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
                 "$startStr (${ParkedDrainStore.formatDuration(session.durationMs)})",
@@ -754,8 +762,7 @@ private fun DrainSessionRow(
                 fontWeight = FontWeight.SemiBold,
                 color = Brand.text,
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                softWrap = false,
             )
             Text(
                 "${session.startSocPct.roundToInt()}% → ${session.endSocPct.roundToInt()}% (−${session.drainSocPct.roundToInt()}%)",

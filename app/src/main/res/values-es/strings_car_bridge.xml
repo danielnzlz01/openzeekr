@@ -115,7 +115,7 @@
     <string name="deter_custom_slot_empty">Aún no hay sonido guardado en el coche (usa Tono por defecto)</string>
     <string name="deter_custom_manage_btn">Configurar / Subir sonido</string>
     <string name="deter_custom_dialog_title">Sonido personalizado (%1$s)</string>
-    <string name="deter_custom_dialog_sub">Precarga un archivo de audio o frase hablada en el coche para reproducción 100%% offline (máx. 12 s).</string>
+    <string name="deter_custom_dialog_sub">Precarga un archivo de audio o frase hablada en el coche para reproducción 100% offline (máx. 12 s).</string>
     <string name="deter_custom_pick_file_btn">Elegir archivo de audio (MP3 / WAV / M4A)</string>
     <string name="deter_custom_tts_label">O sintetizar frase personalizada (TTS)</string>
     <string name="deter_custom_tts_hint">Escribe una frase para precargar en el coche…</string>
@@ -480,7 +480,7 @@
     <string name="telemetry_lbl_chg_amps">Corriente carga</string>
     <string name="telemetry_lbl_ac_limit">Límite AC</string>
     <string name="telemetry_lbl_batt_preheat">Precal. batería</string>
-    <string name="telemetry_lbl_range_100">Autonomía 100%%</string>
+    <string name="telemetry_lbl_range_100">Autonomía 100%</string>
     <string name="telemetry_lbl_avg_cons">Consumo prom.</string>
     <string name="telemetry_lbl_pwr_flow">Flujo energía</string>
     <string name="telemetry_pwr_drive">Tracción</string>

@@ -115,7 +115,7 @@
     <string name="deter_custom_slot_empty">No custom sound uploaded to car yet (falls back to Chime)</string>
     <string name="deter_custom_manage_btn">Set / Upload custom sound</string>
     <string name="deter_custom_dialog_title">Custom Sound (%1$s)</string>
-    <string name="deter_custom_dialog_sub">Preload an audio file or spoken phrase onto the car for 100%% offline playback (max 12 s).</string>
+    <string name="deter_custom_dialog_sub">Preload an audio file or spoken phrase onto the car for 100% offline playback (max 12 s).</string>
     <string name="deter_custom_pick_file_btn">Pick audio file (MP3 / WAV / M4A)</string>
     <string name="deter_custom_tts_label">Or synthesize custom phrase (TTS)</string>
     <string name="deter_custom_tts_hint">Type a phrase to preload on the car…</string>
@@ -480,7 +480,7 @@
     <string name="telemetry_lbl_chg_amps">Charge Current</string>
     <string name="telemetry_lbl_ac_limit">AC Limit</string>
     <string name="telemetry_lbl_batt_preheat">Batt Preheat</string>
-    <string name="telemetry_lbl_range_100">100%% Range</string>
+    <string name="telemetry_lbl_range_100">100% Range</string>
     <string name="telemetry_lbl_avg_cons">Avg Consumption</string>
     <string name="telemetry_lbl_pwr_flow">Power Flow</string>
     <string name="telemetry_pwr_drive">Drive</string>

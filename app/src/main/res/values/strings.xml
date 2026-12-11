@@ -985,7 +985,7 @@
     <string name="range_pred_pill_calibrating" tools:ignore="MissingTranslation">Calibrating (%1$d)</string>
     <string name="range_pred_pill_personalized" tools:ignore="MissingTranslation">Personal (%1$d)</string>
     <string name="range_pred_car_est" tools:ignore="MissingTranslation">Car est.</string>
-    <string name="range_pred_real_mixed" tools:ignore="MissingTranslation">Realistic mixed</string>
+    <string name="range_pred_real_mixed" tools:ignore="MissingTranslation">Real mixed</string>
     <string name="range_pred_real_hwy" tools:ignore="MissingTranslation">Highway 110</string>
     <string name="range_pred_real_city" tools:ignore="MissingTranslation">City est.</string>
     <string name="range_pred_live_waze_title" tools:ignore="MissingTranslation">Live Waze / AA Navigation</string>

@@ -3,14 +3,17 @@ package com.openzeekr.app.energy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -244,36 +247,41 @@ fun RangePredictorSection(
         }
 
         // 2) Realistic Remaining Range Strip vs Car Guess-O-Meter
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             RangeKpiTile(
                 label = stringResource(R.string.range_pred_car_est),
                 value = carRangeKm?.let { "$it km" } ?: "—",
                 sub = "$curSoc%",
                 tint = Brand.muted,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
             )
             RangeKpiTile(
                 label = stringResource(R.string.range_pred_real_mixed),
                 value = "${rangeEst.mixedKm} km",
                 sub = "${rangeEst.mixedWhPerKm} Wh/km",
                 tint = Brand.good,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
             )
             RangeKpiTile(
                 label = stringResource(R.string.range_pred_real_hwy),
                 value = "${rangeEst.highwayKm} km",
                 sub = "${rangeEst.highwayWhPerKm} Wh/km",
                 tint = Brand.accent,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
             )
         }
 
         // 3) Interactive What-If Chips (Drive Mode, AC, Traffic)
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             listOf(
                 "comfort" to stringResource(R.string.range_pred_mode_comfort),
@@ -311,13 +319,13 @@ fun RangePredictorSection(
                 color = Brand.text,
             )
             val safeIdx = selectedRouteIdx.coerceIn(0, routes.lastIndex)
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                routes.take(8).forEachIndexed { idx, r ->
+                routes.take(6).forEachIndexed { idx, r ->
                     FilterPillChip(
                         label = "${r.originLabel} → ${r.destLabel} (${r.tripCount})",
                         selected = idx == safeIdx,
@@ -521,11 +529,23 @@ private fun RangeKpiTile(
             .background(tint.copy(alpha = 0.10f))
             .border(0.7.dp, tint.copy(alpha = 0.30f), shape)
             .padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(label, fontSize = 10.sp, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(value, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = tint, maxLines = 1)
-        Text(sub, fontSize = 10.sp, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            label,
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            color = Brand.muted,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Column(
+            modifier = Modifier.padding(top = 3.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(value, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = tint, maxLines = 1, softWrap = false)
+            Text(sub, fontSize = 10.sp, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -555,6 +575,7 @@ private fun FilterPillChip(
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = if (selected) activeColor else Brand.muted,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -580,8 +601,8 @@ private fun PredictionResultBox(
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(meta, fontSize = 11.sp, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, fontSize = 12.5.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, color = Brand.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(meta, fontSize = 11.sp, lineHeight = 15.sp, color = Brand.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(
             text = stringResource(R.string.range_pred_result_fmt, pred.socUsedPct, pred.kwhUsed, pred.effectiveWhPerKm),
             fontSize = 12.sp,

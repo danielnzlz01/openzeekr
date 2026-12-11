@@ -7,8 +7,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -142,24 +146,29 @@ fun ChargingTrackerSection(
         }
 
         // Monthly KPI strip
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             LogKpiBox(
                 label = stringResource(R.string.car_logs_month_kwh),
                 value = String.format(Locale.US, "%.1f kWh", summary.totalChargedKwh),
                 tint = Brand.accent,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
             )
             LogKpiBox(
                 label = stringResource(R.string.car_logs_month_cost),
                 value = state.tariffs.formatMoney(summary.totalChargeCost),
                 tint = Brand.good,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
             )
             LogKpiBox(
                 label = stringResource(R.string.car_logs_cost_per_100km),
                 value = summary.costPer100Km?.let { state.tariffs.formatMoney(it) } ?: "—",
                 tint = Brand.energy,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
             )
         }
 
@@ -176,7 +185,7 @@ fun ChargingTrackerSection(
         ) {
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -187,9 +196,10 @@ fun ChargingTrackerSection(
                         state.tariffs.formatMoney(summary.homeCost),
                     ),
                     fontSize = 11.sp,
+                    lineHeight = 14.sp,
                     color = Brand.good,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
@@ -199,6 +209,8 @@ fun ChargingTrackerSection(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Brand.accent,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -210,9 +222,10 @@ fun ChargingTrackerSection(
                     state.tariffs.formatMoney(summary.publicCost),
                 ),
                 fontSize = 11.sp,
+                lineHeight = 14.sp,
                 color = Brand.energy,
                 fontWeight = FontWeight.Medium,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -349,16 +362,19 @@ fun ChargingTrackerSection(
                                     )
                                 }
                             }
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 Text(
                                     text = "${c.startSoc}% → ${c.endSoc}% (+${c.socGainPct}%) · ${String.format(Locale.US, "%.1f kWh", kwh)}",
                                     fontSize = 11.5.sp,
                                     color = Brand.accent,
                                     fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                                 Text(
                                     text = c.chargerName.ifBlank {
@@ -379,7 +395,7 @@ fun ChargingTrackerSection(
                                 if (c.note.isNotBlank()) add(c.note)
                             }.joinToString(" · ")
                             if (meta.isNotBlank()) {
-                                Text(meta, fontSize = 11.sp, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(meta, fontSize = 11.sp, lineHeight = 14.sp, color = Brand.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -489,24 +505,29 @@ fun TripLogSection(
             )
         }
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             LogKpiBox(
                 label = stringResource(R.string.car_logs_month_dist),
                 value = String.format(Locale.US, "%.1f km", summary.totalTripKm),
                 tint = Brand.accent,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
             )
             LogKpiBox(
                 label = stringResource(R.string.car_logs_month_eff_short),
                 value = summary.avgWhPerKm?.let { "$it Wh/km" } ?: "—",
                 tint = Brand.good,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
             )
             LogKpiBox(
                 label = stringResource(R.string.car_logs_month_regen),
                 value = summary.avgRegenPct?.let { "$it%" } ?: "—",
                 tint = Brand.energy,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
             )
         }
 
@@ -564,9 +585,10 @@ fun TripLogSection(
                                 Text(
                                     text = route,
                                     fontSize = 12.5.sp,
+                                    lineHeight = 16.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = Brand.text,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -579,6 +601,8 @@ fun TripLogSection(
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Brand.accent,
+                                        maxLines = 1,
+                                        softWrap = false,
                                     )
                                     Text(
                                         text = "×",
@@ -598,7 +622,7 @@ fun TripLogSection(
                                 if (t.startSoc in 0..100 && t.endSoc in 0..100) add("${t.startSoc}% → ${t.endSoc}%")
                                 if (t.driveMode.isNotBlank()) add(t.driveMode.replaceFirstChar { it.uppercase() })
                             }.joinToString(" · ")
-                            Text(line1, fontSize = 11.5.sp, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(line1, fontSize = 11.5.sp, lineHeight = 15.sp, color = Brand.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
 
                             val line2 = buildList {
                                 wh?.let { add("$it Wh/km") }
@@ -611,7 +635,7 @@ fun TripLogSection(
                                 t.avgOutC?.let { add(String.format(Locale.US, "%.0f°C", it)) }
                             }.joinToString(" · ")
                             if (line2.isNotBlank()) {
-                                Text(line2, fontSize = 11.sp, color = Brand.good, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(line2, fontSize = 11.sp, lineHeight = 14.5.sp, color = Brand.good, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -725,10 +749,18 @@ private fun LogKpiBox(
             .background(tint.copy(alpha = 0.11f))
             .border(0.6.dp, tint.copy(alpha = 0.25f), shape)
             .padding(horizontal = 7.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(label, fontSize = 10.sp, color = Brand.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(value, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, fontSize = 10.sp, lineHeight = 12.sp, color = Brand.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(
+            value,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 3.dp),
+        )
     }
 }
 

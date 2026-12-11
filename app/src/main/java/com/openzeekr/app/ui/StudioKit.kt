@@ -115,12 +115,19 @@ fun StudioCard(
 /** Heading inside a card: title, an optional explanation under it, an optional control or status at the end. */
 @Composable
 fun StudioCardTitle(title: String, hint: String? = null, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontFamily = Brand.display, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
-            if (hint != null) Text(hint, fontSize = 12.5.sp, color = Brand.muted)
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                title,
+                fontFamily = Brand.display,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Brand.text,
+                modifier = Modifier.weight(1f),
+            )
+            trailing?.invoke()
         }
-        trailing?.invoke()
+        if (hint != null) Text(hint, fontSize = 12.5.sp, color = Brand.muted, lineHeight = 17.sp)
     }
 }
 
