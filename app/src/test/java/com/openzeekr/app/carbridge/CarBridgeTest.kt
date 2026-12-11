@@ -884,4 +884,21 @@ class CarBridgeTest {
         assertFalse(com.openzeekr.app.carlogs.CarLogsSyncWorker.shouldScheduleBtRetry(btOnly = true, attempt = 1, ok = false))
         assertFalse(com.openzeekr.app.carlogs.CarLogsSyncWorker.shouldScheduleBtRetry(btOnly = false, attempt = 0, ok = false))
     }
+
+    @Test
+    fun carBridgeSyncWorker_pollsPassiveNtfyFallbackOnForcedTimeoutOnly() {
+        assertTrue(CarBridgeSyncWorker.shouldPollPassiveFallbackOnTimeout(force = true, explicitRejectionOr429 = false))
+        assertFalse(CarBridgeSyncWorker.shouldPollPassiveFallbackOnTimeout(force = true, explicitRejectionOr429 = true))
+        assertFalse(CarBridgeSyncWorker.shouldPollPassiveFallbackOnTimeout(force = false, explicitRejectionOr429 = false))
+    }
+
+    @Test
+    fun telemetryScreen_passivePollOnOpenRunsWhenMissingOrStale() {
+        val now = 1_750_000_000_000L
+        assertTrue(shouldPassivePollOnTelemetryOpen(live = null, nowMs = now))
+        val fresh = CarLiveStatus(receivedAtMs = now - 60_000L, carTsSec = (now - 60_000L) / 1000L)
+        assertFalse(shouldPassivePollOnTelemetryOpen(live = fresh, nowMs = now))
+        val stale = CarLiveStatus(receivedAtMs = now - TELEMETRY_PASSIVE_POLL_STALE_MS, carTsSec = (now - TELEMETRY_PASSIVE_POLL_STALE_MS) / 1000L)
+        assertTrue(shouldPassivePollOnTelemetryOpen(live = stale, nowMs = now))
+    }
 }

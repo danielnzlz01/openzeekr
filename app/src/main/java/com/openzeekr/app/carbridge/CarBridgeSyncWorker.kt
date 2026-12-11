@@ -166,12 +166,36 @@ class CarBridgeSyncWorker(
             }
             Logx.d("carbridge", "car_cfg not confirmed ($errMsg); keepSyncRequested=${!explicitRejectionOr429}")
             bridgeStore.recordSyncPending(errMsg, keepSyncRequested = !explicitRejectionOr429)
+            if (shouldPollPassiveFallbackOnTimeout(force = force, explicitRejectionOr429 = explicitRejectionOr429)) {
+                pollPassiveNtfyFallback(ntfyCfg)
+            }
             if (!explicitRejectionOr429) {
                 scheduleBtFollowUpIfNeeded(isBtCatchUp, attempt)
             }
             return Result.success()
         } finally {
             bridgeStore.setSyncing(false)
+        }
+    }
+
+    private fun pollPassiveNtfyFallback(
+        ntfyCfg: com.openzeekr.app.sentryntfy.SentryNtfyConfig,
+    ) {
+        val polled = runCatching {
+            SentryNtfyClient.pollMessages(ntfyCfg.serverUrl, ntfyCfg.topic, "12h").getOrNull()
+        }.getOrNull()
+        if (!polled.isNullOrEmpty()) {
+            val passive = com.openzeekr.app.sentryntfy.SentryNtfyWorker.ingestSilentCarMessages(
+                applicationContext,
+                polled,
+            )
+            if (passive.statusUpdated || passive.addedTrips > 0 || passive.addedCharges > 0) {
+                Logx.d(
+                    "carbridge",
+                    "passive ntfy fallback after sync timeout: status=${passive.statusUpdated}(parkSnap=${passive.statusIsParkSnap}) " +
+                        "+${passive.addedTrips} trips, +${passive.addedCharges} charges",
+                )
+            }
         }
     }
 
@@ -242,6 +266,11 @@ class CarBridgeSyncWorker(
             isBtCatchUp: Boolean,
             btLinkActive: Boolean,
         ): Boolean = btLinkActive && (shouldUseExpeditedWork(delaySec) || isBtCatchUp)
+
+        internal fun shouldPollPassiveFallbackOnTimeout(
+            force: Boolean,
+            explicitRejectionOr429: Boolean,
+        ): Boolean = force && !explicitRejectionOr429
 
         /** Immediately pushes the current config to the car and awaits `car,cfg,ack`. */
         fun syncNow(context: Context, force: Boolean = true) {
