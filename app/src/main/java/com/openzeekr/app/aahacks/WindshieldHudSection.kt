@@ -59,7 +59,6 @@ fun WindshieldHudSection(
     val prefs = remember(ctx) { ctx.getSharedPreferences(WindshieldHudConfig.PREFS, Context.MODE_PRIVATE) }
 
     var enabled by remember { mutableStateOf(WindshieldHudConfig.isEnabled(ctx)) }
-    var alwaysClusterMap by remember { mutableStateOf(WindshieldHudConfig.isAlwaysClusterMapEnabled(ctx)) }
     var posXPct by remember { mutableIntStateOf(WindshieldHudConfig.getPosXPct(ctx)) }
     var posYPct by remember { mutableIntStateOf(WindshieldHudConfig.getPosYPct(ctx)) }
     var widthPct by remember { mutableIntStateOf(WindshieldHudConfig.getWidthPct(ctx)) }
@@ -125,15 +124,6 @@ fun WindshieldHudSection(
                     hasToken = AaHacksBridge.syncWindshieldAuthToken(ctx)
                 }
                 applyAndPushImmediate { putBoolean(WindshieldHudConfig.KEY_ENABLED, on) }
-            },
-        )
-        WhudSwitchRow(
-            title = stringResource(R.string.whud_always_cluster_title),
-            subtitle = stringResource(R.string.whud_always_cluster_sub),
-            checked = alwaysClusterMap,
-            onCheckedChange = { on ->
-                alwaysClusterMap = on
-                prefs.edit().putBoolean(WindshieldHudConfig.KEY_ALWAYS_CLUSTER_MAP, on).apply()
             },
         )
 

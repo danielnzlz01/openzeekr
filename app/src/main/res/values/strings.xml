@@ -1010,6 +1010,4 @@
     <string name="range_pred_model_summary_fmt" tools:ignore="MissingTranslation">%1$d windows · %2$.0f km · Usual: %3$s, %4$s</string>
     <string name="range_pred_model_weights_fmt" tools:ignore="MissingTranslation">Base %1$d Wh/km · Aero +%2$d Wh/km@100 · Climb %3$.1f kWh/km · Regen %4$.1f kWh/km · HVAC %5$.1f kW · Sport +%6$d Wh/km</string>
     <string name="range_pred_route_meta_fmt" tools:ignore="MissingTranslation">%1$.1f km · %2$d min · ↑%3$dm ↓%4$dm · %5$.0f°C</string>
-    <string name="whud_always_cluster_title" tools:ignore="MissingTranslation">Always show Waze on cluster</string>
-    <string name="whud_always_cluster_sub" tools:ignore="MissingTranslation">Keep the Waze mini-map active on the instrument cluster even when no route is set (takes effect on next AA session).</string>
 </resources>

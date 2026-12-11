@@ -499,7 +499,14 @@ class RoadmapEnhancementsTest {
         streamer.feedFrameForTest(openMsg, true)
         assertFalse(streamer.isClusterVideoActiveForTest())
 
-        // Main IDR keyframe is cached while cluster is inactive
+        // Main CODEC_CONFIG + IDR keyframe are cached while cluster is inactive
+        val mainCfg = io.aawireless.wirelessaamanipulator.helpers.AAMessage(
+            1.toByte(),
+            io.aawireless.wirelessaamanipulator.helpers.Constants.FLAG_ALL,
+            1, // MEDIA_MESSAGE_CODEC_CONFIG
+            byteArrayOf(0, 0, 0, 1, 0x67, 0x42, 0x00),
+        )
+        streamer.feedFrameForTest(mainCfg, true)
         val idrPayload = byteArrayOf(0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0x65, 0x11, 0x22)
         val mainKeyMsg = io.aawireless.wirelessaamanipulator.helpers.AAMessage(
             1.toByte(),
@@ -532,6 +539,17 @@ class RoadmapEnhancementsTest {
         streamer.feedFrameForTest(clusterKeyMsg, true)
         assertNotNull(streamer.cachedKeyframeForTest())
         assertEquals(idrPayload.size, streamer.cachedKeyframeForTest()!!.size)
+
+        // Cluster MEDIA_MESSAGE_STOP (32770) seamlessly falls back to main Waze map with cached keyframe!
+        val clusterStop = io.aawireless.wirelessaamanipulator.helpers.AAMessage(
+            21.toByte(),
+            io.aawireless.wirelessaamanipulator.helpers.Constants.FLAG_ALL,
+            32770, // MEDIA_MESSAGE_STOP
+            byteArrayOf(),
+        )
+        streamer.feedFrameForTest(clusterStop, true)
+        assertFalse(streamer.isClusterVideoActiveForTest())
+        assertNotNull(streamer.cachedKeyframeForTest())
     }
 
     @Test

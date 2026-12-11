@@ -196,9 +196,9 @@ public final class WindshieldHudConfig {
         return prefs(ctx).getBoolean(KEY_WIDESCREEN_CLUSTER, false);
     }
 
-    /** Keep Waze mini-map active on Zeekr's instrument cluster even when no route is set (default ON). */
+    /** Always keep Waze mini-map active on Zeekr's instrument cluster even when no route is set. */
     public static boolean isAlwaysClusterMapEnabled(Context ctx) {
-        return prefs(ctx).getBoolean(KEY_ALWAYS_CLUSTER_MAP, true);
+        return true;
     }
 
     public static int getCropFocusYPct(Context ctx) {

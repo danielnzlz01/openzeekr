@@ -124,6 +124,11 @@ public final class WindshieldHudStreamer {
     private volatile int latestCodecH;
     /** Cached newest Annex-B IDR/SPS access unit (with 8-byte ptsUs prefix) for instant reconnect replay. */
     private volatile byte[] latestKeyframePacket;
+    /** Passive standby cache of main-display SPS/PPS + IDR so HUD instantly falls back if cluster stops. */
+    private volatile byte[] latestMainCodecConfigPacket;
+    private volatile byte[] latestMainKeyframePacket;
+    private volatile int latestMainW;
+    private volatile int latestMainH;
     private volatile boolean forceTelemetryNow;
     private volatile Thread senderThread;
     private volatile Socket socket;
@@ -224,6 +229,8 @@ public final class WindshieldHudStreamer {
         pendingConfigJson.set(null);
         latestCodecConfigPacket = null;
         latestKeyframePacket = null;
+        latestMainCodecConfigPacket = null;
+        latestMainKeyframePacket = null;
         clusterVideoActive = false;
         mainReassembler.reset();
         clusterReassembler.reset();
@@ -261,6 +268,34 @@ public final class WindshieldHudStreamer {
             return;
         }
 
+        // If cluster video stops (e.g. Waze ends cluster projection), immediately fall back to
+        // main display Waze so the Windshield AR-HUD stays continuously live even with no route!
+        if (isCluster && msg.getMessageID() == MediaMessageId.MEDIA_MESSAGE_STOP_VALUE) {
+            if (clusterVideoActive) {
+                clusterVideoActive = false;
+                queue.clear();
+                byte[] mainCsd = latestMainCodecConfigPacket;
+                byte[] mainKey = latestMainKeyframePacket;
+                latestCodecFromCluster = false;
+                latestCodecConfigPacket = mainCsd;
+                latestKeyframePacket = mainKey;
+                latestCodecW = latestMainW;
+                latestCodecH = latestMainH;
+                forceTelemetryNow = true;
+                if (mainCsd != null) {
+                    statusSource = "main · " + latestMainW + "x" + latestMainH;
+                    if (enabled) {
+                        enqueuePacket(new OutPacket(TYPE_VIDEO_CONFIG, mainCsd, true));
+                        if (mainKey != null && mainKey.length > 8) {
+                            enqueuePacket(new OutPacket(TYPE_VIDEO_FRAME, mainKey, true));
+                        }
+                    }
+                }
+                AaDiagLog.log("HUD", "Cluster stopped -> falling back to main display Waze");
+            }
+            return;
+        }
+
         if (!enabled && msg.getMessageID() != MediaMessageId.MEDIA_MESSAGE_CODEC_CONFIG_VALUE) {
             return;
         }
@@ -281,11 +316,31 @@ public final class WindshieldHudStreamer {
 
         int msgId = complete.messageId;
         byte[] payload = complete.payload;
-        // Ignore non-video control frames (CHANNEL_OPEN_REQUEST, SETUP, STOP, etc.) so opening
+        // Ignore non-video control frames (CHANNEL_OPEN_REQUEST, SETUP, etc.) so opening
         // svc#21 never prematurely blocks main display video before cluster actually streams H.264.
         if (msgId != MediaMessageId.MEDIA_MESSAGE_CODEC_CONFIG_VALUE
                 && msgId != MediaMessageId.MEDIA_MESSAGE_DATA_VALUE) {
             return;
+        }
+
+        // Always keep main-display SPS/PPS + latest IDR cached passively so cluster->main fallback is instant.
+        if (isMain) {
+            if (msgId == MediaMessageId.MEDIA_MESSAGE_CODEC_CONFIG_VALUE && payload.length > 0) {
+                int mw = ClusterInfo.getVideoMainWidth();
+                int mh = ClusterInfo.getVideoMainHeight();
+                if (mw <= 0 || mh <= 0) { mw = 1280; mh = 720; }
+                ByteBuffer mbb = ByteBuffer.allocate(8 + payload.length).order(ByteOrder.BIG_ENDIAN);
+                mbb.putInt(mw);
+                mbb.putInt(mh);
+                mbb.put(payload);
+                latestMainW = mw;
+                latestMainH = mh;
+                latestMainCodecConfigPacket = mbb.array();
+                latestMainKeyframePacket = null;
+            } else if (msgId == MediaMessageId.MEDIA_MESSAGE_DATA_VALUE && payload.length > 8
+                    && containsIdrOrSps(payload, 8)) {
+                latestMainKeyframePacket = payload;
+            }
         }
 
         if (isCluster) {
@@ -298,7 +353,7 @@ public final class WindshieldHudStreamer {
                 AaDiagLog.log("HUD", "Video source -> cluster (ch=" + ch + ")");
             }
         } else if (clusterVideoActive) {
-            // Clean cluster video stream is active -> skip main display frames.
+            // Clean cluster video stream is active -> skip forwarding main display frames.
             return;
         }
 
