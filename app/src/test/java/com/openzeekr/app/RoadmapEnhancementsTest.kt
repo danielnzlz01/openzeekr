@@ -484,6 +484,7 @@ class RoadmapEnhancementsTest {
     @Test
     fun windshieldHudStreamerIgnoresClusterControlFramesAndCachesKeyframe() {
         io.aawireless.wirelessaamanipulator.hud.ClusterInfo.reset()
+        io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.resetSession()
         io.aawireless.wirelessaamanipulator.hud.HudConfig.ownCluster = false
         io.aawireless.wirelessaamanipulator.hud.ClusterInfo.setVideoMain(1, 1920, 1080, arrayOf(intArrayOf(1920, 1080)))
         io.aawireless.wirelessaamanipulator.hud.ClusterInfo.setVideoCluster(21, 1280, 720)
@@ -518,7 +519,8 @@ class RoadmapEnhancementsTest {
         assertFalse(streamer.isClusterVideoActiveForTest())
         assertNotNull(streamer.cachedKeyframeForTest())
 
-        // Cluster CODEC_CONFIG (id=1) flips to cluster and clears stale main keyframe
+        // With NO active route, Waze's blank cluster CODEC_CONFIG + small 4171B black IDR must
+        // keep HUD on live main display instead of switching to a transparent black frame!
         val clusterCfg = io.aawireless.wirelessaamanipulator.helpers.AAMessage(
             21.toByte(),
             io.aawireless.wirelessaamanipulator.helpers.Constants.FLAG_ALL,
@@ -526,10 +528,28 @@ class RoadmapEnhancementsTest {
             byteArrayOf(0, 0, 0, 1, 0x67, 0x42, 0x00),
         )
         streamer.feedFrameForTest(clusterCfg, true)
-        assertTrue(streamer.isClusterVideoActiveForTest())
-        assertNull(streamer.cachedKeyframeForTest())
+        assertFalse(streamer.isClusterVideoActiveForTest())
+        val blankClusterIdr = ByteArray(8 + 4171).apply {
+            this[8] = 0; this[9] = 0; this[10] = 0; this[11] = 1; this[12] = 0x65
+        }
+        streamer.feedFrameForTest(
+            io.aawireless.wirelessaamanipulator.helpers.AAMessage(
+                21.toByte(),
+                io.aawireless.wirelessaamanipulator.helpers.Constants.FLAG_ALL,
+                0,
+                blankClusterIdr,
+            ),
+            true,
+        )
+        assertFalse(streamer.isClusterVideoActiveForTest())
 
-        // Cluster IDR keyframe is cached for instant reconnect replay
+        // Starting a route immediately promotes HUD to cluster (using cached cluster CSD + IDR)
+        io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.setNavActive(true)
+        streamer.onNavActiveChangedForTest(true, true)
+        assertTrue(streamer.isClusterVideoActiveForTest())
+        assertNotNull(streamer.cachedKeyframeForTest())
+
+        // Cluster IDR keyframe updates while navigating
         val clusterKeyMsg = io.aawireless.wirelessaamanipulator.helpers.AAMessage(
             21.toByte(),
             io.aawireless.wirelessaamanipulator.helpers.Constants.FLAG_ALL,
@@ -537,8 +557,28 @@ class RoadmapEnhancementsTest {
             idrPayload,
         )
         streamer.feedFrameForTest(clusterKeyMsg, true)
-        assertNotNull(streamer.cachedKeyframeForTest())
         assertEquals(idrPayload.size, streamer.cachedKeyframeForTest()!!.size)
+
+        // Ending the route immediately reverts HUD back to live main-screen Waze
+        io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.setNavActive(false)
+        streamer.onNavActiveChangedForTest(false, true)
+        assertFalse(streamer.isClusterVideoActiveForTest())
+        assertNotNull(streamer.cachedKeyframeForTest())
+
+        // A large (>=12 KB) free-drive cluster IDR (e.g. Google Maps with no route) promotes automatically
+        val liveFreeDriveClusterIdr = ByteArray(8 + 16_000).apply {
+            this[8] = 0; this[9] = 0; this[10] = 0; this[11] = 1; this[12] = 0x65
+        }
+        streamer.feedFrameForTest(
+            io.aawireless.wirelessaamanipulator.helpers.AAMessage(
+                21.toByte(),
+                io.aawireless.wirelessaamanipulator.helpers.Constants.FLAG_ALL,
+                0,
+                liveFreeDriveClusterIdr,
+            ),
+            true,
+        )
+        assertTrue(streamer.isClusterVideoActiveForTest())
 
         // Cluster MEDIA_MESSAGE_STOP (32770) seamlessly falls back to main Waze map with cached keyframe!
         val clusterStop = io.aawireless.wirelessaamanipulator.helpers.AAMessage(
@@ -550,6 +590,7 @@ class RoadmapEnhancementsTest {
         streamer.feedFrameForTest(clusterStop, true)
         assertFalse(streamer.isClusterVideoActiveForTest())
         assertNotNull(streamer.cachedKeyframeForTest())
+        io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.resetSession()
     }
 
     @Test

@@ -283,6 +283,7 @@ public final class EnergyModelTranslator {
                 boolean active = st.getStatus() == NavigationStatus.NavigationStatusEnum.ACTIVE
                         || st.getStatus() == NavigationStatus.NavigationStatusEnum.REROUTING;
                 io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.setNavActive(active);
+                io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.onNavigationActiveChanged(active);
                 if (!active) loggedFirstNavProgress = false;
             } else if (msgId == NavigationStatusMessageId.INSTRUMENT_CLUSTER_NAVIGATION_CURRENT_POSITION_VALUE) {
                 NavigationCurrentPosition pos = NavigationCurrentPosition.parseFrom(in.getData());
@@ -301,6 +302,9 @@ public final class EnergyModelTranslator {
                                 tta, System.currentTimeMillis());
                     }
                     io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateDestinationProgress(meters, tta, eta);
+                    if (meters >= 0) {
+                        io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.onNavigationActiveChanged(true);
+                    }
                     if (!loggedFirstNavProgress) {
                         loggedFirstNavProgress = true;
                         Integer arr = io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.currentArrivalSocPct();
