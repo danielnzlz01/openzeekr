@@ -503,6 +503,10 @@
     <string name="telemetry_service_months_fmt">%1$d mo</string>
     <string name="telemetry_service_days_fmt">%1$d d</string>
     <string name="telemetry_lbl_brake_fluid">Brake Fluid</string>
+    <string name="telemetry_lbl_washer_fluid">Washer Fluid</string>
+    <string name="telemetry_lbl_trip_a">Trip A</string>
+    <string name="telemetry_lbl_trip_b">Trip B</string>
+    <string name="telemetry_lbl_avg_speed">Avg Speed</string>
     <string name="telemetry_status_ok">OK</string>
     <string name="telemetry_status_low">Low</string>
     <string name="telemetry_lbl_pas_belt">Pass. Belt</string>
@@ -551,7 +555,7 @@
     <string name="whud_geom_drawer_title">Position, size &amp; zoom</string>
     <string name="whud_geom_drawer_summary_fmt">X %1$d%% · Y %2$s · %3$d×%4$d%% · %5$d%%</string>
     <string name="whud_visual_drawer_title">Opacity, night &amp; appearance</string>
-    <string name="whud_visual_drawer_summary_fmt">Opacity %1$d%% · Night %2$d%% · Fade %3$d%%</string>
+    <string name="whud_visual_drawer_summary_fmt">Opacity %1$d%% · Night %2$d%% · Boost %3$d%% · Fade %4$d%%</string>
 
     <string name="aa_diag_drawer_title">Live log &amp; export</string>
     <string name="aa_diag_drawer_summary_fmt">%1$d events · tap to inspect</string>

@@ -74,15 +74,17 @@ public class AAStarter {
         return i;
     }
 
+    /** Delay before trying WirelessStartupReceiver if WifiBluetoothReceiver alone did not wake Gearhead. */
+    public static final int EXP_PROBE_LEGACY_DELAY_MS = 3_000;
+
     /**
-     * Experimental AA >17.3 probe: checks receiver availability via PackageManager and broadcasts both
-     * {@code WifiBluetoothReceiver} (with the connected ZEEKR Bluetooth device) and {@code WirelessStartupReceiver}
-     * pointing to {@code 127.0.0.1:6288}.
+     * Experimental AA 18.x Probe v2 (step 1): fires {@code WifiBluetoothReceiver} ALONE without
+     * attaching the app-private {@code carWifi} {@link Network} extra (matching 17.3's clean
+     * loopback path so there is zero dual-broadcast collision).
      */
-    public static void probeAa18Broadcasts(
+    public static void sendWifiBluetoothProbe(
             Context context,
             BluetoothDevice carDevice,
-            Network carWifi,
             boolean logResolution
     ) {
         if (context == null) return;
@@ -92,29 +94,52 @@ public class AAStarter {
         } catch (Throwable ignored) {}
 
         Intent btIntent = buildWifiBluetoothProjectionIntent(
-                mac, carDevice, "127.0.0.1", GearheadSettings.LEGACY_PROJECTION_PORT, carWifi);
-        Intent legacyIntent = buildLegacyWirelessStartupIntent(
-                "127.0.0.1", GearheadSettings.LEGACY_PROJECTION_PORT, carWifi);
-
+                mac, carDevice, "127.0.0.1", GearheadSettings.LEGACY_PROJECTION_PORT, null);
         if (logResolution) {
             int btHits = countReceivers(context, btIntent);
-            int legacyHits = countReceivers(context, legacyIntent);
             String macTag = mac != null && mac.length() >= 8 ? (".." + mac.substring(mac.length() - 5)) : "none";
             io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim",
-                    "Exp probe -> WifiBtRx=" + btHits + " (mac=" + macTag + ", wifi=" + (carWifi != null)
-                            + "), LegacyRx=" + legacyHits);
+                    "Exp probe v2 -> WifiBtRx=" + btHits + " (mac=" + macTag + ", loopback-only)");
         }
-
         try {
             context.sendBroadcast(btIntent);
         } catch (Throwable t) {
             Log.w(TAG, "WifiBluetoothReceiver broadcast failed", t);
+        }
+    }
+
+    /**
+     * Experimental AA 18.x Probe v2 (step 2, +3 s): fires {@code WirelessStartupReceiver} alone
+     * (loopback-only, no {@code carWifi} extra) only if no socket connected after {@code WifiBluetoothReceiver}.
+     */
+    public static void sendLegacyStartupProbe(Context context, boolean logResolution) {
+        if (context == null) return;
+        Intent legacyIntent = buildLegacyWirelessStartupIntent(
+                "127.0.0.1", GearheadSettings.LEGACY_PROJECTION_PORT, null);
+        if (logResolution) {
+            int legacyHits = countReceivers(context, legacyIntent);
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim",
+                    "Exp probe v2 -> LegacyRx=" + legacyHits + " (+3s fallback, loopback-only)");
         }
         try {
             context.sendBroadcast(legacyIntent);
         } catch (Throwable t) {
             Log.w(TAG, "WirelessStartupReceiver broadcast failed", t);
         }
+    }
+
+    /**
+     * Legacy combined AA >17.3 broadcast helper kept for compatibility; Probe v2 uses
+     * {@link #sendWifiBluetoothProbe} first and {@link #sendLegacyStartupProbe} at +3 s.
+     */
+    public static void probeAa18Broadcasts(
+            Context context,
+            BluetoothDevice carDevice,
+            Network carWifi,
+            boolean logResolution
+    ) {
+        sendWifiBluetoothProbe(context, carDevice, logResolution);
+        sendLegacyStartupProbe(context, logResolution);
     }
 
     private static int countReceivers(Context ctx, Intent intent) {

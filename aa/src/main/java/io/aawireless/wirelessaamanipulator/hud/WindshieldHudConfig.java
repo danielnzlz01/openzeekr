@@ -28,9 +28,11 @@ public final class WindshieldHudConfig {
     /** Keep Zeekr cluster mini-map active on svc#21 even when no route is set in Waze. */
     public static final String KEY_ALWAYS_CLUSTER_MAP = "aa_whud_always_cluster_map";
     public static final String KEY_CROP_FOCUS_Y_PCT = "aa_whud_crop_focus_y_pct";
+    public static final String KEY_MAIN_PAN_X_PCT = "aa_whud_main_pan_x_pct";
     public static final String KEY_OPACITY_PCT = "aa_whud_opacity_pct";
     public static final String KEY_NIGHT_PCT = "aa_whud_night_pct";
     public static final String KEY_BLACK_CRUSH = "aa_whud_black_crush";
+    public static final String KEY_BRIGHTNESS_BOOST_PCT = "aa_whud_brightness_boost_pct";
     public static final String KEY_EDGE_FADE_PCT = "aa_whud_edge_fade_pct";
     public static final String KEY_AUTO_FADE_BLINDSPOT = "aa_whud_auto_fade_blindspot";
     public static final String KEY_ONLY_WHILE_NAV = "aa_whud_only_while_nav";
@@ -42,18 +44,20 @@ public final class WindshieldHudConfig {
     public static final String KEY_AUTH_TOKEN = "aa_whud_auth_token";
 
     public static final int DEFAULT_POS_X_PCT = 50;
-    public static final int DEFAULT_POS_Y_PCT = 0;
-    public static final int DEFAULT_WIDTH_PCT = 64;
-    public static final int DEFAULT_HEIGHT_PCT = 78;
+    public static final int DEFAULT_POS_Y_PCT = -20;
+    public static final int DEFAULT_WIDTH_PCT = 100;
+    public static final int DEFAULT_HEIGHT_PCT = 80;
     public static final int DEFAULT_MAP_ZOOM_PCT = 100;
     /** Disabled: always preserve Zeekr's native svc#21 DPI (154/193). */
     public static final int DEFAULT_CLUSTER_DPI = 0;
     /** Exact 3.02:1 widescreen vertical letterbox margin (148px top + 148px bottom -> 1280x424). */
     public static final int WIDESCREEN_HEIGHT_MARGIN = 296;
-    public static final int DEFAULT_CROP_FOCUS_Y_PCT = 68;
+    public static final int DEFAULT_CROP_FOCUS_Y_PCT = 72;
+    public static final int DEFAULT_MAIN_PAN_X_PCT = 50;
     public static final int DEFAULT_OPACITY_PCT = 85;
     public static final int DEFAULT_NIGHT_PCT = 60;
     public static final int DEFAULT_BLACK_CRUSH = 55;
+    public static final int DEFAULT_BRIGHTNESS_BOOST_PCT = 130;
     public static final int DEFAULT_EDGE_FADE_PCT = 8;
 
     public static final String CROP_SPLIT_LEFT_RAIL = "split_left_rail";
@@ -127,6 +131,14 @@ public final class WindshieldHudConfig {
 
     public static int clampHeightPct(int v) {
         return Math.max(30, Math.min(100, v));
+    }
+
+    public static int clampMainPanXPct(int v) {
+        return Math.max(0, Math.min(100, v));
+    }
+
+    public static int clampBrightnessBoostPct(int v) {
+        return Math.max(100, Math.min(180, v));
     }
 
     public static int getPosXPct(Context ctx) {
@@ -205,6 +217,10 @@ public final class WindshieldHudConfig {
         return Math.max(0, Math.min(100, prefs(ctx).getInt(KEY_CROP_FOCUS_Y_PCT, DEFAULT_CROP_FOCUS_Y_PCT)));
     }
 
+    public static int getMainPanXPct(Context ctx) {
+        return clampMainPanXPct(prefs(ctx).getInt(KEY_MAIN_PAN_X_PCT, DEFAULT_MAIN_PAN_X_PCT));
+    }
+
     public static int getOpacityPct(Context ctx) {
         return Math.max(30, Math.min(100, prefs(ctx).getInt(KEY_OPACITY_PCT, DEFAULT_OPACITY_PCT)));
     }
@@ -215,6 +231,10 @@ public final class WindshieldHudConfig {
 
     public static int getBlackCrush(Context ctx) {
         return Math.max(0, Math.min(100, prefs(ctx).getInt(KEY_BLACK_CRUSH, DEFAULT_BLACK_CRUSH)));
+    }
+
+    public static int getBrightnessBoostPct(Context ctx) {
+        return clampBrightnessBoostPct(prefs(ctx).getInt(KEY_BRIGHTNESS_BOOST_PCT, DEFAULT_BRIGHTNESS_BOOST_PCT));
     }
 
     public static int getEdgeFadePct(Context ctx) {
@@ -251,7 +271,7 @@ public final class WindshieldHudConfig {
         prefs(ctx).edit().putString(KEY_AUTH_TOKEN, token == null ? "" : token.trim()).apply();
     }
 
-    /** Resets granular layout & visual sliders to tuned Zeekr 7X defaults. */
+    /** Resets granular layout & visual sliders to tuned Zeekr 7X Visible HUD (1:1) defaults. */
     public static void resetLayoutDefaults(Context ctx) {
         prefs(ctx).edit()
                 .putString(KEY_CROP_PRESET, CROP_SPLIT_LEFT_RAIL)
@@ -262,9 +282,11 @@ public final class WindshieldHudConfig {
                 .putInt(KEY_HEIGHT_PCT, DEFAULT_HEIGHT_PCT)
                 .putInt(KEY_MAP_ZOOM_PCT, DEFAULT_MAP_ZOOM_PCT)
                 .putInt(KEY_CROP_FOCUS_Y_PCT, DEFAULT_CROP_FOCUS_Y_PCT)
+                .putInt(KEY_MAIN_PAN_X_PCT, DEFAULT_MAIN_PAN_X_PCT)
                 .putInt(KEY_OPACITY_PCT, DEFAULT_OPACITY_PCT)
                 .putInt(KEY_NIGHT_PCT, DEFAULT_NIGHT_PCT)
                 .putInt(KEY_BLACK_CRUSH, DEFAULT_BLACK_CRUSH)
+                .putInt(KEY_BRIGHTNESS_BOOST_PCT, DEFAULT_BRIGHTNESS_BOOST_PCT)
                 .putInt(KEY_EDGE_FADE_PCT, DEFAULT_EDGE_FADE_PCT)
                 .apply();
     }
@@ -297,9 +319,11 @@ public final class WindshieldHudConfig {
                 DEFAULT_HEIGHT_PCT,
                 DEFAULT_MAP_ZOOM_PCT,
                 DEFAULT_CROP_FOCUS_Y_PCT,
+                DEFAULT_MAIN_PAN_X_PCT,
                 opacityPct,
                 nightBrightnessPct,
                 blackCrush,
+                DEFAULT_BRIGHTNESS_BOOST_PCT,
                 edgeFadePct,
                 autoFadeOnBlindSpot,
                 onlyWhileNavigating,
@@ -343,9 +367,11 @@ public final class WindshieldHudConfig {
                 heightPct,
                 DEFAULT_MAP_ZOOM_PCT,
                 cropFocusYPct,
+                DEFAULT_MAIN_PAN_X_PCT,
                 opacityPct,
                 nightBrightnessPct,
                 blackCrush,
+                DEFAULT_BRIGHTNESS_BOOST_PCT,
                 edgeFadePct,
                 autoFadeOnBlindSpot,
                 onlyWhileNavigating,
@@ -355,7 +381,7 @@ public final class WindshieldHudConfig {
         );
     }
 
-    /** Pure JSON builder matching Zeekr Shortcut Car's {@code HudNavConfig.fromJson}. */
+    /** 20-arg JSON builder overload kept for backward compatibility. */
     public static String buildConfigJson(
             boolean enabled,
             String cropPreset,
@@ -378,6 +404,57 @@ public final class WindshieldHudConfig {
             boolean showCameraAlerts,
             boolean previewPills
     ) {
+        return buildConfigJson(
+                enabled,
+                cropPreset,
+                position,
+                size,
+                vertical,
+                posXPct,
+                posYPct,
+                widthPct,
+                heightPct,
+                mapZoomPct,
+                cropFocusYPct,
+                DEFAULT_MAIN_PAN_X_PCT,
+                opacityPct,
+                nightBrightnessPct,
+                blackCrush,
+                DEFAULT_BRIGHTNESS_BOOST_PCT,
+                edgeFadePct,
+                autoFadeOnBlindSpot,
+                onlyWhileNavigating,
+                showArrivalPill,
+                showCameraAlerts,
+                previewPills
+        );
+    }
+
+    /** Pure JSON builder matching Zeekr Shortcut Car's {@code HudNavConfig.fromJson}. */
+    public static String buildConfigJson(
+            boolean enabled,
+            String cropPreset,
+            String position,
+            String size,
+            String vertical,
+            int posXPct,
+            int posYPct,
+            int widthPct,
+            int heightPct,
+            int mapZoomPct,
+            int cropFocusYPct,
+            int mainPanXPct,
+            int opacityPct,
+            int nightBrightnessPct,
+            int blackCrush,
+            int brightnessBoostPct,
+            int edgeFadePct,
+            boolean autoFadeOnBlindSpot,
+            boolean onlyWhileNavigating,
+            boolean showArrivalPill,
+            boolean showCameraAlerts,
+            boolean previewPills
+    ) {
         return "{"
                 + "\"enabled\":" + enabled
                 + ",\"cropPreset\":\"" + escapeJson(cropPreset) + "\""
@@ -390,9 +467,11 @@ public final class WindshieldHudConfig {
                 + ",\"heightPct\":" + clampHeightPct(heightPct)
                 + ",\"mapZoomPct\":" + mapZoomPct
                 + ",\"cropFocusYPct\":" + cropFocusYPct
+                + ",\"mainPanXPct\":" + clampMainPanXPct(mainPanXPct)
                 + ",\"opacityPct\":" + opacityPct
                 + ",\"nightBrightnessPct\":" + nightBrightnessPct
                 + ",\"blackCrush\":" + blackCrush
+                + ",\"brightnessBoostPct\":" + clampBrightnessBoostPct(brightnessBoostPct)
                 + ",\"edgeFadePct\":" + edgeFadePct
                 + ",\"autoFadeOnBlindSpot\":" + autoFadeOnBlindSpot
                 + ",\"onlyWhileNavigating\":" + onlyWhileNavigating
@@ -416,9 +495,11 @@ public final class WindshieldHudConfig {
                 getHeightPct(ctx),
                 getMapZoomPct(ctx),
                 getCropFocusYPct(ctx),
+                getMainPanXPct(ctx),
                 getOpacityPct(ctx),
                 getNightBrightnessPct(ctx),
                 getBlackCrush(ctx),
+                getBrightnessBoostPct(ctx),
                 getEdgeFadePct(ctx),
                 false,
                 false,

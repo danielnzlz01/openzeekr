@@ -85,7 +85,14 @@ class VehicleStatusParseTest {
                   "mainBatteryStatus": { "voltage": "12.64", "chargeLevel": "92" },
                   "distanceToService": "14200",
                   "daysToService": "275",
-                  "brakeFluidLevelStatus": "0"
+                  "brakeFluidLevelStatus": "0",
+                  "washerFluidLevelStatus": "1"
+                },
+                "runningStatus": {
+                  "loBeam": "1",
+                  "tripMeter1": "528.5",
+                  "tripMeter2": "18.8",
+                  "avgSpeed": "12"
                 }
               }
             }
@@ -133,6 +140,13 @@ class VehicleStatusParseTest {
         assertEquals(14200, maint.distanceToService)
         assertEquals(275, maint.daysToService)
         assertEquals("0", maint.brakeFluidLevelStatus)
+        assertEquals("1", maint.washerFluidLevelStatus)
+
+        val running = add.runningStatus!!
+        assertEquals(true, running.loBeam)
+        assertEquals(528.5, running.tripMeter1!!, 0.01)
+        assertEquals(18.8, running.tripMeter2!!, 0.01)
+        assertEquals(12, running.avgSpeed)
     }
 
     @Test

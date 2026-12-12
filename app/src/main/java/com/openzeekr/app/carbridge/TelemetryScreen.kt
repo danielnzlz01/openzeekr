@@ -1349,6 +1349,9 @@ private fun TelemetryPowertrainCard(m: MergedTelemetry, nowMs: Long, distanceUni
         m.odoKm?.source,
         m.gear?.source,
         m.speedKmh?.source,
+        m.tripMeter1Km?.source,
+        m.tripMeter2Km?.source,
+        m.avgSpeedKmh?.source,
         m.driveMode?.source,
         m.pwrFlow?.source,
         m.avgConsumption?.source,
@@ -1479,11 +1482,42 @@ private fun TelemetryPowertrainCard(m: MergedTelemetry, nowMs: Long, distanceUni
                 ),
             )
         }
+        m.tripMeter1Km?.let { sv ->
+            val v = Units.distanceValue(sv.value, distanceUnit)
+            val suffix = Units.distanceSuffix(distanceUnit)
+            add(
+                MetricCell(
+                    stringResource(R.string.telemetry_lbl_trip_a),
+                    String.format(Locale.US, "%.1f %s", v, suffix),
+                    Brand.muted,
+                    sv,
+                    cardState,
+                ),
+            )
+        }
+        m.tripMeter2Km?.let { sv ->
+            val v = Units.distanceValue(sv.value, distanceUnit)
+            val suffix = Units.distanceSuffix(distanceUnit)
+            add(
+                MetricCell(
+                    stringResource(R.string.telemetry_lbl_trip_b),
+                    String.format(Locale.US, "%.1f %s", v, suffix),
+                    Brand.muted,
+                    sv,
+                    cardState,
+                ),
+            )
+        }
         m.gear?.let { add(MetricCell(stringResource(R.string.telemetry_lbl_gear), it.value, Brand.text, it, cardState)) }
         m.speedKmh?.let {
             val spd = Units.speedValue(it.value, distanceUnit)
             val spdUnit = Units.speedUnitLabel(distanceUnit)
             add(MetricCell(stringResource(R.string.telemetry_lbl_speed), "$spd $spdUnit", Brand.text, it, cardState))
+        }
+        m.avgSpeedKmh?.let { sv ->
+            val spd = Units.speedValue(sv.value, distanceUnit)
+            val spdUnit = Units.speedUnitLabel(distanceUnit)
+            add(MetricCell(stringResource(R.string.telemetry_lbl_avg_speed), "$spd $spdUnit", Brand.muted, sv, cardState))
         }
         m.driveMode?.let { sv ->
             val name = when (sv.value) {
@@ -1530,6 +1564,7 @@ private fun TelemetryTiresHealthCard(
         m.serviceKm?.source,
         m.serviceDays?.source,
         m.brakeFluidOk?.source,
+        m.washerFluidOk?.source,
     )
     if (sources.isEmpty()) return
     val cardState = TelemetryMerger.summarizeCardSources(sources)
@@ -1603,6 +1638,17 @@ private fun TelemetryTiresHealthCard(
                     stringResource(R.string.telemetry_lbl_brake_fluid),
                     stringResource(if (sv.value) R.string.telemetry_status_ok else R.string.telemetry_status_low),
                     if (sv.value) Brand.good else Brand.crit,
+                    sv,
+                    cardState,
+                ),
+            )
+        }
+        m.washerFluidOk?.let { sv ->
+            add(
+                MetricCell(
+                    stringResource(R.string.telemetry_lbl_washer_fluid),
+                    stringResource(if (sv.value) R.string.telemetry_status_ok else R.string.telemetry_status_low),
+                    if (sv.value) Brand.good else Brand.energy,
                     sv,
                     cardState,
                 ),
