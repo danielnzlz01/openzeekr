@@ -503,6 +503,10 @@
     <string name="telemetry_service_months_fmt">%1$d mes.</string>
     <string name="telemetry_service_days_fmt">%1$d d</string>
     <string name="telemetry_lbl_brake_fluid">Líq. de frenos</string>
+    <string name="telemetry_lbl_washer_fluid">Líq. limpiaparabrisas</string>
+    <string name="telemetry_lbl_trip_a">Viaje A</string>
+    <string name="telemetry_lbl_trip_b">Viaje B</string>
+    <string name="telemetry_lbl_avg_speed">Vel. media</string>
     <string name="telemetry_status_ok">OK</string>
     <string name="telemetry_status_low">Bajo</string>
     <string name="telemetry_lbl_pas_belt">Cinturón cop.</string>
@@ -551,7 +555,7 @@
     <string name="whud_geom_drawer_title">Posición, tamaño y zoom</string>
     <string name="whud_geom_drawer_summary_fmt">X %1$d%% · Y %2$s · %3$d×%4$d%% · %5$d%%</string>
     <string name="whud_visual_drawer_title">Opacidad, noche y apariencia</string>
-    <string name="whud_visual_drawer_summary_fmt">Opacidad %1$d%% · Noche %2$d%% · Borde %3$d%%</string>
+    <string name="whud_visual_drawer_summary_fmt">Opacidad %1$d%% · Noche %2$d%% · Brillo %3$d%% · Borde %4$d%%</string>
 
     <string name="aa_diag_drawer_title">Registro en vivo y exportar</string>
     <string name="aa_diag_drawer_summary_fmt">%1$d eventos · toca para ver</string>

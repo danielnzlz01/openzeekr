@@ -409,7 +409,12 @@ class RoadmapEnhancementsTest {
 
     @Test
     fun windshieldHudConfigClampsSignedYWidthHeightAndWidescreenDefaults() {
-        assertEquals(0, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_POS_Y_PCT)
+        assertEquals(-20, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_POS_Y_PCT)
+        assertEquals(100, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_WIDTH_PCT)
+        assertEquals(80, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_HEIGHT_PCT)
+        assertEquals(72, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_CROP_FOCUS_Y_PCT)
+        assertEquals(50, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_MAIN_PAN_X_PCT)
+        assertEquals(130, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_BRIGHTNESS_BOOST_PCT)
         assertEquals(8, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_EDGE_FADE_PCT)
         assertEquals(0, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_CLUSTER_DPI)
         assertEquals(296, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.WIDESCREEN_HEIGHT_MARGIN)
@@ -426,17 +431,28 @@ class RoadmapEnhancementsTest {
         assertEquals(100, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.clampHeightPct(140))
         assertEquals(38, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.clampHeightPct(38))
 
+        assertEquals(0, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.clampMainPanXPct(-10))
+        assertEquals(100, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.clampMainPanXPct(150))
+        assertEquals(75, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.clampMainPanXPct(75))
+
+        assertEquals(100, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.clampBrightnessBoostPct(80))
+        assertEquals(180, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.clampBrightnessBoostPct(220))
+        assertEquals(145, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.clampBrightnessBoostPct(145))
+
         val json = io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.buildConfigJson(
             true,
             io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.CROP_SPLIT_LEFT_RAIL,
             io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.POS_CENTER,
             io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.SIZE_MEDIUM,
             io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.VERT_MIDDLE,
-            50, -25, 24, 36, 100, 68, 85, 60, 55, 8, false, false, true, true, false,
+            50, -20, 100, 80, 100, 72, 75, 85, 60, 55, 145, 8, false, false, false, false, false,
         )
-        assertTrue(json.contains("\"posYPct\":-25"))
-        assertTrue(json.contains("\"widthPct\":24"))
-        assertTrue(json.contains("\"heightPct\":36"))
+        assertTrue(json.contains("\"posYPct\":-20"))
+        assertTrue(json.contains("\"widthPct\":100"))
+        assertTrue(json.contains("\"heightPct\":80"))
+        assertTrue(json.contains("\"cropFocusYPct\":72"))
+        assertTrue(json.contains("\"mainPanXPct\":75"))
+        assertTrue(json.contains("\"brightnessBoostPct\":145"))
         assertTrue(json.contains("\"widescreenMarginH\":296"))
         assertTrue(json.contains("\"autoFadeOnBlindSpot\":false"))
     }
@@ -674,6 +690,11 @@ class RoadmapEnhancementsTest {
             "aa_experimental_aa18_bt_probe",
             io.aawireless.wirelessaamanipulator.hud.AaHacksConfig.KEY_EXPERIMENTAL_AA18_PROBE,
         )
+        assertEquals(3_000, io.aawireless.wirelessaamanipulator.helpers.AAStarter.EXP_PROBE_LEGACY_DELAY_MS)
+        assertEquals(8_000, io.aawireless.wirelessaamanipulator.helpers.simulators.CarSimulator.EXP_6288_PROBE_TIMEOUT_MS)
+        assertEquals(3_000, io.aawireless.wirelessaamanipulator.helpers.simulators.CarSimulator.EXP_6288_LEGACY_DELAY_MS)
+        assertEquals(2_500, io.aawireless.wirelessaamanipulator.helpers.simulators.CarSimulator.EXP_6288_HELLO_TIMEOUT_MS)
+        assertEquals(4, io.aawireless.wirelessaamanipulator.helpers.simulators.CarSimulator.EXP_6288_MAX_ACCEPTS)
     }
 
     @Test

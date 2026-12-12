@@ -98,12 +98,14 @@
     <string name="whud_zoom_label">Zoom del mapa</string>
     <string name="whud_widescreen_title">Mapa panorámico 3.0:1 (1280×424)</string>
     <string name="whud_widescreen_sub">Ajusta borde a borde en Display 3 (1440×480) al 100% de zoom preservando el DPI nativo (al reconectar AA).</string>
-    <string name="whud_preset_full_hud">HUD completo (100×100%)</string>
-    <string name="whud_preset_top_strip">Franja superior (100×70%)</string>
+    <string name="whud_preset_full_hud">HUD visible (1:1)</string>
+    <string name="whud_preset_top_strip">Superior compacto (1:1)</string>
     <string name="whud_crop_focus_label">Desplazamiento vertical (flecha del auto)</string>
+    <string name="whud_main_pan_x_label">Desplazamiento horizontal sin ruta (X)</string>
     <string name="whud_edge_fade_label">Difuminado de bordes</string>
     <string name="whud_opacity_label">Opacidad de día</string>
     <string name="whud_night_label">Brillo nocturno</string>
+    <string name="whud_brightness_boost_label">Refuerzo de brillo</string>
     <string name="whud_crush_label">Transparencia del fondo oscuro (Waze Oscuro)</string>
     <string name="whud_crush_off">No</string>
     <string name="whud_crush_low">Bajo</string>

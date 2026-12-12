@@ -17,6 +17,7 @@ import com.openzeekr.app.net.model.ElectricStatusVo
 import com.openzeekr.app.net.model.MaintenanceStatusVo
 import com.openzeekr.app.net.model.PollutionStatusVo
 import com.openzeekr.app.net.model.PositionVo
+import com.openzeekr.app.net.model.RunningStatusVo
 import com.openzeekr.app.net.model.VehicleStatusBean
 import com.openzeekr.app.sentryntfy.SentryNtfyClient
 import com.openzeekr.app.sentryntfy.SentryNtfyWorker
@@ -439,6 +440,12 @@ class TelemetryMergerTest {
                     distanceToService = 14500,
                     daysToService = 260,
                     brakeFluidLevelStatus = "3", // Not monitored -> should map to null
+                    washerFluidLevelStatus = "1", // 1 = OK
+                ),
+                runningStatus = RunningStatusVo(
+                    tripMeter1 = 528.5,
+                    tripMeter2 = 18.8,
+                    avgSpeed = 12,
                 ),
             ),
         )
@@ -457,7 +464,7 @@ class TelemetryMergerTest {
         assertEquals(DoorLatchState.CLOSED_LOCKED, mLhd.doorRearRightState?.value)
         assertEquals(DoorLatchState.CLOSED_LOCKED, mLhd.trunkState?.value)
 
-        // 4-state charge port & charging session
+        // 4-state charge port & charging session + trip meters & avg speed
         assertEquals(ChargePortState.CHARGING, mLhd.chargePortState?.value)
         assertEquals(ChargingStatusKind.CHARGING, mLhd.chargingState?.value)
         assertEquals(3, mLhd.chargePhases)
@@ -468,6 +475,9 @@ class TelemetryMergerTest {
         assertEquals(17.2, mLhd.avgConsumption!!.value, 0.01)
         assertEquals(true, mLhd.hvBattPreheat?.value)
         assertEquals(0x24010115, mLhd.pwrFlow?.value)
+        assertEquals(528.5, mLhd.tripMeter1Km!!.value, 0.01)
+        assertEquals(18.8, mLhd.tripMeter2Km!!.value, 0.01)
+        assertEquals(12, mLhd.avgSpeedKmh?.value)
 
         // Security extras
         assertEquals(true, mLhd.parkBrakeEngaged?.value)
@@ -492,7 +502,7 @@ class TelemetryMergerTest {
         assertEquals(true, mLhd.airBlowerActive?.value)
         assertEquals(false, mLhd.overheatProtActive?.value)
 
-        // Tires & Vehicle Health (LHD vs RHD swap + brake fluid "3" hidden)
+        // Tires & Vehicle Health (LHD vs RHD swap + brake fluid "3" hidden + washer fluid wired)
         assertTrue(mLhd.hasTiresHealthCard)
         assertEquals(250.0, mLhd.tireFL!!.value.pressureKpa!!, 0.01)
         assertEquals(200.0, mLhd.tireFR!!.value.pressureKpa!!, 0.01)
@@ -502,6 +512,20 @@ class TelemetryMergerTest {
         assertEquals(14500, mLhd.serviceKm?.value)
         assertEquals(260, mLhd.serviceDays?.value)
         assertNull("brakeFluidLevelStatus=3 must not show a bogus chip", mLhd.brakeFluidOk)
+        assertEquals(true, mLhd.washerFluidOk?.value)
+
+        // Washer fluid "0" and "2" map to Low (false); zero trip/avgSpeed stay hidden (null)
+        val cloudLowWasher = cloud.copy(
+            additionalVehicleStatus = cloud.additionalVehicleStatus?.copy(
+                maintenanceStatus = cloud.additionalVehicleStatus?.maintenanceStatus?.copy(washerFluidLevelStatus = "2"),
+                runningStatus = RunningStatusVo(tripMeter1 = 0.0, tripMeter2 = 0.0, avgSpeed = 0),
+            ),
+        )
+        val mLow = TelemetryMerger.merge(car = liveCar, cloud = cloudLowWasher, nowMs = nowMs)
+        assertEquals(false, mLow.washerFluidOk?.value)
+        assertNull(mLow.tripMeter1Km)
+        assertNull(mLow.tripMeter2Km)
+        assertNull(mLow.avgSpeedKmh)
 
         val mRhd = TelemetryMerger.merge(car = liveCar, cloud = cloud, nowMs = nowMs, rightHandDrive = true)
         assertEquals(200.0, mRhd.tireFL!!.value.pressureKpa!!, 0.01)

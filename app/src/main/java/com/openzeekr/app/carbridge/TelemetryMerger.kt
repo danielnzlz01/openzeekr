@@ -146,6 +146,9 @@ data class MergedTelemetry(
     val odoKm: SourcedValue<Int>?,
     val gear: SourcedValue<String>?,
     val speedKmh: SourcedValue<Int>?,
+    val tripMeter1Km: SourcedValue<Double>? = null,
+    val tripMeter2Km: SourcedValue<Double>? = null,
+    val avgSpeedKmh: SourcedValue<Int>? = null,
     val driveMode: SourcedValue<Int>?,
     val pwrFlow: SourcedValue<Int>? = null,
     val avgConsumption: SourcedValue<Double>? = null,
@@ -168,6 +171,7 @@ data class MergedTelemetry(
     val serviceKm: SourcedValue<Int>? = null,
     val serviceDays: SourcedValue<Int>? = null,
     val brakeFluidOk: SourcedValue<Boolean>? = null,
+    val washerFluidOk: SourcedValue<Boolean>? = null,
     // Cabin & Lights
     val seatsMask: SourcedValue<Int>?,
     val drvBelt: SourcedValue<Boolean>?,
@@ -212,13 +216,15 @@ data class MergedTelemetry(
 
     val hasPowertrainCard: Boolean
         get() = soc != null || rangeKm != null || range100SocKm != null || odoKm != null ||
-            gear != null || speedKmh != null || driveMode != null || pwrFlow != null ||
+            gear != null || speedKmh != null || tripMeter1Km != null || tripMeter2Km != null ||
+            avgSpeedKmh != null || driveMode != null || pwrFlow != null ||
             avgConsumption != null || chargingState != null || chargePowerKw != null ||
             hvBattPreheat != null
 
     val hasTiresHealthCard: Boolean
         get() = tireFL != null || tireFR != null || tireRL != null || tireRR != null ||
-            aux12vVolts != null || serviceKm != null || serviceDays != null || brakeFluidOk != null
+            aux12vVolts != null || serviceKm != null || serviceDays != null ||
+            brakeFluidOk != null || washerFluidOk != null
 
     val hasCabinLightsCard: Boolean
         get() = seatsMask != null || drvBelt != null || pasBelt != null || rlBelt != null ||
@@ -587,6 +593,16 @@ object TelemetryMerger {
                 else -> null // "3" = not monitored on SEA EVs
             }
         }
+        val cloudWasherFluidOk = maint?.washerFluidLevelStatus?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            when (it) {
+                "1" -> true
+                "0", "2" -> false
+                else -> null
+            }
+        }
+        val cloudTrip1Km = running?.tripMeter1?.takeIf { it > 0.0 }
+        val cloudTrip2Km = running?.tripMeter2?.takeIf { it > 0.0 }
+        val cloudAvgSpeedKmh = running?.avgSpeed?.takeIf { it > 0 }
 
         // Cabin & Lights
         val cloudDrvBelt = safety?.seatBeltStatusDriver
@@ -706,6 +722,9 @@ object TelemetryMerger {
             odoKm = hybrid(car?.odoKm?.takeIf { it > 0 }, cloudOdo),
             gear = hybrid(car?.gear, cloudGear),
             speedKmh = hybrid(car?.speedKmh, cloudSpeed),
+            tripMeter1Km = cloudOnly(cloudTrip1Km),
+            tripMeter2Km = cloudOnly(cloudTrip2Km),
+            avgSpeedKmh = cloudOnly(cloudAvgSpeedKmh),
             driveMode = carOnly(car?.driveMode),
             pwrFlow = carOnly(car?.pwrFlow),
             avgConsumption = cloudOnly(elec?.avgConsumption),
@@ -728,6 +747,7 @@ object TelemetryMerger {
             serviceKm = cloudOnly(cloudServiceKm),
             serviceDays = cloudOnly(cloudServiceDays),
             brakeFluidOk = cloudOnly(cloudBrakeFluidOk),
+            washerFluidOk = cloudOnly(cloudWasherFluidOk),
             // Cabin & Lights
             seatsMask = carOnly(car?.seatsMask),
             drvBelt = run {

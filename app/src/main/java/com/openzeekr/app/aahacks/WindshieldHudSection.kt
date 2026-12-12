@@ -66,9 +66,11 @@ fun WindshieldHudSection(
     var mapZoomPct by remember { mutableIntStateOf(WindshieldHudConfig.getMapZoomPct(ctx)) }
     var widescreenCluster by remember { mutableStateOf(WindshieldHudConfig.isWidescreenClusterEnabled(ctx)) }
     var cropFocusYPct by remember { mutableIntStateOf(WindshieldHudConfig.getCropFocusYPct(ctx)) }
+    var mainPanXPct by remember { mutableIntStateOf(WindshieldHudConfig.getMainPanXPct(ctx)) }
     var opacityPct by remember { mutableIntStateOf(WindshieldHudConfig.getOpacityPct(ctx)) }
     var nightPct by remember { mutableIntStateOf(WindshieldHudConfig.getNightBrightnessPct(ctx)) }
     var blackCrush by remember { mutableIntStateOf(WindshieldHudConfig.getBlackCrush(ctx)) }
+    var brightnessBoostPct by remember { mutableIntStateOf(WindshieldHudConfig.getBrightnessBoostPct(ctx)) }
     var edgeFadePct by remember { mutableIntStateOf(WindshieldHudConfig.getEdgeFadePct(ctx)) }
 
     var hasToken by remember { mutableStateOf(AaHacksBridge.syncWindshieldAuthToken(ctx)) }
@@ -164,36 +166,40 @@ fun WindshieldHudSection(
                     },
                 )
 
-                // Quick 1-tap Display 3 geometry presets
+                // Quick 1-tap Display 3 visible-glass 1:1 geometry presets
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val fullActive = posXPct == 50 && posYPct == 0 && widthPct == 100 && heightPct == 100 && mapZoomPct == 100
-                    val stripActive = posXPct == 50 && posYPct == -30 && widthPct == 100 && heightPct == 70 && mapZoomPct == 100
+                    val visibleActive = posXPct == 50 && posYPct == -20 && widthPct == 100 &&
+                        heightPct == 80 && mapZoomPct == 100 && cropFocusYPct == 72
+                    val compactActive = posXPct == 50 && posYPct == -30 && widthPct == 100 &&
+                        heightPct == 70 && mapZoomPct == 100 && cropFocusYPct == 72
                     WhudPresetChip(
                         label = stringResource(R.string.whud_preset_full_hud),
-                        selected = fullActive,
+                        selected = visibleActive,
                         modifier = Modifier.weight(1f),
                         onClick = {
                             posXPct = 50
-                            posYPct = 0
+                            posYPct = -20
                             widthPct = 100
-                            heightPct = 100
+                            heightPct = 80
                             mapZoomPct = 100
+                            cropFocusYPct = 72
                             applyAndPushImmediate {
                                 putInt(WindshieldHudConfig.KEY_POS_X_PCT, 50)
-                                putInt(WindshieldHudConfig.KEY_POS_Y_PCT, 0)
+                                putInt(WindshieldHudConfig.KEY_POS_Y_PCT, -20)
                                 putBoolean(WindshieldHudConfig.KEY_POS_Y_SIGNED_V2, true)
                                 putInt(WindshieldHudConfig.KEY_WIDTH_PCT, 100)
-                                putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, 100)
+                                putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, 80)
                                 putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, 100)
+                                putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, 72)
                             }
                         },
                     )
                     WhudPresetChip(
                         label = stringResource(R.string.whud_preset_top_strip),
-                        selected = stripActive,
+                        selected = compactActive,
                         modifier = Modifier.weight(1f),
                         onClick = {
                             posXPct = 50
@@ -201,6 +207,7 @@ fun WindshieldHudSection(
                             widthPct = 100
                             heightPct = 70
                             mapZoomPct = 100
+                            cropFocusYPct = 72
                             applyAndPushImmediate {
                                 putInt(WindshieldHudConfig.KEY_POS_X_PCT, 50)
                                 putInt(WindshieldHudConfig.KEY_POS_Y_PCT, -30)
@@ -208,6 +215,7 @@ fun WindshieldHudSection(
                                 putInt(WindshieldHudConfig.KEY_WIDTH_PCT, 100)
                                 putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, 70)
                                 putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, 100)
+                                putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, 72)
                             }
                         },
                     )
@@ -310,12 +318,28 @@ fun WindshieldHudSection(
                         applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, cropFocusYPct) }
                     },
                 )
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_main_pan_x_label),
+                    value = mainPanXPct,
+                    range = 0..100,
+                    valueText = "$mainPanXPct%",
+                    onValueChange = { v ->
+                        if (v != mainPanXPct) {
+                            mainPanXPct = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_MAIN_PAN_X_PCT, v) }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_MAIN_PAN_X_PCT, mainPanXPct) }
+                    },
+                )
             }
 
             val visualSummary = stringResource(
                 R.string.whud_visual_drawer_summary_fmt,
                 opacityPct,
                 nightPct,
+                brightnessBoostPct,
                 edgeFadePct,
             )
             com.openzeekr.app.ui.PersistentCollapsibleDrawer(
@@ -353,6 +377,21 @@ fun WindshieldHudSection(
                     },
                     onValueChangeFinished = {
                         applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_NIGHT_PCT, nightPct) }
+                    },
+                )
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_brightness_boost_label),
+                    value = brightnessBoostPct,
+                    range = 100..180,
+                    valueText = "$brightnessBoostPct%",
+                    onValueChange = { v ->
+                        if (v != brightnessBoostPct) {
+                            brightnessBoostPct = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_BRIGHTNESS_BOOST_PCT, v) }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_BRIGHTNESS_BOOST_PCT, brightnessBoostPct) }
                     },
                 )
                 WhudSliderRow(
@@ -402,9 +441,11 @@ fun WindshieldHudSection(
                             heightPct = WindshieldHudConfig.getHeightPct(ctx)
                             mapZoomPct = WindshieldHudConfig.getMapZoomPct(ctx)
                             cropFocusYPct = WindshieldHudConfig.getCropFocusYPct(ctx)
+                            mainPanXPct = WindshieldHudConfig.getMainPanXPct(ctx)
                             opacityPct = WindshieldHudConfig.getOpacityPct(ctx)
                             nightPct = WindshieldHudConfig.getNightBrightnessPct(ctx)
                             blackCrush = WindshieldHudConfig.getBlackCrush(ctx)
+                            brightnessBoostPct = WindshieldHudConfig.getBrightnessBoostPct(ctx)
                             edgeFadePct = WindshieldHudConfig.getEdgeFadePct(ctx)
                             WindshieldHudStreamer.pushLiveConfig(ctx)
                         }

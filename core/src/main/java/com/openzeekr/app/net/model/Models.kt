@@ -1646,6 +1646,9 @@ data class RunningStatusVo(
     val hiBeam: Boolean? = null,
     val drl: Boolean? = null,
     val reFog: Boolean? = null,
+    val tripMeter1: Double? = null,
+    val tripMeter2: Double? = null,
+    val avgSpeed: Int? = null,
 )
 
 /**
@@ -1806,6 +1809,9 @@ object VehicleStatus {
                             hiBeam = r.boolOf("hiBeam"),
                             drl = r.boolOf("drl"),
                             reFog = r.boolOf("reFog"),
+                            tripMeter1 = r.dblOf("tripMeter1"),
+                            tripMeter2 = r.dblOf("tripMeter2"),
+                            avgSpeed = r.intOf("avgSpeed"),
                         )
                     },
                     drivingBehaviourStatus = a.obj("drivingBehaviourStatus")?.let { db ->
