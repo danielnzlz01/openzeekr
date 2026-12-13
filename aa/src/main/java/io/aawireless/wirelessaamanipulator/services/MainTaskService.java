@@ -869,11 +869,6 @@ public class MainTaskService extends Service implements ServiceThreadPair {
     }
 
     @Override
-    public BluetoothDevice getTargetBluetoothDevice() {
-        return targetDevice;
-    }
-
-    @Override
     public boolean isCarready() {
         if (car == null)
             return false;

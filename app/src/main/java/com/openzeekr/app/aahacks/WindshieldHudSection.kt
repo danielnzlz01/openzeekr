@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +32,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openzeekr.app.R
+import com.openzeekr.app.carbridge.CarBtBridgeClient
+import com.openzeekr.app.sentryntfy.SentryNtfyStore
 import com.openzeekr.app.ui.CockpitCard
 import com.openzeekr.app.ui.SectionHeader
 import com.openzeekr.app.ui.StudioCard
@@ -42,20 +45,25 @@ import com.openzeekr.app.ui.brandSwitchColors
 import com.openzeekr.app.ui.theme.Brand
 import io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig
 import io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
  * Dual-theme (Studio & Classic) Phase E Windshield AR-HUD ("Dream Setup") control card.
  * Projects Waze Always-Dark live map + Arrival SoC % / ETA + Mexico Fotocívicas / Police pills
  * over the car's 5 GHz AA Wi-Fi link onto Zeekr 7X Display 3 (`1440x480`) via Zeekr Shortcut Car.
- * Every slider and toggle persists to `AA_SETTINGS` and pushes a live `TYPE_CONFIG` update.
+ * Every slider and toggle persists to `AA_SETTINGS` and pushes a live `TYPE_CONFIG` update (plus
+ * local BT RFCOMM `hud_cfg` when AA TCP is idle so Experimental HUD Screen Mirror stays live).
  */
 @Composable
 fun WindshieldHudSection(
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val prefs = remember(ctx) { ctx.getSharedPreferences(WindshieldHudConfig.PREFS, Context.MODE_PRIVATE) }
 
     var enabled by remember { mutableStateOf(WindshieldHudConfig.isEnabled(ctx)) }
@@ -70,13 +78,15 @@ fun WindshieldHudSection(
     var opacityPct by remember { mutableIntStateOf(WindshieldHudConfig.getOpacityPct(ctx)) }
     var nightPct by remember { mutableIntStateOf(WindshieldHudConfig.getNightBrightnessPct(ctx)) }
     var blackCrush by remember { mutableIntStateOf(WindshieldHudConfig.getBlackCrush(ctx)) }
-    var brightnessBoostPct by remember { mutableIntStateOf(WindshieldHudConfig.getBrightnessBoostPct(ctx)) }
+    var brightnessBoostDayPct by remember { mutableIntStateOf(WindshieldHudConfig.getBrightnessBoostDayPct(ctx)) }
+    var brightnessBoostNightPct by remember { mutableIntStateOf(WindshieldHudConfig.getBrightnessBoostNightPct(ctx)) }
     var edgeFadePct by remember { mutableIntStateOf(WindshieldHudConfig.getEdgeFadePct(ctx)) }
 
     var hasToken by remember { mutableStateOf(AaHacksBridge.syncWindshieldAuthToken(ctx)) }
     var statusCode by remember { mutableStateOf(WindshieldHudStreamer.getStatusCode()) }
     var statusSource by remember { mutableStateOf(WindshieldHudStreamer.getStatusSource()) }
     val lastPushAtMs = remember { longArrayOf(0L) }
+    val btPushJob = remember { arrayOfNulls<Job>(1) }
 
     LaunchedEffect(enabled) {
         hasToken = AaHacksBridge.syncWindshieldAuthToken(ctx)
@@ -87,10 +97,23 @@ fun WindshieldHudSection(
         }
     }
 
+    fun pushHudConfigViaBtIfIdle() {
+        if (WindshieldHudStreamer.getStatusCode() == WindshieldHudStreamer.STATUS_STREAMING) return
+        val topic = SentryNtfyStore.get(ctx).current().topic
+        if (!SentryNtfyStore.isValidTopic(topic)) return
+        val cfgJson = WindshieldHudConfig.toConfigJson(ctx)
+        btPushJob[0]?.cancel()
+        btPushJob[0] = scope.launch(Dispatchers.IO) {
+            delay(120L)
+            CarBtBridgeClient.sendHudConfig(ctx, topic, cfgJson)
+        }
+    }
+
     fun applyAndPushImmediate(edit: android.content.SharedPreferences.Editor.() -> Unit) {
         prefs.edit().apply(edit).apply()
         lastPushAtMs[0] = android.os.SystemClock.elapsedRealtime()
         WindshieldHudStreamer.pushLiveConfig(ctx)
+        pushHudConfigViaBtIfIdle()
     }
 
     fun applyAndPushThrottled(edit: android.content.SharedPreferences.Editor.() -> Unit) {
@@ -339,7 +362,8 @@ fun WindshieldHudSection(
                 R.string.whud_visual_drawer_summary_fmt,
                 opacityPct,
                 nightPct,
-                brightnessBoostPct,
+                brightnessBoostDayPct,
+                brightnessBoostNightPct,
                 edgeFadePct,
             )
             com.openzeekr.app.ui.PersistentCollapsibleDrawer(
@@ -380,18 +404,33 @@ fun WindshieldHudSection(
                     },
                 )
                 WhudSliderRow(
-                    label = stringResource(R.string.whud_brightness_boost_label),
-                    value = brightnessBoostPct,
+                    label = stringResource(R.string.whud_brightness_boost_day_label),
+                    value = brightnessBoostDayPct,
                     range = 100..180,
-                    valueText = "$brightnessBoostPct%",
+                    valueText = "$brightnessBoostDayPct%",
                     onValueChange = { v ->
-                        if (v != brightnessBoostPct) {
-                            brightnessBoostPct = v
-                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_BRIGHTNESS_BOOST_PCT, v) }
+                        if (v != brightnessBoostDayPct) {
+                            brightnessBoostDayPct = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_BRIGHTNESS_BOOST_DAY_PCT, v) }
                         }
                     },
                     onValueChangeFinished = {
-                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_BRIGHTNESS_BOOST_PCT, brightnessBoostPct) }
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_BRIGHTNESS_BOOST_DAY_PCT, brightnessBoostDayPct) }
+                    },
+                )
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_brightness_boost_night_label),
+                    value = brightnessBoostNightPct,
+                    range = 100..180,
+                    valueText = "$brightnessBoostNightPct%",
+                    onValueChange = { v ->
+                        if (v != brightnessBoostNightPct) {
+                            brightnessBoostNightPct = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_BRIGHTNESS_BOOST_NIGHT_PCT, v) }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_BRIGHTNESS_BOOST_NIGHT_PCT, brightnessBoostNightPct) }
                     },
                 )
                 WhudSliderRow(
@@ -445,9 +484,11 @@ fun WindshieldHudSection(
                             opacityPct = WindshieldHudConfig.getOpacityPct(ctx)
                             nightPct = WindshieldHudConfig.getNightBrightnessPct(ctx)
                             blackCrush = WindshieldHudConfig.getBlackCrush(ctx)
-                            brightnessBoostPct = WindshieldHudConfig.getBrightnessBoostPct(ctx)
+                            brightnessBoostDayPct = WindshieldHudConfig.getBrightnessBoostDayPct(ctx)
+                            brightnessBoostNightPct = WindshieldHudConfig.getBrightnessBoostNightPct(ctx)
                             edgeFadePct = WindshieldHudConfig.getEdgeFadePct(ctx)
                             WindshieldHudStreamer.pushLiveConfig(ctx)
+                            pushHudConfigViaBtIfIdle()
                         }
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center,

@@ -628,4 +628,55 @@ class TelemetryMergerTest {
         val mergedLive = TelemetryMerger.merge(car = liveDriving, cloud = cloudParked, nowMs = nowMs)
         assertEquals(true, mergedLive.drvBelt?.value)
     }
+
+    @Test
+    fun parkSnapMirrorsOpenReconcilesToFoldedWhenLocked() {
+        val nowMs = 1_750_000_000_000L
+        val parkSnap = sampleCar(
+            tsSec = (nowMs - 10 * 60_000L) / 1000L,
+            receivedAtMs = nowMs - 10 * 60_000L,
+            transport = "park_snap",
+        ).copy(
+            mirrorFold = 1, // 1 = open/unfolded; captured at screen-off before walk-away lock folded mirrors
+            locked = false,
+            screenOn = false,
+        )
+        val cloudLocked = VehicleStatusBean(
+            updateTime = nowMs - 60_000L,
+            basicVehicleStatus = BasicVehicleStatusVo(usageMode = "0", engineStatus = "engine_off"),
+            additionalVehicleStatus = AdditionalStatusVo(
+                drivingSafetyStatus = DrivingSafetyStatusVo(centralLockingStatus = "1"),
+            ),
+        )
+        val mergedLocked = TelemetryMerger.merge(car = parkSnap, cloud = cloudLocked, nowMs = nowMs)
+        assertEquals(true, mergedLocked.locked?.value)
+        assertEquals(true, mergedLocked.mirrorsFolded?.value)
+        assertEquals(FieldSource.CLOUD_LIVE, mergedLocked.mirrorsFolded?.source)
+
+        // When Cloud confirms unlocked, mirrors stay Open (false)
+        val cloudUnlocked = cloudLocked.copy(
+            additionalVehicleStatus = AdditionalStatusVo(
+                drivingSafetyStatus = DrivingSafetyStatusVo(centralLockingStatus = "0"),
+            ),
+        )
+        val mergedUnlocked = TelemetryMerger.merge(car = parkSnap, cloud = cloudUnlocked, nowMs = nowMs)
+        assertEquals(false, mergedUnlocked.locked?.value)
+        assertEquals(false, mergedUnlocked.mirrorsFolded?.value)
+        assertEquals(FieldSource.CAR_CACHED, mergedUnlocked.mirrorsFolded?.source)
+
+        // When car is live (sitting/driving inside with doors locked), mirrors Open stays Open!
+        val liveCar = sampleCar(
+            tsSec = (nowMs - 5_000L) / 1000L,
+            receivedAtMs = nowMs - 5_000L,
+            transport = "bt",
+        ).copy(
+            mirrorFold = 1,
+            locked = true,
+            gear = "D",
+        )
+        val mergedLive = TelemetryMerger.merge(car = liveCar, cloud = cloudLocked, nowMs = nowMs)
+        assertTrue(mergedLive.carIsLive)
+        assertEquals(false, mergedLive.mirrorsFolded?.value)
+        assertEquals(FieldSource.CAR_LIVE, mergedLive.mirrorsFolded?.source)
+    }
 }

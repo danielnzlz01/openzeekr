@@ -30,7 +30,7 @@
     <string name="rtd_comfort_title">Default Drive Mode: Comfort</string>
     <string name="rtd_comfort_sub">Switch to Comfort automatically once per drive when your phone connects</string>
     <string name="rtd_climate_handoff_title">Keep Smart Heat/Cool running when I get in</string>
-    <string name="rtd_climate_handoff_sub">Hands off target temperature to native car HVAC on entry so A/C stays on for your whole drive</string>
+    <string name="rtd_climate_handoff_sub">Hands off target temperature on entry with AUTO off, inner recirculation on, and seat ventilation back to Auto</string>
 
     <!-- ===== Trackers Tab ===== -->
     <string name="trackers_charging_title">Charging Tracker</string>
@@ -555,7 +555,7 @@
     <string name="whud_geom_drawer_title">Position, size &amp; zoom</string>
     <string name="whud_geom_drawer_summary_fmt">X %1$d%% · Y %2$s · %3$d×%4$d%% · %5$d%%</string>
     <string name="whud_visual_drawer_title">Opacity, night &amp; appearance</string>
-    <string name="whud_visual_drawer_summary_fmt">Opacity %1$d%% · Night %2$d%% · Boost %3$d%% · Fade %4$d%%</string>
+    <string name="whud_visual_drawer_summary_fmt">Opacity %1$d%% · Night %2$d%% · Boost %3$d/%4$d%% · Fade %5$d%%</string>
 
     <string name="aa_diag_drawer_title">Live log &amp; export</string>
     <string name="aa_diag_drawer_summary_fmt">%1$d events · tap to inspect</string>

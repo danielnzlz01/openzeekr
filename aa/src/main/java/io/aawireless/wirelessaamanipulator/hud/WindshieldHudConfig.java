@@ -33,6 +33,8 @@ public final class WindshieldHudConfig {
     public static final String KEY_NIGHT_PCT = "aa_whud_night_pct";
     public static final String KEY_BLACK_CRUSH = "aa_whud_black_crush";
     public static final String KEY_BRIGHTNESS_BOOST_PCT = "aa_whud_brightness_boost_pct";
+    public static final String KEY_BRIGHTNESS_BOOST_DAY_PCT = KEY_BRIGHTNESS_BOOST_PCT;
+    public static final String KEY_BRIGHTNESS_BOOST_NIGHT_PCT = "aa_whud_brightness_boost_night_pct";
     public static final String KEY_EDGE_FADE_PCT = "aa_whud_edge_fade_pct";
     public static final String KEY_AUTO_FADE_BLINDSPOT = "aa_whud_auto_fade_blindspot";
     public static final String KEY_ONLY_WHILE_NAV = "aa_whud_only_while_nav";
@@ -57,7 +59,9 @@ public final class WindshieldHudConfig {
     public static final int DEFAULT_OPACITY_PCT = 85;
     public static final int DEFAULT_NIGHT_PCT = 60;
     public static final int DEFAULT_BLACK_CRUSH = 55;
-    public static final int DEFAULT_BRIGHTNESS_BOOST_PCT = 130;
+    public static final int DEFAULT_BRIGHTNESS_BOOST_DAY_PCT = 130;
+    public static final int DEFAULT_BRIGHTNESS_BOOST_NIGHT_PCT = 105;
+    public static final int DEFAULT_BRIGHTNESS_BOOST_PCT = DEFAULT_BRIGHTNESS_BOOST_DAY_PCT;
     public static final int DEFAULT_EDGE_FADE_PCT = 8;
 
     public static final String CROP_SPLIT_LEFT_RAIL = "split_left_rail";
@@ -233,8 +237,17 @@ public final class WindshieldHudConfig {
         return Math.max(0, Math.min(100, prefs(ctx).getInt(KEY_BLACK_CRUSH, DEFAULT_BLACK_CRUSH)));
     }
 
+    public static int getBrightnessBoostDayPct(Context ctx) {
+        return clampBrightnessBoostPct(prefs(ctx).getInt(KEY_BRIGHTNESS_BOOST_DAY_PCT, DEFAULT_BRIGHTNESS_BOOST_DAY_PCT));
+    }
+
+    public static int getBrightnessBoostNightPct(Context ctx) {
+        return clampBrightnessBoostPct(prefs(ctx).getInt(KEY_BRIGHTNESS_BOOST_NIGHT_PCT, DEFAULT_BRIGHTNESS_BOOST_NIGHT_PCT));
+    }
+
+    /** Backwards-compatible alias for daytime brightness boost. */
     public static int getBrightnessBoostPct(Context ctx) {
-        return clampBrightnessBoostPct(prefs(ctx).getInt(KEY_BRIGHTNESS_BOOST_PCT, DEFAULT_BRIGHTNESS_BOOST_PCT));
+        return getBrightnessBoostDayPct(ctx);
     }
 
     public static int getEdgeFadePct(Context ctx) {
@@ -286,7 +299,8 @@ public final class WindshieldHudConfig {
                 .putInt(KEY_OPACITY_PCT, DEFAULT_OPACITY_PCT)
                 .putInt(KEY_NIGHT_PCT, DEFAULT_NIGHT_PCT)
                 .putInt(KEY_BLACK_CRUSH, DEFAULT_BLACK_CRUSH)
-                .putInt(KEY_BRIGHTNESS_BOOST_PCT, DEFAULT_BRIGHTNESS_BOOST_PCT)
+                .putInt(KEY_BRIGHTNESS_BOOST_DAY_PCT, DEFAULT_BRIGHTNESS_BOOST_DAY_PCT)
+                .putInt(KEY_BRIGHTNESS_BOOST_NIGHT_PCT, DEFAULT_BRIGHTNESS_BOOST_NIGHT_PCT)
                 .putInt(KEY_EDGE_FADE_PCT, DEFAULT_EDGE_FADE_PCT)
                 .apply();
     }
@@ -323,7 +337,8 @@ public final class WindshieldHudConfig {
                 opacityPct,
                 nightBrightnessPct,
                 blackCrush,
-                DEFAULT_BRIGHTNESS_BOOST_PCT,
+                DEFAULT_BRIGHTNESS_BOOST_DAY_PCT,
+                DEFAULT_BRIGHTNESS_BOOST_NIGHT_PCT,
                 edgeFadePct,
                 autoFadeOnBlindSpot,
                 onlyWhileNavigating,
@@ -371,7 +386,8 @@ public final class WindshieldHudConfig {
                 opacityPct,
                 nightBrightnessPct,
                 blackCrush,
-                DEFAULT_BRIGHTNESS_BOOST_PCT,
+                DEFAULT_BRIGHTNESS_BOOST_DAY_PCT,
+                DEFAULT_BRIGHTNESS_BOOST_NIGHT_PCT,
                 edgeFadePct,
                 autoFadeOnBlindSpot,
                 onlyWhileNavigating,
@@ -420,7 +436,60 @@ public final class WindshieldHudConfig {
                 opacityPct,
                 nightBrightnessPct,
                 blackCrush,
-                DEFAULT_BRIGHTNESS_BOOST_PCT,
+                DEFAULT_BRIGHTNESS_BOOST_DAY_PCT,
+                DEFAULT_BRIGHTNESS_BOOST_NIGHT_PCT,
+                edgeFadePct,
+                autoFadeOnBlindSpot,
+                onlyWhileNavigating,
+                showArrivalPill,
+                showCameraAlerts,
+                previewPills
+        );
+    }
+
+    /** 22-arg JSON builder overload kept for backward compatibility (single brightnessBoostPct -> day boost). */
+    public static String buildConfigJson(
+            boolean enabled,
+            String cropPreset,
+            String position,
+            String size,
+            String vertical,
+            int posXPct,
+            int posYPct,
+            int widthPct,
+            int heightPct,
+            int mapZoomPct,
+            int cropFocusYPct,
+            int mainPanXPct,
+            int opacityPct,
+            int nightBrightnessPct,
+            int blackCrush,
+            int brightnessBoostPct,
+            int edgeFadePct,
+            boolean autoFadeOnBlindSpot,
+            boolean onlyWhileNavigating,
+            boolean showArrivalPill,
+            boolean showCameraAlerts,
+            boolean previewPills
+    ) {
+        return buildConfigJson(
+                enabled,
+                cropPreset,
+                position,
+                size,
+                vertical,
+                posXPct,
+                posYPct,
+                widthPct,
+                heightPct,
+                mapZoomPct,
+                cropFocusYPct,
+                mainPanXPct,
+                opacityPct,
+                nightBrightnessPct,
+                blackCrush,
+                brightnessBoostPct,
+                DEFAULT_BRIGHTNESS_BOOST_NIGHT_PCT,
                 edgeFadePct,
                 autoFadeOnBlindSpot,
                 onlyWhileNavigating,
@@ -447,7 +516,8 @@ public final class WindshieldHudConfig {
             int opacityPct,
             int nightBrightnessPct,
             int blackCrush,
-            int brightnessBoostPct,
+            int brightnessBoostDayPct,
+            int brightnessBoostNightPct,
             int edgeFadePct,
             boolean autoFadeOnBlindSpot,
             boolean onlyWhileNavigating,
@@ -455,6 +525,8 @@ public final class WindshieldHudConfig {
             boolean showCameraAlerts,
             boolean previewPills
     ) {
+        int dayBoost = clampBrightnessBoostPct(brightnessBoostDayPct);
+        int nightBoost = clampBrightnessBoostPct(brightnessBoostNightPct);
         return "{"
                 + "\"enabled\":" + enabled
                 + ",\"cropPreset\":\"" + escapeJson(cropPreset) + "\""
@@ -471,7 +543,9 @@ public final class WindshieldHudConfig {
                 + ",\"opacityPct\":" + opacityPct
                 + ",\"nightBrightnessPct\":" + nightBrightnessPct
                 + ",\"blackCrush\":" + blackCrush
-                + ",\"brightnessBoostPct\":" + clampBrightnessBoostPct(brightnessBoostPct)
+                + ",\"brightnessBoostPct\":" + dayBoost
+                + ",\"brightnessBoostDayPct\":" + dayBoost
+                + ",\"brightnessBoostNightPct\":" + nightBoost
                 + ",\"edgeFadePct\":" + edgeFadePct
                 + ",\"autoFadeOnBlindSpot\":" + autoFadeOnBlindSpot
                 + ",\"onlyWhileNavigating\":" + onlyWhileNavigating
@@ -499,7 +573,8 @@ public final class WindshieldHudConfig {
                 getOpacityPct(ctx),
                 getNightBrightnessPct(ctx),
                 getBlackCrush(ctx),
-                getBrightnessBoostPct(ctx),
+                getBrightnessBoostDayPct(ctx),
+                getBrightnessBoostNightPct(ctx),
                 getEdgeFadePct(ctx),
                 false,
                 false,

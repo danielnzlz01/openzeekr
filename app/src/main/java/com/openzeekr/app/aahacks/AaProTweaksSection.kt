@@ -40,7 +40,6 @@ fun AaProTweaksSection(
     val ctx = LocalContext.current
     val prefs = remember(ctx) { ctx.getSharedPreferences(AaHacksConfig.PREFS, Context.MODE_PRIVATE) }
     var unlockDriving by remember { mutableStateOf(AaHacksConfig.isUnlockDrivingEnabled(ctx)) }
-    var expAa18Probe by remember { mutableStateOf(AaHacksConfig.isExperimentalAa18ProbeEnabled(ctx)) }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         WindshieldHudSection()
@@ -55,65 +54,31 @@ fun AaProTweaksSection(
                         prefs.edit().putBoolean(AaHacksConfig.KEY_UNLOCK_DRIVING, on).apply()
                     },
                 )
-                StudioSwitchRow(
-                    title = stringResource(R.string.aa_hacks_exp_aa18_probe_title),
-                    subtitle = stringResource(R.string.aa_hacks_exp_aa18_probe_sub),
-                    checked = expAa18Probe,
-                    onCheckedChange = { on ->
-                        expAa18Probe = on
-                        prefs.edit().putBoolean(AaHacksConfig.KEY_EXPERIMENTAL_AA18_PROBE, on).apply()
-                    },
-                )
             }
         } else {
             CockpitCard {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.aa_hacks_unlock_driving_title),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = Brand.text,
-                            )
-                            Text(
-                                text = stringResource(R.string.aa_hacks_unlock_driving_sub),
-                                fontSize = 11.sp,
-                                color = Brand.muted,
-                            )
-                        }
-                        Switch(
-                            checked = unlockDriving,
-                            onCheckedChange = { on ->
-                                unlockDriving = on
-                                prefs.edit().putBoolean(AaHacksConfig.KEY_UNLOCK_DRIVING, on).apply()
-                            },
-                            colors = brandSwitchColors(),
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.aa_hacks_unlock_driving_title),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Brand.text,
+                        )
+                        Text(
+                            text = stringResource(R.string.aa_hacks_unlock_driving_sub),
+                            fontSize = 11.sp,
+                            color = Brand.muted,
                         )
                     }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.aa_hacks_exp_aa18_probe_title),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = Brand.text,
-                            )
-                            Text(
-                                text = stringResource(R.string.aa_hacks_exp_aa18_probe_sub),
-                                fontSize = 11.sp,
-                                color = Brand.muted,
-                            )
-                        }
-                        Switch(
-                            checked = expAa18Probe,
-                            onCheckedChange = { on ->
-                                expAa18Probe = on
-                                prefs.edit().putBoolean(AaHacksConfig.KEY_EXPERIMENTAL_AA18_PROBE, on).apply()
-                            },
-                            colors = brandSwitchColors(),
-                        )
-                    }
+                    Switch(
+                        checked = unlockDriving,
+                        onCheckedChange = { on ->
+                            unlockDriving = on
+                            prefs.edit().putBoolean(AaHacksConfig.KEY_UNLOCK_DRIVING, on).apply()
+                        },
+                        colors = brandSwitchColors(),
+                    )
                 }
             }
         }

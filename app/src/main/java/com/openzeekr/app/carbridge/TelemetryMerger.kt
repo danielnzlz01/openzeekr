@@ -652,6 +652,22 @@ object TelemetryMerger {
             carOnly(car?.btBridge)
         }
 
+        val resolvedLocked = hybrid(car?.locked, cloudLocked)
+        val resolvedMirrorsFolded = run {
+            // On Zeekr 7X, exterior lock automatically folds side mirrors, but park_snap is
+            // captured at screen-off BEFORE walk-away lock finishes (so car.mirrorsFolded is
+            // still false/"Open"). Reconcile to Folded whenever parked (!carIsLive) and locked.
+            if (car != null && !carIsLive && resolvedLocked?.value == true && car.mirrorsFolded != true) {
+                if (cloudLocked == true && cloud != null) {
+                    SourcedValue(true, FieldSource.CLOUD_LIVE, cloudTsMs)
+                } else {
+                    SourcedValue(true, FieldSource.CAR_CACHED, carTsMs)
+                }
+            } else {
+                carOnly(car?.mirrorsFolded)
+            }
+        }
+
         return MergedTelemetry(
             carStatus = car,
             carTimestampMs = carTsMs,
@@ -662,7 +678,7 @@ object TelemetryMerger {
             cloudTimestampMs = cloudTsMs,
             cloudAvailable = cloud != null,
             // Security & Access
-            locked = hybrid(car?.locked, cloudLocked),
+            locked = resolvedLocked,
             sentry = resolvedSentry,
             valetActive = carOnly(car?.valetActive),
             ign = hybrid(car?.ign, cloudIgn),
@@ -689,7 +705,7 @@ object TelemetryMerger {
             } else {
                 hybrid(carChargePortState, cloudChargePortState)
             },
-            mirrorsFolded = carOnly(car?.mirrorsFolded),
+            mirrorsFolded = resolvedMirrorsFolded,
             // Windows & Sunshade
             shadePct = hybrid(car?.shadePct, cloudShadePct),
             winFL = hybrid(car?.winFL, cloudWinFL),
