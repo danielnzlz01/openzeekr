@@ -591,4 +591,39 @@ object CarBtBridgeClient {
         if (!reply.ok || reply.message.isBlank()) return null
         return reply.message
     }
+
+    /** Builds a `cmd: "hud_cfg"` payload carrying a serialized `WindshieldHudConfig` JSON object. */
+    internal fun buildHudConfigJson(
+        hudConfigJson: String,
+        reqId: String = SentryNtfyClient.newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): String {
+        val parsedCfg = runCatching { json.parseToJsonElement(hudConfigJson).jsonObject }.getOrNull()
+        return buildJsonObject {
+            put("cmd", "hud_cfg")
+            put("reqId", reqId)
+            put("ts", nowSec)
+            if (parsedCfg != null) {
+                put("config", parsedCfg)
+            } else {
+                put("configJson", hudConfigJson)
+            }
+        }.toString()
+    }
+
+    /**
+     * Pushes live Windshield AR-HUD settings over local Bluetooth RFCOMM (`cmd: "hud_cfg"`).
+     * Enables live slider updates for the car's Experimental HUD Screen Mirror even when AA TCP 19783 is idle.
+     */
+    suspend fun sendHudConfig(
+        context: Context,
+        topic: String,
+        hudConfigJson: String,
+        reqId: String = SentryNtfyClient.newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Boolean {
+        val payload = buildHudConfigJson(hudConfigJson, reqId, nowSec)
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 5_000L) ?: return false
+        return reply.ok
+    }
 }

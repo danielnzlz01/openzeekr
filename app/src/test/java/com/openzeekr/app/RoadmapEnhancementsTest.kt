@@ -665,18 +665,10 @@ class RoadmapEnhancementsTest {
     }
 
     @Test
-    fun aaStarterExperimentalProbeIntentConstantsAreValid() {
+    fun aaStarterLegacyConstantsAndDualHudBoostWithBtHudCfgAreValid() {
         assertEquals(
             "com.google.android.projection.gearhead",
             io.aawireless.wirelessaamanipulator.helpers.AAStarter.GEARHEAD_PKG,
-        )
-        assertEquals(
-            "com.google.android.projection.gearhead.START_WIRELESS_PROJECTION",
-            io.aawireless.wirelessaamanipulator.helpers.AAStarter.ACTION_START_WIRELESS_PROJECTION,
-        )
-        assertEquals(
-            "com.google.android.apps.auto.wireless.bluetooth.WifiBluetoothReceiver",
-            io.aawireless.wirelessaamanipulator.helpers.AAStarter.CLS_WIFI_BT_RECEIVER,
         )
         assertEquals(
             "com.google.android.apps.auto.wireless.setup.receiver.wirelessstartup.START",
@@ -686,15 +678,30 @@ class RoadmapEnhancementsTest {
             "com.google.android.apps.auto.wireless.setup.receiver.WirelessStartupReceiver",
             io.aawireless.wirelessaamanipulator.helpers.AAStarter.CLS_LEGACY_RECEIVER,
         )
-        assertEquals(
-            "aa_experimental_aa18_bt_probe",
-            io.aawireless.wirelessaamanipulator.hud.AaHacksConfig.KEY_EXPERIMENTAL_AA18_PROBE,
+
+        val hudJson = io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.buildConfigJson(
+            true,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.CROP_SPLIT_LEFT_RAIL,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.POS_CENTER,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.SIZE_MEDIUM,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.VERT_MIDDLE,
+            50, -20, 100, 80, 100, 72, 50,
+            85, 60, 55, 160, 112, 8,
+            false, false, false, false, false,
         )
-        assertEquals(3_000, io.aawireless.wirelessaamanipulator.helpers.AAStarter.EXP_PROBE_LEGACY_DELAY_MS)
-        assertEquals(8_000, io.aawireless.wirelessaamanipulator.helpers.simulators.CarSimulator.EXP_6288_PROBE_TIMEOUT_MS)
-        assertEquals(3_000, io.aawireless.wirelessaamanipulator.helpers.simulators.CarSimulator.EXP_6288_LEGACY_DELAY_MS)
-        assertEquals(2_500, io.aawireless.wirelessaamanipulator.helpers.simulators.CarSimulator.EXP_6288_HELLO_TIMEOUT_MS)
-        assertEquals(4, io.aawireless.wirelessaamanipulator.helpers.simulators.CarSimulator.EXP_6288_MAX_ACCEPTS)
+        assertTrue(hudJson.contains("\"brightnessBoostPct\":160"))
+        assertTrue(hudJson.contains("\"brightnessBoostDayPct\":160"))
+        assertTrue(hudJson.contains("\"brightnessBoostNightPct\":112"))
+
+        val btCmd = com.openzeekr.app.carbridge.CarBtBridgeClient.buildHudConfigJson(
+            hudConfigJson = hudJson,
+            reqId = "hc_42",
+            nowSec = 1_765_000_000L,
+        )
+        assertTrue(btCmd.contains("\"cmd\":\"hud_cfg\""))
+        assertTrue(btCmd.contains("\"reqId\":\"hc_42\""))
+        assertTrue(btCmd.contains("\"brightnessBoostDayPct\":160"))
+        assertTrue(btCmd.contains("\"brightnessBoostNightPct\":112"))
     }
 
     @Test

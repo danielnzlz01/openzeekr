@@ -30,7 +30,7 @@
     <string name="rtd_comfort_title">Modo de manejo por defecto: Comfort</string>
     <string name="rtd_comfort_sub">Cambia a Comfort automáticamente una vez por viaje al conectar tu teléfono</string>
     <string name="rtd_climate_handoff_title">Mantener Clima Inteligente al subir</string>
-    <string name="rtd_climate_handoff_sub">Transfiere la temperatura objetivo al clima del coche para mantenerlo encendido todo el trayecto</string>
+    <string name="rtd_climate_handoff_sub">Transfiere la temperatura objetivo al subir sin modo AUTO, con recirculación interior y ventilación de asiento en Auto</string>
 
     <!-- ===== Pestaña Registros ===== -->
     <string name="trackers_charging_title">Registro de carga</string>
@@ -555,7 +555,7 @@
     <string name="whud_geom_drawer_title">Posición, tamaño y zoom</string>
     <string name="whud_geom_drawer_summary_fmt">X %1$d%% · Y %2$s · %3$d×%4$d%% · %5$d%%</string>
     <string name="whud_visual_drawer_title">Opacidad, noche y apariencia</string>
-    <string name="whud_visual_drawer_summary_fmt">Opacidad %1$d%% · Noche %2$d%% · Brillo %3$d%% · Borde %4$d%%</string>
+    <string name="whud_visual_drawer_summary_fmt">Opacidad %1$d%% · Noche %2$d%% · Brillo %3$d/%4$d%% · Borde %5$d%%</string>
 
     <string name="aa_diag_drawer_title">Registro en vivo y exportar</string>
     <string name="aa_diag_drawer_summary_fmt">%1$d eventos · toca para ver</string>

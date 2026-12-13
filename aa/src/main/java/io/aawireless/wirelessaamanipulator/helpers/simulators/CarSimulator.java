@@ -66,34 +66,11 @@ public class CarSimulator extends AASimulator{
      * is reversed. We keep the loopback link self-clearing via a proactive close on drop/silence.
      */
     private final boolean useHeadUnitServer;
-    private final boolean experimentalAa18Probe;
-    private volatile boolean activeDhu5277;
     /** How long to keep trying to reach 5277 (the user may start the server after us). */
     private static final long HUS_CONNECT_TIMEOUT_MS = 90_000;
     private static final long HUS_RETRY_INTERVAL_MS  = 1_000;
-    /** Probe window (ms) on 127.0.0.1:6288 before automatically falling back to DHU 5277. */
-    public static final int EXP_6288_PROBE_TIMEOUT_MS = 8_000;
-    /** Delay (ms) before firing WirelessStartupReceiver if WifiBluetoothReceiver alone did not connect. */
-    public static final int EXP_6288_LEGACY_DELAY_MS =
-            io.aawireless.wirelessaamanipulator.helpers.AAStarter.EXP_PROBE_LEGACY_DELAY_MS;
-    /** Per-socket timeout (ms) waiting for Gearhead's Phone Hello on an experimental 6288 accept. */
-    public static final int EXP_6288_HELLO_TIMEOUT_MS = 2_500;
-    /** Maximum accepted sockets on 6288 during the 8s probe window (handles TCP reachability probes). */
-    public static final int EXP_6288_MAX_ACCEPTS = 4;
 
     private static final byte[] CAR_HELLO_PACKET = new byte[]{0, 3, 0, 6, 0, 1, 0, 4, 0, 1};
-
-    private static final class ProbeHandshakeResult {
-        final java.net.Socket socket;
-        final InOutStream stream;
-        final byte[] phoneHello;
-
-        ProbeHandshakeResult(java.net.Socket socket, InOutStream stream, byte[] phoneHello) {
-            this.socket = socket;
-            this.stream = stream;
-            this.phoneHello = phoneHello;
-        }
-    }
 
     public boolean hasAccepted() { return accepted; }
     public boolean isHeadUnitServerMode() { return useHeadUnitServer; }
@@ -105,13 +82,8 @@ public class CarSimulator extends AASimulator{
         isDummyBattery=prefs.getBoolean("dummy_battery",false);
         this.useHeadUnitServer =
                 io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.needsHeadUnitServer(other.getContext());
-        this.experimentalAa18Probe = this.useHeadUnitServer
-                && io.aawireless.wirelessaamanipulator.hud.AaHacksConfig.isExperimentalAa18ProbeEnabled(other.getContext());
-        this.activeDhu5277 = this.useHeadUnitServer && !this.experimentalAa18Probe;
         String ghVer = io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.getVersionName(other.getContext());
-        String modeDesc = !useHeadUnitServer
-                ? "Legacy 6288"
-                : (experimentalAa18Probe ? "Exp 6288->5277" : "DHU 5277");
+        String modeDesc = useHeadUnitServer ? "DHU 5277" : "Legacy 6288";
         Log.d(TAG, "gearhead versionName=" + ghVer + " -> " + modeDesc);
         io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Gearhead " + ghVer + " -> " + modeDesc);
     }
@@ -132,139 +104,6 @@ public class CarSimulator extends AASimulator{
             }
         }
         return bound;
-    }
-
-    /**
-     * Experimental AA 18.x Probe v2:
-     * <ol>
-     *   <li>Binds {@code 127.0.0.1:6288} and keeps {@code ServerSocket} open across the 8 s window.</li>
-     *   <li>Fires {@code WifiBluetoothReceiver} ALONE first (loopback-only, no app-private carWifi
-     *       extra), and only fires {@code WirelessStartupReceiver} at +3 s if no socket connected.</li>
-     *   <li>Accepts up to {@value #EXP_6288_MAX_ACCEPTS} connections in a loop, running
-     *       {@code Car Hello -> Phone Hello} inside the helper so an early EOF/reachability probe
-     *       on socket #1 cleanly falls through to socket #2.</li>
-     *   <li>Returns {@code null} on any failure/timeout so {@link #run()} immediately falls back
-     *       to DHU {@code 5277} inside the same session.</li>
-     * </ol>
-     */
-    private ProbeHandshakeResult tryExperimental6288Probe() {
-        long readyDeadline = System.currentTimeMillis() + 15_000;
-        while (MainTaskService.running && !isInterrupted() && System.currentTimeMillis() < readyDeadline) {
-            if (other.getCarNetwork() != null && other.isPhoneready()) {
-                break;
-            }
-            try {
-                Thread.sleep(100);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return null;
-            }
-        }
-        if (!MainTaskService.running || isInterrupted()) return null;
-
-        ServerSocket probeSrv = null;
-        final java.util.concurrent.atomic.AtomicBoolean anyAccepted =
-                new java.util.concurrent.atomic.AtomicBoolean(false);
-        try {
-            probeSrv = new ServerSocket();
-            probeSrv.setReuseAddress(true);
-            probeSrv.bind(new InetSocketAddress(6288));
-            serverSocket = probeSrv;
-            bound = true;
-            long probeDeadline = System.currentTimeMillis() + EXP_6288_PROBE_TIMEOUT_MS;
-            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim",
-                    "Exp probe v2: bound 127.0.0.1:6288 (8s multi-accept window)");
-
-            final android.content.Context appCtx = other.getContext();
-            final android.bluetooth.BluetoothDevice carDev = other.getTargetBluetoothDevice();
-            io.aawireless.wirelessaamanipulator.helpers.AAStarter.sendWifiBluetoothProbe(
-                    appCtx, carDev, true);
-
-            final ServerSocket srvRef = probeSrv;
-            Thread legacyFallbackNudge = new Thread(() -> {
-                try {
-                    Thread.sleep(EXP_6288_LEGACY_DELAY_MS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    return;
-                }
-                if (!anyAccepted.get() && MainTaskService.running
-                        && serverSocket == srvRef && !srvRef.isClosed()) {
-                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim",
-                            "Exp probe v2: no connect after 3s -> trying WirelessStartupReceiver");
-                    io.aawireless.wirelessaamanipulator.helpers.AAStarter.sendLegacyStartupProbe(
-                            appCtx, true);
-                }
-            }, "aa-exp-probe-legacy-nudge");
-            legacyFallbackNudge.setDaemon(true);
-            legacyFallbackNudge.start();
-
-            int attempt = 0;
-            while (MainTaskService.running && !isInterrupted() && attempt < EXP_6288_MAX_ACCEPTS) {
-                long remaining = probeDeadline - System.currentTimeMillis();
-                if (remaining <= 0) {
-                    break;
-                }
-                probeSrv.setSoTimeout((int) Math.min(Integer.MAX_VALUE, Math.max(100L, remaining)));
-                java.net.Socket s;
-                try {
-                    s = probeSrv.accept();
-                } catch (java.net.SocketTimeoutException ste) {
-                    break;
-                }
-                attempt++;
-                anyAccepted.set(true);
-                String peer = s.getRemoteSocketAddress() != null
-                        ? s.getRemoteSocketAddress().toString() : "unknown";
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim",
-                        "Exp probe v2 ACCEPTED #" + attempt + " from " + peer + " on 127.0.0.1:6288");
-
-                InOutStream ios = null;
-                try {
-                    s.setTcpNoDelay(true);
-                    long remForHello = probeDeadline - System.currentTimeMillis();
-                    int helloTimeout = (int) Math.min(EXP_6288_HELLO_TIMEOUT_MS, Math.max(500L, remForHello));
-                    s.setSoTimeout(helloTimeout);
-                    ios = new InOutStream(s);
-                    ios.setNamedstring(TAG);
-                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim",
-                            "Exp probe v2 #" + attempt + ": sending Car Hello");
-                    ios.write(CAR_HELLO_PACKET, 500);
-                    byte[] phoneHello = ios.readraw();
-                    if (phoneHello != null && phoneHello.length > 0) {
-                        try { s.setSoTimeout(0); } catch (Exception ignored) {}
-                        io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim",
-                                "Exp probe v2 #" + attempt + ": Phone Hello OK (" + phoneHello.length + "B)");
-                        return new ProbeHandshakeResult(s, ios, phoneHello);
-                    }
-                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim",
-                            "Exp probe v2 #" + attempt + " (" + peer + "): empty Phone Hello -> keeping 6288 open");
-                } catch (Exception handshakeErr) {
-                    String why = io.aawireless.wirelessaamanipulator.status.AaDiagLog.summarizeThrowable(handshakeErr);
-                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim",
-                            "Exp probe v2 #" + attempt + " (" + peer + ") closed before Phone Hello (" + why
-                                    + ") -> keeping 6288 open");
-                }
-                if (ios != null) {
-                    try { ios.close(); } catch (Exception ignored) {}
-                }
-                try { s.close(); } catch (Exception ignored) {}
-            }
-            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim",
-                    "Exp probe v2 ended (accepts=" + attempt + ") -> falling back to DHU 5277");
-            return null;
-        } catch (Exception e) {
-            io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("CarSim",
-                    "Exp probe v2 error on 6288 -> falling back to DHU 5277", e);
-            return null;
-        } finally {
-            if (probeSrv != null) {
-                try { probeSrv.close(); } catch (Exception ignored) {}
-            }
-            if (serverSocket == probeSrv) {
-                serverSocket = null;
-            }
-        }
     }
 
     /**
@@ -343,7 +182,7 @@ public class CarSimulator extends AASimulator{
 
     @Override
     protected boolean alwaysAbortiveClose() {
-        return activeDhu5277;
+        return useHeadUnitServer;
     }
 
     @Override
@@ -351,7 +190,7 @@ public class CarSimulator extends AASimulator{
         try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
         try {
             if (inoutstream != null) {
-                if (activeDhu5277) inoutstream.closeAbortive(); else inoutstream.close();
+                if (useHeadUnitServer) inoutstream.closeAbortive(); else inoutstream.close();
             }
         } catch (Exception ignored) {}
         super.stopself();
@@ -365,7 +204,7 @@ public class CarSimulator extends AASimulator{
         if (inoutstream != null) {
             Log.d(TAG, "closeGearheadLink: proactively closing gearhead link");
             try {
-                if (activeDhu5277) inoutstream.closeAbortive(); else inoutstream.close();
+                if (useHeadUnitServer) inoutstream.closeAbortive(); else inoutstream.close();
             } catch (Exception ignored) {}
         }
     }
@@ -380,54 +219,17 @@ public class CarSimulator extends AASimulator{
         // inoutstream (otherwise the open 5277 socket leaks and wedges gearhead's DHU accept-loop).
         java.net.Socket socket = null;
         try {
-            boolean tlsCompletedOnProbe = false;
             if (useHeadUnitServer) {
-                ProbeHandshakeResult probeRes = null;
-                if (experimentalAa18Probe) {
-                    probeRes = tryExperimental6288Probe();
+                // AA > 17.3: connect OUT to gearhead's DHU head-unit server on 5277.
+                socket = connectHeadUnitServer();
+                if (socket == null) {
+                    bindFailed = true; // release awaitBound()
+                    throw new java.io.IOException("head unit server (5277) not reachable");
                 }
-                if (probeRes != null) {
-                    socket = probeRes.socket;
-                    inoutstream = probeRes.stream;
-                    activeDhu5277 = false;
-                    bound = true;
-                    accepted = true;
-                    io.aawireless.wirelessaamanipulator.status.AppStatus.clearAdvice();
-                    Log.w(TAG, "Read phone hello (exp probe v2): " + Util.bytesToHex(probeRes.phoneHello));
-                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim",
-                            "Exp probe v2: Read Phone Hello (" + probeRes.phoneHello.length + "B) -> starting Gearhead TLS");
-                    try {
-                        SSLEngine probeEngine = sslEngineBuilder.Builder(other.getContext(), "keystore");
-                        ssl = new NioSSL(probeEngine, inoutstream, true, TAG);
-                        io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim",
-                                "Exp probe v2: Gearhead TLS handshake complete on 6288!");
-                        tlsCompletedOnProbe = true;
-                    } catch (Exception probeTlsErr) {
-                        String why = io.aawireless.wirelessaamanipulator.status.AaDiagLog.summarizeThrowable(probeTlsErr);
-                        io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim",
-                                "Exp probe v2 TLS failed on 6288 (" + why + ") -> falling back to DHU 5277");
-                        try { inoutstream.close(); } catch (Exception ignored) {}
-                        try { socket.close(); } catch (Exception ignored) {}
-                        inoutstream = null;
-                        socket = null;
-                        ssl = null;
-                        accepted = false;
-                    }
-                }
-                if (!tlsCompletedOnProbe) {
-                    activeDhu5277 = true;
-                    // AA > 17.3: connect OUT to gearhead's DHU head-unit server on 5277.
-                    socket = connectHeadUnitServer();
-                    if (socket == null) {
-                        bindFailed = true; // release awaitBound()
-                        throw new java.io.IOException("head unit server (5277) not reachable");
-                    }
-                    bound = true;
-                    accepted = true; // we're in - treat as accepted (no broadcast/nudge needed)
-                    io.aawireless.wirelessaamanipulator.status.AppStatus.clearAdvice();
-                }
+                bound = true;
+                accepted = true; // we're in - treat as accepted (no broadcast/nudge needed)
+                io.aawireless.wirelessaamanipulator.status.AppStatus.clearAdvice();
             } else {
-                activeDhu5277 = false;
                 serverSocket = new ServerSocket();
                 serverSocket.setReuseAddress(true);
                 try {
@@ -443,40 +245,38 @@ public class CarSimulator extends AASimulator{
                 io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Accepted Gearhead on 6288");
             }
 
-            if (!tlsCompletedOnProbe) {
-                Log.d(TAG,"CarSimulator accepted connection, socket is: "+socket);
-                inoutstream=new InOutStream(socket);
-                inoutstream.setNamedstring(TAG);
+            Log.d(TAG,"CarSimulator accepted connection, socket is: "+socket);
+            inoutstream=new InOutStream(socket);
+            inoutstream.setNamedstring(TAG);
 
-                SSLEngine engine = sslEngineBuilder.Builder(other.getContext(),"keystore");
-                Log.w(TAG, "Send Car hello: ");
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Sending Car Hello to Gearhead");
-                if (activeDhu5277) {
-                    try { socket.setSoTimeout(6000); } catch (Exception ignored) {}
-                }
-                inoutstream.write(CAR_HELLO_PACKET, 500);
-                //00 03 00 06 00 01 00 04 00 01
-
-                byte[] data;
-                try {
-                    data = inoutstream.readraw();
-                } catch (java.net.SocketTimeoutException ste) {
-                    if (activeDhu5277) {
-                        io.aawireless.wirelessaamanipulator.status.AppStatus.setAdvice(
-                                "Head unit server (5277) accepted TCP but did not reply — in Android Auto Developer settings tap Stop then Start head unit server (and set Android Auto battery to Unrestricted).");
-                    }
-                    throw ste;
-                }
-                if (activeDhu5277) {
-                    try { socket.setSoTimeout(10000); } catch (Exception ignored) {}
-                }
-                Log.w(TAG, "Read phone hello: "+ Util.bytesToHex(data));
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Read Phone Hello (" + (data != null ? data.length : 0) + "B) -> starting Gearhead TLS");
-
-                Log.w(TAG, "Phone hello: ");
-                ssl = new NioSSL(engine, inoutstream, true, TAG);
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Gearhead TLS handshake complete");
+            SSLEngine engine = sslEngineBuilder.Builder(other.getContext(),"keystore");
+            Log.w(TAG, "Send Car hello: ");
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Sending Car Hello to Gearhead");
+            if (useHeadUnitServer) {
+                try { socket.setSoTimeout(6000); } catch (Exception ignored) {}
             }
+            inoutstream.write(CAR_HELLO_PACKET, 500);
+            //00 03 00 06 00 01 00 04 00 01
+
+            byte[] data;
+            try {
+                data = inoutstream.readraw();
+            } catch (java.net.SocketTimeoutException ste) {
+                if (useHeadUnitServer) {
+                    io.aawireless.wirelessaamanipulator.status.AppStatus.setAdvice(
+                            "Head unit server (5277) accepted TCP but did not reply — in Android Auto Developer settings tap Stop then Start head unit server (and set Android Auto battery to Unrestricted).");
+                }
+                throw ste;
+            }
+            if (useHeadUnitServer) {
+                try { socket.setSoTimeout(10000); } catch (Exception ignored) {}
+            }
+            Log.w(TAG, "Read phone hello: "+ Util.bytesToHex(data));
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Read Phone Hello (" + (data != null ? data.length : 0) + "B) -> starting Gearhead TLS");
+
+            Log.w(TAG, "Phone hello: ");
+            ssl = new NioSSL(engine, inoutstream, true, TAG);
+            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Gearhead TLS handshake complete");
 
             other.setphoneSSL(ssl);
             linkSsl = ssl;   // enables a proper ByeBye to gearhead on shutdown
@@ -571,12 +371,12 @@ public class CarSimulator extends AASimulator{
             try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
             try {
                 if (inoutstream != null) {
-                    if (activeDhu5277) inoutstream.closeAbortive(); else inoutstream.close();
+                    if (useHeadUnitServer) inoutstream.closeAbortive(); else inoutstream.close();
                 }
             } catch (Exception ignored) {}
             try {
                 if (socket != null && !socket.isClosed()) {
-                    if (activeDhu5277) {
+                    if (useHeadUnitServer) {
                         try { socket.setSoLinger(true, 0); } catch (Exception ignored) {}
                     }
                     socket.close();
