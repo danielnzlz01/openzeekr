@@ -64,7 +64,9 @@
     <!-- Phase E: Windshield AR-HUD ("Dream Setup") -->
     <string name="whud_header">AR-HUD Parabrisas (Mapa Waze)</string>
     <string name="whud_header_sub">Proyecta el mapa oscuro limpio de Waze por Wi-Fi AA 5 GHz a Zeekr Shortcut en Display 3.</string>
+    <string name="whud_header_sub_bt_mirror">Ajusta el espejo HUD experimental de Zeekr Shortcut en vivo por Bluetooth (funciona con Android Auto normal).</string>
     <string name="whud_status_off">Apagado</string>
+    <string name="whud_status_bt_mirror">Espejo BT</string>
     <string name="whud_status_no_token">Falta ntfy</string>
     <string name="whud_status_waiting_aa">Esperando AA</string>
     <string name="whud_status_connecting">Conectando…</string>

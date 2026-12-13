@@ -130,7 +130,11 @@ internal fun StudioAndroidAuto(s: StudioAaState, a: StudioAaActions, modifier: M
             }
         }
 
-        // The feature's settings: only while it is on (streamlined for Windshield AR-HUD Waze).
+        // Windshield AR-HUD controls stay visible even when AA Enhancement is OFF so sliders
+        // live-tune Zeekr Shortcut's Experimental HUD Screen Mirror over Bluetooth.
+        com.openzeekr.app.aahacks.WindshieldHudSection(aaEnhancementEnabled = s.enabled)
+
+        // AA-proxy-only tweaks & diagnostic log: only while AA Enhancement is on.
         if (s.enabled) {
             com.openzeekr.app.aahacks.AaProTweaksSection()
         }

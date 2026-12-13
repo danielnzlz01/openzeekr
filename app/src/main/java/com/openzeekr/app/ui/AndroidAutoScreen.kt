@@ -246,6 +246,8 @@ fun AndroidAutoScreen(deps: Deps, modifier: Modifier = Modifier) {
             }
         }
 
+        com.openzeekr.app.aahacks.WindshieldHudSection(aaEnhancementEnabled = enabled)
+
         if (enabled) {
             com.openzeekr.app.aahacks.AaProTweaksSection()
         }
