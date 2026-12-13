@@ -42,7 +42,6 @@ fun AaProTweaksSection(
     var unlockDriving by remember { mutableStateOf(AaHacksConfig.isUnlockDrivingEnabled(ctx)) }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        WindshieldHudSection()
         if (Brand.isStudio) {
             StudioCard {
                 StudioSwitchRow(

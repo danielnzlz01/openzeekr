@@ -61,6 +61,7 @@ import kotlin.math.roundToInt
 @Composable
 fun WindshieldHudSection(
     modifier: Modifier = Modifier,
+    aaEnhancementEnabled: Boolean = true,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -88,7 +89,7 @@ fun WindshieldHudSection(
     val lastPushAtMs = remember { longArrayOf(0L) }
     val btPushJob = remember { arrayOfNulls<Job>(1) }
 
-    LaunchedEffect(enabled) {
+    LaunchedEffect(enabled, aaEnhancementEnabled) {
         hasToken = AaHacksBridge.syncWindshieldAuthToken(ctx)
         while (true) {
             statusCode = WindshieldHudStreamer.getStatusCode()
@@ -126,6 +127,11 @@ fun WindshieldHudSection(
     }
 
     val (pillLabel, pillColor) = when {
+        !aaEnhancementEnabled -> if (!hasToken) {
+            stringResource(R.string.whud_status_no_token) to Brand.energy
+        } else {
+            stringResource(R.string.whud_status_bt_mirror) to Brand.accent
+        }
         !enabled -> stringResource(R.string.whud_status_off) to Brand.muted
         !hasToken || statusCode == WindshieldHudStreamer.STATUS_NO_TOKEN ->
             stringResource(R.string.whud_status_no_token) to Brand.energy
@@ -138,21 +144,25 @@ fun WindshieldHudSection(
         else -> stringResource(R.string.whud_status_waiting_aa) to Brand.muted
     }
 
-    val content: @Composable () -> Unit = {
-        WhudSwitchRow(
-            title = stringResource(R.string.whud_enable_title),
-            subtitle = stringResource(R.string.whud_enable_sub),
-            checked = enabled,
-            onCheckedChange = { on ->
-                enabled = on
-                if (on) {
-                    hasToken = AaHacksBridge.syncWindshieldAuthToken(ctx)
-                }
-                applyAndPushImmediate { putBoolean(WindshieldHudConfig.KEY_ENABLED, on) }
-            },
-        )
+    val showControls = enabled || !aaEnhancementEnabled
 
-        if (enabled) {
+    val content: @Composable () -> Unit = {
+        if (aaEnhancementEnabled) {
+            WhudSwitchRow(
+                title = stringResource(R.string.whud_enable_title),
+                subtitle = stringResource(R.string.whud_enable_sub),
+                checked = enabled,
+                onCheckedChange = { on ->
+                    enabled = on
+                    if (on) {
+                        hasToken = AaHacksBridge.syncWindshieldAuthToken(ctx)
+                    }
+                    applyAndPushImmediate { putBoolean(WindshieldHudConfig.KEY_ENABLED, on) }
+                },
+            )
+        }
+
+        if (showControls) {
             if (!hasToken) {
                 Text(
                     text = stringResource(R.string.whud_no_token_hint),
@@ -162,7 +172,7 @@ fun WindshieldHudSection(
                 )
             }
 
-            if (Brand.isStudio) StudioDivider()
+            if (Brand.isStudio && aaEnhancementEnabled) StudioDivider()
 
             val posYStr = "${if (posYPct > 0) "+" else ""}$posYPct%"
             val geomSummary = stringResource(
@@ -179,15 +189,17 @@ fun WindshieldHudSection(
                 summary = geomSummary,
                 defaultExpanded = false,
             ) {
-                WhudSwitchRow(
-                    title = stringResource(R.string.whud_widescreen_title),
-                    subtitle = stringResource(R.string.whud_widescreen_sub),
-                    checked = widescreenCluster,
-                    onCheckedChange = { on ->
-                        widescreenCluster = on
-                        prefs.edit().putBoolean(WindshieldHudConfig.KEY_WIDESCREEN_CLUSTER, on).apply()
-                    },
-                )
+                if (aaEnhancementEnabled) {
+                    WhudSwitchRow(
+                        title = stringResource(R.string.whud_widescreen_title),
+                        subtitle = stringResource(R.string.whud_widescreen_sub),
+                        checked = widescreenCluster,
+                        onCheckedChange = { on ->
+                            widescreenCluster = on
+                            prefs.edit().putBoolean(WindshieldHudConfig.KEY_WIDESCREEN_CLUSTER, on).apply()
+                        },
+                    )
+                }
 
                 // Quick 1-tap Display 3 visible-glass 1:1 geometry presets
                 Row(
@@ -504,6 +516,10 @@ fun WindshieldHudSection(
         }
     }
 
+    val headerSub = stringResource(
+        if (aaEnhancementEnabled) R.string.whud_header_sub else R.string.whud_header_sub_bt_mirror,
+    )
+
     if (Brand.isStudio) {
         StudioCard(modifier) {
             Row(
@@ -514,7 +530,7 @@ fun WindshieldHudSection(
                 Column(Modifier.weight(1f)) {
                     StudioCardTitle(
                         stringResource(R.string.whud_header),
-                        stringResource(R.string.whud_header_sub),
+                        headerSub,
                     )
                 }
                 StudioPill(text = pillLabel, color = pillColor)
@@ -536,7 +552,7 @@ fun WindshieldHudSection(
                     color = pillColor,
                 )
             }
-            Text(stringResource(R.string.whud_header_sub), fontSize = 11.5.sp, color = Brand.muted)
+            Text(headerSub, fontSize = 11.5.sp, color = Brand.muted)
             content()
         }
     }

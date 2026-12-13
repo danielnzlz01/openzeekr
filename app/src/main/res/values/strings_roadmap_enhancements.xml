@@ -64,7 +64,9 @@
     <!-- Phase E: Windshield AR-HUD ("Dream Setup") -->
     <string name="whud_header">Windshield AR-HUD (Waze Map)</string>
     <string name="whud_header_sub">Streams clean Waze Always-Dark live map over 5 GHz AA Wi-Fi to Zeekr Shortcut on Display 3.</string>
+    <string name="whud_header_sub_bt_mirror">Controls Zeekr Shortcut\'s Experimental HUD Screen Mirror live over Bluetooth (works with stock Android Auto).</string>
     <string name="whud_status_off">Off</string>
+    <string name="whud_status_bt_mirror">BT Mirror</string>
     <string name="whud_status_no_token">Pair ntfy</string>
     <string name="whud_status_waiting_aa">Waiting AA</string>
     <string name="whud_status_connecting">Connecting…</string>
