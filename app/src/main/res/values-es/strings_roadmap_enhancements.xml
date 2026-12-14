@@ -64,13 +64,19 @@
     <!-- Phase E: Windshield AR-HUD ("Dream Setup") -->
     <string name="whud_header">AR-HUD Parabrisas (Mapa Waze)</string>
     <string name="whud_header_sub">Proyecta el mapa oscuro limpio de Waze por Wi-Fi AA 5 GHz a Zeekr Shortcut en Display 3.</string>
-    <string name="whud_header_sub_bt_mirror">Ajusta el espejo HUD experimental de Zeekr Shortcut en vivo por Bluetooth (funciona con Android Auto normal).</string>
+    <string name="whud_header_sub_bt_mirror">Ajusta el espejo HUD experimental de Zeekr Shortcut en vivo por Bluetooth (con respaldo automático por ntfy). Ajusta el área de captura directo en la pantalla del auto.</string>
     <string name="whud_status_off">Apagado</string>
-    <string name="whud_status_bt_mirror">Espejo BT</string>
+    <string name="whud_status_bt_mirror">Espejo</string>
     <string name="whud_status_no_token">Falta ntfy</string>
     <string name="whud_status_waiting_aa">Esperando AA</string>
     <string name="whud_status_connecting">Conectando…</string>
     <string name="whud_status_streaming">En vivo</string>
+    <string name="whud_sync_syncing">Sincronizando con el HUD…</string>
+    <string name="whud_sync_ok_bt">Sincronizado con el HUD (Bluetooth)</string>
+    <string name="whud_sync_ok_ntfy">Sincronizado con el HUD (ntfy)</string>
+    <string name="whud_sync_failed">Error al sincronizar HUD — revisa Bluetooth o ntfy</string>
+    <string name="whud_sync_now_btn">Sincronizar HUD</string>
+    <string name="whud_reset_canvas_btn">Captura completa</string>
     <string name="whud_enable_title">Proyectar Waze en el HUD del parabrisas</string>
     <string name="whud_enable_sub">Proyecta el mapa de Waze en Display 3 con fondo oscuro transparente en el vidrio. Cambios en vivo.</string>
     <string name="whud_no_token_hint">Configura primero tu tema ntfy de Centinela en Seguridad — OpenZeekr usa su hash SHA-256 para autenticar con Zeekr Shortcut.</string>

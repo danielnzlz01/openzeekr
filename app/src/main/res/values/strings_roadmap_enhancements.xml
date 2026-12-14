@@ -64,13 +64,19 @@
     <!-- Phase E: Windshield AR-HUD ("Dream Setup") -->
     <string name="whud_header">Windshield AR-HUD (Waze Map)</string>
     <string name="whud_header_sub">Streams clean Waze Always-Dark live map over 5 GHz AA Wi-Fi to Zeekr Shortcut on Display 3.</string>
-    <string name="whud_header_sub_bt_mirror">Controls Zeekr Shortcut\'s Experimental HUD Screen Mirror live over Bluetooth (works with stock Android Auto).</string>
+    <string name="whud_header_sub_bt_mirror">Controls Zeekr Shortcut\'s Experimental HUD Screen Mirror live via Bluetooth (with automatic ntfy fallback). Drag the capture box directly on the car screen in Zeekr Shortcut.</string>
     <string name="whud_status_off">Off</string>
-    <string name="whud_status_bt_mirror">BT Mirror</string>
+    <string name="whud_status_bt_mirror">Mirror</string>
     <string name="whud_status_no_token">Pair ntfy</string>
     <string name="whud_status_waiting_aa">Waiting AA</string>
     <string name="whud_status_connecting">Connecting…</string>
     <string name="whud_status_streaming">Live</string>
+    <string name="whud_sync_syncing">Syncing to car HUD…</string>
+    <string name="whud_sync_ok_bt">Synced to car HUD (Bluetooth)</string>
+    <string name="whud_sync_ok_ntfy">Synced to car HUD (ntfy)</string>
+    <string name="whud_sync_failed">HUD sync failed — check Bluetooth or ntfy</string>
+    <string name="whud_sync_now_btn">Sync to HUD</string>
+    <string name="whud_reset_canvas_btn">Full-screen capture</string>
     <string name="whud_enable_title">Project Waze to Windshield HUD</string>
     <string name="whud_enable_sub">Projects Waze map onto Display 3 with dark background turned invisible on glass. Changes apply live.</string>
     <string name="whud_no_token_hint">Set your Sentry ntfy topic in Security first — OpenZeekr uses its SHA-256 hash to authenticate with Zeekr Shortcut.</string>

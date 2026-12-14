@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openzeekr.app.R
 import com.openzeekr.app.carbridge.CarBtBridgeClient
+import com.openzeekr.app.sentryntfy.SentryNtfyClient
 import com.openzeekr.app.sentryntfy.SentryNtfyStore
 import com.openzeekr.app.ui.CockpitCard
 import com.openzeekr.app.ui.SectionHeader
@@ -51,12 +52,21 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+private enum class HudRemoteSyncState {
+    IDLE,
+    SYNCING,
+    SYNCED_BT,
+    SYNCED_NTFY,
+    FAILED,
+}
+
 /**
  * Dual-theme (Studio & Classic) Phase E Windshield AR-HUD ("Dream Setup") control card.
  * Projects Waze Always-Dark live map + Arrival SoC % / ETA + Mexico Fotocívicas / Police pills
  * over the car's 5 GHz AA Wi-Fi link onto Zeekr 7X Display 3 (`1440x480`) via Zeekr Shortcut Car.
  * Every slider and toggle persists to `AA_SETTINGS` and pushes a live `TYPE_CONFIG` update (plus
- * local BT RFCOMM `hud_cfg` when AA TCP is idle so Experimental HUD Screen Mirror stays live).
+ * local BT RFCOMM -> automatic `ntfy` fallback `hud_cfg` when AA TCP is idle so Experimental HUD
+ * Screen Mirror stays live).
  */
 @Composable
 fun WindshieldHudSection(
@@ -86,6 +96,7 @@ fun WindshieldHudSection(
     var hasToken by remember { mutableStateOf(AaHacksBridge.syncWindshieldAuthToken(ctx)) }
     var statusCode by remember { mutableStateOf(WindshieldHudStreamer.getStatusCode()) }
     var statusSource by remember { mutableStateOf(WindshieldHudStreamer.getStatusSource()) }
+    var syncState by remember { mutableStateOf(HudRemoteSyncState.IDLE) }
     val lastPushAtMs = remember { longArrayOf(0L) }
     val btPushJob = remember { arrayOfNulls<Job>(1) }
 
@@ -98,15 +109,36 @@ fun WindshieldHudSection(
         }
     }
 
-    fun pushHudConfigViaBtIfIdle() {
-        if (WindshieldHudStreamer.getStatusCode() == WindshieldHudStreamer.STATUS_STREAMING) return
-        val topic = SentryNtfyStore.get(ctx).current().topic
-        if (!SentryNtfyStore.isValidTopic(topic)) return
-        val cfgJson = WindshieldHudConfig.toConfigJson(ctx)
+    fun pushHudConfigToCarIfIdle(
+        overrideConfigJson: String? = null,
+        immediate: Boolean = false,
+    ) {
+        if (!immediate && WindshieldHudStreamer.getStatusCode() == WindshieldHudStreamer.STATUS_STREAMING) return
+        val ntfyCfg = SentryNtfyStore.get(ctx).current()
+        val topic = ntfyCfg.topic
+        if (!SentryNtfyStore.isValidTopic(topic)) {
+            syncState = HudRemoteSyncState.FAILED
+            return
+        }
+        val cfgJson = overrideConfigJson ?: WindshieldHudConfig.toConfigJson(ctx)
         btPushJob[0]?.cancel()
         btPushJob[0] = scope.launch(Dispatchers.IO) {
-            delay(120L)
-            CarBtBridgeClient.sendHudConfig(ctx, topic, cfgJson)
+            if (!immediate) delay(160L)
+            syncState = HudRemoteSyncState.SYNCING
+            if (immediate) {
+                CarBtBridgeClient.resetFailureCooldown()
+            }
+            val btOk = CarBtBridgeClient.sendHudConfig(ctx, topic, cfgJson)
+            if (btOk) {
+                syncState = HudRemoteSyncState.SYNCED_BT
+                return@launch
+            }
+            val ntfyOk = SentryNtfyClient.publishHudConfig(
+                serverUrl = ntfyCfg.serverUrl,
+                topic = topic,
+                hudConfigJson = cfgJson,
+            ).isSuccess
+            syncState = if (ntfyOk) HudRemoteSyncState.SYNCED_NTFY else HudRemoteSyncState.FAILED
         }
     }
 
@@ -114,7 +146,7 @@ fun WindshieldHudSection(
         prefs.edit().apply(edit).apply()
         lastPushAtMs[0] = android.os.SystemClock.elapsedRealtime()
         WindshieldHudStreamer.pushLiveConfig(ctx)
-        pushHudConfigViaBtIfIdle()
+        pushHudConfigToCarIfIdle()
     }
 
     fun applyAndPushThrottled(edit: android.content.SharedPreferences.Editor.() -> Unit) {
@@ -500,7 +532,7 @@ fun WindshieldHudSection(
                             brightnessBoostNightPct = WindshieldHudConfig.getBrightnessBoostNightPct(ctx)
                             edgeFadePct = WindshieldHudConfig.getEdgeFadePct(ctx)
                             WindshieldHudStreamer.pushLiveConfig(ctx)
-                            pushHudConfigViaBtIfIdle()
+                            pushHudConfigToCarIfIdle()
                         }
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center,
@@ -511,6 +543,75 @@ fun WindshieldHudSection(
                         fontWeight = FontWeight.SemiBold,
                         color = Brand.muted,
                     )
+                }
+            }
+
+            if (syncState != HudRemoteSyncState.IDLE) {
+                val (syncText, syncColor) = when (syncState) {
+                    HudRemoteSyncState.SYNCING -> stringResource(R.string.whud_sync_syncing) to Brand.accent
+                    HudRemoteSyncState.SYNCED_BT -> stringResource(R.string.whud_sync_ok_bt) to Brand.good
+                    HudRemoteSyncState.SYNCED_NTFY -> stringResource(R.string.whud_sync_ok_ntfy) to Brand.good
+                    HudRemoteSyncState.FAILED -> stringResource(R.string.whud_sync_failed) to Brand.energy
+                    HudRemoteSyncState.IDLE -> "" to Brand.muted
+                }
+                Text(
+                    text = syncText,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = syncColor,
+                )
+            }
+
+            if (!aaEnhancementEnabled || statusCode != WindshieldHudStreamer.STATUS_STREAMING) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val actionShape = RoundedCornerShape(10.dp)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(actionShape)
+                            .background(Brand.accent.copy(alpha = 0.14f))
+                            .border(0.8.dp, Brand.accent, actionShape)
+                            .clickable { pushHudConfigToCarIfIdle(immediate = true) }
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.whud_sync_now_btn),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Brand.accent,
+                            maxLines = 1,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(actionShape)
+                            .background(Brand.surface2)
+                            .border(0.7.dp, Brand.cardBorder, actionShape)
+                            .clickable {
+                                val fullCanvasJson = CarBtBridgeClient.withFullScreenMirrorCanvas(
+                                    WindshieldHudConfig.toConfigJson(ctx),
+                                )
+                                pushHudConfigToCarIfIdle(
+                                    overrideConfigJson = fullCanvasJson,
+                                    immediate = true,
+                                )
+                            }
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.whud_reset_canvas_btn),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Brand.text,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }

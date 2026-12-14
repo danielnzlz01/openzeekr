@@ -326,6 +326,35 @@ object SentryNtfyClient {
         }
     }
 
+    /**
+     * Publishes a live `cmd: "hud_cfg"` Windshield AR-HUD configuration to `<topic>-cmd`
+     * as an automatic fallback when local Bluetooth RFCOMM is unavailable.
+     */
+    fun publishHudConfig(
+        serverUrl: String,
+        topic: String,
+        hudConfigJson: String,
+        reqId: String = newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Result<Unit> = runCatching {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        require(base.isNotEmpty() && cmdTopic.isNotEmpty()) { "Invalid ntfy server or topic" }
+        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: error("Malformed command URL")
+        val payload = com.openzeekr.app.carbridge.CarBtBridgeClient.buildHudConfigJson(
+            hudConfigJson = hudConfigJson,
+            reqId = reqId,
+            nowSec = nowSec,
+        )
+        val req = Request.Builder()
+            .url(url)
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("hud_cfg HTTP ${resp.code}")
+        }
+    }
+
     internal data class StreamReplyResult(
         val message: RawNtfyMessage? = null,
         val rateLimited: Boolean = false,
