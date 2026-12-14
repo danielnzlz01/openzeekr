@@ -228,6 +228,7 @@ fun VehicleScreen(
     var showClimate by remember { mutableStateOf(false) }
     var showWindows by remember { mutableStateOf(false) }
     var showFridge by remember { mutableStateOf(false) }
+    var pendingClosureConfirm by remember { mutableStateOf<PendingClosureConfirm?>(null) }
     // Fridge (ZAE) has no reliable on/off readback, so keep the last on/off ourselves. Persisted (not a
     // bare remember) so it survives leaving the Vehicle tab / backgrounding - see readFridgeOn.
     var fridgeOn by remember { mutableStateOf(readFridgeOn(ctx)) }
@@ -371,6 +372,24 @@ fun VehicleScreen(
         else -> R.string.vehicle_trunk_hint_unlock
     })
 
+    fun requestTrunk() {
+        val cmd = trunkCmd
+        val label = trunkLabel
+        val action = trunkFrunkConfirmActionFor(cmd, bleReady || trunkPowered)
+            ?: TrunkFrunkConfirmAction.TRUNK_OPEN_POWERED
+        pendingClosureConfirm = PendingClosureConfirm(action) {
+            heroFx.onCommand(scope, cmd)
+            fire(label) { deps.vehicleControl.send(cmd) }
+        }
+    }
+
+    fun requestFrunk() {
+        pendingClosureConfirm = PendingClosureConfirm(TrunkFrunkConfirmAction.FRUNK_OPEN) {
+            heroFx.onCommand(scope, Command.FRONT_TRUNK)
+            fire(ctx.getString(R.string.vehicle_frunk)) { deps.vehicleControl.send(Command.FRONT_TRUNK) }
+        }
+    }
+
     val securingAll by com.openzeekr.app.carbridge.CarRemoteActions.securingAll.collectAsState()
     val findingLights by com.openzeekr.app.carbridge.CarRemoteActions.findingLights.collectAsState()
 
@@ -447,10 +466,10 @@ fun VehicleScreen(
                     onClimate = { showClimate = true },
                     onCharge = { showCharge = true },
                     onWindows = { showWindows = true },
-                    onTrunk = { heroFx.onCommand(scope, trunkCmd); fire(trunkLabel) { deps.vehicleControl.send(trunkCmd) } },
+                    onTrunk = ::requestTrunk,
                     onFlash = ::runFindLights,
                     onFlashHonk = { heroFx.onCommand(scope, Command.FLASH_HORN); fire(ctx.getString(R.string.vehicle_action_locate)) { deps.vehicleControl.send(Command.FLASH_HORN) } },
-                    onFrunk = { heroFx.onCommand(scope, Command.FRONT_TRUNK); fire(ctx.getString(R.string.vehicle_frunk)) { deps.vehicleControl.send(Command.FRONT_TRUNK) } },
+                    onFrunk = ::requestFrunk,
                     onFridge = { showFridge = true },
                     // Same command and the same remembered value as the limit control in the charging sheet.
                     onChargeLimit = { pct ->
@@ -504,15 +523,14 @@ fun VehicleScreen(
                 // action — the car only supports flash-only and flash+honk together.)
                 add { Ctl(Icons.Filled.Campaign, stringResource(R.string.vehicle_tile_flash_honk), modifier = Modifier.weight(1f)) { heroFx.onCommand(scope, Command.FLASH_HORN); fire(ctx.getString(R.string.vehicle_action_locate)) { deps.vehicleControl.send(Command.FLASH_HORN) } } }
                 add { Ctl(Icons.Filled.FlashOn, stringResource(R.string.vehicle_flash), modifier = Modifier.weight(1f)) { runFindLights() } }
-                // Trunk: one tap, no sheet; what it does is worked out above (trunkCmd / trunkLabel).
+                // Trunk & Frunk require explicit confirmation so an accidental tap cannot swing the tailgate or pop the hood.
                 add {
                     Ctl(Icons.Filled.Luggage, trunkLabel, tint = Brand.energy, active = trunkOpen, modifier = Modifier.weight(1f)) {
-                        heroFx.onCommand(scope, trunkCmd)
-                        fire(trunkLabel) { deps.vehicleControl.send(trunkCmd) }
+                        requestTrunk()
                     }
                 }
                 if (caps.fridge) add { Ctl(Icons.Filled.Kitchen, stringResource(R.string.vehicle_fridge), tint = Brand.accent, active = fridgeOn, modifier = Modifier.weight(1f)) { showFridge = true } }
-                if (caps.frunk) add { Ctl(Icons.Filled.Inventory2, stringResource(R.string.vehicle_frunk), modifier = Modifier.weight(1f)) { heroFx.onCommand(scope, Command.FRONT_TRUNK); fire(ctx.getString(R.string.vehicle_frunk)) { deps.vehicleControl.send(Command.FRONT_TRUNK) } } }
+                if (caps.frunk) add { Ctl(Icons.Filled.Inventory2, stringResource(R.string.vehicle_frunk), modifier = Modifier.weight(1f)) { requestFrunk() } }
             }
             tiles.chunked(4).forEach { rowTiles ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -608,6 +626,16 @@ fun VehicleScreen(
         onSetOn = { on -> fridgeOn = on; writeFridgeOn(ctx, on) },
         onCmd = { c, extra -> fireQuiet(ctx.getString(R.string.vehicle_fridge)) { deps.control.send(c, extra) } },
         onDismiss = { showFridge = false })
+    pendingClosureConfirm?.let { pending ->
+        TrunkFrunkConfirmDialog(
+            action = pending.action,
+            onConfirm = {
+                pendingClosureConfirm = null
+                pending.onConfirm()
+            },
+            onDismiss = { pendingClosureConfirm = null },
+        )
+    }
 }
 
 /**

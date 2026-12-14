@@ -971,4 +971,14 @@
     <string name="range_pred_model_summary_fmt">%1$d ventanas · %2$.0f km · Habitual: %3$s, %4$s</string>
     <string name="range_pred_model_weights_fmt">Base %1$d Wh/km · Aero +%2$d Wh/km@100 · Subida %3$.1f kWh/km · Regen %4$.1f kWh/km · A/C %5$.1f kW · Sport +%6$d Wh/km</string>
     <string name="range_pred_route_meta_fmt">%1$.1f km · %2$d min · ↑%3$dm ↓%4$dm · %5$.0f°C</string>
+
+    <!-- ===== Confirmación de seguridad para cajuela y cofre ===== -->
+    <string name="confirm_trunk_open_title">¿Abrir la cajuela?</string>
+    <string name="confirm_trunk_open_body">Esto abrirá la cajuela eléctrica. Verifica primero que haya espacio detrás y arriba del auto.</string>
+    <string name="confirm_trunk_close_title">¿Cerrar la cajuela?</string>
+    <string name="confirm_trunk_close_body">Esto cerrará la cajuela eléctrica. Asegúrate de que no haya obstáculos.</string>
+    <string name="confirm_trunk_unlock_title">¿Desbloquear la cajuela?</string>
+    <string name="confirm_trunk_unlock_body">Esto liberará el seguro de la cajuela.</string>
+    <string name="confirm_frunk_open_title">¿Abrir el cofre (frunk)?</string>
+    <string name="confirm_frunk_open_body">Esto liberará el seguro del cofre. Deberá cerrarse manualmente.</string>
 </resources>
