@@ -126,13 +126,18 @@ object SentryNtfyClient {
             get() = tags.any { it.equals("logs", ignoreCase = true) } &&
                 tags.any { it.equals("sync", ignoreCase = true) }
 
+        val isHvacProbeReply: Boolean
+            get() = tags.any { it.equals("hvac_probe", ignoreCase = true) } &&
+                tags.any { it.equals("car", ignoreCase = true) }
+
         val isParkSnap: Boolean
             get() = tags.any { it.equals("park_snap", ignoreCase = true) }
 
         /** Control/telemetry replies that should never pollute the Sentry camera alert list. */
         val isSilentControlReply: Boolean
             get() = isSunshadeAck || isCfgAck || isStatusReply || isSecureAck || isFindAck ||
-                isWarnAck || isActionAck || isUsbListReply || isUsbPhotoReply || isLogsSyncReply
+                isWarnAck || isActionAck || isUsbListReply || isUsbPhotoReply || isLogsSyncReply ||
+                isHvacProbeReply
 
         val isAckOk: Boolean
             get() = tags.any { it.equals("ok", ignoreCase = true) }
@@ -611,6 +616,7 @@ object SentryNtfyClient {
         validUntilSec: Long,
         reqId: String = newRequestId(),
         nowSec: Long = System.currentTimeMillis() / 1000L,
+        rapid: Boolean? = null,
     ): Result<Unit> = runCatching {
         val base = SentryNtfyStore.normalizeServer(serverUrl)
         val cmdTopic = commandTopic(topic)
@@ -621,6 +627,7 @@ object SentryNtfyClient {
             put("reqId", reqId)
             put("tempC", tempC)
             put("mode", mode)
+            if (rapid != null) put("rapid", rapid)
             put("validUntilSec", validUntilSec.coerceAtLeast(0L))
             put("ts", nowSec)
         }.toString()
@@ -628,6 +635,33 @@ object SentryNtfyClient {
         http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) error("climate_handoff HTTP ${resp.code}")
         }
+    }
+
+    /** Requests a compact live HVAC + ECARX `IHvac SEAT/VENT` probe over `ntfy` (`cmd: "hvac_probe"`). */
+    suspend fun requestHvacProbe(
+        serverUrl: String,
+        topic: String,
+        maxWaitMs: Long = 12_000L,
+    ): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        if (base.isEmpty() || cmdTopic.isEmpty()) return@withContext null
+        val reqId = newRequestId()
+        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: return@withContext null
+        val payload = com.openzeekr.app.carbridge.CarBtBridgeClient.buildHvacProbeJson(
+            reqId = reqId,
+            nowSec = System.currentTimeMillis() / 1000L,
+        )
+        val pubOk = runCatching {
+            val req = Request.Builder().url(url).post(payload.toRequestBody(jsonMediaType)).build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+        if (!pubOk) return@withContext null
+        val reply = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "1m") {
+            it.isHvacProbeReply && it.requestIdTag == reqId
+        } ?: return@withContext null
+        if (!reply.isAckOk || reply.message.isBlank()) return@withContext null
+        reply.message
     }
 
     /** Sends `cmd: "secure_all"` (close all windows, doors & trunk + central lock) to `<topic>-cmd`. */

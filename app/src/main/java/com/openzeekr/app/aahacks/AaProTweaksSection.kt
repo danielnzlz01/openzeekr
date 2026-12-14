@@ -81,6 +81,5 @@ fun AaProTweaksSection(
                 }
             }
         }
-        AaDiagLogSection()
     }
 }

@@ -481,11 +481,13 @@ object CarBtBridgeClient {
         validUntilSec: Long,
         reqId: String,
         nowSec: Long = System.currentTimeMillis() / 1000L,
+        rapid: Boolean? = null,
     ): String = buildJsonObject {
         put("cmd", "climate_handoff")
         put("reqId", reqId)
         put("tempC", tempC)
         put("mode", mode)
+        if (rapid != null) put("rapid", rapid)
         put("validUntilSec", validUntilSec.coerceAtLeast(0L))
         put("ts", nowSec)
     }.toString()
@@ -499,9 +501,32 @@ object CarBtBridgeClient {
         validUntilSec: Long,
         reqId: String,
         nowSec: Long = System.currentTimeMillis() / 1000L,
+        rapid: Boolean? = null,
     ): BtReply? {
-        val payload = buildClimateHandoffJson(tempC, mode, validUntilSec, reqId, nowSec)
+        val payload = buildClimateHandoffJson(tempC, mode, validUntilSec, reqId, nowSec, rapid)
         return sendCommand(context, topic, payload, readTimeoutMs = 8_000L)
+    }
+
+    internal fun buildHvacProbeJson(
+        reqId: String = SentryNtfyClient.newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): String = buildJsonObject {
+        put("cmd", "hvac_probe")
+        put("reqId", reqId)
+        put("ts", nowSec)
+    }.toString()
+
+    /** Local-first `cmd: "hvac_probe"` returning live HVAC + ECARX `IHvac SEAT/VENT` readbacks over BT RFCOMM. */
+    suspend fun requestHvacProbe(
+        context: Context,
+        topic: String,
+        reqId: String = SentryNtfyClient.newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): String? {
+        val payload = buildHvacProbeJson(reqId, nowSec)
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 8_000L) ?: return null
+        if (!reply.ok || reply.message.isBlank()) return null
+        return reply.message
     }
 
     internal fun buildCarActionJson(

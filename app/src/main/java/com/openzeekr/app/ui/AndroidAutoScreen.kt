@@ -252,6 +252,8 @@ fun AndroidAutoScreen(deps: Deps, modifier: Modifier = Modifier) {
             com.openzeekr.app.aahacks.AaProTweaksSection()
         }
 
+        com.openzeekr.app.aahacks.AaDiagLogSection()
+
         Spacer(Modifier.height(8.dp))
     }
 }
