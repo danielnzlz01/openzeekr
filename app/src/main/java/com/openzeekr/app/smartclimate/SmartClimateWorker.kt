@@ -284,6 +284,7 @@ class SmartClimateWorker(
                             tempC = updated.targetTempC,
                             mode = updated.activeMode.name.lowercase(Locale.US),
                             validMinutes = 45L,
+                            rapid = decision.isRapidPhase,
                         )
                         Logx.d("smartclimate", "sent ZAF AC.temp=$tempParam (cabin=$cabinLabel) -> scheduled 10m renewal")
                     }
@@ -800,6 +801,7 @@ class SmartClimateWorker(
             tempC: Double,
             mode: String,
             validMinutes: Long,
+            rapid: Boolean? = null,
         ) {
             val appCtx = context.applicationContext
             if (!com.openzeekr.app.carbridge.CarBridgeStore.get(appCtx).current().preserveSmartClimateHandoff) {
@@ -819,6 +821,7 @@ class SmartClimateWorker(
                     validUntilSec = validUntil,
                     reqId = reqId,
                     nowSec = nowSec,
+                    rapid = rapid,
                 )
                 if (btReply != null && btReply.ok) {
                     Logx.d("smartclimate", "Climate handoff confirmed locally via BT RFCOMM")
@@ -832,6 +835,7 @@ class SmartClimateWorker(
                     validUntilSec = validUntil,
                     reqId = reqId,
                     nowSec = nowSec,
+                    rapid = rapid,
                 )
             }
         }

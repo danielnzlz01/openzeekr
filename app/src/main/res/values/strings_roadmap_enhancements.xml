@@ -101,6 +101,8 @@
     <string name="whud_pos_y_label">Vertical position (Y)</string>
     <string name="whud_width_label">Projection width (1:1 panoramic)</string>
     <string name="whud_height_label">Projection height</string>
+    <string name="whud_mirror_size_label">HUD display size (no crop)</string>
+    <string name="whud_mirror_geom_summary_fmt">X %1$d%% · Y %2$s · Size %3$d%%</string>
     <string name="whud_zoom_label">Map zoom</string>
     <string name="whud_widescreen_title">Widescreen 3.0:1 panoramic stream (1280×424)</string>
     <string name="whud_widescreen_sub">Matches Display 3 (1440×480) edge-to-edge at 100% zoom with native DPI preserved (applies on next AA connect).</string>
@@ -129,10 +131,15 @@
     <string name="whud_preview_pills_sub" formatted="false">Shows sample Arr % and Camera pills while parked so you can tune placement live.</string>
 
     <!-- AA Diagnostic Log -->
-    <string name="aa_diag_header">Android Auto Diagnostic Log</string>
-    <string name="aa_diag_header_sub">Live trace of BT, car Wi-Fi, TCP, DHU 5277, TLS, SDR &amp; HUD (excludes Wi-Fi passwords &amp; tokens).</string>
+    <string name="aa_diag_header">Android Auto &amp; Car Diagnostic Log</string>
+    <string name="aa_diag_header_sub">Live trace of AA, HUD, and 1-tap Car HVAC / Seat Vent probe (excludes passwords &amp; tokens).</string>
     <string name="aa_diag_env_fmt">AA %1$s · %2$s · Cert: %3$s</string>
-    <string name="aa_diag_empty">Waiting for Android Auto connection events…</string>
+    <string name="aa_diag_empty">Waiting for diagnostic events…</string>
+    <string name="aa_diag_car_hvac_btn">Read Car HVAC / Seat Vent Probe</string>
+    <string name="aa_diag_car_hvac_loading">Reading Car HVAC probe…</string>
+    <string name="aa_diag_car_hvac_ok_fmt">Car HVAC probe added (%1$s) — tap Copy</string>
+    <string name="aa_diag_car_hvac_fail">Car did not reply — check Bluetooth or ntfy</string>
+    <string name="aa_diag_car_hvac_no_topic">Configure Sentry ntfy topic in Security first</string>
     <string name="aa_diag_copy_btn">Copy</string>
     <string name="aa_diag_share_btn">Share</string>
     <string name="aa_diag_more_btn">All</string>

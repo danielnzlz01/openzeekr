@@ -134,10 +134,13 @@ internal fun StudioAndroidAuto(s: StudioAaState, a: StudioAaActions, modifier: M
         // live-tune Zeekr Shortcut's Experimental HUD Screen Mirror over Bluetooth.
         com.openzeekr.app.aahacks.WindshieldHudSection(aaEnhancementEnabled = s.enabled)
 
-        // AA-proxy-only tweaks & diagnostic log: only while AA Enhancement is on.
+        // AA-proxy-only tweaks: only while AA Enhancement is on.
         if (s.enabled) {
             com.openzeekr.app.aahacks.AaProTweaksSection()
         }
+
+        // Diagnostic log & 1-tap Car HVAC probe stay accessible even in stock AA / Mirror mode.
+        com.openzeekr.app.aahacks.AaDiagLogSection()
     }
 }
 
