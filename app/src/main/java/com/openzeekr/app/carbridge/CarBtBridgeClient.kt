@@ -612,6 +612,25 @@ object CarBtBridgeClient {
     }
 
     /**
+     * Injects full-screen Display 0 mirror capture bounds (`100% × 100%`) into a serialized
+     * `WindshieldHudConfig` JSON object. Regular slider syncs omit these keys so the car's
+     * on-screen drag-and-pinch capture box is preserved until explicitly reset.
+     */
+    internal fun withFullScreenMirrorCanvas(hudConfigJson: String): String {
+        val parsedCfg = runCatching { json.parseToJsonElement(hudConfigJson).jsonObject }.getOrNull()
+            ?: return hudConfigJson
+        return buildJsonObject {
+            for ((k, v) in parsedCfg) {
+                put(k, v)
+            }
+            put("mirrorCanvasXPct", 50)
+            put("mirrorCanvasYPct", 50)
+            put("mirrorCanvasWidthPct", 100)
+            put("mirrorCanvasHeightPct", 100)
+        }.toString()
+    }
+
+    /**
      * Pushes live Windshield AR-HUD settings over local Bluetooth RFCOMM (`cmd: "hud_cfg"`).
      * Enables live slider updates for the car's Experimental HUD Screen Mirror even when AA TCP 19783 is idle.
      */

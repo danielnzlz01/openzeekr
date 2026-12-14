@@ -802,6 +802,44 @@ class RoadmapEnhancementsTest {
             ),
         )
     }
+
+    @Test
+    fun hudConfigPreservesCarMirrorCanvasUnlessExplicitlyReset() {
+        val baseHud = io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.buildConfigJson(
+            true,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.CROP_SPLIT_LEFT_RAIL,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.POS_CENTER,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.SIZE_MEDIUM,
+            io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.VERT_MIDDLE,
+            50, -20, 100, 80, 100, 72, 50,
+            85, 60, 55, 140, 110, 8,
+            false, false, false, false, false,
+        )
+        // Regular slider sync must omit mirrorCanvas* so car's dragged box is untouched
+        val regularCmd = com.openzeekr.app.carbridge.CarBtBridgeClient.buildHudConfigJson(
+            hudConfigJson = baseHud,
+            reqId = "hc_101",
+            nowSec = 1_765_000_000L,
+        )
+        assertFalse(regularCmd.contains("mirrorCanvasWidthPct"))
+        assertFalse(regularCmd.contains("mirrorCanvasHeightPct"))
+
+        // Explicit full-screen reset injects 50/50/100/100 while preserving all visual sliders
+        val resetHud = com.openzeekr.app.carbridge.CarBtBridgeClient.withFullScreenMirrorCanvas(baseHud)
+        val resetCmd = com.openzeekr.app.carbridge.CarBtBridgeClient.buildHudConfigJson(
+            hudConfigJson = resetHud,
+            reqId = "hc_102",
+            nowSec = 1_765_000_000L,
+        )
+        assertTrue(resetCmd.contains("\"cmd\":\"hud_cfg\""))
+        assertTrue(resetCmd.contains("\"mirrorCanvasXPct\":50"))
+        assertTrue(resetCmd.contains("\"mirrorCanvasYPct\":50"))
+        assertTrue(resetCmd.contains("\"mirrorCanvasWidthPct\":100"))
+        assertTrue(resetCmd.contains("\"mirrorCanvasHeightPct\":100"))
+        assertTrue(resetCmd.contains("\"brightnessBoostDayPct\":140"))
+        assertTrue(resetCmd.contains("\"brightnessBoostNightPct\":110"))
+    }
 }
+
 
 
