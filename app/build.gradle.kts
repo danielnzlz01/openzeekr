@@ -24,8 +24,8 @@ android {
         applicationId = "com.openzeekr.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 24
-        versionName = "0.3.1"
+        versionCode = 25
+        versionName = "0.3.2"
         // App-global secrets are baked in :core (SecretsConfig + BuildConfig live there).
     }
 
@@ -68,6 +68,9 @@ android {
         warningsAsErrors = false
         baseline = file("lint-baseline.xml")
         disable += "GradleDependency"
+        // Upstream routinely adds new English strings before community translations land, and
+        // fork features intentionally localize English + Spanish without 25-locale stubs.
+        disable += "MissingTranslation"
     }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"

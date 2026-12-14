@@ -20,7 +20,6 @@
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.READ_BASIC_PHONE_STATE" />
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
@@ -45,11 +44,11 @@
             android:name="io.aawireless.wirelessaamanipulator.receivers.BluetoothReceiver"
             android:exported="true">
             <intent-filter>
-                <!-- A real classic-BT ACL connect is the ONLY thing that starts AA. UUID is used
-                     only to complete the AA-profile check for an already-connected device. -->
+                <!-- ACL connect is the ONLY thing that starts AA, ACL disconnect the only thing that
+                     stops it. NO UUID action: a cached-UUID broadcast (e.g. another app querying the
+                     car's SDP) must never wake this receiver. ACL-connect/disconnect only. -->
                 <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
                 <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
-                <action android:name="android.bluetooth.device.action.UUID" />
             </intent-filter>
         </receiver>
 

@@ -95,11 +95,12 @@ internal class StudioSettingsActions(
     val onPing: () -> Unit,
     val onCcc: () -> Unit,
     val onHeroLab: () -> Unit,
+    val onApiProbe: () -> Unit,
+    val onCmdSender: () -> Unit,
     val onDevModeOff: () -> Unit,
     val onVersionTap: () -> Unit,
     val onOpenUpdate: () -> Unit,
     val onCheckUpdates: () -> Unit,
-    val onDonate: () -> Unit,
 )
 
 /**
@@ -211,16 +212,6 @@ internal fun StudioSettingsPage(
             statusFor(SettingsStatusArea.About)?.let { StatusNote(it) }
             Text(stringResource(R.string.settings_about_blurb), fontSize = 13.sp, color = Brand.muted)
             Text(stringResource(R.string.settings_credits), fontSize = 12.5.sp, color = Brand.muted)
-            StudioDivider()
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = a.onDonate),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(Icons.Filled.Favorite, null, tint = Brand.crit, modifier = Modifier.size(18.dp))
-                // The Classic layout pads this label with leading spaces; here the row's spacing does that.
-                Text(stringResource(R.string.settings_donate).trim(), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Brand.accent,
-                    modifier = Modifier.weight(1f))
-            }
         }
 
         // ---- version: ten taps turn developer mode on ----
@@ -248,6 +239,8 @@ internal fun StudioSettingsPage(
                 subtitle = stringResource(R.string.settings_dev_mode_on_tap), onCheckedChange = { a.onDevModeOff() })
             StudioDivider()
             StudioNavRow(stringResource(R.string.settings_hero_lab), onClick = a.onHeroLab)
+            StudioNavRow(stringResource(R.string.settings_api_probe), onClick = a.onApiProbe)
+            StudioNavRow(stringResource(R.string.settings_cmd_sender), onClick = a.onCmdSender)
         }
     }
 }
