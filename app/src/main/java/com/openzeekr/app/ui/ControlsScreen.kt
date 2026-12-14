@@ -110,6 +110,7 @@ fun ControlsScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
     val byCategory = remember(Unit) {
         Command.entries.filter { it != Command.LOCK && it != Command.UNLOCK }.groupBy { it.category }
     }
+    var pendingClosureCmd by remember { mutableStateOf<Command?>(null) }
 
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
@@ -163,7 +164,9 @@ fun ControlsScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
                 ) {
                     cmds.forEach { cmd ->
                         CommandTile(cmd.title, iconFor(cmd), onClick = {
-                            if (com.openzeekr.app.remote.CommandExecutionTracker.targetGroupOf(cmd) != null) {
+                            if (trunkFrunkConfirmActionFor(cmd, bleReady) != null) {
+                                pendingClosureCmd = cmd
+                            } else if (com.openzeekr.app.remote.CommandExecutionTracker.targetGroupOf(cmd) != null) {
                                 snackbar(context.getString(R.string.ctrl_fire_progress, cmd.title))
                                 scope.launch {
                                     if (cmd == Command.SUNSHADE_OPEN || cmd == Command.SUNSHADE_CLOSE) {
@@ -205,6 +208,20 @@ fun ControlsScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
                     }
                 }
             }
+        }
+    }
+
+    pendingClosureCmd?.let { cmd ->
+        val action = trunkFrunkConfirmActionFor(cmd, bleReady)
+        if (action != null) {
+            TrunkFrunkConfirmDialog(
+                action = action,
+                onConfirm = {
+                    pendingClosureCmd = null
+                    fire(cmd.title) { deps.control.send(cmd) }
+                },
+                onDismiss = { pendingClosureCmd = null },
+            )
         }
     }
 }
