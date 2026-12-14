@@ -130,18 +130,59 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          if git merge --no-edit "refs/tags/upstream/${UPSTREAM_TAG}"; then
+          MERGE_OK=false
+          if git merge --no-edit -X patience "refs/tags/upstream/${UPSTREAM_TAG}"; then
+            MERGE_OK=true
+          else
+            # Auto-resolve ONLY strictly safe upstream-owned docs/translations; never guess on Kotlin/Java code!
+            UNMERGED=$(git diff --name-only --diff-filter=U || true)
+            CODE_CONFLICTS=""
+            for f in ${UNMERGED}; do
+              case "${f}" in
+                CHANGELOG.md|README.md|wear/build.gradle.kts)
+                  if git checkout --theirs -- "${f}" 2>/dev/null && git add -- "${f}"; then
+                    :
+                  else
+                    CODE_CONFLICTS="${CODE_CONFLICTS}${f}"$'\n'
+                  fi
+                  ;;
+                app/src/main/res/values-*/strings.xml)
+                  if [ "${f}" != "app/src/main/res/values-es/strings.xml" ] && [ "${f}" != "app/src/main/res/values-es-rMX/strings.xml" ]; then
+                    if git checkout --theirs -- "${f}" 2>/dev/null && git add -- "${f}"; then
+                      :
+                    else
+                      CODE_CONFLICTS="${CODE_CONFLICTS}${f}"$'\n'
+                    fi
+                  else
+                    CODE_CONFLICTS="${CODE_CONFLICTS}${f}"$'\n'
+                  fi
+                  ;;
+                *)
+                  CODE_CONFLICTS="${CODE_CONFLICTS}${f}"$'\n'
+                  ;;
+              esac
+            done
+
+            REMAINING=$(git diff --name-only --diff-filter=U || true)
+            if [ -z "${REMAINING}" ] && [ -z "${CODE_CONFLICTS}" ]; then
+              git commit --no-edit
+              MERGE_OK=true
+            else
+              CONFLICTS="${REMAINING}"
+              git merge --abort || true
+            fi
+          fi
+
+          if [ "${MERGE_OK}" = "true" ]; then
             echo "clean_merge=true" >> "${GITHUB_OUTPUT}"
             echo "Cleanly merged ${UPSTREAM_TAG} locally; running verification before push."
           else
-            CONFLICTS=$(git diff --name-only --diff-filter=U || true)
-            git merge --abort || true
             echo "clean_merge=false" >> "${GITHUB_OUTPUT}"
 
             TITLE="Upstream OpenZeekr ${UPSTREAM_TAG} has merge conflicts"
             if ! gh issue list --state open --search "\"${TITLE}\" in:title" --json number --jq 'length' | grep -qx '[1-9][0-9]*'; then
               BODY=$(cat <<EOF
-          Automatic sync detected new upstream release **${UPSTREAM_TAG}** (${UPSTREAM_URL}), but merging cleanly into \`master\` hit conflicts in:
+          Automatic sync detected new upstream release **${UPSTREAM_TAG}** (${UPSTREAM_URL}), but merging cleanly into \`master\` hit code conflicts in:
 
           \`\`\`
           ${CONFLICTS}

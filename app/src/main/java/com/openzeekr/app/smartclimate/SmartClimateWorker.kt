@@ -211,14 +211,11 @@ class SmartClimateWorker(
                         var seatSent = postCfg.seatVentSentInSession
                         if (decision.enableDriverSeatVent) {
                             val seatParams = listOf(
-                                ServiceParameter("SV.11", "true"),
-                                ServiceParameter("SV.11.level", "3"),
-                                ServiceParameter("SV.11.duration", "15"),
-                                ServiceParameter("SH.11", "false"),
+                                ServiceParameter("rce.ventilation.front-left", "3"),
                             )
                             if (com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
                                     deps.control,
-                                    Command.CLIMATE_ZAF,
+                                    Command.SEAT_COOL_RCE2,
                                     seatParams,
                                     minGapMs = 2_500L,
                                 ) is CallResult.Ok
@@ -228,8 +225,8 @@ class SmartClimateWorker(
                         } else if (seatSent && (!decision.isRapidPhase || postCfg.activeMode != SmartClimateStore.Mode.COOL)) {
                             com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
                                 deps.control,
-                                Command.CLIMATE_ZAF,
-                                listOf(ServiceParameter("SV.11", "false")),
+                                Command.SEAT_COOL_RCE2,
+                                listOf(ServiceParameter("rce.ventilation.front-left", "0")),
                                 minGapMs = 2_500L,
                             )
                             seatSent = false
@@ -491,9 +488,9 @@ class SmartClimateWorker(
     }
 
     /**
-     * Hard-stops A/C (`AC=false`), driver seat cooling/heating (`SV.11=false`, `SH.11=false`),
-     * and cabin ventilation (`CABIN_OFF`). Returns the primary `AC=false` [CallResult] so offline
-     * failures are detected and retried reliably.
+     * Hard-stops A/C (`AC=false`), driver seat heating (`SH.11=false`), driver seat ventilation
+     * (`RCE_2` `rce.ventilation.front-left=0`), and cabin ventilation (`CABIN_OFF`). Returns the
+     * primary `AC=false` [CallResult] so offline failures are detected and retried reliably.
      */
     private suspend fun sendHardStopCommands(): CallResult<*> {
         val deps = (applicationContext as? DepsHolder)?.deps
@@ -518,10 +515,15 @@ class SmartClimateWorker(
             com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
                 deps.control,
                 Command.CLIMATE_ZAF,
-                listOf(
-                    ServiceParameter("SV.11", "false"),
-                    ServiceParameter("SH.11", "false"),
-                ),
+                listOf(ServiceParameter("SH.11", "false")),
+                minGapMs = 2_000L,
+            )
+        }.onFailure { if (it is CancellationException) throw it }
+        runCatching {
+            com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
+                deps.control,
+                Command.SEAT_COOL_RCE2,
+                listOf(ServiceParameter("rce.ventilation.front-left", "0")),
                 minGapMs = 2_000L,
             )
         }.onFailure { if (it is CancellationException) throw it }
