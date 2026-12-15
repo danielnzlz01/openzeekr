@@ -578,14 +578,14 @@ fun WindshieldHudSection(
             }
 
             if (!aaEnhancementEnabled || statusCode != WindshieldHudStreamer.STATUS_STREAMING) {
-                Row(
+                val actionShape = RoundedCornerShape(10.dp)
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val actionShape = RoundedCornerShape(10.dp)
                     Box(
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .clip(actionShape)
                             .background(Brand.accent.copy(alpha = 0.14f))
                             .border(0.8.dp, Brand.accent, actionShape)
@@ -601,31 +601,62 @@ fun WindshieldHudSection(
                             maxLines = 1,
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(actionShape)
-                            .background(Brand.surface2)
-                            .border(0.7.dp, Brand.cardBorder, actionShape)
-                            .clickable {
-                                val fullCanvasJson = CarBtBridgeClient.withFullScreenMirrorCanvas(
-                                    WindshieldHudConfig.toConfigJson(ctx),
-                                )
-                                pushHudConfigToCarIfIdle(
-                                    overrideConfigJson = fullCanvasJson,
-                                    immediate = true,
-                                )
-                            }
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = stringResource(R.string.whud_reset_canvas_btn),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Brand.text,
-                            maxLines = 1,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(actionShape)
+                                .background(Brand.surface2)
+                                .border(0.7.dp, Brand.cardBorder, actionShape)
+                                .clickable {
+                                    val savedCanvasJson = CarBtBridgeClient.withSavedMirrorCanvas(
+                                        WindshieldHudConfig.toConfigJson(ctx),
+                                    )
+                                    pushHudConfigToCarIfIdle(
+                                        overrideConfigJson = savedCanvasJson,
+                                        immediate = true,
+                                    )
+                                }
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.whud_saved_canvas_btn),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Brand.text,
+                                maxLines = 1,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(actionShape)
+                                .background(Brand.surface2)
+                                .border(0.7.dp, Brand.cardBorder, actionShape)
+                                .clickable {
+                                    val fullCanvasJson = CarBtBridgeClient.withFullScreenMirrorCanvas(
+                                        WindshieldHudConfig.toConfigJson(ctx),
+                                    )
+                                    pushHudConfigToCarIfIdle(
+                                        overrideConfigJson = fullCanvasJson,
+                                        immediate = true,
+                                    )
+                                }
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.whud_reset_canvas_btn),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Brand.text,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }

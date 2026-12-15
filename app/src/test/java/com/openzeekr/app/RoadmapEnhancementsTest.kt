@@ -409,13 +409,18 @@ class RoadmapEnhancementsTest {
 
     @Test
     fun windshieldHudConfigClampsSignedYWidthHeightAndWidescreenDefaults() {
-        assertEquals(0, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_POS_Y_PCT)
+        assertEquals(50, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_POS_X_PCT)
+        assertEquals(-23, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_POS_Y_PCT)
         assertEquals(100, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_WIDTH_PCT)
-        assertEquals(100, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_HEIGHT_PCT)
+        assertEquals(70, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_HEIGHT_PCT)
         assertEquals(72, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_CROP_FOCUS_Y_PCT)
         assertEquals(50, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_MAIN_PAN_X_PCT)
-        assertEquals(130, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_BRIGHTNESS_BOOST_PCT)
-        assertEquals(8, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_EDGE_FADE_PCT)
+        assertEquals(100, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_OPACITY_PCT)
+        assertEquals(100, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_NIGHT_PCT)
+        assertEquals(100, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_BRIGHTNESS_BOOST_DAY_PCT)
+        assertEquals(158, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_BRIGHTNESS_BOOST_NIGHT_PCT)
+        assertEquals(100, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_BRIGHTNESS_BOOST_PCT)
+        assertEquals(0, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_EDGE_FADE_PCT)
         assertEquals(0, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_CLUSTER_DPI)
         assertEquals(296, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.WIDESCREEN_HEIGHT_MARGIN)
 
@@ -838,6 +843,19 @@ class RoadmapEnhancementsTest {
         assertTrue(resetCmd.contains("\"mirrorCanvasHeightPct\":100"))
         assertTrue(resetCmd.contains("\"brightnessBoostDayPct\":140"))
         assertTrue(resetCmd.contains("\"brightnessBoostNightPct\":110"))
+
+        // Explicit saved-crop restore injects useSavedMirrorCanvas=true without overwriting mirrorCanvas*
+        val savedHud = com.openzeekr.app.carbridge.CarBtBridgeClient.withSavedMirrorCanvas(baseHud)
+        val savedCmd = com.openzeekr.app.carbridge.CarBtBridgeClient.buildHudConfigJson(
+            hudConfigJson = savedHud,
+            reqId = "hc_103",
+            nowSec = 1_765_000_000L,
+        )
+        assertTrue(savedCmd.contains("\"cmd\":\"hud_cfg\""))
+        assertTrue(savedCmd.contains("\"useSavedMirrorCanvas\":true"))
+        assertFalse(savedCmd.contains("mirrorCanvasWidthPct"))
+        assertTrue(savedCmd.contains("\"brightnessBoostDayPct\":140"))
+        assertTrue(savedCmd.contains("\"brightnessBoostNightPct\":110"))
     }
 
     @Test
