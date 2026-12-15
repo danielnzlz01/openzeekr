@@ -246,8 +246,8 @@ fun WindshieldHudSection(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        val visibleActive = posXPct == 50 && posYPct == -20 && widthPct == 100 &&
-                            heightPct == 80 && mapZoomPct == 100 && cropFocusYPct == 72
+                        val visibleActive = posXPct == 50 && posYPct == 0 && widthPct == 100 &&
+                            heightPct == 100 && mapZoomPct == 100 && cropFocusYPct == 72
                         val compactActive = posXPct == 50 && posYPct == -30 && widthPct == 100 &&
                             heightPct == 70 && mapZoomPct == 100 && cropFocusYPct == 72
                         WhudPresetChip(
@@ -256,17 +256,17 @@ fun WindshieldHudSection(
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 posXPct = 50
-                                posYPct = -20
+                                posYPct = 0
                                 widthPct = 100
-                                heightPct = 80
+                                heightPct = 100
                                 mapZoomPct = 100
                                 cropFocusYPct = 72
                                 applyAndPushImmediate {
                                     putInt(WindshieldHudConfig.KEY_POS_X_PCT, 50)
-                                    putInt(WindshieldHudConfig.KEY_POS_Y_PCT, -20)
+                                    putInt(WindshieldHudConfig.KEY_POS_Y_PCT, 0)
                                     putBoolean(WindshieldHudConfig.KEY_POS_Y_SIGNED_V2, true)
                                     putInt(WindshieldHudConfig.KEY_WIDTH_PCT, 100)
-                                    putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, 80)
+                                    putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, 100)
                                     putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, 100)
                                     putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, 72)
                                 }
