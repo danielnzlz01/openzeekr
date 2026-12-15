@@ -93,12 +93,12 @@ class AutoSunshadeWorker(
 
             val preNow = ZonedDateTime.now()
             val preCoords = resolveFastCoords(store, deps.vehicleState.state.value)
-            val preState = SolarCalculator.evaluate(
+            val preState = SolarCalculator.evaluateByElevation(
                 now = preNow,
                 latDeg = preCoords?.first ?: Double.NaN,
                 lonDeg = preCoords?.second ?: Double.NaN,
-                sunriseOffsetMin = cfg.sunriseOffsetMin,
-                sunsetOffsetMin = cfg.sunsetOffsetMin,
+                amCloseElevDeg = cfg.amCloseElevDeg,
+                pmOpenElevDeg = cfg.pmOpenElevDeg,
             )
 
             // Zero delay on BT_CONNECT so cloud Park-gated commands fire at t = 0 ms before shifting to Drive!
@@ -120,12 +120,12 @@ class AutoSunshadeWorker(
             // when managedInCarByShortcut=true with 0 night trips, driving, or duplicate +2m backup!).
             if (trigger == TriggerSource.SOLAR_ALARM && preCoords != null) {
                 val postWaitNow = ZonedDateTime.now()
-                val postWaitSolar = SolarCalculator.evaluate(
+                val postWaitSolar = SolarCalculator.evaluateByElevation(
                     now = postWaitNow,
                     latDeg = preCoords.first,
                     lonDeg = preCoords.second,
-                    sunriseOffsetMin = liveCfg.sunriseOffsetMin,
-                    sunsetOffsetMin = liveCfg.sunsetOffsetMin,
+                    amCloseElevDeg = liveCfg.amCloseElevDeg,
+                    pmOpenElevDeg = liveCfg.pmOpenElevDeg,
                 )
                 val skipTime = postWaitNow.format(TIME_FMT)
                 if (postWaitSolar.currentPeriodKey == liveCfg.lastCompletedPeriodKey ||
@@ -188,12 +188,12 @@ class AutoSunshadeWorker(
             // Refresh coordinates: live car GPS -> cached car/store GPS -> native Android LocationManager.
             val coords = resolveAndCacheCoords(store, status, preferFreshPhone = trigger == TriggerSource.BT_CONNECT)
             val now = ZonedDateTime.now()
-            val solar = SolarCalculator.evaluate(
+            val solar = SolarCalculator.evaluateByElevation(
                 now = now,
                 latDeg = coords?.first ?: Double.NaN,
                 lonDeg = coords?.second ?: Double.NaN,
-                sunriseOffsetMin = liveCfg.sunriseOffsetMin,
-                sunsetOffsetMin = liveCfg.sunsetOffsetMin,
+                amCloseElevDeg = liveCfg.amCloseElevDeg,
+                pmOpenElevDeg = liveCfg.pmOpenElevDeg,
             )
 
             val timeStr = now.format(TIME_FMT)
@@ -827,12 +827,12 @@ class AutoSunshadeWorker(
         val coords = resolveAndCacheCoords(store, cachedStatus)
         val now = ZonedDateTime.now()
         val timeStr = now.format(TIME_FMT)
-        val solar = SolarCalculator.evaluate(
+        val solar = SolarCalculator.evaluateByElevation(
             now = now,
             latDeg = coords?.first ?: Double.NaN,
             lonDeg = coords?.second ?: Double.NaN,
-            sunriseOffsetMin = cfg.sunriseOffsetMin,
-            sunsetOffsetMin = cfg.sunsetOffsetMin,
+            amCloseElevDeg = cfg.amCloseElevDeg,
+            pmOpenElevDeg = cfg.pmOpenElevDeg,
         )
 
         // Sunset arrived while still parked with shade open from all-day clouds -> keep open for
@@ -1024,12 +1024,12 @@ class AutoSunshadeWorker(
 
         val now = ZonedDateTime.now()
         val timeStr = now.format(TIME_FMT)
-        val solar = SolarCalculator.evaluate(
+        val solar = SolarCalculator.evaluateByElevation(
             now = now,
             latDeg = coords?.first ?: Double.NaN,
             lonDeg = coords?.second ?: Double.NaN,
-            sunriseOffsetMin = cfg.sunriseOffsetMin,
-            sunsetOffsetMin = cfg.sunsetOffsetMin,
+            amCloseElevDeg = cfg.amCloseElevDeg,
+            pmOpenElevDeg = cfg.pmOpenElevDeg,
         )
 
         // Sunset arrived mid-drive -> stamp night trip & stop daytime driving watch.

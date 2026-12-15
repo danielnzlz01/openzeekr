@@ -384,6 +384,8 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             trustedZones = trustedZones,
             sunshadeSkipCoveredZones = sun.skipTrustedAreas,
             coveredZoneNames = sun.coveredZoneNames,
+            amCloseElevDeg = sun.amCloseElevDeg,
+            pmOpenElevDeg = sun.pmOpenElevDeg,
         )
     }
 
@@ -655,6 +657,8 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             trustedZones = trustedZones,
             sunshadeSkipCoveredZones = sun.skipTrustedAreas,
             coveredZoneNames = sun.coveredZoneNames,
+            amCloseElevDeg = sun.amCloseElevDeg,
+            pmOpenElevDeg = sun.pmOpenElevDeg,
         )
     }
 
@@ -1066,16 +1070,26 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         /** Pure deterministic SHA-256 fingerprint of all non-transient synced settings. */
         fun computeConfigFingerprint(
             sunshadeEnabled: Boolean,
-            sunriseOffsetMin: Int,
-            sunsetOffsetMin: Int,
+            sunriseOffsetMin: Int = 0,
+            sunsetOffsetMin: Int = 0,
             bridge: CarBridgeConfig,
             autoSentryEnabled: Boolean = false,
             trustedZones: List<com.openzeekr.app.config.GeoZone> = emptyList(),
             sunshadeSkipCoveredZones: Boolean = false,
             coveredZoneNames: Set<String> = emptySet(),
+            amCloseElevDeg: Int = com.openzeekr.app.autosunshade.SolarCalculator.DEFAULT_AM_CLOSE_ELEV_DEG,
+            pmOpenElevDeg: Int = com.openzeekr.app.autosunshade.SolarCalculator.DEFAULT_PM_OPEN_ELEV_DEG,
         ): ConfigFingerprint {
             val s = sanitize(bridge)
-            val sunRaw = "sun:$sunshadeEnabled:${sunriseOffsetMin.coerceIn(-120, 120)}:${sunsetOffsetMin.coerceIn(-120, 120)}:$sunshadeSkipCoveredZones"
+            val amDeg = amCloseElevDeg.coerceIn(
+                com.openzeekr.app.autosunshade.SolarCalculator.MIN_ELEV_DEG,
+                com.openzeekr.app.autosunshade.SolarCalculator.MAX_ELEV_DEG,
+            )
+            val pmDeg = pmOpenElevDeg.coerceIn(
+                com.openzeekr.app.autosunshade.SolarCalculator.MIN_ELEV_DEG,
+                com.openzeekr.app.autosunshade.SolarCalculator.MAX_ELEV_DEG,
+            )
+            val sunRaw = "sun:$sunshadeEnabled:${sunriseOffsetMin.coerceIn(-120, 120)}:${sunsetOffsetMin.coerceIn(-120, 120)}:$amDeg:$pmDeg:$sunshadeSkipCoveredZones"
             val rtdRaw = "rtd:${s.defaultComfortOnConnect}:${s.preserveSmartClimateHandoff}" +
                 ":${s.keepRecircOnAcOff}" +
                 ":${s.autoSeatVentEnabled}:${s.autoSeatVentMinC}:${s.autoSeatVentSeats}:${s.autoSeatVentLevel}" +
@@ -1183,8 +1197,8 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             reqId: String,
             cfgVersion: Long,
             nowSec: Long,
-            sunriseOffsetMin: Int,
-            sunsetOffsetMin: Int,
+            sunriseOffsetMin: Int = 0,
+            sunsetOffsetMin: Int = 0,
             bridge: CarBridgeConfig,
             valetActive: Boolean,
             valetExpiresAtSec: Long,
@@ -1197,6 +1211,8 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             trustedZones: List<com.openzeekr.app.config.GeoZone> = emptyList(),
             sunshadeSkipCoveredZones: Boolean = false,
             coveredZoneNames: Set<String> = emptySet(),
+            amCloseElevDeg: Int = com.openzeekr.app.autosunshade.SolarCalculator.DEFAULT_AM_CLOSE_ELEV_DEG,
+            pmOpenElevDeg: Int = com.openzeekr.app.autosunshade.SolarCalculator.DEFAULT_PM_OPEN_ELEV_DEG,
         ): String {
             val s = sanitize(bridge)
             return buildJsonObject {
@@ -1208,6 +1224,20 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 if (sunshadeEnabled != null) put("enabled", sunshadeEnabled)
                 put("riseOffsetMin", sunriseOffsetMin.coerceIn(-120, 120))
                 put("setOffsetMin", sunsetOffsetMin.coerceIn(-120, 120))
+                put(
+                    "amCloseElevDeg",
+                    amCloseElevDeg.coerceIn(
+                        com.openzeekr.app.autosunshade.SolarCalculator.MIN_ELEV_DEG,
+                        com.openzeekr.app.autosunshade.SolarCalculator.MAX_ELEV_DEG,
+                    ),
+                )
+                put(
+                    "pmOpenElevDeg",
+                    pmOpenElevDeg.coerceIn(
+                        com.openzeekr.app.autosunshade.SolarCalculator.MIN_ELEV_DEG,
+                        com.openzeekr.app.autosunshade.SolarCalculator.MAX_ELEV_DEG,
+                    ),
+                )
                 put("skipCoveredZones", sunshadeSkipCoveredZones)
                 if (sunshadeLat != null && sunshadeLon != null &&
                     sunshadeLat.isFinite() && sunshadeLon.isFinite() &&

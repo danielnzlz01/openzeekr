@@ -17,6 +17,7 @@
     <string name="auto_sunshade_cloudy_snap_btn">Use current (%1$d%%)</string>
     <string name="auto_sunshade_cloudy_live_metrics">Now: %1$d%% clouds · %2$s · Direct sun %3$s</string>
     <string name="auto_sunshade_cloudy_verdict_open">Matches your %1$d%% setting -> would OPEN sunshade</string>
+    <string name="auto_sunshade_cloudy_verdict_open_flux">Low direct sun (%1$d W/m² &lt;= 150 W/m²) -> would OPEN sunshade</string>
     <string name="auto_sunshade_cloudy_verdict_closed_sun">Direct sun too strong (%1$d W/m² &gt; 200 W/m²) -> would KEEP CLOSED</string>
     <string name="auto_sunshade_cloudy_verdict_closed_pct">Below your %1$d%% threshold -> would KEEP CLOSED</string>
     <string name="auto_sunshade_cloudy_no_gps">No GPS coordinates yet (refresh vehicle status or allow location).</string>
@@ -24,13 +25,22 @@
     <string name="auto_sunshade_cloudy_hot_sub">Skips cloudy-day opening on warm/muggy days so A/C cools the cabin faster.</string>
     <string name="auto_sunshade_trusted_title">Skip parked close in Covered Trusted Areas</string>
     <string name="auto_sunshade_trusted_sub">Skips parked sunrise close &amp; cloudy-to-sunny watch inside zones checked as Covered parking (uncovered lots still close).</string>
-    <string name="auto_sunshade_sunrise_offset_label">Sunrise offset: %1$s</string>
-    <string name="auto_sunshade_sunset_offset_label">Sunset offset: %1$s</string>
+    <string name="auto_sunshade_sunrise_offset_label">Morning close sun angle: %1$s</string>
+    <string name="auto_sunshade_sunset_offset_label">Afternoon open sun angle: %1$s</string>
+    <string name="auto_sunshade_sun_now_am">Sun now: %1$.1f° (morning · rising)</string>
+    <string name="auto_sunshade_sun_now_pm">Sun now: %1$.1f° (afternoon · descending)</string>
+    <string name="auto_sunshade_sun_now_night">Sun now: %1$.1f° (below horizon)</string>
+    <string name="auto_sunshade_calib_hint">Open the sunshade manually first — only tap below once the sun angle no longer bothers you.</string>
+    <string name="auto_sunshade_calib_save_am">Save %1$d° as Morning Close</string>
+    <string name="auto_sunshade_calib_save_pm">Save %1$d° as Afternoon Open</string>
+    <string name="auto_sunshade_calib_too_high">Sun is currently at %1$d° (&gt; 35°). Calibrate in the morning or afternoon once roof glare eases.</string>
+    <string name="auto_sunshade_calib_saved_am">Saved %1$d° as Morning Close (syncing to car)</string>
+    <string name="auto_sunshade_calib_saved_pm">Saved %1$d° as Afternoon Open (syncing to car)</string>
     <string name="auto_sunshade_fallback_coords_note">Using default 07:00 / 19:00 times until the car\'s GPS (or phone location) is read once.</string>
     <string name="auto_sunshade_last_run">Last run: %1$s</string>
     <string name="auto_sunshade_test_open">Open now</string>
     <string name="auto_sunshade_test_close">Close now</string>
-    <string name="auto_sunshade_reason_solar">solar schedule</string>
+    <string name="auto_sunshade_reason_solar">solar angle</string>
     <string name="auto_sunshade_reason_bt_connect">%1$s connected</string>
     <string name="auto_sunshade_reason_bt_cloudy">%1$s · %2$s</string>
     <string name="auto_sunshade_reason_bt_sunny_clear">%1$s · clouds cleared</string>
@@ -42,17 +52,17 @@
     <string name="auto_sunshade_status_skipped_zone">Skipped inside %1$s</string>
     <string name="auto_sunshade_status_skipped_soc">Skipped (low battery %1$d%%)</string>
     <string name="auto_sunshade_status_skipped_hot_cabin">Kept closed on cloudy drive (cabin %1$d °C &gt;= %2$d °C · %3$s)</string>
-    <string name="auto_sunshade_status_skipped_sunset_parked">Sunset skipped at %1$s (car parked) · opens on next BT connect</string>
-    <string name="auto_sunshade_status_skipped_sunrise_locked">Sunrise skipped at %1$s (parked &amp; locked · shade already closed)</string>
+    <string name="auto_sunshade_status_skipped_sunset_parked">Afternoon open skipped at %1$s (car parked) · opens on next BT connect</string>
+    <string name="auto_sunshade_status_skipped_sunrise_locked">Morning close skipped at %1$s (parked &amp; locked · shade already closed)</string>
     <string name="auto_sunshade_status_failed">Failed at %1$s: %2$s</string>
     <string name="auto_sunshade_notif_running_title">Updating sunshade…</string>
-    <string name="auto_sunshade_notif_running_body">Checking local sunrise/sunset &amp; sky conditions.</string>
+    <string name="auto_sunshade_notif_running_body">Checking local sun angle &amp; sky conditions.</string>
     <string name="auto_sunshade_notif_opened_title">Sunshade opened</string>
     <string name="auto_sunshade_notif_closed_title">Sunshade closed</string>
     <string name="auto_sunshade_in_car_title">Managed in-car by Zeekr Shortcut</string>
     <string name="auto_sunshade_in_car_sub">Zeekr Shortcut opens offline on phone BT after sunset and closes while driving or parked in Sentry; OpenZeekr checks ntfy first and falls back to Zeekr Cloud if the car is asleep</string>
     <string name="auto_sunshade_status_handled_in_car">Handled offline in-car by Zeekr Shortcut (%1$s)</string>
-    <string name="auto_sunshade_status_skipped_sunrise_no_night_trip">Sunrise skipped at %1$s (no night trip opened the shade)</string>
+    <string name="auto_sunshade_status_skipped_sunrise_no_night_trip">Morning close skipped at %1$s (no night trip opened the shade)</string>
     <string name="auto_sunshade_manual_trying_car">%1$s · trying car directly…</string>
     <string name="auto_sunshade_manual_car_ok">%1$s ✓ (in-car)</string>
     <string name="auto_sunshade_manual_car_queued">%1$s · queued via car</string>
@@ -64,8 +74,8 @@
     <string name="auto_sunshade_reason_mid_drive_cloudy">mid-drive · %1$s</string>
     <string name="auto_sunshade_reason_mid_drive_sunny">mid-drive · sun broke out (%1$s)</string>
     <string name="auto_sunshade_status_paused_manual">Paused mid-drive auto (manual shade adjustment · %1$s)</string>
-    <string name="auto_sunshade_offsets_synced">Offsets synced to car (%1$s / %2$s)</string>
-    <string name="auto_sunshade_exact_alarm_title">Exact sunrise alarms disabled</string>
-    <string name="auto_sunshade_exact_alarm_sub">Android Doze may shift sunrise triggers by ~10 min. Allow exact alarms for on-the-minute closing.</string>
+    <string name="auto_sunshade_offsets_synced">Sun angles synced to car (%1$s / %2$s)</string>
+    <string name="auto_sunshade_exact_alarm_title">Exact sun-angle alarms disabled</string>
+    <string name="auto_sunshade_exact_alarm_sub">Android Doze may shift morning/afternoon triggers by ~10 min. Allow exact alarms for on-the-minute actuation.</string>
     <string name="auto_sunshade_exact_alarm_btn">Allow</string>
 </resources>

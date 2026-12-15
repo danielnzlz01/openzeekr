@@ -53,12 +53,12 @@ object AutoSunshadeScheduler {
 
         val lat = cfg.cachedLat ?: Double.NaN
         val lon = cfg.cachedLon ?: Double.NaN
-        val state = SolarCalculator.evaluate(
+        val state = SolarCalculator.evaluateByElevation(
             now = now,
             latDeg = lat,
             lonDeg = lon,
-            sunriseOffsetMin = cfg.sunriseOffsetMin,
-            sunsetOffsetMin = cfg.sunsetOffsetMin,
+            amCloseElevDeg = cfg.amCloseElevDeg,
+            pmOpenElevDeg = cfg.pmOpenElevDeg,
         )
         val next = state.nextEvent
         val nowMs = now.toInstant().toEpochMilli()

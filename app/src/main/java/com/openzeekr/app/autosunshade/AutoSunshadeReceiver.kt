@@ -93,12 +93,12 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
                 // Stamp nightTripOpenedKey immediately offline (0 network required) on both BT connect
                 // and BT disconnect during nighttime so even an underground drive across sunset still
                 // triggers tomorrow morning's parked sunrise close!
-                val offlineSolar = SolarCalculator.evaluate(
+                val offlineSolar = SolarCalculator.evaluateByElevation(
                     now = java.time.ZonedDateTime.now(),
                     latDeg = cfg.cachedLat ?: Double.NaN,
                     lonDeg = cfg.cachedLon ?: Double.NaN,
-                    sunriseOffsetMin = cfg.sunriseOffsetMin,
-                    sunsetOffsetMin = cfg.sunsetOffsetMin,
+                    amCloseElevDeg = cfg.amCloseElevDeg,
+                    pmOpenElevDeg = cfg.pmOpenElevDeg,
                 )
                 if (offlineSolar.desiredAction == SolarCalculator.SunshadeAction.OPEN) {
                     store.markNightTripOpened(offlineSolar.currentPeriodKey)
