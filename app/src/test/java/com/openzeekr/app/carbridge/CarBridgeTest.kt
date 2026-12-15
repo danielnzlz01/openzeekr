@@ -50,6 +50,8 @@ class CarBridgeTest {
             bridge = bridge,
             valetActive = true,
             valetExpiresAtSec = 1_700_043_200L,
+            amCloseElevDeg = 14,
+            pmOpenElevDeg = 50, // clamped to 35
         )
         val root = Json.parseToJsonElement(raw).jsonObject
         assertEquals("car_cfg", root["cmd"]!!.jsonPrimitive.content)
@@ -59,6 +61,8 @@ class CarBridgeTest {
         val sun = root["sunshade"]!!.jsonObject
         assertEquals(-90, sun["riseOffsetMin"]!!.jsonPrimitive.int)
         assertEquals(120, sun["setOffsetMin"]!!.jsonPrimitive.int)
+        assertEquals(14, sun["amCloseElevDeg"]!!.jsonPrimitive.int)
+        assertEquals(35, sun["pmOpenElevDeg"]!!.jsonPrimitive.int)
 
         val rtd = root["readyToDrive"]!!.jsonObject
         assertTrue(rtd["defaultComfortOnConnect"]!!.jsonPrimitive.boolean)

@@ -11,10 +11,14 @@ import kotlin.math.roundToInt
 
 data class AutoSunshadeConfig(
     val enabled: Boolean = false,
-    /** Offset applied to Sunrise (close) in minutes (-120..+120). */
+    /** Legacy sunrise offset (kept for CabinOverheat backward compat; sunshade uses amCloseElevDeg). */
     val sunriseOffsetMin: Int = 0,
-    /** Offset applied to Sunset (open) in minutes (-120..+120). */
+    /** Legacy sunset offset (kept for CabinOverheat backward compat; sunshade uses pmOpenElevDeg). */
     val sunsetOffsetMin: Int = 0,
+    /** Morning sun elevation cutoff in degrees (0..35°, default 12°): closes shade once sun climbs above this angle. */
+    val amCloseElevDeg: Int = SolarCalculator.DEFAULT_AM_CLOSE_ELEV_DEG,
+    /** Afternoon sun elevation cutoff in degrees (0..35°, default 22°): opens shade once sun drops below this angle. */
+    val pmOpenElevDeg: Int = SolarCalculator.DEFAULT_PM_OPEN_ELEV_DEG,
     /**
      * Legacy cloud catch-up (re-open at night when Zeekr Shortcut is not used).
      * Cloudy-day open works independently of this flag when managed in-car by Zeekr Shortcut.
@@ -219,6 +223,8 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
                 enabled = prefs.getBoolean(K_ENABLED, false),
                 sunriseOffsetMin = prefs.getInt(K_SUNRISE_OFFSET, 0),
                 sunsetOffsetMin = prefs.getInt(K_SUNSET_OFFSET, 0),
+                amCloseElevDeg = prefs.getInt(K_AM_CLOSE_ELEV_DEG, SolarCalculator.DEFAULT_AM_CLOSE_ELEV_DEG),
+                pmOpenElevDeg = prefs.getInt(K_PM_OPEN_ELEV_DEG, SolarCalculator.DEFAULT_PM_OPEN_ELEV_DEG),
                 btCatchUpEnabled = prefs.getBoolean(K_BT_CATCHUP, true),
                 cloudyDayOpenEnabled = prefs.getBoolean(K_CLOUDY_OPEN, true),
                 cloudyMinCoverPct = prefs.getInt(K_CLOUDY_MIN_PCT, DEFAULT_CLOUDY_MIN_PCT),
@@ -244,6 +250,8 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
             putBoolean(K_ENABLED, c.enabled)
             putInt(K_SUNRISE_OFFSET, c.sunriseOffsetMin)
             putInt(K_SUNSET_OFFSET, c.sunsetOffsetMin)
+            putInt(K_AM_CLOSE_ELEV_DEG, c.amCloseElevDeg)
+            putInt(K_PM_OPEN_ELEV_DEG, c.pmOpenElevDeg)
             putBoolean(K_BT_CATCHUP, c.btCatchUpEnabled)
             putBoolean(K_CLOUDY_OPEN, c.cloudyDayOpenEnabled)
             putInt(K_CLOUDY_MIN_PCT, c.cloudyMinCoverPct)
@@ -272,6 +280,7 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
         const val MIN_OFFSET_MIN = -120
         const val MAX_OFFSET_MIN = 120
         val OFFSET_PRESETS_MIN = listOf(-120, -90, -60, -30, -15, 0, 15, 30, 60, 90, 120)
+        val ELEV_PRESETS_DEG = listOf(0, 5, 10, 12, 15, 18, 20, 22, 25, 30, 35)
         const val MIN_CLOUDY_PCT = 70
         const val MAX_CLOUDY_PCT = 100
         const val DEFAULT_CLOUDY_MIN_PCT = 85
@@ -284,6 +293,8 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
         private const val K_ENABLED = "enabled"
         private const val K_SUNRISE_OFFSET = "sunrise_offset_min"
         private const val K_SUNSET_OFFSET = "sunset_offset_min"
+        private const val K_AM_CLOSE_ELEV_DEG = "am_close_elev_deg"
+        private const val K_PM_OPEN_ELEV_DEG = "pm_open_elev_deg"
         private const val K_BT_CATCHUP = "bt_catchup_enabled"
         private const val K_CLOUDY_OPEN = "cloudy_day_open_enabled"
         private const val K_CLOUDY_MIN_PCT = "cloudy_min_cover_pct"
@@ -316,6 +327,8 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
         internal fun sanitize(c: AutoSunshadeConfig): AutoSunshadeConfig = c.copy(
             sunriseOffsetMin = c.sunriseOffsetMin.coerceIn(MIN_OFFSET_MIN, MAX_OFFSET_MIN),
             sunsetOffsetMin = c.sunsetOffsetMin.coerceIn(MIN_OFFSET_MIN, MAX_OFFSET_MIN),
+            amCloseElevDeg = c.amCloseElevDeg.coerceIn(SolarCalculator.MIN_ELEV_DEG, SolarCalculator.MAX_ELEV_DEG),
+            pmOpenElevDeg = c.pmOpenElevDeg.coerceIn(SolarCalculator.MIN_ELEV_DEG, SolarCalculator.MAX_ELEV_DEG),
             cloudyMinCoverPct = c.cloudyMinCoverPct.coerceIn(MIN_CLOUDY_PCT, MAX_CLOUDY_PCT),
             cloudyMaxCabinTempC = c.cloudyMaxCabinTempC.coerceIn(24, 38),
             coveredZoneNames = c.coveredZoneNames.map { it.trim() }.filter { it.isNotEmpty() }.toSet(),

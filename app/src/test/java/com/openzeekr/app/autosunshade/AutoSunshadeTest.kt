@@ -584,6 +584,58 @@ class AutoSunshadeTest {
         )
     }
 
+    @Test fun solarElevationAnglesAndOptionBLowFluxHazeWorkWorldwide() {
+        val cdmx = ZoneId.of("America/Mexico_City")
+        val lat = 19.4326
+        val lon = -99.1332
+
+        // 1. CDMX Dec 15 with default AM 12° / PM 22° -> closes ~08:04, opens ~16:09 (over 1.5h before 18:01 sunset!)
+        val midday = ZonedDateTime.of(2026, 12, 15, 12, 0, 0, 0, cdmx)
+        val cdmxEval = SolarCalculator.evaluateByElevation(midday, lat, lon, amCloseElevDeg = 12, pmOpenElevDeg = 22)
+        assertEquals(SolarCalculator.SunshadeAction.CLOSE, cdmxEval.desiredAction)
+        assertTimeNear(cdmxEval.today.sunrise.toLocalTime(), LocalTime.of(8, 4), toleranceMin = 5)
+        assertTimeNear(cdmxEval.today.sunset.toLocalTime(), LocalTime.of(16, 9), toleranceMin = 5)
+
+        val lateAfternoon = ZonedDateTime.of(2026, 12, 15, 16, 25, 0, 0, cdmx)
+        val pmEval = SolarCalculator.evaluateByElevation(lateAfternoon, lat, lon, amCloseElevDeg = 12, pmOpenElevDeg = 22)
+        assertEquals(SolarCalculator.SunshadeAction.OPEN, pmEval.desiredAction)
+
+        // 2. Live currentSunPosition matches known elevation and AM/PM rising vs descending phase
+        val amPos = SolarCalculator.currentSunPosition(ZonedDateTime.of(2026, 12, 15, 8, 4, 0, 0, cdmx), lat, lon)
+        assertFalse(amPos.fallbackUsed)
+        assertTrue(amPos.isMorning)
+        assertTrue("Expected ~12°, got ${amPos.elevationDeg}", amPos.elevationDeg in 10.5..13.5)
+
+        val pmPos = SolarCalculator.currentSunPosition(ZonedDateTime.of(2026, 12, 15, 16, 9, 0, 0, cdmx), lat, lon)
+        assertFalse(pmPos.fallbackUsed)
+        assertFalse(pmPos.isMorning)
+        assertTrue("Expected ~22°, got ${pmPos.elevationDeg}", pmPos.elevationDeg in 20.5..23.5)
+
+        // 3. Traveling to high-latitude Seattle in winter (47.6° N): max noon sun is ~19° < 22° -> stays OPEN!
+        val pst = ZoneId.of("America/Los_Angeles")
+        val seattleNoon = ZonedDateTime.of(2026, 12, 21, 13, 0, 0, 0, pst)
+        val seattleEval = SolarCalculator.evaluateByElevation(seattleNoon, 47.6062, -122.3321, amCloseElevDeg = 12, pmOpenElevDeg = 22)
+        assertFalse(seattleEval.today.fallbackUsed)
+        assertEquals(SolarCalculator.SunshadeAction.OPEN, seattleEval.desiredAction)
+
+        // 4. Option B: hazy CDMX afternoon (40% clouds, direct_radiation=130 W/m² <= 150) -> opens!
+        val hazyLowFlux = CloudySkyClient.SkySnapshot(cloudCoverPct = 40, weatherCode = 2, directRadiationWm2 = 130.0)
+        assertTrue(CloudySkyClient.isLowDirectFluxHazeOpen(hazyLowFlux))
+        assertTrue(CloudySkyClient.isSkyCloudyForOpen(hazyLowFlux, minCloudCoverPct = 85))
+        assertTrue(CloudySkyClient.describeSky(hazyLowFlux).contains("130 W/m²"))
+
+        // Crystal clear sky (0% clouds, code 0, low radiation near sunrise) -> does NOT override AM elevation angle!
+        val clearDawn = CloudySkyClient.SkySnapshot(cloudCoverPct = 0, weatherCode = 0, directRadiationWm2 = 120.0)
+        assertFalse(CloudySkyClient.isLowDirectFluxHazeOpen(clearDawn))
+        assertFalse(CloudySkyClient.isSkyCloudyForOpen(clearDawn, minCloudCoverPct = 85))
+
+        // Hysteresis deadband (150..220 W/m²): stays open at 195 W/m², closes once direct flux clears above 220 W/m²!
+        val hazeDeadband = CloudySkyClient.SkySnapshot(cloudCoverPct = 40, weatherCode = 2, directRadiationWm2 = 195.0)
+        val sunCleared = CloudySkyClient.SkySnapshot(cloudCoverPct = 40, weatherCode = 1, directRadiationWm2 = 260.0)
+        assertFalse(CloudySkyClient.isSkySunnyForMidDriveClose(hazeDeadband, minCloudCoverPct = 85))
+        assertTrue(CloudySkyClient.isSkySunnyForMidDriveClose(sunCleared, minCloudCoverPct = 85))
+    }
+
     private fun assertTimeNear(actual: LocalTime, expected: LocalTime, toleranceMin: Int) {
         val diff = kotlin.math.abs(actual.toSecondOfDay() - expected.toSecondOfDay())
         assertTrue(

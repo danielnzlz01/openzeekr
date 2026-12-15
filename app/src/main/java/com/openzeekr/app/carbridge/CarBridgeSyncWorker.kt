@@ -80,6 +80,8 @@ class CarBridgeSyncWorker(
             trustedZones = trustedZones,
             sunshadeSkipCoveredZones = sunSnap.skipTrustedAreas,
             coveredZoneNames = sunSnap.coveredZoneNames,
+            amCloseElevDeg = sunSnap.amCloseElevDeg,
+            pmOpenElevDeg = sunSnap.pmOpenElevDeg,
         )
         val reqId = SentryNtfyClient.newRequestId(nowSec)
         val payload = CarBridgeStore.buildCarConfigPayloadJson(
@@ -100,6 +102,8 @@ class CarBridgeSyncWorker(
             trustedZones = trustedZones,
             sunshadeSkipCoveredZones = sunSnap.skipTrustedAreas,
             coveredZoneNames = sunSnap.coveredZoneNames,
+            amCloseElevDeg = sunSnap.amCloseElevDeg,
+            pmOpenElevDeg = sunSnap.pmOpenElevDeg,
         )
 
         bridgeStore.setSyncing(true)

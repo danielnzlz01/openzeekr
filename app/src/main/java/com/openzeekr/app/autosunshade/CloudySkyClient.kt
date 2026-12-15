@@ -53,6 +53,10 @@ object CloudySkyClient {
 
     /** Above 200 W/m² direct beam radiation, high thin clouds still let strong solar heat through. */
     const val MAX_DIRECT_SUN_WM2 = 200.0
+    /** Below 150 W/m² direct horizontal radiation with light clouds/haze, actual roof heat is low (Option B). */
+    const val LOW_DIRECT_SUN_OPEN_WM2 = 150.0
+    /** Hysteresis ceiling: keep open while direct horizontal flux remains <= 220 W/m² in haze. */
+    const val MID_DRIVE_HAZE_KEEP_OPEN_WM2 = 220.0
     /** Above 300 W/m² direct beam radiation during a cloudy drive, strong sun has clearly broken out. */
     const val MID_DRIVE_SUNNY_DIRECT_WM2 = 300.0
     private const val CACHE_MAX_AGE_MS = 20 * 60_000L // 20 minutes
@@ -251,6 +255,9 @@ object CloudySkyClient {
      *  - Accepts overcast skies with `cloudCoverPct >= minCloudCoverPct` (default `85%`).
      *  - Accepts foggy / rainy / snowy / stormy skies (`weatherCode >= 45`) with substantial
      *    cloud cover (`>= minCloudCoverPct - 15`, min `60%`) so rain on the glass roof is visible.
+     *  - **Option B (Low Horizontal Solar Flux):** Accepts hazy / partially cloudy skies
+     *    (`cloudCoverPct >= 25%` or `weatherCode >= 2`) when actual measured horizontal direct
+     *    radiation on the roof is `<= LOW_DIRECT_SUN_OPEN_WM2` (`150 W/m²`).
      */
     internal fun isSkyCloudyForOpen(
         snapshot: SkySnapshot?,
@@ -267,15 +274,26 @@ object CloudySkyClient {
         if (snapshot.cloudCoverPct >= threshold) return true
 
         val precipCloudFloor = (threshold - 15).coerceAtLeast(60)
-        return snapshot.weatherCode >= 45 && snapshot.cloudCoverPct >= precipCloudFloor
+        if (snapshot.weatherCode >= 45 && snapshot.cloudCoverPct >= precipCloudFloor) return true
+
+        return isLowDirectFluxHazeOpen(snapshot)
+    }
+
+    /** True when actual horizontal direct solar flux on the roof is low (<= 150 W/m²) in haze/clouds. */
+    internal fun isLowDirectFluxHazeOpen(snapshot: SkySnapshot?): Boolean {
+        if (snapshot == null) return false
+        val direct = snapshot.directRadiationWm2 ?: return false
+        if (direct.isNaN() || direct > LOW_DIRECT_SUN_OPEN_WM2) return false
+        return snapshot.cloudCoverPct >= 25 || snapshot.weatherCode >= 2
     }
 
     /**
      * Hysteresis-guarded sunny check for two-way mid-drive closing (prevents chatter near the
-     * cloudy open threshold):
+     * cloudy / low-flux open thresholds):
      *  - Never closes during active fog / drizzle / rain / snow / storms (`weatherCode >= 45`).
-     *  - Closes if strong direct sunlight breaks through (`directRadiationWm2 > 300 W/m²`), OR
-     *    if cloud cover drops at least 20 percentage points below [minCloudCoverPct] (floor `40%`).
+     *  - Closes if strong direct sunlight breaks through (`directRadiationWm2 > 300 W/m²`).
+     *  - Keeps open while hazy direct horizontal flux stays `< 220 W/m²` (deadband `150..219 W/m²`).
+     *  - Otherwise closes if cloud cover drops at least 20 percentage points below [minCloudCoverPct] (floor `40%`).
      */
     internal fun isSkySunnyForMidDriveClose(
         snapshot: SkySnapshot?,
@@ -286,6 +304,7 @@ object CloudySkyClient {
 
         val direct = snapshot.directRadiationWm2
         if (direct != null && direct > MID_DRIVE_SUNNY_DIRECT_WM2) return true
+        if (direct != null && direct < MID_DRIVE_HAZE_KEEP_OPEN_WM2) return false
 
         val threshold = minCloudCoverPct.coerceIn(
             AutoSunshadeStore.MIN_CLOUDY_PCT,
@@ -300,6 +319,8 @@ object CloudySkyClient {
         snapshot.weatherCode in 71..77 || snapshot.weatherCode in 85..86 -> "snow · ${snapshot.cloudCoverPct}%"
         snapshot.weatherCode in 51..67 || snapshot.weatherCode in 80..82 -> "rain · ${snapshot.cloudCoverPct}%"
         snapshot.weatherCode in 45..48 -> "fog · ${snapshot.cloudCoverPct}%"
+        isLowDirectFluxHazeOpen(snapshot) && snapshot.cloudCoverPct < 60 ->
+            "low sun (${snapshot.directRadiationWm2!!.roundToInt()} W/m²) · ${snapshot.cloudCoverPct}%"
         else -> "${snapshot.cloudCoverPct}% cloudy"
     }
 
