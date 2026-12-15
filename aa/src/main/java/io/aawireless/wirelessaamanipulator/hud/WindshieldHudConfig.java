@@ -46,9 +46,9 @@ public final class WindshieldHudConfig {
     public static final String KEY_AUTH_TOKEN = "aa_whud_auth_token";
 
     public static final int DEFAULT_POS_X_PCT = 50;
-    public static final int DEFAULT_POS_Y_PCT = 0;
+    public static final int DEFAULT_POS_Y_PCT = -23;
     public static final int DEFAULT_WIDTH_PCT = 100;
-    public static final int DEFAULT_HEIGHT_PCT = 100;
+    public static final int DEFAULT_HEIGHT_PCT = 70;
     public static final int DEFAULT_MAP_ZOOM_PCT = 100;
     /** Disabled: always preserve Zeekr's native svc#21 DPI (154/193). */
     public static final int DEFAULT_CLUSTER_DPI = 0;
@@ -56,13 +56,13 @@ public final class WindshieldHudConfig {
     public static final int WIDESCREEN_HEIGHT_MARGIN = 296;
     public static final int DEFAULT_CROP_FOCUS_Y_PCT = 72;
     public static final int DEFAULT_MAIN_PAN_X_PCT = 50;
-    public static final int DEFAULT_OPACITY_PCT = 85;
-    public static final int DEFAULT_NIGHT_PCT = 60;
+    public static final int DEFAULT_OPACITY_PCT = 100;
+    public static final int DEFAULT_NIGHT_PCT = 100;
     public static final int DEFAULT_BLACK_CRUSH = 55;
-    public static final int DEFAULT_BRIGHTNESS_BOOST_DAY_PCT = 130;
-    public static final int DEFAULT_BRIGHTNESS_BOOST_NIGHT_PCT = 105;
+    public static final int DEFAULT_BRIGHTNESS_BOOST_DAY_PCT = 100;
+    public static final int DEFAULT_BRIGHTNESS_BOOST_NIGHT_PCT = 158;
     public static final int DEFAULT_BRIGHTNESS_BOOST_PCT = DEFAULT_BRIGHTNESS_BOOST_DAY_PCT;
-    public static final int DEFAULT_EDGE_FADE_PCT = 8;
+    public static final int DEFAULT_EDGE_FADE_PCT = 0;
 
     public static final String CROP_SPLIT_LEFT_RAIL = "split_left_rail";
     public static final String CROP_SPLIT_BOTTOM_DOCK = "split_bottom_dock";

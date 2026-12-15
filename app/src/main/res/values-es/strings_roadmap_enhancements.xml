@@ -76,6 +76,7 @@
     <string name="whud_sync_ok_ntfy">Sincronizado con el HUD (ntfy)</string>
     <string name="whud_sync_failed">Error al sincronizar HUD — revisa Bluetooth o ntfy</string>
     <string name="whud_sync_now_btn">Sincronizar HUD</string>
+    <string name="whud_saved_canvas_btn">Recorte guardado</string>
     <string name="whud_reset_canvas_btn">Captura completa</string>
     <string name="whud_enable_title">Proyectar Waze en el HUD del parabrisas</string>
     <string name="whud_enable_sub">Proyecta el mapa de Waze en Display 3 con fondo oscuro transparente en el vidrio. Cambios en vivo.</string>

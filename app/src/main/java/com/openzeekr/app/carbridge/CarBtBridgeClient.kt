@@ -656,6 +656,22 @@ object CarBtBridgeClient {
     }
 
     /**
+     * Injects `"useSavedMirrorCanvas": true` into a serialized `WindshieldHudConfig` JSON object
+     * so `zeekr-shortcut-car` immediately restores the driver's permanently saved custom Display 0
+     * drag-and-pinch crop (e.g. split-screen Waze) without having to re-drag it on the car screen.
+     */
+    internal fun withSavedMirrorCanvas(hudConfigJson: String): String {
+        val parsedCfg = runCatching { json.parseToJsonElement(hudConfigJson).jsonObject }.getOrNull()
+            ?: return hudConfigJson
+        return buildJsonObject {
+            for ((k, v) in parsedCfg) {
+                put(k, v)
+            }
+            put("useSavedMirrorCanvas", true)
+        }.toString()
+    }
+
+    /**
      * Pushes live Windshield AR-HUD settings over local Bluetooth RFCOMM (`cmd: "hud_cfg"`).
      * Enables live slider updates for the car's Experimental HUD Screen Mirror even when AA TCP 19783 is idle.
      */

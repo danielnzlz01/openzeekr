@@ -76,6 +76,7 @@
     <string name="whud_sync_ok_ntfy">Synced to car HUD (ntfy)</string>
     <string name="whud_sync_failed">HUD sync failed — check Bluetooth or ntfy</string>
     <string name="whud_sync_now_btn">Sync to HUD</string>
+    <string name="whud_saved_canvas_btn">Saved crop</string>
     <string name="whud_reset_canvas_btn">Full-screen capture</string>
     <string name="whud_enable_title">Project Waze to Windshield HUD</string>
     <string name="whud_enable_sub">Projects Waze map onto Display 3 with dark background turned invisible on glass. Changes apply live.</string>
