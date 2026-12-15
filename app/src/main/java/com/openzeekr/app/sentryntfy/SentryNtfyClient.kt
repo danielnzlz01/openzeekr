@@ -238,6 +238,7 @@ object SentryNtfyClient {
         topic: String,
         action: String,
         reqId: String,
+        auto: Boolean = false,
         nowSec: Long = System.currentTimeMillis() / 1000L,
     ): Result<Unit> = runCatching {
         val base = SentryNtfyStore.normalizeServer(serverUrl)
@@ -250,6 +251,7 @@ object SentryNtfyClient {
         val payload = buildJsonObject {
             put("cmd", "sunshade")
             put("action", act)
+            if (auto) put("auto", true)
             put("reqId", reqId)
             put("ts", nowSec)
         }.toString()
@@ -295,6 +297,34 @@ object SentryNtfyClient {
         }
     }
 
+    enum class SunshadeAckStatus {
+        CONFIRMED,
+        SKIPPED_MANUAL,
+        FAILED,
+        TIMED_OUT,
+    }
+
+    /**
+     * Streams `<topic>` briefly for `zeekr-shortcut-car`'s `car,sunshade,ack` reply matching [reqId]
+     * over a single streaming GET, distinguishing driver manual override (`skipped_manual`).
+     */
+    suspend fun awaitSunshadeAckDetailed(
+        serverUrl: String,
+        topic: String,
+        reqId: String,
+        maxWaitMs: Long = 4_500L,
+        since: String = "1m",
+    ): SunshadeAckStatus {
+        val res = awaitReplyStreamingDetailed(serverUrl, topic, maxWaitMs = maxWaitMs, since = since) {
+            it.isSunshadeAck && it.requestIdTag == reqId
+        }
+        val msg = res.message ?: return SunshadeAckStatus.TIMED_OUT
+        if (msg.tags.any { it.equals("skipped_manual", ignoreCase = true) }) {
+            return SunshadeAckStatus.SKIPPED_MANUAL
+        }
+        return if (msg.isAckOk) SunshadeAckStatus.CONFIRMED else SunshadeAckStatus.FAILED
+    }
+
     /**
      * Streams `<topic>` briefly for `zeekr-shortcut-car`'s `car,sunshade,ack` reply matching [reqId]
      * over a single streaming GET (1 HTTP call instead of polling every 1.1 s).
@@ -305,11 +335,10 @@ object SentryNtfyClient {
         reqId: String,
         maxWaitMs: Long = 4_500L,
         since: String = "1m",
-    ): Boolean? {
-        val res = awaitReplyStreamingDetailed(serverUrl, topic, maxWaitMs = maxWaitMs, since = since) {
-            it.isSunshadeAck && it.requestIdTag == reqId
-        }
-        return res.message?.isAckOk
+    ): Boolean? = when (awaitSunshadeAckDetailed(serverUrl, topic, reqId, maxWaitMs, since)) {
+        SunshadeAckStatus.CONFIRMED -> true
+        SunshadeAckStatus.SKIPPED_MANUAL, SunshadeAckStatus.FAILED -> false
+        SunshadeAckStatus.TIMED_OUT -> null
     }
 
     /** Publishes a unified `cmd: "car_cfg"` JSON payload to `<topic>-cmd`. */

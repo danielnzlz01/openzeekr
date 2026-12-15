@@ -194,7 +194,7 @@ class PersonalEnergyModelTest {
                   "regenPct": 38, "avgOutC": 21.5, "startZone": "Casa Suiza",
                   "startLat": 19.4326, "startLon": -99.1332, "endLat": 19.3600, "endLon": -99.2600,
                   "elevGainM": 280, "elevLossM": 40, "sumDistV2": 42000, "idleSec": 110,
-                  "driveMode": "sport", "sportPct": 75, "hvacOnPct": 90, "avgHvacSetC": 21.0
+                  "driveMode": "sport", "sportPct": 75, "standardPct": 15, "hvacOnPct": 90, "avgHvacSetC": 21.0
                 }
               ],
               "charges": []
@@ -208,6 +208,7 @@ class PersonalEnergyModelTest {
         assertEquals(280, t.elevGainM)
         assertEquals("sport", t.driveMode)
         assertEquals(75, t.sportPct)
+        assertEquals(15, t.standardPct)
         assertEquals(90, t.hvacOnPct)
         assertEquals(4.1, t.socUsedPrecisePct, 0.05)
     }

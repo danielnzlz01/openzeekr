@@ -78,7 +78,10 @@ object CarBtBridgeClient {
         val message: String,
         val cfgVersion: Long?,
         val binary: ByteArray = ByteArray(0),
-    )
+    ) {
+        val isSkippedManual: Boolean
+            get() = tags.split(',').any { it.trim().equals("skipped_manual", ignoreCase = true) }
+    }
 
     /** Clears failure cooldown when a fresh Bluetooth ACL connection to the car is established. */
     fun resetFailureCooldown() {
@@ -325,6 +328,7 @@ object CarBtBridgeClient {
         topic: String,
         action: String,
         reqId: String,
+        auto: Boolean = false,
         nowSec: Long = System.currentTimeMillis() / 1000L,
     ): BtReply? {
         val act = action.trim().lowercase()
@@ -332,6 +336,7 @@ object CarBtBridgeClient {
         val payload = buildJsonObject {
             put("cmd", "sunshade")
             put("action", act)
+            if (auto) put("auto", true)
             put("reqId", reqId)
             put("ts", nowSec)
         }.toString()

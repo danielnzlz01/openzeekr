@@ -9,8 +9,8 @@
     <string name="auto_sunshade_next_close">Next: close at %1$s (sunrise)</string>
     <string name="auto_sunshade_bt_title">Bluetooth catch-up (re-open at night)</string>
     <string name="auto_sunshade_bt_sub">Opens the sunshade when your phone connects after sunset if needed (and catches any missed sunrise close).</string>
-    <string name="auto_sunshade_cloudy_title">Open on Bluetooth connect when cloudy / rainy</string>
-    <string name="auto_sunshade_cloudy_sub">During daylight drives, opens the sunshade when Open-Meteo reports overcast, foggy, or rainy skies so soft light (and rain on the glass) comes in without solar heat.</string>
+    <string name="auto_sunshade_cloudy_title">Open when cloudy / rainy (daytime drives)</string>
+    <string name="auto_sunshade_cloudy_sub">Checks sky on BT connect and every 10 min while driving: opens when overcast, foggy, or rainy (or after 25s of wipers in-car), closes back if sun breaks out, and pauses for the trip if you adjust the shade manually.</string>
     <string name="auto_sunshade_cloudy_thresh_label">Minimum cloud cover: %1$d%%</string>
     <string name="auto_sunshade_cloudy_check_btn">Check current sky now</string>
     <string name="auto_sunshade_cloudy_checking">Checking Open-Meteo sky…</string>
@@ -61,6 +61,9 @@
     <string name="auto_sunshade_covered_summary_fmt">Covered: %1$s</string>
     <string name="auto_sunshade_covered_summary_none">No zones marked Covered yet (tap a zone below or in Security → Trusted Areas).</string>
     <string name="auto_sunshade_reason_parked_sunny_breakout">sun broke out while parked</string>
+    <string name="auto_sunshade_reason_mid_drive_cloudy">mid-drive · %1$s</string>
+    <string name="auto_sunshade_reason_mid_drive_sunny">mid-drive · sun broke out (%1$s)</string>
+    <string name="auto_sunshade_status_paused_manual">Paused mid-drive auto (manual shade adjustment · %1$s)</string>
     <string name="auto_sunshade_offsets_synced">Offsets synced to car (%1$s / %2$s)</string>
     <string name="auto_sunshade_exact_alarm_title">Exact sunrise alarms disabled</string>
     <string name="auto_sunshade_exact_alarm_sub">Android Doze may shift sunrise triggers by ~10 min. Allow exact alarms for on-the-minute closing.</string>

@@ -620,7 +620,7 @@ fun TripLogSection(
                                 add(fmtDate.format(Date(t.startSec * 1000L)))
                                 if (t.durationMin > 0) add("${t.durationMin} min")
                                 if (t.startSoc in 0..100 && t.endSoc in 0..100) add("${t.startSoc}% → ${t.endSoc}%")
-                                if (t.driveMode.isNotBlank()) add(t.driveMode.replaceFirstChar { it.uppercase() })
+                                formatTripDriveModeBadge(t.driveMode, t.sportPct, t.standardPct)?.let { add(it) }
                             }.joinToString(" · ")
                             Text(line1, fontSize = 11.5.sp, lineHeight = 15.sp, color = Brand.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
 
@@ -632,6 +632,7 @@ fun TripLogSection(
                                     add("↑${t.elevGainM}m ↓${t.elevLossM ?: 0}m")
                                 }
                                 if (t.maxSpeedKmh > 0) add("Max ${t.maxSpeedKmh} km/h")
+                                formatTripHvacBadge(t.hvacOnPct)?.let { add(it) }
                                 t.avgOutC?.let { add(String.format(Locale.US, "%.0f°C", it)) }
                             }.joinToString(" · ")
                             if (line2.isNotBlank()) {
@@ -925,3 +926,33 @@ private fun EditChargeReceiptDialog(
         },
     )
 }
+
+internal fun formatTripDriveModeBadge(driveMode: String, sportPct: Int?, standardPct: Int?): String? {
+    val clean = driveMode.trim()
+    if (clean.isEmpty()) return null
+    val primary = clean.replaceFirstChar { it.uppercase() }
+    val sp = sportPct?.coerceIn(0, 100)
+    val st = standardPct?.coerceIn(0, 100)
+    return when (clean.lowercase(Locale.US)) {
+        "sport" -> if (sp != null && sp in 1..94) "Sport ($sp%)" else "Sport"
+        "standard" -> when {
+            sp != null && sp >= 5 -> "Standard ($sp% Sport)"
+            st != null && st in 1..94 -> "Standard ($st%)"
+            else -> "Standard"
+        }
+        else -> when {
+            sp != null && sp >= 5 && st != null && st >= 5 -> "$primary ($sp% Sport · $st% Std)"
+            sp != null && sp >= 5 -> "$primary ($sp% Sport)"
+            st != null && st >= 5 -> "$primary ($st% Standard)"
+            else -> primary
+        }
+    }
+}
+
+internal fun formatTripHvacBadge(hvacOnPct: Int?): String? = when {
+    hvacOnPct == null -> null
+    hvacOnPct <= 5 -> "AC Off"
+    hvacOnPct >= 95 -> "AC"
+    else -> "AC ${hvacOnPct}%"
+}
+

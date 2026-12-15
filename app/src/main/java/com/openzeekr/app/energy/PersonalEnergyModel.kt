@@ -552,12 +552,23 @@ data class PersonalEnergyModel(
             val cityStopFactor = if (avgSpd < 30.0) (30.0 - avgSpd) / 30.0 else 0.0
             val trafficTerm = idleHours + durHours * cityStopFactor * 0.45
 
-            val sportRatio = t.sportPct?.let { it / 100.0 }
-                ?: when (t.driveMode.lowercase()) {
+            val sportRatio = when {
+                t.standardPct != null ->
+                    ((t.sportPct ?: 0) / 100.0).coerceIn(0.0, 1.0) +
+                        (t.standardPct / 100.0).coerceIn(0.0, 1.0) * 0.25
+                t.sportPct != null ->
+                    (t.sportPct / 100.0).coerceIn(0.0, 1.0) +
+                        if (t.driveMode.equals("standard", ignoreCase = true)) {
+                            ((100 - t.sportPct).coerceAtLeast(0) / 100.0) * 0.25
+                        } else {
+                            0.0
+                        }
+                else -> when (t.driveMode.lowercase()) {
                     "sport" -> 1.0
                     "standard" -> 0.25
                     else -> 0.0
                 }
+            }
             val throttleBonus = t.avgThrottlePct?.let { ((it - 18.0) / 35.0).coerceIn(0.0, 0.6) } ?: 0.0
             val accelJerkBonus = t.phoneAccelRms?.let { ((it - 0.85) / 1.4).coerceIn(0.0, 0.7) } ?: 0.0
             val sportTerm = dist * (sportRatio + throttleBonus * 0.45 + accelJerkBonus * 0.45)

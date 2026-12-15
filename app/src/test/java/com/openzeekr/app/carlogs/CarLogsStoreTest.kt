@@ -97,4 +97,23 @@ class CarLogsStoreTest {
         assertEquals("Casa Suiza", cleaned[1].startZone)
         assertEquals("Work", cleaned[1].endZone)
     }
+
+    @Test
+    fun tripModeSplitAndHvacBadgesFormatMixedTripsCleanly() {
+        assertEquals("Comfort", formatTripDriveModeBadge("comfort", 0, 0))
+        assertEquals("Comfort (35% Sport)", formatTripDriveModeBadge("comfort", 35, 0))
+        assertEquals("Comfort (40% Standard)", formatTripDriveModeBadge("comfort", 0, 40))
+        assertEquals("Comfort (25% Sport · 20% Std)", formatTripDriveModeBadge("comfort", 25, 20))
+        assertEquals("Sport (65%)", formatTripDriveModeBadge("sport", 65, 0))
+        assertEquals("Sport", formatTripDriveModeBadge("sport", 98, 0))
+        assertEquals("Standard (20% Sport)", formatTripDriveModeBadge("standard", 20, 60))
+        assertEquals(null, formatTripDriveModeBadge("", 0, 0))
+
+        assertEquals(null, formatTripHvacBadge(null))
+        assertEquals("AC Off", formatTripHvacBadge(0))
+        assertEquals("AC Off", formatTripHvacBadge(4))
+        assertEquals("AC 45%", formatTripHvacBadge(45))
+        assertEquals("AC", formatTripHvacBadge(96))
+        assertEquals("AC", formatTripHvacBadge(100))
+    }
 }

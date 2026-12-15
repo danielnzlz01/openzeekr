@@ -53,6 +53,8 @@ object CloudySkyClient {
 
     /** Above 200 W/m² direct beam radiation, high thin clouds still let strong solar heat through. */
     const val MAX_DIRECT_SUN_WM2 = 200.0
+    /** Above 300 W/m² direct beam radiation during a cloudy drive, strong sun has clearly broken out. */
+    const val MID_DRIVE_SUNNY_DIRECT_WM2 = 300.0
     private const val CACHE_MAX_AGE_MS = 20 * 60_000L // 20 minutes
     private const val CACHE_MAX_DIST_METERS = 5_000.0 // 5 km
     private const val USER_AGENT = "OpenZeekr/1.0 (+https://github.com/danielnzlz01/openzeekr)"
@@ -266,6 +268,31 @@ object CloudySkyClient {
 
         val precipCloudFloor = (threshold - 15).coerceAtLeast(60)
         return snapshot.weatherCode >= 45 && snapshot.cloudCoverPct >= precipCloudFloor
+    }
+
+    /**
+     * Hysteresis-guarded sunny check for two-way mid-drive closing (prevents chatter near the
+     * cloudy open threshold):
+     *  - Never closes during active fog / drizzle / rain / snow / storms (`weatherCode >= 45`).
+     *  - Closes if strong direct sunlight breaks through (`directRadiationWm2 > 300 W/m²`), OR
+     *    if cloud cover drops at least 20 percentage points below [minCloudCoverPct] (floor `40%`).
+     */
+    internal fun isSkySunnyForMidDriveClose(
+        snapshot: SkySnapshot?,
+        minCloudCoverPct: Int = AutoSunshadeStore.DEFAULT_CLOUDY_MIN_PCT,
+    ): Boolean {
+        if (snapshot == null) return false
+        if (snapshot.weatherCode >= 45) return false
+
+        val direct = snapshot.directRadiationWm2
+        if (direct != null && direct > MID_DRIVE_SUNNY_DIRECT_WM2) return true
+
+        val threshold = minCloudCoverPct.coerceIn(
+            AutoSunshadeStore.MIN_CLOUDY_PCT,
+            AutoSunshadeStore.MAX_CLOUDY_PCT,
+        )
+        val closeCeiling = (threshold - 20).coerceAtLeast(40)
+        return snapshot.cloudCoverPct <= closeCeiling
     }
 
     internal fun describeSky(snapshot: SkySnapshot): String = when {

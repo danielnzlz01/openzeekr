@@ -117,6 +117,25 @@ object AaHacksBridge {
         } else {
             1.0
         }
+        val liveBt = CarBridgeStore.get(context).currentLiveStatus()
+        val freshBt = liveBt != null && liveBt.isFresh(maxAgeMs = 15 * 60_000L)
+        val liveHvacOn = if (freshBt && liveBt?.hvacOn != null) liveBt.hvacOn else model.usualSettings.hvacOn
+        val liveHvacSetC = if (freshBt && liveBt?.hvacDrvC != null && liveBt.hvacDrvC in 14.0..32.0) {
+            liveBt.hvacDrvC
+        } else {
+            model.usualSettings.hvacSetTempC
+        }
+        val liveModeFallback = if (freshBt) {
+            when (liveBt?.driveMode) {
+                0x22010101 -> "comfort"
+                0x22010102 -> "standard"
+                0x22010103 -> "sport"
+                0x22010109 -> "snow"
+                else -> ""
+            }
+        } else {
+            ""
+        }
         val pred = model.predictTrip(
             com.openzeekr.app.energy.TripQuery(
                 distKm = remKm,
@@ -124,9 +143,9 @@ object AaHacksBridge {
                 elevGainM = (matchedRoute?.avgElevGainM ?: 0.0) * routeFrac,
                 elevLossM = (matchedRoute?.avgElevLossM ?: 0.0) * routeFrac,
                 ambientTempC = ambientTempC,
-                hvacOn = model.usualSettings.hvacOn,
-                hvacSetTempC = model.usualSettings.hvacSetTempC,
-                driveMode = driveMode.ifBlank { model.usualSettings.driveMode },
+                hvacOn = liveHvacOn,
+                hvacSetTempC = liveHvacSetC,
+                driveMode = driveMode.ifBlank { liveModeFallback.ifBlank { model.usualSettings.driveMode } },
                 batteryCapacityKwh = batteryCapacityKwh,
                 currentSocPct = currentSocPct,
                 historicalRouteKwh = matchedRoute?.avgKwh?.let { it * routeFrac },

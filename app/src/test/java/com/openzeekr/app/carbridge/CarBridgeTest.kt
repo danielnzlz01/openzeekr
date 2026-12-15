@@ -901,4 +901,18 @@ class CarBridgeTest {
         val stale = CarLiveStatus(receivedAtMs = now - TELEMETRY_PASSIVE_POLL_STALE_MS, carTsSec = (now - TELEMETRY_PASSIVE_POLL_STALE_MS) / 1000L)
         assertTrue(shouldPassivePollOnTelemetryOpen(live = stale, nowMs = now))
     }
+
+    @Test
+    fun btReply_detectsSkippedManualTag() {
+        val skipped = CarBtBridgeClient.BtReply(
+            ok = true, reqId = "r1", tags = "car,sunshade,ack,req_r1,act_close,ok,skipped_manual",
+            title = "", message = "", cfgVersion = null,
+        )
+        val normal = CarBtBridgeClient.BtReply(
+            ok = true, reqId = "r2", tags = "car,sunshade,ack,req_r2,act_close,ok",
+            title = "", message = "", cfgVersion = null,
+        )
+        assertTrue(skipped.isSkippedManual)
+        assertFalse(normal.isSkippedManual)
+    }
 }
