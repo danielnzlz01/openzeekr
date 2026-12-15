@@ -409,9 +409,9 @@ class RoadmapEnhancementsTest {
 
     @Test
     fun windshieldHudConfigClampsSignedYWidthHeightAndWidescreenDefaults() {
-        assertEquals(-20, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_POS_Y_PCT)
+        assertEquals(0, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_POS_Y_PCT)
         assertEquals(100, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_WIDTH_PCT)
-        assertEquals(80, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_HEIGHT_PCT)
+        assertEquals(100, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_HEIGHT_PCT)
         assertEquals(72, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_CROP_FOCUS_Y_PCT)
         assertEquals(50, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_MAIN_PAN_X_PCT)
         assertEquals(130, io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.DEFAULT_BRIGHTNESS_BOOST_PCT)

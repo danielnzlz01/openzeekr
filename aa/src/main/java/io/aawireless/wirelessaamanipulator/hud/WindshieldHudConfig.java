@@ -46,9 +46,9 @@ public final class WindshieldHudConfig {
     public static final String KEY_AUTH_TOKEN = "aa_whud_auth_token";
 
     public static final int DEFAULT_POS_X_PCT = 50;
-    public static final int DEFAULT_POS_Y_PCT = -20;
+    public static final int DEFAULT_POS_Y_PCT = 0;
     public static final int DEFAULT_WIDTH_PCT = 100;
-    public static final int DEFAULT_HEIGHT_PCT = 80;
+    public static final int DEFAULT_HEIGHT_PCT = 100;
     public static final int DEFAULT_MAP_ZOOM_PCT = 100;
     /** Disabled: always preserve Zeekr's native svc#21 DPI (154/193). */
     public static final int DEFAULT_CLUSTER_DPI = 0;
