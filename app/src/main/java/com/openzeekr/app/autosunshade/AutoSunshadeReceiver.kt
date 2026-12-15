@@ -30,6 +30,8 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
         when (action) {
             Intent.ACTION_BOOT_COMPLETED -> {
                 store.setCarBtConnected(false)
+                store.resetMidDriveSession()
+                AutoSunshadeWorker.cancelDrivingCloudyWatch(appCtx)
                 BtAutoSentryStore.get(appCtx).clearAllAclConnected()
                 if (cfg.enabled) {
                     Logx.d("sunshade", "BOOT_COMPLETED -> cleared stale BT flags & re-arming sunrise/sunset schedule")
@@ -46,6 +48,8 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
                     state == android.bluetooth.BluetoothAdapter.STATE_TURNING_OFF
                 ) {
                     store.setCarBtConnected(false)
+                    store.resetMidDriveSession()
+                    AutoSunshadeWorker.cancelDrivingCloudyWatch(appCtx)
                     BtAutoSentryStore.get(appCtx).clearAllAclConnected()
                     Logx.d("sunshade", "Bluetooth adapter turned off -> cleared persisted car ACL flags")
                 }
@@ -102,17 +106,26 @@ class AutoSunshadeReceiver : BroadcastReceiver() {
 
                 if (isConnect) {
                     AutoSunshadeWorker.cancelCloudyParkedWatch(appCtx)
+                    if (cfg.cloudyDayOpenEnabled && offlineSolar.desiredAction == SolarCalculator.SunshadeAction.CLOSE) {
+                        AutoSunshadeWorker.enqueueDrivingCloudyWatch(
+                            appCtx,
+                            delayMin = AutoSunshadeWorker.DRIVING_WATCH_INTERVAL_MIN,
+                        )
+                    }
                     if (!cfg.btCatchUpEnabled && !cfg.cloudyDayOpenEnabled) return
                     if (!store.tryAcquireBtConnectDebounce(mac)) {
                         Logx.d("sunshade", "ACL_CONNECTED deduplicated (3m debounce) for $mac")
                         return
                     }
+                    store.resetMidDriveSession()
                     val label = name.ifBlank { mac }
                     Logx.d("sunshade", "ACL_CONNECTED matched \"$label\" ($mac) -> enqueuing BT catch-up")
                     AutoSunshadeWorker.enqueueBtEvent(appCtx, TriggerSource.BT_CONNECT, label)
                 } else {
                     store.clearBtConnectDebounce(mac)
+                    store.resetMidDriveSession()
                     AutoSunshadeWorker.cancelBtWork(appCtx)
+                    AutoSunshadeWorker.cancelDrivingCloudyWatch(appCtx)
                     val label = name.ifBlank { mac }
                     val valetActive = com.openzeekr.app.parkgate.ValetModeStore.get(appCtx).current().isValetActive
                     // Clear any stale openedForCloudsPeriodKey from a prior day so it can't trigger a spurious close!

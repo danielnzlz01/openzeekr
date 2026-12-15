@@ -68,6 +68,12 @@ sealed interface DaytimeBtDecision {
     data object NoActionNeeded : DaytimeBtDecision
 }
 
+sealed interface MidDriveWeatherDecision {
+    data class OpenForClouds(val sky: CloudySkyClient.SkySnapshot) : MidDriveWeatherDecision
+    data class CloseForSun(val sky: CloudySkyClient.SkySnapshot) : MidDriveWeatherDecision
+    data object NoChange : MidDriveWeatherDecision
+}
+
 /**
  * Isolated preferences store for Auto Sunshade (Sunrise / Sunset + Cloudy Daylight Open),
  * completely separate from upstream `ConfigStore` so future rebases stay conflict-free.
@@ -143,6 +149,25 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
 
     fun setCarBtConnected(connected: Boolean) {
         prefs.edit().putBoolean(K_CAR_BT_CONNECTED, connected).apply()
+    }
+
+    fun lastMidDriveActuationAtMs(): Long = prefs.getLong(K_LAST_MID_DRIVE_ACT_MS, 0L)
+
+    fun markMidDriveActuated(nowMs: Long = System.currentTimeMillis()) {
+        prefs.edit().putLong(K_LAST_MID_DRIVE_ACT_MS, nowMs).apply()
+    }
+
+    fun isMidDriveManualOverride(): Boolean = prefs.getBoolean(K_MID_DRIVE_MANUAL_OVERRIDE, false)
+
+    fun setMidDriveManualOverride(active: Boolean) {
+        prefs.edit().putBoolean(K_MID_DRIVE_MANUAL_OVERRIDE, active).apply()
+    }
+
+    fun resetMidDriveSession() {
+        prefs.edit()
+            .putBoolean(K_MID_DRIVE_MANUAL_OVERRIDE, false)
+            .putLong(K_LAST_MID_DRIVE_ACT_MS, 0L)
+            .apply()
     }
 
     /**
@@ -252,6 +277,7 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
         const val DEFAULT_CLOUDY_MIN_PCT = 85
         const val DEFAULT_CLOUDY_MAX_CABIN_C = 30
         const val BT_CONNECT_DEBOUNCE_MS = 180_000L // 3 minutes (reset on disconnect)
+        const val MID_DRIVE_COOLDOWN_MS = 20 * 60_000L // 20 minutes between automatic mid-drive reversals
         const val MIN_SOC_PERCENT = 15
 
         private const val PREFS_NAME = "openzeekr_auto_sunshade.prefs"
@@ -275,6 +301,8 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
         private const val K_LAST_SUMMARY = "last_action_summary"
         private const val K_LAST_AT_MS = "last_action_at_ms"
         private const val K_CAR_BT_CONNECTED = "car_bt_connected"
+        private const val K_LAST_MID_DRIVE_ACT_MS = "last_mid_drive_act_ms"
+        private const val K_MID_DRIVE_MANUAL_OVERRIDE = "mid_drive_manual_override"
 
         @Volatile private var INSTANCE: AutoSunshadeStore? = null
 
@@ -336,6 +364,7 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
                 SolarCalculator.SunshadeAction.CLOSE -> currentPeriodKey != lastCompletedPeriodKey
             }
             TriggerSource.CLOUDY_PARKED_WATCH -> true
+            TriggerSource.DRIVING_CLOUDY_WATCH -> true
             TriggerSource.MANUAL -> true
         }
 
@@ -399,6 +428,51 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
                 else -> DaytimeBtDecision.NoActionNeeded
             }
         }
+
+        /**
+         * Pure two-way evaluation for the 10-minute daytime [TriggerSource.DRIVING_CLOUDY_WATCH]:
+         *  - Opens mid-drive if overcast/fog/rain arrives and cabin isn't hot.
+         *  - Closes mid-drive if sun clearly breaks back out (hysteresis buffer + 20-min cooldown).
+         *  - Stops automatically for the rest of the drive if [manualOverride] is active.
+         */
+        internal fun resolveMidDriveWeatherCheck(
+            cfg: AutoSunshadeConfig,
+            currentPeriodKey: String,
+            interiorTempC: Double?,
+            sky: CloudySkyClient.SkySnapshot?,
+            nowMs: Long,
+            lastMidDriveActMs: Long,
+            manualOverride: Boolean,
+            shadeCurrentlyOpenHint: Boolean = false,
+            cooldownMs: Long = MID_DRIVE_COOLDOWN_MS,
+        ): MidDriveWeatherDecision {
+            if (!cfg.enabled || !cfg.cloudyDayOpenEnabled || manualOverride || sky == null) {
+                return MidDriveWeatherDecision.NoChange
+            }
+            if (lastMidDriveActMs > 0L && (nowMs - lastMidDriveActMs) in 0L until cooldownMs) {
+                return MidDriveWeatherDecision.NoChange
+            }
+
+            val isOpenForClouds = cfg.openedForCloudsPeriodKey == currentPeriodKey || shadeCurrentlyOpenHint
+            if (!isOpenForClouds) {
+                if (cfg.cloudySkipHotCabin && interiorTempC != null && !interiorTempC.isNaN() &&
+                    interiorTempC >= cfg.cloudyMaxCabinTempC.toDouble()
+                ) {
+                    return MidDriveWeatherDecision.NoChange
+                }
+                return if (CloudySkyClient.isSkyCloudyForOpen(sky, cfg.cloudyMinCoverPct)) {
+                    MidDriveWeatherDecision.OpenForClouds(sky)
+                } else {
+                    MidDriveWeatherDecision.NoChange
+                }
+            }
+
+            return if (CloudySkyClient.isSkySunnyForMidDriveClose(sky, cfg.cloudyMinCoverPct)) {
+                MidDriveWeatherDecision.CloseForSun(sky)
+            } else {
+                MidDriveWeatherDecision.NoChange
+            }
+        }
     }
 }
 
@@ -406,5 +480,6 @@ enum class TriggerSource {
     SOLAR_ALARM,
     BT_CONNECT,
     CLOUDY_PARKED_WATCH,
+    DRIVING_CLOUDY_WATCH,
     MANUAL,
 }

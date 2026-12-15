@@ -503,6 +503,87 @@ class AutoSunshadeTest {
         )
     }
 
+    @Test fun midDriveTwoWayWeatherWatchRespectsHysteresisCooldownHotCabinAndManualOverride() {
+        val todayKey = "2026-12-15:SUNRISE"
+        val baseCfg = AutoSunshadeConfig(
+            enabled = true,
+            cloudyDayOpenEnabled = true,
+            cloudyMinCoverPct = 85,
+            cloudySkipHotCabin = true,
+            cloudyMaxCabinTempC = 30,
+        )
+        val overcast = CloudySkyClient.SkySnapshot(cloudCoverPct = 90, weatherCode = 3, directRadiationWm2 = 60.0)
+        val deadband = CloudySkyClient.SkySnapshot(cloudCoverPct = 72, weatherCode = 2, directRadiationWm2 = 180.0)
+        val clearSun = CloudySkyClient.SkySnapshot(cloudCoverPct = 40, weatherCode = 1, directRadiationWm2 = 220.0)
+        val strongDirectBeam = CloudySkyClient.SkySnapshot(cloudCoverPct = 75, weatherCode = 2, directRadiationWm2 = 360.0)
+        val rainyLowCloud = CloudySkyClient.SkySnapshot(cloudCoverPct = 55, weatherCode = 61, directRadiationWm2 = 50.0)
+
+        // Hysteresis helper checks
+        assertFalse(CloudySkyClient.isSkySunnyForMidDriveClose(deadband, 85))
+        assertTrue(CloudySkyClient.isSkySunnyForMidDriveClose(clearSun, 85))
+        assertTrue(CloudySkyClient.isSkySunnyForMidDriveClose(strongDirectBeam, 85))
+        assertFalse(CloudySkyClient.isSkySunnyForMidDriveClose(rainyLowCloud, 85))
+
+        val t0 = 10_000_000L
+        // 1. Starts sunny/closed, then clouds roll in mid-drive -> OpenForClouds!
+        assertEquals(
+            MidDriveWeatherDecision.OpenForClouds(overcast),
+            AutoSunshadeStore.resolveMidDriveWeatherCheck(
+                cfg = baseCfg, currentPeriodKey = todayKey, interiorTempC = 23.0, sky = overcast,
+                nowMs = t0, lastMidDriveActMs = 0L, manualOverride = false,
+            ),
+        )
+        // 2. Hot cabin (>= 30C) blocks mid-drive open
+        assertEquals(
+            MidDriveWeatherDecision.NoChange,
+            AutoSunshadeStore.resolveMidDriveWeatherCheck(
+                cfg = baseCfg, currentPeriodKey = todayKey, interiorTempC = 31.0, sky = overcast,
+                nowMs = t0, lastMidDriveActMs = 0L, manualOverride = false,
+            ),
+        )
+        // 3. After opening, inside 20-min cooldown even clear sun waits -> NoChange
+        val openCfg = baseCfg.copy(openedForCloudsPeriodKey = todayKey)
+        assertEquals(
+            MidDriveWeatherDecision.NoChange,
+            AutoSunshadeStore.resolveMidDriveWeatherCheck(
+                cfg = openCfg, currentPeriodKey = todayKey, interiorTempC = 23.0, sky = clearSun,
+                nowMs = t0 + 10 * 60_000L, lastMidDriveActMs = t0, manualOverride = false,
+            ),
+        )
+        // 4. After 20-min cooldown, deadband clouds (72%) stay open, clear sun (40%) closes!
+        assertEquals(
+            MidDriveWeatherDecision.NoChange,
+            AutoSunshadeStore.resolveMidDriveWeatherCheck(
+                cfg = openCfg, currentPeriodKey = todayKey, interiorTempC = 23.0, sky = deadband,
+                nowMs = t0 + 21 * 60_000L, lastMidDriveActMs = t0, manualOverride = false,
+            ),
+        )
+        assertEquals(
+            MidDriveWeatherDecision.CloseForSun(clearSun),
+            AutoSunshadeStore.resolveMidDriveWeatherCheck(
+                cfg = openCfg, currentPeriodKey = todayKey, interiorTempC = 23.0, sky = clearSun,
+                nowMs = t0 + 21 * 60_000L, lastMidDriveActMs = t0, manualOverride = false,
+            ),
+        )
+        // 5. If car opened offline via rain sensor (shadeCurrentlyOpenHint=true) and sun breaks out -> CloseForSun!
+        assertEquals(
+            MidDriveWeatherDecision.CloseForSun(strongDirectBeam),
+            AutoSunshadeStore.resolveMidDriveWeatherCheck(
+                cfg = baseCfg, currentPeriodKey = todayKey, interiorTempC = 23.0, sky = strongDirectBeam,
+                nowMs = t0 + 30 * 60_000L, lastMidDriveActMs = 0L, manualOverride = false,
+                shadeCurrentlyOpenHint = true,
+            ),
+        )
+        // 6. Manual override pauses both open and close for the rest of the drive
+        assertEquals(
+            MidDriveWeatherDecision.NoChange,
+            AutoSunshadeStore.resolveMidDriveWeatherCheck(
+                cfg = openCfg, currentPeriodKey = todayKey, interiorTempC = 23.0, sky = clearSun,
+                nowMs = t0 + 30 * 60_000L, lastMidDriveActMs = 0L, manualOverride = true,
+            ),
+        )
+    }
+
     private fun assertTimeNear(actual: LocalTime, expected: LocalTime, toleranceMin: Int) {
         val diff = kotlin.math.abs(actual.toSecondOfDay() - expected.toSecondOfDay())
         assertTrue(

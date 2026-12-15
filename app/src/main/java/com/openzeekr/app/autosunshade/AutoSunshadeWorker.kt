@@ -78,6 +78,9 @@ class AutoSunshadeWorker(
                 Logx.d("sunshade", "worker aborted ($trigger): feature disabled")
                 return Result.success()
             }
+            if (trigger == TriggerSource.DRIVING_CLOUDY_WATCH) {
+                return runDrivingCloudyWatch(deps, store)
+            }
             val secrets = deps.config.current()
             if (secrets.vin.isBlank() || !secrets.cloudReady) {
                 Logx.w("sunshade", "worker aborted ($trigger): account/VIN not ready for cloud")
@@ -130,6 +133,11 @@ class AutoSunshadeWorker(
                 ) {
                     Logx.d("sunshade", "SOLAR_ALARM skipped before cloud: period=${postWaitSolar.currentPeriodKey} already handled")
                     return Result.success()
+                }
+                if (postWaitSolar.desiredAction == SolarCalculator.SunshadeAction.OPEN) {
+                    cancelDrivingCloudyWatch(applicationContext)
+                } else if (carBtConnected && liveCfg.cloudyDayOpenEnabled) {
+                    enqueueDrivingCloudyWatch(applicationContext, delayMin = DRIVING_WATCH_INTERVAL_MIN)
                 }
                 if (postWaitSolar.desiredAction == SolarCalculator.SunshadeAction.OPEN && !carBtConnected) {
                     val msg = applicationContext.getString(R.string.auto_sunshade_status_skipped_sunset_parked, skipTime)
@@ -960,10 +968,256 @@ class AutoSunshadeWorker(
         }
     }
 
+    /**
+     * Two-way 10-minute Mid-Drive Cloudy/Sunny Watch (0 Zeekr Cloud calls):
+     *  - Runs ONLY while actively Bluetooth-connected to the car during daytime.
+     *  - Piggybacks a lightweight BT RFCOMM `status` refresh so live `driveMode`, `hvacOn`,
+     *    `hvacDrvC`, `cabinC`, `outC`, and `shadeStep` stay fresh mid-drive for Waze predictions
+     *    and hot-cabin checks.
+     *  - Opens mid-drive if overcast/fog/rain arrives, and closes mid-drive if strong sun clearly
+     *    breaks back out (20% cloud hysteresis or > 300 W/m² direct sun + 20-min cooldown).
+     *  - Sends `"auto": true` so Zeekr Shortcut skips and replies `skipped_manual` if the driver
+     *    manually adjusted the sunshade during this drive.
+     */
+    private suspend fun runDrivingCloudyWatch(
+        deps: com.openzeekr.app.Deps,
+        store: AutoSunshadeStore,
+    ): Result {
+        val cfg = store.current()
+        if (!cfg.enabled || !cfg.cloudyDayOpenEnabled) {
+            Logx.d("sunshade", "driving cloudy watch stopped: disabled")
+            return Result.success()
+        }
+        if (!store.isCarBtCurrentlyConnected(applicationContext)) {
+            Logx.d("sunshade", "driving cloudy watch stopped: car BT disconnected")
+            store.resetMidDriveSession()
+            return Result.success()
+        }
+        if (com.openzeekr.app.parkgate.ValetModeStore.get(applicationContext).current().isValetActive) {
+            Logx.d("sunshade", "driving cloudy watch paused: Valet Mode active")
+            return Result.success()
+        }
+
+        // Piggyback a lightweight local BT status refresh (0 Zeekr Cloud calls) so live driveMode,
+        // HVAC on/off, target temp, cabinC, and shadeStep stay fresh mid-drive.
+        val ntfyCfg = SentryNtfyStore.get(applicationContext).current()
+        val liveBt = if (ntfyCfg.isConfigured) {
+            com.openzeekr.app.carbridge.CarBtBridgeClient.requestLiveStatusWithRaw(
+                applicationContext,
+                ntfyCfg.topic,
+            )?.also { rep ->
+                com.openzeekr.app.carbridge.CarBridgeStore.get(applicationContext)
+                    .updateLiveStatus(rep.status, rep.rawJson)
+                com.openzeekr.app.aahacks.AaHacksBridge.syncCarParams(applicationContext)
+            }?.status
+        } else {
+            null
+        }
+
+        val cachedStatus = deps.vehicleState.state.value
+        val coords = liveBt?.lat?.let { lat ->
+            liveBt.lon?.takeIf { SolarCalculator.isValidCoordinate(lat, it) }?.let { lon ->
+                store.cacheLocation(lat, lon)
+                lat to lon
+            }
+        } ?: resolveAndCacheCoords(store, cachedStatus, preferFreshPhone = true)
+
+        val now = ZonedDateTime.now()
+        val timeStr = now.format(TIME_FMT)
+        val solar = SolarCalculator.evaluate(
+            now = now,
+            latDeg = coords?.first ?: Double.NaN,
+            lonDeg = coords?.second ?: Double.NaN,
+            sunriseOffsetMin = cfg.sunriseOffsetMin,
+            sunsetOffsetMin = cfg.sunsetOffsetMin,
+        )
+
+        // Sunset arrived mid-drive -> stamp night trip & stop daytime driving watch.
+        if (solar.desiredAction == SolarCalculator.SunshadeAction.OPEN) {
+            store.markNightTripOpened(solar.currentPeriodKey)
+            Logx.d("sunshade", "driving cloudy watch ended at sunset")
+            return Result.success()
+        }
+
+        if (store.isMidDriveManualOverride()) {
+            Logx.d("sunshade", "driving cloudy watch: manual override active -> refreshed BT status only")
+            enqueueDrivingCloudyWatch(applicationContext, delayMin = DRIVING_WATCH_INTERVAL_MIN, append = true)
+            return Result.success()
+        }
+
+        if (coords == null) {
+            enqueueDrivingCloudyWatch(applicationContext, delayMin = DRIVING_WATCH_INTERVAL_MIN, append = true)
+            return Result.success()
+        }
+
+        val sky = CloudySkyClient.fetchCurrentSky(coords.first, coords.second)
+        if (sky == null) {
+            Logx.w("sunshade", "driving cloudy watch: weather fetch failed -> retrying in ${DRIVING_WATCH_INTERVAL_MIN}m")
+            enqueueDrivingCloudyWatch(applicationContext, delayMin = DRIVING_WATCH_INTERVAL_MIN, append = true)
+            return Result.success()
+        }
+
+        val interiorTempC = liveBt?.cabinC
+            ?: cachedStatus?.additionalVehicleStatus?.climateStatus?.interiorTemp?.trim()?.toDoubleOrNull()
+        val liveShadeStep = liveBt?.shadeStep
+        val shadeCurrentlyOpenHint = liveShadeStep != null && liveShadeStep >= 20
+        val nowMs = System.currentTimeMillis()
+        val decision = AutoSunshadeStore.resolveMidDriveWeatherCheck(
+            cfg = cfg,
+            currentPeriodKey = solar.currentPeriodKey,
+            interiorTempC = interiorTempC,
+            sky = sky,
+            nowMs = nowMs,
+            lastMidDriveActMs = store.lastMidDriveActuationAtMs(),
+            manualOverride = false,
+            shadeCurrentlyOpenHint = shadeCurrentlyOpenHint,
+        )
+
+        when (decision) {
+            MidDriveWeatherDecision.NoChange -> {
+                Logx.d("sunshade", "driving cloudy watch: no change (${CloudySkyClient.describeSky(sky)})")
+            }
+            is MidDriveWeatherDecision.OpenForClouds -> {
+                if (liveShadeStep != null && liveShadeStep >= 22) {
+                    Logx.d("sunshade", "driving cloudy watch: shade already open (step=$liveShadeStep) -> syncing period key")
+                    store.update { it.copy(openedForCloudsPeriodKey = solar.currentPeriodKey) }
+                } else if (ntfyCfg.isConfigured) {
+                    val reason = applicationContext.getString(
+                        R.string.auto_sunshade_reason_mid_drive_cloudy,
+                        CloudySkyClient.describeSky(decision.sky),
+                    )
+                    dispatchMidDriveAutoSunshade(
+                        store = store,
+                        ntfyCfg = ntfyCfg,
+                        effectiveAction = SolarCalculator.SunshadeAction.OPEN,
+                        reason = reason,
+                        timeStr = timeStr,
+                        periodKey = solar.currentPeriodKey,
+                        nextOpenedCloudsKey = solar.currentPeriodKey,
+                        nowMs = nowMs,
+                    )
+                }
+            }
+            is MidDriveWeatherDecision.CloseForSun -> {
+                if (liveShadeStep != null && liveShadeStep <= 4) {
+                    Logx.d("sunshade", "driving cloudy watch: shade already closed (step=$liveShadeStep) -> clearing cloudy key")
+                    store.update { it.copy(openedForCloudsPeriodKey = "") }
+                } else if (ntfyCfg.isConfigured) {
+                    val reason = applicationContext.getString(
+                        R.string.auto_sunshade_reason_mid_drive_sunny,
+                        CloudySkyClient.describeSky(decision.sky),
+                    )
+                    dispatchMidDriveAutoSunshade(
+                        store = store,
+                        ntfyCfg = ntfyCfg,
+                        effectiveAction = SolarCalculator.SunshadeAction.CLOSE,
+                        reason = reason,
+                        timeStr = timeStr,
+                        periodKey = solar.currentPeriodKey,
+                        nextOpenedCloudsKey = "",
+                        nowMs = nowMs,
+                    )
+                }
+            }
+        }
+
+        if (store.isCarBtCurrentlyConnected(applicationContext)) {
+            enqueueDrivingCloudyWatch(applicationContext, delayMin = DRIVING_WATCH_INTERVAL_MIN, append = true)
+        }
+        return Result.success()
+    }
+
+    private suspend fun dispatchMidDriveAutoSunshade(
+        store: AutoSunshadeStore,
+        ntfyCfg: com.openzeekr.app.sentryntfy.SentryNtfyConfig,
+        effectiveAction: SolarCalculator.SunshadeAction,
+        reason: String,
+        timeStr: String,
+        periodKey: String,
+        nextOpenedCloudsKey: String,
+        nowMs: Long,
+    ) {
+        val actionWire = if (effectiveAction == SolarCalculator.SunshadeAction.OPEN) "open" else "close"
+        val reqId = SentryNtfyClient.newRequestId()
+        val btReply = com.openzeekr.app.carbridge.CarBtBridgeClient.sendSunshade(
+            context = applicationContext,
+            topic = ntfyCfg.topic,
+            action = actionWire,
+            reqId = reqId,
+            auto = true,
+        )
+        if (btReply != null) {
+            if (btReply.isSkippedManual) {
+                store.setMidDriveManualOverride(true)
+                val pausedMsg = applicationContext.getString(R.string.auto_sunshade_status_paused_manual, timeStr)
+                store.recordOutcome(summary = pausedMsg, nowMs = nowMs)
+                Logx.d("sunshade", "mid-drive auto $actionWire paused: driver manually adjusted shade (BT)")
+                return
+            }
+            if (btReply.ok) {
+                store.markMidDriveActuated(nowMs)
+                recordConfirmedSuccess(
+                    store = store,
+                    effectiveAction = effectiveAction,
+                    reason = applicationContext.getString(R.string.auto_sunshade_via_shortcut, reason),
+                    timeStr = timeStr,
+                    periodKey = periodKey,
+                    nextOpenedCloudsKey = nextOpenedCloudsKey,
+                    retryAttempt = 0,
+                )
+                return
+            }
+        }
+
+        // Local BT RFCOMM unavailable -> fall back to Zeekr Shortcut over ntfy (never Zeekr Cloud TSP in Drive).
+        val pub = SentryNtfyClient.publishSunshadeCommand(
+            serverUrl = ntfyCfg.serverUrl,
+            topic = ntfyCfg.topic,
+            action = actionWire,
+            reqId = reqId,
+            auto = true,
+        )
+        if (!pub.isSuccess) {
+            Logx.w("sunshade", "mid-drive auto $actionWire ntfy publish failed: ${pub.exceptionOrNull()?.message}")
+            return
+        }
+        when (
+            SentryNtfyClient.awaitSunshadeAckDetailed(
+                serverUrl = ntfyCfg.serverUrl,
+                topic = ntfyCfg.topic,
+                reqId = reqId,
+                maxWaitMs = 5_000L,
+            )
+        ) {
+            SentryNtfyClient.SunshadeAckStatus.SKIPPED_MANUAL -> {
+                store.setMidDriveManualOverride(true)
+                val pausedMsg = applicationContext.getString(R.string.auto_sunshade_status_paused_manual, timeStr)
+                store.recordOutcome(summary = pausedMsg, nowMs = nowMs)
+                Logx.d("sunshade", "mid-drive auto $actionWire paused: driver manually adjusted shade (ntfy)")
+            }
+            SentryNtfyClient.SunshadeAckStatus.CONFIRMED -> {
+                store.markMidDriveActuated(nowMs)
+                recordConfirmedSuccess(
+                    store = store,
+                    effectiveAction = effectiveAction,
+                    reason = applicationContext.getString(R.string.auto_sunshade_via_shortcut, reason),
+                    timeStr = timeStr,
+                    periodKey = periodKey,
+                    nextOpenedCloudsKey = nextOpenedCloudsKey,
+                    retryAttempt = 0,
+                )
+            }
+            else -> {
+                Logx.d("sunshade", "mid-drive auto $actionWire unconfirmed over ntfy")
+            }
+        }
+    }
+
     private fun triggerLabel(trigger: TriggerSource, deviceLabel: String): String = when (trigger) {
         TriggerSource.SOLAR_ALARM -> applicationContext.getString(R.string.auto_sunshade_reason_solar)
         TriggerSource.BT_CONNECT -> applicationContext.getString(R.string.auto_sunshade_reason_bt_connect, deviceLabel)
         TriggerSource.CLOUDY_PARKED_WATCH -> applicationContext.getString(R.string.auto_sunshade_reason_parked_sunny_breakout)
+        TriggerSource.DRIVING_CLOUDY_WATCH -> applicationContext.getString(R.string.auto_sunshade_reason_bt_connect, deviceLabel)
         TriggerSource.MANUAL -> applicationContext.getString(R.string.auto_sunshade_reason_manual)
     }
 
@@ -973,6 +1227,7 @@ class AutoSunshadeWorker(
         const val KEY_DEVICE_NAME = "device_name"
         const val KEY_RETRY_ATTEMPT = "retry_attempt"
         const val CLOUDY_WATCH_INTERVAL_MIN = 25L
+        const val DRIVING_WATCH_INTERVAL_MIN = 10L
         private const val MAX_CLOUDY_WATCH_CLOSE_RETRIES = 3
         private const val PARKED_NTFY_ACK_WAIT_MS = 5_000L
         private const val RETRY_BACKUP_GRACE_SEC = 20
@@ -980,6 +1235,7 @@ class AutoSunshadeWorker(
         private const val WORK_SOLAR_NOW = "auto_sunshade_solar_now"
         private const val WORK_BT_EVENT = "auto_sunshade_bt_event"
         private const val WORK_CLOUDY_WATCH = "auto_sunshade_cloudy_parked_watch"
+        private const val WORK_DRIVING_CLOUDY_WATCH = "auto_sunshade_driving_cloudy_watch"
         private const val NOTIF_ID_PROGRESS = 42_610
         private const val NOTIF_ID_RESULT = 42_612
         private const val REQ_RETRY_NOW = 42_613
@@ -1093,8 +1349,35 @@ class AutoSunshadeWorker(
             WorkManager.getInstance(context.applicationContext).cancelUniqueWork(WORK_CLOUDY_WATCH)
         }
 
+        fun enqueueDrivingCloudyWatch(
+            context: Context,
+            delayMin: Long = DRIVING_WATCH_INTERVAL_MIN,
+            append: Boolean = false,
+        ) {
+            val req = OneTimeWorkRequestBuilder<AutoSunshadeWorker>()
+                .setInitialDelay(delayMin.coerceAtLeast(1L), TimeUnit.MINUTES)
+                .setInputData(
+                    workDataOf(
+                        KEY_TRIGGER to TriggerSource.DRIVING_CLOUDY_WATCH.name,
+                        KEY_RETRY_ATTEMPT to 0,
+                    ),
+                )
+                .build()
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                WORK_DRIVING_CLOUDY_WATCH,
+                if (append) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE,
+                req,
+            )
+        }
+
+        fun cancelDrivingCloudyWatch(context: Context) {
+            WorkManager.getInstance(context.applicationContext).cancelUniqueWork(WORK_DRIVING_CLOUDY_WATCH)
+        }
+
         fun cancelBtWork(context: Context) {
-            WorkManager.getInstance(context.applicationContext).cancelUniqueWork(WORK_BT_EVENT)
+            val wm = WorkManager.getInstance(context.applicationContext)
+            wm.cancelUniqueWork(WORK_BT_EVENT)
+            wm.cancelUniqueWork(WORK_DRIVING_CLOUDY_WATCH)
             AutomationStatusNotifier.dismiss(context, NOTIF_ID_RESULT)
         }
 
@@ -1105,6 +1388,7 @@ class AutoSunshadeWorker(
             wm.cancelUniqueWork(WORK_BT_EVENT)
             wm.cancelUniqueWork(WORK_SOLAR_NOW)
             wm.cancelUniqueWork(WORK_CLOUDY_WATCH)
+            wm.cancelUniqueWork(WORK_DRIVING_CLOUDY_WATCH)
             AutomationStatusNotifier.dismiss(appCtx, NOTIF_ID_RESULT)
         }
     }

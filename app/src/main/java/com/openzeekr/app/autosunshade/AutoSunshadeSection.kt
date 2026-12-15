@@ -1132,6 +1132,7 @@ internal suspend fun tryLocalSunshadeBridge(
         return LocalSunshadeBridgeOutcome.FALLBACK_TO_CLOUD
     }
     val store = AutoSunshadeStore.get(ctx)
+    store.setMidDriveManualOverride(false)
     val ntfyCfg = com.openzeekr.app.sentryntfy.SentryNtfyStore.get(ctx).current()
     if (!ntfyCfg.isConfigured) {
         return LocalSunshadeBridgeOutcome.FALLBACK_TO_CLOUD

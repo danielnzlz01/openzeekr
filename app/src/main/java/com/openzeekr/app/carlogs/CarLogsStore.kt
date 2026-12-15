@@ -54,6 +54,7 @@ data class TripLogEntry(
     val idleSec: Int? = null,
     val driveMode: String = "",
     val sportPct: Int? = null,
+    val standardPct: Int? = null,
     val avgThrottlePct: Double? = null,
     val frictionBrakePct: Int? = null,
     val avgInC: Double? = null,
@@ -715,6 +716,7 @@ class CarLogsStore private constructor(
                         t.idleSec?.let { put("idleSec", it) }
                         if (t.driveMode.isNotEmpty()) put("driveMode", t.driveMode)
                         t.sportPct?.let { put("sportPct", it) }
+                        t.standardPct?.let { put("standardPct", it) }
                         t.avgThrottlePct?.let { put("avgThrottlePct", it) }
                         t.frictionBrakePct?.let { put("frictionBrakePct", it) }
                         t.avgInC?.let { put("avgInC", it) }
@@ -802,6 +804,7 @@ class CarLogsStore private constructor(
                 idleSec = o.intOf("idleSec"),
                 driveMode = o.strOf("driveMode").orEmpty(),
                 sportPct = o.intOf("sportPct"),
+                standardPct = o.intOf("standardPct"),
                 avgThrottlePct = o.doubleOf("avgThrottlePct"),
                 frictionBrakePct = o.intOf("frictionBrakePct"),
                 avgInC = o.doubleOf("avgInC"),
