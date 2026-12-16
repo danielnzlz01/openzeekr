@@ -266,8 +266,41 @@ class CarLogsSyncWorker(
             }
 
         /**
+         * Best-effort fallback that imports missing trips from Zeekr Cloud Journey API when
+         * `zeekr-shortcut-car` did not run on the head unit (e.g., remote driver cold boot).
+         * Returns the number of newly added Cloud trips, or `-1` if Cloud was unavailable/errored.
+         */
+        suspend fun backfillFromCloudJourney(
+            context: Context,
+            deps: com.openzeekr.app.Deps? = null,
+            days: Int = 7,
+        ): Int = withContext(Dispatchers.IO) {
+            val appCtx = context.applicationContext
+            val d = deps ?: (appCtx as? com.openzeekr.app.DepsHolder)?.deps ?: return@withContext -1
+            val secrets = d.config.current()
+            if (secrets.vin.isBlank() || !secrets.cloudReady) return@withContext -1
+            when (val res = d.journey.trips(page = 1, pageSize = 20, days = days, attempts = 3)) {
+                is com.openzeekr.app.remote.CallResult.Ok -> {
+                    val added = CarLogsStore.get(appCtx).mergeCloudJourneyTrips(
+                        journeyTrips = res.value.trips,
+                        zones = secrets.sentryExclusionZones,
+                    )
+                    if (added > 0) {
+                        Logx.d("carlogs", "Cloud Journey backfill imported +$added missing trips")
+                    }
+                    added
+                }
+                is com.openzeekr.app.remote.CallResult.Err -> {
+                    Logx.d("carlogs", "Cloud Journey backfill skipped: ${res.message}")
+                    -1
+                }
+            }
+        }
+
+        /**
          * Syncs incremental Trip & Charge logs: BT RFCOMM first, then `ntfy` fallback when
-         * [allowNtfyFallback] is true.
+         * [allowNtfyFallback] is true, and finally Zeekr Cloud Journey trip backfill if the car
+         * app did not reply.
          */
         suspend fun syncNow(
             context: Context,
@@ -275,44 +308,61 @@ class CarLogsSyncWorker(
         ): SyncOutcome = withContext(Dispatchers.IO) {
             val appCtx = context.applicationContext
             val ntfy = SentryNtfyStore.get(appCtx).current()
-            if (!ntfy.isConfigured) return@withContext SyncOutcome(ok = false)
-
             val store = CarLogsStore.get(appCtx)
             val cur = store.current()
 
-            val btRaw = CarBtBridgeClient.requestSyncLogs(
-                context = appCtx,
-                topic = ntfy.topic,
-                sinceTripId = cur.lastTripId,
-                sinceChargeId = cur.lastChargeId,
-                limit = 25,
-            )
-            if (btRaw != null) {
-                val delta = CarLogsStore.parseSyncPayloadJson(btRaw)
-                if (delta != null) {
-                    val (tAdd, cAdd) = store.mergeSyncDelta(delta, transport = "bt")
-                    Logx.d("carlogs", "BT sync_logs ok: +$tAdd trips, +$cAdd charges")
-                    return@withContext SyncOutcome(ok = true, addedTrips = tAdd, addedCharges = cAdd, transport = "BT")
+            if (ntfy.isConfigured) {
+                val btRaw = CarBtBridgeClient.requestSyncLogs(
+                    context = appCtx,
+                    topic = ntfy.topic,
+                    sinceTripId = cur.lastTripId,
+                    sinceChargeId = cur.lastChargeId,
+                    limit = 25,
+                )
+                if (btRaw != null) {
+                    val delta = CarLogsStore.parseSyncPayloadJson(btRaw)
+                    if (delta != null) {
+                        val (tAdd, cAdd) = store.mergeSyncDelta(delta, transport = "bt")
+                        Logx.d("carlogs", "BT sync_logs ok: +$tAdd trips, +$cAdd charges")
+                        return@withContext SyncOutcome(ok = true, addedTrips = tAdd, addedCharges = cAdd, transport = "BT")
+                    }
                 }
-            }
 
-            if (!allowNtfyFallback) {
+                if (!allowNtfyFallback) {
+                    return@withContext SyncOutcome(ok = false)
+                }
+
+                val ntfyRaw = SentryNtfyClient.requestSyncLogs(
+                    serverUrl = ntfy.serverUrl,
+                    topic = ntfy.topic,
+                    sinceTripId = cur.lastTripId,
+                    sinceChargeId = cur.lastChargeId,
+                    limit = 25,
+                )
+                if (ntfyRaw != null) {
+                    val delta = CarLogsStore.parseSyncPayloadJson(ntfyRaw)
+                    if (delta != null) {
+                        CarBtBridgeClient.noteTransport("ntfy")
+                        val (tAdd, cAdd) = store.mergeSyncDelta(delta, transport = "ntfy")
+                        Logx.d("carlogs", "ntfy sync_logs ok: +$tAdd trips, +$cAdd charges")
+                        return@withContext SyncOutcome(ok = true, addedTrips = tAdd, addedCharges = cAdd, transport = "ntfy")
+                    }
+                }
+            } else if (!allowNtfyFallback) {
                 return@withContext SyncOutcome(ok = false)
             }
 
-            val ntfyRaw = SentryNtfyClient.requestSyncLogs(
-                serverUrl = ntfy.serverUrl,
-                topic = ntfy.topic,
-                sinceTripId = cur.lastTripId,
-                sinceChargeId = cur.lastChargeId,
-                limit = 25,
-            ) ?: return@withContext SyncOutcome(ok = false)
-
-            val delta = CarLogsStore.parseSyncPayloadJson(ntfyRaw) ?: return@withContext SyncOutcome(ok = false)
-            CarBtBridgeClient.noteTransport("ntfy")
-            val (tAdd, cAdd) = store.mergeSyncDelta(delta, transport = "ntfy")
-            Logx.d("carlogs", "ntfy sync_logs ok: +$tAdd trips, +$cAdd charges")
-            SyncOutcome(ok = true, addedTrips = tAdd, addedCharges = cAdd, transport = "ntfy")
+            // Car app unreachable (or ntfy not configured) -> fall back to Zeekr Cloud Journey trips.
+            val cloudAdded = backfillFromCloudJourney(appCtx)
+            if (cloudAdded >= 0) {
+                return@withContext SyncOutcome(
+                    ok = true,
+                    addedTrips = cloudAdded,
+                    addedCharges = 0,
+                    transport = "Cloud",
+                )
+            }
+            SyncOutcome(ok = false)
         }
     }
 }

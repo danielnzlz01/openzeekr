@@ -318,9 +318,16 @@ object CarRemoteActions {
         }
     }
 
+    /** Quick Car Actions that have a direct Zeekr Cloud TSP fallback when the car app isn't running. */
+    fun hasCloudFallback(action: String): Boolean = when (action.trim().lowercase()) {
+        "charge_port", "defrost_front", "close_doors", "smart_comfort" -> true
+        else -> false
+    }
+
     /**
      * Executes a Quick Car Action (`cmd: "car_action"`) via local Classic BT RFCOMM first,
-     * falling back automatically to `ntfy` when away from the car.
+     * falling back to `ntfy`, and finally to Zeekr Cloud TSP for supported actions when
+     * `zeekr-shortcut-car` isn't running on the head unit.
      */
     suspend fun sendCarAction(
         context: Context,
@@ -329,32 +336,103 @@ object CarRemoteActions {
     ): ActionOutcome {
         val appCtx = context.applicationContext
         val ntfy = SentryNtfyStore.get(appCtx).current()
-        if (!ntfy.isConfigured) {
-            return ActionOutcome(false, appCtx.getString(R.string.car_bridge_sync_not_configured))
-        }
-        val reqId = SentryNtfyClient.newRequestId()
-        val btReply = CarBtBridgeClient.sendCarAction(appCtx, ntfy.topic, action, reqId)
-        if (btReply != null) {
-            return if (btReply.ok) {
-                ActionOutcome(true, appCtx.getString(R.string.car_qa_done_fmt, label, "BT"))
-            } else {
-                ActionOutcome(false, appCtx.getString(R.string.car_qa_failed_fmt, label, btReply.message.ifBlank { "error" }))
+        if (ntfy.isConfigured) {
+            val reqId = SentryNtfyClient.newRequestId()
+            val btReply = CarBtBridgeClient.sendCarAction(appCtx, ntfy.topic, action, reqId)
+            if (btReply != null) {
+                return if (btReply.ok) {
+                    ActionOutcome(true, appCtx.getString(R.string.car_qa_done_fmt, label, "BT"))
+                } else {
+                    ActionOutcome(false, appCtx.getString(R.string.car_qa_failed_fmt, label, btReply.message.ifBlank { "error" }))
+                }
+            }
+            val pub = withContext(Dispatchers.IO) {
+                SentryNtfyClient.publishCarAction(ntfy.serverUrl, ntfy.topic, action, reqId)
+            }
+            if (pub.isSuccess) {
+                val ack = withContext(Dispatchers.IO) {
+                    SentryNtfyClient.awaitActionAck(ntfy.serverUrl, ntfy.topic, reqId, maxWaitMs = 12_000L)
+                }
+                if (ack != null) {
+                    CarBtBridgeClient.noteTransport("ntfy")
+                    return if (ack.ok) {
+                        ActionOutcome(true, appCtx.getString(R.string.car_qa_done_fmt, label, "ntfy"))
+                    } else {
+                        ActionOutcome(false, appCtx.getString(R.string.car_qa_failed_fmt, label, ack.message.ifBlank { "error" }))
+                    }
+                }
             }
         }
-        val pub = withContext(Dispatchers.IO) {
-            SentryNtfyClient.publishCarAction(ntfy.serverUrl, ntfy.topic, action, reqId)
-        }
-        if (pub.isFailure) {
-            return ActionOutcome(false, appCtx.getString(R.string.car_qa_offline))
-        }
-        val ack = withContext(Dispatchers.IO) {
-            SentryNtfyClient.awaitActionAck(ntfy.serverUrl, ntfy.topic, reqId, maxWaitMs = 12_000L)
-        } ?: return ActionOutcome(false, appCtx.getString(R.string.car_qa_offline))
-        CarBtBridgeClient.noteTransport("ntfy")
-        return if (ack.ok) {
-            ActionOutcome(true, appCtx.getString(R.string.car_qa_done_fmt, label, "ntfy"))
+
+        // Zeekr Cloud fallback when car app isn't running or ntfy isn't configured.
+        val cloudOutcome = tryCloudQuickActionFallback(appCtx, action, label)
+        if (cloudOutcome != null) return cloudOutcome
+
+        return if (!ntfy.isConfigured) {
+            ActionOutcome(false, appCtx.getString(R.string.car_bridge_sync_not_configured))
         } else {
-            ActionOutcome(false, appCtx.getString(R.string.car_qa_failed_fmt, label, ack.message.ifBlank { "error" }))
+            ActionOutcome(false, appCtx.getString(R.string.car_qa_offline))
+        }
+    }
+
+    private suspend fun tryCloudQuickActionFallback(
+        appCtx: Context,
+        action: String,
+        label: String,
+    ): ActionOutcome? {
+        if (!hasCloudFallback(action)) return null
+        val deps = (appCtx as? com.openzeekr.app.DepsHolder)?.deps ?: return null
+        if (!deps.config.current().cloudReady) return null
+
+        val res: CallResult<*> = when (action.trim().lowercase()) {
+            "charge_port" -> {
+                val status = deps.vehicleState.state.value ?: (deps.control.status() as? CallResult.Ok)?.value
+                val isOpen = status?.additionalVehicleStatus?.electricVehicleStatus?.chargePortOpen == true
+                val cmd = if (isOpen) Command.CHARGE_LID_CLOSE else Command.CHARGE_LID_OPEN
+                CloudCommandChain.sendCommand(deps.control, cmd)
+            }
+            "defrost_front" -> {
+                val status = deps.vehicleState.state.value ?: (deps.control.status() as? CallResult.Ok)?.value
+                val rawDefrost = status?.additionalVehicleStatus?.climateStatus?.defrost?.trim()
+                val isOn = rawDefrost == "1" || rawDefrost.equals("true", ignoreCase = true)
+                val cmd = if (isOn) Command.DEFROST_OFF else Command.DEFROST_ON
+                CloudCommandChain.sendCommand(deps.control, cmd)
+            }
+            "close_doors" -> {
+                CloudCommandChain.sendCommand(deps.control, Command.WINDOW_CLOSE, minGapMs = 1_500L)
+                val safety = deps.vehicleState.state.value?.additionalVehicleStatus?.drivingSafetyStatus
+                val trunkOpen = safety?.trunkOpenStatus?.let { it.isNotBlank() && it != "0" } == true
+                if (trunkOpen && deps.capabilities.state.value.tailgate) {
+                    CloudCommandChain.sendCommand(deps.control, Command.TRUNK_LOCK, minGapMs = 2_000L)
+                }
+                CloudCommandChain.sendSerialized("QA_CLOSE_DOORS_LOCK", minGapMs = 2_000L) {
+                    deps.vehicleControl.send(Command.LOCK)
+                }
+            }
+            "smart_comfort" -> {
+                val targetTemp = com.openzeekr.app.smartclimate.SmartClimateStore.get(appCtx).current().targetTempC
+                val tempStr = String.format(java.util.Locale.US, "%.1f", targetTemp)
+                CloudCommandChain.sendCommand(
+                    deps.control,
+                    Command.CLIMATE_ZAF,
+                    listOf(
+                        com.openzeekr.app.net.model.ServiceParameter("AC", "true"),
+                        com.openzeekr.app.net.model.ServiceParameter("AC.temp", tempStr),
+                        com.openzeekr.app.net.model.ServiceParameter("AC.duration", "15"),
+                    ),
+                )
+            }
+            else -> return null
+        }
+
+        return when (res) {
+            is CallResult.Ok -> {
+                deps.vehicleState.refreshAfterCommand()
+                ActionOutcome(true, appCtx.getString(R.string.car_qa_done_fmt, label, "Cloud"))
+            }
+            is CallResult.Err -> {
+                ActionOutcome(false, appCtx.getString(R.string.car_qa_failed_fmt, label, res.message))
+            }
         }
     }
 }

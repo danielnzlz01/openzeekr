@@ -476,9 +476,17 @@ class AutoSunshadeWorker(
                         )
                         return Result.success()
                     }
-                    // When managed in-car by Zeekr Shortcut while driving, avoid firing a doomed
-                    // cloud TSP command that the car's T-Box rejects in Drive — leave queued on ntfy!
-                    if (ack == null && liveCfg.managedInCarByShortcut) {
+                    // When managed in-car by Zeekr Shortcut while ACTUALLY driving, avoid firing a doomed
+                    // cloud TSP command that the car's T-Box rejects in Drive — leave queued on ntfy.
+                    // If the car is stationary/parked (e.g. car app didn't start), fall through to Cloud TSP!
+                    val isDrivingNow = status?.basicVehicleStatus?.let { b ->
+                        com.openzeekr.app.overheat.CabinOverheatWorker.isVehicleActive(
+                            speed = b.speed,
+                            engineStatus = b.engineStatus,
+                            usageMode = b.usageMode,
+                        )
+                    } ?: carBtConnected
+                    if (ack == null && liveCfg.managedInCarByShortcut && isDrivingNow) {
                         val queuedMsg = applicationContext.getString(
                             R.string.auto_sunshade_status_queued_car,
                             baseReason,
@@ -1272,6 +1280,29 @@ class AutoSunshadeWorker(
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
                 WORK_SOLAR_NOW,
                 ExistingWorkPolicy.REPLACE,
+                req,
+            )
+        }
+
+        /**
+         * Enqueues a parked solar catch-up check after a remote driver parks so Auto-Sunshade can
+         * close via Zeekr Cloud if a daytime close was missed while the car app was offline.
+         */
+        fun enqueueParkedRemoteCatchup(context: Context) {
+            val req = OneTimeWorkRequestBuilder<AutoSunshadeWorker>()
+                .setInitialDelay(15L, TimeUnit.SECONDS)
+                .setConstraints(NET_CONSTRAINTS)
+                .setInputData(
+                    workDataOf(
+                        KEY_TRIGGER to TriggerSource.SOLAR_ALARM.name,
+                        KEY_EXPECTED_PERIOD to "",
+                        KEY_RETRY_ATTEMPT to 0,
+                    ),
+                )
+                .build()
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                WORK_SOLAR_NOW,
+                ExistingWorkPolicy.KEEP,
                 req,
             )
         }

@@ -201,14 +201,29 @@ private fun QuickActionGroup(
                                 color = item.tint,
                             )
                         }
-                        Text(
-                            text = stringResource(item.labelRes),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Brand.text,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = stringResource(item.labelRes),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Brand.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = stringResource(
+                                    if (CarRemoteActions.hasCloudFallback(item.wireKey)) {
+                                        R.string.car_qa_tag_cloud_fallback
+                                    } else {
+                                        R.string.car_qa_tag_car_app_only
+                                    },
+                                ),
+                                fontSize = 9.5.sp,
+                                color = Brand.muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
                 if (pair.size == 1) {

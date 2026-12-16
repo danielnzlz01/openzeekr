@@ -198,6 +198,7 @@ class ParkGateWorker(
             val summary = valetStore.finishValetSession(snap.odometerKm)
             AutomationStatusNotifier.dismiss(applicationContext, NOTIF_ID_VALET_ACTIVE)
             AutomationStatusNotifier.dismiss(applicationContext, NOTIF_ID_VALET_GEOFENCE)
+            AutomationStatusNotifier.dismiss(applicationContext, NOTIF_ID_VALET_SPEED)
             ValetLockWidget.refreshAll(applicationContext)
             com.openzeekr.app.carbridge.CarBridgeStore.get(applicationContext).markDirty(valetSessionChange = true)
             com.openzeekr.app.carbridge.CarBridgeSyncWorker.syncNow(applicationContext, force = true)
@@ -249,6 +250,23 @@ class ParkGateWorker(
                     loud = true,
                 )
             }
+        }
+
+        // Remote Valet Max-Speed check (Cloud fallback when car-side ValetGuard isn't running)
+        val maxSpeedKmh = com.openzeekr.app.carbridge.CarBridgeStore.get(applicationContext).current().valetMaxSpeedKmh
+        if (valetStore.shouldAlertAndRecordRemoteSpeed(snap.speedKmh, maxSpeedKmh, nowMs)) {
+            Logx.w("parkgate", "valet remote speed BREACH: ${snap.speedKmh} km/h > ${maxSpeedKmh} km/h")
+            postSimpleSecurityAlert(
+                id = NOTIF_ID_VALET_SPEED,
+                title = applicationContext.getString(R.string.valet_speed_alert_title),
+                body = applicationContext.getString(
+                    R.string.valet_speed_alert_body,
+                    deviceLabel,
+                    snap.speedKmh,
+                    maxSpeedKmh,
+                ),
+                loud = true,
+            )
         }
 
         when (val dir = step.directive) {
@@ -355,6 +373,7 @@ class ParkGateWorker(
         val summary = valetStore.finishValetSession(finalOdo) ?: return Result.success()
         AutomationStatusNotifier.dismiss(applicationContext, NOTIF_ID_VALET_ACTIVE)
         AutomationStatusNotifier.dismiss(applicationContext, NOTIF_ID_VALET_GEOFENCE)
+        AutomationStatusNotifier.dismiss(applicationContext, NOTIF_ID_VALET_SPEED)
         ValetLockWidget.refreshAll(applicationContext)
         com.openzeekr.app.carbridge.CarBridgeStore.get(applicationContext).markDirty(valetSessionChange = true)
         com.openzeekr.app.carbridge.CarBridgeSyncWorker.syncNow(applicationContext, force = true)
@@ -1034,6 +1053,7 @@ class ParkGateWorker(
         internal const val NOTIF_ID_VALET = 0x5E62
         internal const val NOTIF_ID_VALET_ACTIVE = 0x5E67
         internal const val NOTIF_ID_VALET_GEOFENCE = 0x5E69
+        internal const val NOTIF_ID_VALET_SPEED = 0x5E6A
 
         private const val REQ_OPEN_APP = 0x5E63
         private const val REQ_LOCK_AND_SENTRY = 0x5E64
@@ -1265,6 +1285,7 @@ class ParkGateWorker(
             AutomationStatusNotifier.dismiss(context, NOTIF_ID_VALET)
             AutomationStatusNotifier.dismiss(context, NOTIF_ID_VALET_ACTIVE)
             AutomationStatusNotifier.dismiss(context, NOTIF_ID_VALET_GEOFENCE)
+            AutomationStatusNotifier.dismiss(context, NOTIF_ID_VALET_SPEED)
         }
     }
 }
