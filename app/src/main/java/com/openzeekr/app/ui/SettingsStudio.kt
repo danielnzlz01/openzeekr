@@ -324,7 +324,16 @@ internal fun StudioImportExportCard(
 
 /** The on-device log, inside the diagnostics card: [lines] is the tail that is shown, [count] the size of the whole log. */
 @Composable
-internal fun StudioLogPanel(count: Int, lines: List<String>, message: String, onShare: () -> Unit, onCopy: () -> Unit, onClear: () -> Unit) {
+internal fun StudioLogPanel(
+    count: Int,
+    lines: List<String>,
+    message: String,
+    onShare: () -> Unit,
+    onCopy: () -> Unit,
+    onClear: () -> Unit,
+    fetchingCarDiag: Boolean = false,
+    onFetchCarDiagBt: (() -> Unit)? = null,
+) {
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Brand.surface2).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -334,6 +343,17 @@ internal fun StudioLogPanel(count: Int, lines: List<String>, message: String, on
             LogAction(Icons.Filled.Share, stringResource(R.string.settings_log_share), Modifier.weight(1f), onShare)
             LogAction(Icons.Filled.ContentCopy, stringResource(R.string.settings_log_copy), Modifier.weight(1f), onCopy)
             LogAction(Icons.Filled.DeleteOutline, stringResource(R.string.settings_log_clear), Modifier.weight(1f), onClear)
+        }
+        if (onFetchCarDiagBt != null) {
+            StudioButton(
+                text = stringResource(
+                    if (fetchingCarDiag) R.string.aa_diag_car_diag_bt_loading else R.string.aa_diag_car_diag_bt_btn,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+                style = StudioButtonStyle.Tonal,
+                enabled = !fetchingCarDiag,
+                onClick = onFetchCarDiagBt,
+            )
         }
         // The result of the last share or copy, or else how to send a log.
         Text(message.ifBlank { stringResource(R.string.settings_log_share_hint) }, fontSize = 12.sp, color = Brand.muted,

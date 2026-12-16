@@ -821,13 +821,41 @@ private fun LogViewer() {
     val lines by Logx.lines.collectAsState()
     val clipboard = LocalClipboardManager.current
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var copyMsg by remember { mutableStateOf("") }
+    var fetchingCarDiag by remember { mutableStateOf(false) }
     // Share the ENCRYPTED log as a FILE via the system share sheet (email, Drive, etc.).
     // This is the way to send us a log: a real session log is far longer than a clipboard
     // or a text field will hold (they cap around ~20k chars and silently truncate, which
     // makes the encrypted blob undecryptable). A file has no such limit. On any crypto
     // failure share NOTHING - never fall back to the plaintext log.
     fun share() { copyMsg = shareEncryptedLog(ctx) }
+    fun fetchCarDiagBt() {
+        if (fetchingCarDiag) return
+        val ntfyCfg = com.openzeekr.app.sentryntfy.SentryNtfyStore.get(ctx).current()
+        if (!com.openzeekr.app.sentryntfy.SentryNtfyStore.isValidTopic(ntfyCfg.topic)) {
+            copyMsg = ctx.getString(R.string.aa_diag_car_hvac_no_topic)
+            return
+        }
+        if (!com.openzeekr.app.carbridge.CarBtBridgeClient.isCarBtLinkActive(ctx)) {
+            copyMsg = ctx.getString(R.string.aa_diag_car_diag_bt_disconnected)
+            return
+        }
+        fetchingCarDiag = true
+        copyMsg = ctx.getString(R.string.aa_diag_car_diag_bt_loading)
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            com.openzeekr.app.carbridge.CarBtBridgeClient.resetFailureCooldown()
+            val result = com.openzeekr.app.carbridge.CarBtBridgeClient.requestDiagnosticsJson(ctx, ntfyCfg.topic)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                copyMsg = if (result != null) {
+                    saveAndShareCarDiagnosticsJson(ctx, result.fileName, result.jsonBytes)
+                } else {
+                    ctx.getString(R.string.aa_diag_car_diag_bt_fail)
+                }
+                fetchingCarDiag = false
+            }
+        }
+    }
     // Clipboard copy kept as a fallback for short logs; warns that long logs truncate.
     fun copy() {
         val blob = com.openzeekr.app.util.LogCrypto.encryptToBase64(Logx.dump())
@@ -847,7 +875,16 @@ private fun LogViewer() {
     fun clear() { Logx.clear(); copyMsg = "" }
     val shown = lines.takeLast(120)
     if (Brand.isStudio) {
-        StudioLogPanel(count = lines.size, lines = shown, message = copyMsg, onShare = ::share, onCopy = ::copy, onClear = ::clear)
+        StudioLogPanel(
+            count = lines.size,
+            lines = shown,
+            message = copyMsg,
+            onShare = ::share,
+            onCopy = ::copy,
+            onClear = ::clear,
+            fetchingCarDiag = fetchingCarDiag,
+            onFetchCarDiagBt = ::fetchCarDiagBt,
+        )
         return
     }
     Column(
@@ -863,6 +900,18 @@ private fun LogViewer() {
             OutlinedButton(onClick = ::copy, modifier = Modifier.weight(1f), contentPadding = btnPad) { Text(stringResource(R.string.settings_log_copy), maxLines = 1) }
             OutlinedButton(onClick = ::clear,
                 modifier = Modifier.weight(1f), contentPadding = btnPad) { Text(stringResource(R.string.settings_log_clear), maxLines = 1) }
+        }
+        OutlinedButton(
+            onClick = ::fetchCarDiagBt,
+            enabled = !fetchingCarDiag,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                stringResource(
+                    if (fetchingCarDiag) R.string.aa_diag_car_diag_bt_loading else R.string.aa_diag_car_diag_bt_btn,
+                ),
+                maxLines = 1,
+            )
         }
         if (copyMsg.isNotBlank()) Text(copyMsg, color = Brand.muted, fontSize = 11.sp)
         else Text(stringResource(R.string.settings_log_share_hint), color = Brand.faint, fontSize = 11.sp)

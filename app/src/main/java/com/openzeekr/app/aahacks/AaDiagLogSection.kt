@@ -68,6 +68,7 @@ fun AaDiagLogSection(
     var expanded by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
     var probingHvac by remember { mutableStateOf(false) }
+    var fetchingCarDiag by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         val listener = AaDiagLog.Listener {
@@ -148,6 +149,39 @@ fun AaDiagLogSection(
         }
     }
 
+    fun fetchCarDiagnosticsJsonBt() {
+        if (fetchingCarDiag) return
+        val ntfyCfg = SentryNtfyStore.get(ctx).current()
+        if (!SentryNtfyStore.isValidTopic(ntfyCfg.topic)) {
+            feedback = ctx.getString(R.string.aa_diag_car_hvac_no_topic)
+            return
+        }
+        if (!CarBtBridgeClient.isCarBtLinkActive(ctx)) {
+            feedback = ctx.getString(R.string.aa_diag_car_diag_bt_disconnected)
+            return
+        }
+        fetchingCarDiag = true
+        feedback = ctx.getString(R.string.aa_diag_car_diag_bt_loading)
+        scope.launch(Dispatchers.IO) {
+            CarBtBridgeClient.resetFailureCooldown()
+            val result = CarBtBridgeClient.requestDiagnosticsJson(ctx, ntfyCfg.topic)
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                if (result != null) {
+                    val kb = (result.jsonBytes.size / 1024).coerceAtLeast(1)
+                    AaDiagLog.log("CarDiag", "Fetched ${result.fileName} ($kb KB) over BT RFCOMM")
+                    feedback = com.openzeekr.app.ui.saveAndShareCarDiagnosticsJson(
+                        ctx,
+                        result.fileName,
+                        result.jsonBytes,
+                    )
+                } else {
+                    feedback = ctx.getString(R.string.aa_diag_car_diag_bt_fail)
+                }
+                fetchingCarDiag = false
+            }
+        }
+    }
+
     val visibleLines = if (expanded) lines else lines.takeLast(10)
     val content: @Composable () -> Unit = {
         val ghVer = remember(ctx) { GearheadSettings.getVersionName(ctx) ?: "—" }
@@ -204,6 +238,15 @@ fun AaDiagLogSection(
                     enabled = !probingHvac,
                     onClick = ::fetchCarHvacProbe,
                 )
+                StudioButton(
+                    text = stringResource(
+                        if (fetchingCarDiag) R.string.aa_diag_car_diag_bt_loading else R.string.aa_diag_car_diag_bt_btn,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                    style = StudioButtonStyle.Tonal,
+                    enabled = !fetchingCarDiag,
+                    onClick = ::fetchCarDiagnosticsJsonBt,
+                )
             } else {
                 GhostButton(
                     text = stringResource(
@@ -213,6 +256,15 @@ fun AaDiagLogSection(
                     tint = Brand.accent,
                     enabled = !probingHvac,
                     onClick = ::fetchCarHvacProbe,
+                )
+                GhostButton(
+                    text = stringResource(
+                        if (fetchingCarDiag) R.string.aa_diag_car_diag_bt_loading else R.string.aa_diag_car_diag_bt_btn,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                    tint = Brand.accent,
+                    enabled = !fetchingCarDiag,
+                    onClick = ::fetchCarDiagnosticsJsonBt,
                 )
             }
 

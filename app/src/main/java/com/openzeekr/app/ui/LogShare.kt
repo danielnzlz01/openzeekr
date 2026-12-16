@@ -39,3 +39,32 @@ fun shareEncryptedLog(ctx: Context): String {
         ctx.getString(R.string.logshare_ready)
     }.getOrElse { ctx.getString(R.string.logshare_failed_reason, it.message ?: "") }
 }
+
+/**
+ * Saves a car diagnostics `.json` payload received over Bluetooth RFCOMM into `cacheDir/exports/`
+ * and launches the Android share sheet via the existing `FileProvider` so the user can save or
+ * send the complete un-truncated report.
+ */
+fun saveAndShareCarDiagnosticsJson(ctx: Context, fileName: String, jsonBytes: ByteArray): String {
+    if (jsonBytes.isEmpty()) return ctx.getString(R.string.aa_diag_car_diag_bt_fail)
+    return runCatching {
+        val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
+        val safeName = File(fileName).name.ifBlank {
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+            "zeekr_diagnostics_$stamp.json"
+        }
+        val file = File(dir, safeName).apply { writeBytes(jsonBytes) }
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, safeName)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(send, ctx.getString(R.string.aa_diag_car_diag_bt_share_title))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ctx.startActivity(chooser)
+        val kb = (jsonBytes.size / 1024).coerceAtLeast(1)
+        ctx.getString(R.string.aa_diag_car_diag_bt_ok_fmt, safeName, kb)
+    }.getOrElse { ctx.getString(R.string.logshare_failed_reason, it.message ?: "") }
+}
