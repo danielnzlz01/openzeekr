@@ -929,6 +929,11 @@ class SentryRepository(private val store: ConfigStore, private val client: ApiCl
         (events(startMs, endMs) as? CallResult.Ok)?.value
             ?.firstOrNull { it.id == id }?.alarmVideoUrl
 
+    /** Fetch recent cloud-cached parking surround snapshots (if supported by car/region). */
+    suspend fun parkingSnapshots(): CallResult<List<SentryVideoDetail>> = withContext(Dispatchers.IO) {
+        sentryGuarded { client.api.parkingSnapshots().data?.items ?: emptyList() }
+    }
+
     /** Obtain RTC join params for a live view. Rendering still needs the RTC
      *  provider SDK behind the returned appId (not yet identified). */
     suspend fun liveToken(roomId: String): CallResult<String> = withContext(Dispatchers.IO) {

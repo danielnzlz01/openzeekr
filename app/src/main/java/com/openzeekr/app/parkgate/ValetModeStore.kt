@@ -128,13 +128,41 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
     val state: StateFlow<ValetModeConfig> = _state.asStateFlow()
     @Volatile private var lastAlarmRecordedAtMs: Long = 0L
     @Volatile private var lastCarGeofenceAlertAtMs: Long = 0L
+    @Volatile private var lastCarSpeedAlertAtMs: Long = 0L
+    @Volatile private var lastRemoteSpeedAlertAtMs: Long = 0L
 
     fun noteCarGeofenceAlert(nowMs: Long = System.currentTimeMillis()) {
         lastCarGeofenceAlertAtMs = nowMs
     }
 
+    fun noteCarSpeedAlert(nowMs: Long = System.currentTimeMillis()) {
+        lastCarSpeedAlertAtMs = nowMs
+    }
+
     fun wasCarGeofenceAlertRecent(nowMs: Long = System.currentTimeMillis(), windowMs: Long = 60_000L): Boolean =
         lastCarGeofenceAlertAtMs > 0L && (nowMs - lastCarGeofenceAlertAtMs) in 0L..windowMs
+
+    /**
+     * Evaluates & records a remote Zeekr Cloud Valet speed breach (deduped against car-side
+     * `ValetGuard` alerts and throttled to once per 3 minutes).
+     */
+    fun shouldAlertAndRecordRemoteSpeed(
+        speedKmh: Int,
+        maxSpeedKmh: Int,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val allowed = shouldAlertRemoteSpeed(
+            speedKmh = speedKmh,
+            maxSpeedKmh = maxSpeedKmh,
+            lastRemoteAlertAtMs = lastRemoteSpeedAlertAtMs,
+            lastCarAlertAtMs = lastCarSpeedAlertAtMs,
+            nowMs = nowMs,
+        )
+        if (allowed) {
+            lastRemoteSpeedAlertAtMs = nowMs
+        }
+        return allowed
+    }
 
     fun current(): ValetModeConfig = _state.value
 
@@ -876,6 +904,23 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
             }
             val alarmPart = if (session.sentryAlarmsCount == 1) "1 Sentry alarm" else "${session.sentryAlarmsCount} Sentry alarms"
             return "Valet: $movesWord · $kmPart · $lockPart · $alarmPart"
+        }
+        /**
+         * Pure Valet remote Cloud speed-limit check: alerts when speed exceeds [maxSpeedKmh] by at
+         * least 2 km/h, suppressing duplicates within 60 s of a car-side alert or 3 min of a prior
+         * remote Cloud speed alert.
+         */
+        internal fun shouldAlertRemoteSpeed(
+            speedKmh: Int,
+            maxSpeedKmh: Int,
+            lastRemoteAlertAtMs: Long,
+            lastCarAlertAtMs: Long,
+            nowMs: Long,
+        ): Boolean {
+            if (maxSpeedKmh <= 0 || speedKmh < maxSpeedKmh + 2) return false
+            if (lastCarAlertAtMs > 0L && (nowMs - lastCarAlertAtMs) in 0L..60_000L) return false
+            if (lastRemoteAlertAtMs > 0L && (nowMs - lastRemoteAlertAtMs) in 0L..180_000L) return false
+            return true
         }
     }
 }

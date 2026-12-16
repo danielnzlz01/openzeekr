@@ -90,6 +90,7 @@ data class MergedTelemetry(
     val cloudStatus: VehicleStatusBean?,
     val cloudTimestampMs: Long,
     val cloudAvailable: Boolean,
+    val cloudDrivingCarAppOffline: Boolean = false,
     // Security & Access
     val locked: SourcedValue<Boolean>?,
     val sentry: SourcedValue<Int>?,
@@ -312,6 +313,7 @@ object TelemetryMerger {
         cloudControlState: Map<String, String>? = null,
         cloudControlStateTsMs: Long = 0L,
         rightHandDrive: Boolean = false,
+        localValetActive: Boolean = false,
     ): MergedTelemetry {
         val carTsMs = car?.let { CarBridgeStore.effectiveTimestampMs(it) } ?: 0L
         val carIsLive = car != null && car.isFresh(nowMs) && car.transport != "park_snap"
@@ -636,33 +638,41 @@ object TelemetryMerger {
                 (carIsParkSnap && car?.screenOn == false && resolvedSentry?.value == 0 &&
                     (cloudIgn == "OFF" || cloudLocked == true))
             )
-        val resolvedScreenOn = if (headUnitAsleepByCloud) {
-            SourcedValue(false, FieldSource.CLOUD_LIVE, cloudTsMs)
-        } else {
-            carOnly(car?.screenOn)
+        val cloudDrivingCarAppOffline = !carIsLive && isDrivingNow && cloud != null
+        val resolvedScreenOn = when {
+            cloudDrivingCarAppOffline -> null
+            headUnitAsleepByCloud -> SourcedValue(false, FieldSource.CLOUD_LIVE, cloudTsMs)
+            else -> carOnly(car?.screenOn)
         }
-        val resolvedRecording = if (headUnitAsleepByCloud) {
-            SourcedValue(false, FieldSource.CLOUD_LIVE, cloudTsMs)
-        } else {
-            carOnly(car?.recording)
+        val resolvedRecording = when {
+            cloudDrivingCarAppOffline -> null
+            headUnitAsleepByCloud -> SourcedValue(false, FieldSource.CLOUD_LIVE, cloudTsMs)
+            else -> carOnly(car?.recording)
         }
-        val resolvedBtBridge = if (headUnitAsleepByCloud) {
-            SourcedValue("stopped", FieldSource.CLOUD_LIVE, cloudTsMs)
-        } else {
-            carOnly(car?.btBridge)
+        val resolvedBtBridge = when {
+            cloudDrivingCarAppOffline -> null
+            headUnitAsleepByCloud -> SourcedValue("stopped", FieldSource.CLOUD_LIVE, cloudTsMs)
+            else -> carOnly(car?.btBridge)
         }
 
         val resolvedLocked = hybrid(car?.locked, cloudLocked)
+        val resolvedValetActive = when {
+            carIsLive -> carOnly(car?.valetActive)
+            localValetActive -> SourcedValue(true, FieldSource.CLOUD_LIVE, nowMs)
+            else -> carOnly(car?.valetActive)
+        }
         val resolvedMirrorsFolded = run {
             // On Zeekr 7X, exterior lock automatically folds side mirrors, but park_snap is
             // captured at screen-off BEFORE walk-away lock finishes (so car.mirrorsFolded is
             // still false/"Open"). Reconcile to Folded whenever parked (!carIsLive) and locked.
-            if (car != null && !carIsLive && resolvedLocked?.value == true && car.mirrorsFolded != true) {
+            if (car != null && !carIsLive && !cloudDrivingCarAppOffline && resolvedLocked?.value == true && car.mirrorsFolded != true) {
                 if (cloudLocked == true && cloud != null) {
                     SourcedValue(true, FieldSource.CLOUD_LIVE, cloudTsMs)
                 } else {
                     SourcedValue(true, FieldSource.CAR_CACHED, carTsMs)
                 }
+            } else if (cloudDrivingCarAppOffline) {
+                null
             } else {
                 carOnly(car?.mirrorsFolded)
             }
@@ -677,10 +687,11 @@ object TelemetryMerger {
             cloudStatus = cloud,
             cloudTimestampMs = cloudTsMs,
             cloudAvailable = cloud != null,
+            cloudDrivingCarAppOffline = cloudDrivingCarAppOffline,
             // Security & Access
             locked = resolvedLocked,
             sentry = resolvedSentry,
-            valetActive = carOnly(car?.valetActive),
+            valetActive = resolvedValetActive,
             ign = hybrid(car?.ign, cloudIgn),
             parkBrakeEngaged = cloudOnly(cloudParkBrake),
             usageMode = cloudOnly(cloudUsageMode),
