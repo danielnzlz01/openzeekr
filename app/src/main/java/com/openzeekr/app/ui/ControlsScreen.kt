@@ -86,7 +86,24 @@ fun ControlsScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
     // Arm Sentry after a successful LOCK when the user opted in (skips geofenced exclusion zones; no-op
     // otherwise). Same auto-Sentry path as the walk-away lock, so a manual app lock behaves consistently.
     suspend fun armSentryIfLocked(lockIt: Boolean, res: CallResult<*>) {
-        if (lockIt && res is CallResult.Ok) deps.sentryAutoArm.armIfLockedOutsideZones("manual lock")
+        if (!lockIt || res !is CallResult.Ok) return
+        val cfg = deps.config.current()
+        if (!cfg.autoSentryOnLock || cfg.vin.isBlank()) return
+        if (bleReady) {
+            deps.sentryAutoArm.armIfLockedOutsideZones("manual lock (BLE)")
+            return
+        }
+        // Remote Cloud lock: evaluate Trusted Areas against the CAR's own GPS (not the phone at home!).
+        val status = deps.vehicleState.state.value ?: (deps.control.status() as? CallResult.Ok)?.value
+        val verdict = com.openzeekr.app.btautosentry.BtAutoSentryLocation.evaluateZones(
+            context = context,
+            status = status,
+            zones = cfg.sentryExclusionZones,
+            allowPhoneFallback = false,
+        )
+        if (verdict is com.openzeekr.app.btautosentry.BtAutoSentryLocation.ZoneVerdict.OutsideZones) {
+            com.openzeekr.app.resilience.CloudCommandChain.sendCommand(deps.control, Command.SENTINEL_ON)
+        }
     }
 
     fun door(lockIt: Boolean) {
