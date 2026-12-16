@@ -141,6 +141,12 @@
     <string name="aa_diag_car_hvac_ok_fmt">Diagnóstico HVAC agregado (%1$s) — toca Copiar</string>
     <string name="aa_diag_car_hvac_fail">El auto no respondió — revisa Bluetooth o ntfy</string>
     <string name="aa_diag_car_hvac_no_topic">Configura primero el tema ntfy en Seguridad</string>
+    <string name="aa_diag_car_diag_bt_btn">Obtener JSON de diagnóstico del auto (BT)</string>
+    <string name="aa_diag_car_diag_bt_loading">Descargando JSON de diagnóstico por BT…</string>
+    <string name="aa_diag_car_diag_bt_ok_fmt">JSON de diagnóstico recibido (%1$s · %2$d KB)</string>
+    <string name="aa_diag_car_diag_bt_disconnected">Bluetooth del auto no conectado — conéctate primero por BT</string>
+    <string name="aa_diag_car_diag_bt_fail">No se pudo descargar el JSON por BT — verifica que Zeekr Shortcut esté activo en el auto</string>
+    <string name="aa_diag_car_diag_bt_share_title">Compartir JSON de diagnóstico del auto</string>
     <string name="aa_diag_copy_btn">Copiar</string>
     <string name="aa_diag_share_btn">Compartir</string>
     <string name="aa_diag_more_btn">Todo</string>
@@ -155,4 +161,26 @@
     <string name="sentry_ntfy_dl_recovering_usb">Recuperando del USB del auto…</string>
     <string name="sentry_ntfy_dl_weak_signal_err">Señal débil (%1$s) — toca para reintentar</string>
     <string name="sentry_ntfy_text_only_badge">Alerta solo de texto (grabación en reposo inactiva)</string>
+
+    <!-- Zeekr Cloud Fallbacks & Remote Driver Notifications -->
+    <string name="remote_park_sentry_armed_title">Auto-Centinela armado por Zeekr Cloud</string>
+    <string name="remote_park_sentry_armed_body">%1$s se estacionó fuera de tus Áreas de Confianza mientras no estabas — el Modo Centinela se activó automáticamente.</string>
+    <string name="remote_park_unlocked_title">Auto estacionado sin seguro fuera de Área de Confianza</string>
+    <string name="remote_park_unlocked_body">%1$s lleva 5+ min estacionado y cerrado pero sin seguro fuera de tus Áreas de Confianza.</string>
+    <string name="valet_speed_alert_title">Límite de velocidad Valet superado</string>
+    <string name="valet_speed_alert_body">%1$s alcanzó %2$d km/h por Zeekr Cloud (límite Valet: %3$d km/h).</string>
+    <string name="telemetry_pill_cloud_driving_car_offline">Nube en vivo · App del auto sin conexión</string>
+    <string name="telemetry_src_car_app_offline_driving">App del auto sin conexión al conducir (Zeekr Shortcut no inició)</string>
+    <string name="telemetry_refresh_cloud_driving_car_offline">Nube actualizada · El auto va en marcha, pero Zeekr Shortcut no respondió (app sin iniciar en la pantalla)</string>
+    <string name="sentry_ntfy_snap_timeout_car_driving_offline">El auto va en marcha según Zeekr Cloud, pero Zeekr Shortcut no respondió (app del auto sin iniciar).</string>
+    <string name="sentry_cloud_fallback_btn">Consultar Centinela en Zeekr Cloud</string>
+    <string name="sentry_cloud_fallback_loading">Consultando eventos y fotos de Centinela en Zeekr Cloud…</string>
+    <string name="sentry_cloud_fallback_not_signed_in">Inicia sesión en Zeekr Cloud para consultar Centinela en la nube</string>
+    <string name="sentry_cloud_fallback_result_both">Zeekr Cloud: %1$d eventos Centinela (7d) · %2$d fotos de estacionamiento</string>
+    <string name="sentry_cloud_fallback_result_events">Zeekr Cloud: %1$d eventos Centinela en los últimos 7 días</string>
+    <string name="sentry_cloud_fallback_result_snaps">Zeekr Cloud: %1$d fotos de estacionamiento disponibles</string>
+    <string name="sentry_cloud_fallback_err">Centinela en Zeekr Cloud no disponible: %1$s</string>
+    <string name="deter_warn_cloud_fallback_ok">Aviso enviado por Zeekr Cloud (Luces y Claxon)</string>
+    <string name="car_qa_tag_cloud_fallback">Respaldo Nube</string>
+    <string name="car_qa_tag_car_app_only">App auto</string>
 </resources>

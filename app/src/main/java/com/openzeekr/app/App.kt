@@ -59,11 +59,15 @@ class App : Application(), DepsHolder {
         AaCertMaintenance.installLogBridge()
         com.openzeekr.app.autosunshade.AutoSunshadeScheduler.syncSchedule(this)
         com.openzeekr.app.backup.BackupWorker.syncSchedule(this)
+        com.openzeekr.app.parkgate.CloudRemoteParkObserver.syncSchedule(this)
         com.openzeekr.app.aahacks.AaHacksBridge.init(this)
         deps.appScope.launch {
             deps.vehicleState.state.collect { status ->
                 if (status != null) {
                     com.openzeekr.app.parkeddrain.ParkedDrainWorker.onLiveStatus(this@App, status)
+                    runCatching {
+                        com.openzeekr.app.parkgate.CloudRemoteParkObserver.onPassiveCloudStatus(this@App, deps, status)
+                    }
                     val elec = status.additionalVehicleStatus?.electricVehicleStatus
                     com.openzeekr.app.aahacks.AaHacksBridge.syncCarParams(
                         this@App,

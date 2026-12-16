@@ -125,6 +125,7 @@ fun TelemetryScreen(
     val emptyCtrlTsFlow = remember { MutableStateFlow(0L) }
     val cloudCtrlTsMs by (deps?.vehicleState?.controlStateUpdatedAtMs ?: emptyCtrlTsFlow).collectAsState()
     val ntfyCfg by remember(ctx) { SentryNtfyStore.get(ctx).state }.collectAsState()
+    val valetCfg by remember(ctx) { com.openzeekr.app.parkgate.ValetModeStore.get(ctx).state }.collectAsState()
 
     LaunchedEffect(Unit) {
         bridgeStore.recomputeDirtyState(ctx)
@@ -152,7 +153,7 @@ fun TelemetryScreen(
         }
     }
 
-    val merged = remember(live, cloudStatus, cloudCtrl, cloudCtrlTsMs, rightHandDrive, nowMs) {
+    val merged = remember(live, cloudStatus, cloudCtrl, cloudCtrlTsMs, rightHandDrive, valetCfg.isValetActive, nowMs) {
         TelemetryMerger.merge(
             car = live,
             cloud = cloudStatus,
@@ -160,6 +161,7 @@ fun TelemetryScreen(
             cloudControlState = cloudCtrl,
             cloudControlStateTsMs = cloudCtrlTsMs,
             rightHandDrive = rightHandDrive,
+            localValetActive = valetCfg.isValetActive,
         )
     }
 
@@ -239,9 +241,9 @@ fun TelemetryScreen(
                     val ctrlJob = async {
                         runCatching { deps?.vehicleState?.refreshControlState() }
                     }
-                    val carRes = carJob.await()
                     val cOk = cloudJob.await()
                     ctrlJob.await()
+                    val carRes = carJob.await()
                     carRes to cOk
                 }
             }
@@ -272,11 +274,21 @@ fun TelemetryScreen(
             nowMs = System.currentTimeMillis()
             refreshing = false
 
+            val latestCloud = deps?.vehicleState?.state?.value
+            val cloudDrivingNow = latestCloud?.basicVehicleStatus?.let { b ->
+                com.openzeekr.app.overheat.CabinOverheatWorker.isVehicleActive(
+                    speed = b.speed,
+                    engineStatus = b.engineStatus,
+                    usageMode = b.usageMode,
+                )
+            } == true
             val latestCar = bridgeStore.currentLiveStatus()
             val carClock = latestCar?.let {
                 SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(CarBridgeStore.effectiveTimestampMs(it)))
             }
             val msg = when {
+                cloudOk && cloudDrivingNow ->
+                    ctx.getString(R.string.telemetry_refresh_cloud_driving_car_offline)
                 cloudOk && passive.statusUpdated && passive.statusIsParkSnap && carClock != null ->
                     ctx.getString(R.string.telemetry_refresh_cloud_park_fmt, carClock)
                 cloudOk && carClock != null ->
@@ -460,6 +472,7 @@ private fun TelemetryHeaderCard(
         refreshing -> stringResource(R.string.live_dash_pill_pinging)
         carFresh && merged.carTransport == "bt" -> stringResource(R.string.telemetry_pill_live_bt)
         carFresh -> stringResource(R.string.telemetry_pill_live)
+        merged.cloudDrivingCarAppOffline -> stringResource(R.string.telemetry_pill_cloud_driving_car_offline)
         merged.cloudAvailable && merged.carStatus != null -> stringResource(R.string.telemetry_card_pill_mixed)
         merged.cloudAvailable -> stringResource(R.string.telemetry_pill_cloud_live)
         merged.carIsParkSnap -> stringResource(R.string.telemetry_pill_park_snap)
@@ -469,6 +482,7 @@ private fun TelemetryHeaderCard(
     val badgeColor = when {
         busy -> Brand.accent
         carFresh -> Brand.good
+        merged.cloudDrivingCarAppOffline -> Brand.energy
         merged.cloudAvailable -> Brand.accent
         merged.carStatus != null -> Brand.energy
         else -> Brand.faint
@@ -477,6 +491,7 @@ private fun TelemetryHeaderCard(
     val carClock = if (merged.carTimestampMs > 0L) formatClockHm(merged.carTimestampMs) else ""
     val carAgeLong = if (merged.carTimestampMs > 0L) formatAgeLong(merged.carTimestampMs, nowMs) else ""
     val carLineText = when {
+        merged.cloudDrivingCarAppOffline -> stringResource(R.string.telemetry_src_car_app_offline_driving)
         merged.carStatus == null -> stringResource(R.string.telemetry_src_unavailable)
         merged.carIsLive -> {
             val via = if (merged.carTransport == "bt") "BT" else "ntfy"
@@ -486,6 +501,7 @@ private fun TelemetryHeaderCard(
         else -> stringResource(R.string.telemetry_src_car_cached_fmt, carClock, carAgeLong)
     }
     val carLineColor = when {
+        merged.cloudDrivingCarAppOffline -> Brand.energy
         merged.carIsLive -> Brand.good
         merged.carIsParkSnap -> Brand.energy
         merged.carStatus != null -> Brand.muted

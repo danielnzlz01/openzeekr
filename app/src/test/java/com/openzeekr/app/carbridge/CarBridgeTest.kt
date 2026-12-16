@@ -919,4 +919,39 @@ class CarBridgeTest {
         assertTrue(skipped.isSkippedManual)
         assertFalse(normal.isSkippedManual)
     }
+
+    @Test
+    fun btDiagJson_buildsCommandAndParsesValidJsonBinaryReply() {
+        val cmdJson = CarBtBridgeClient.buildDiagJsonCommand(reqId = "dg_9", nowSec = 1_750_000_000L)
+        val obj = Json.parseToJsonElement(cmdJson).jsonObject
+        assertEquals("diag_json", obj["cmd"]!!.jsonPrimitive.content)
+        assertEquals("dg_9", obj["reqId"]!!.jsonPrimitive.content)
+        assertEquals(1_750_000_000L, obj["ts"]!!.jsonPrimitive.long)
+
+        val payloadBytes = """{"schema_version":3,"text_report":"# Zeekr Diagnostics"}""".toByteArray(Charsets.UTF_8)
+        val okReply = CarBtBridgeClient.BtReply(
+            ok = true,
+            reqId = "dg_9",
+            tags = "car,diag_json,ack,req_dg_9,ok",
+            title = "zeekr_diagnostics_20261216_120000.json",
+            message = "Car diagnostics JSON (12 KB)",
+            cfgVersion = null,
+            binary = payloadBytes,
+        )
+        val parsed = CarBtBridgeClient.parseDiagJsonReply(okReply, fallbackStamp = "20261216_000000")
+        assertNotNull(parsed)
+        assertEquals("zeekr_diagnostics_20261216_120000.json", parsed!!.fileName)
+        assertEquals(payloadBytes.size, parsed.jsonBytes.size)
+
+        // Path traversal or non-json filename falls back safely
+        val weirdName = okReply.copy(title = "../../etc/passwd", message = "nope")
+        val sanitized = CarBtBridgeClient.parseDiagJsonReply(weirdName, fallbackStamp = "20261216_000000")
+        assertNotNull(sanitized)
+        assertEquals("zeekr_diagnostics_20261216_000000.json", sanitized!!.fileName)
+
+        // Non-JSON binary or failed reply rejected
+        assertNull(CarBtBridgeClient.parseDiagJsonReply(okReply.copy(ok = false)))
+        assertNull(CarBtBridgeClient.parseDiagJsonReply(okReply.copy(binary = ByteArray(0))))
+        assertNull(CarBtBridgeClient.parseDiagJsonReply(okReply.copy(binary = "not json".toByteArray())))
+    }
 }

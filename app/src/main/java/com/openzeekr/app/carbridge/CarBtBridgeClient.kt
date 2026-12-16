@@ -691,4 +691,61 @@ object CarBtBridgeClient {
         val reply = sendCommand(context, topic, payload, readTimeoutMs = 5_000L) ?: return false
         return reply.ok
     }
+
+    /** Full English diagnostics JSON fetched from `zeekr-shortcut-car` directly over Classic BT RFCOMM. */
+    data class CarDiagnosticsResult(
+        val fileName: String,
+        val jsonBytes: ByteArray,
+    )
+
+    internal fun buildDiagJsonCommand(
+        reqId: String = SentryNtfyClient.newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): String = buildJsonObject {
+        put("cmd", "diag_json")
+        put("reqId", reqId)
+        put("ts", nowSec)
+    }.toString()
+
+    internal fun sanitizeDiagFileName(raw: String, fallbackStamp: String): String {
+        val base = raw.trim().substringAfterLast('/').substringAfterLast('\\')
+            .filter { it.isLetterOrDigit() || it == '_' || it == '-' || it == '.' }
+        return if (base.isNotEmpty() && base.endsWith(".json", ignoreCase = true) && !base.startsWith('.')) {
+            base
+        } else {
+            "zeekr_diagnostics_$fallbackStamp.json"
+        }
+    }
+
+    internal fun parseDiagJsonReply(
+        reply: BtReply,
+        fallbackStamp: String = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+            .format(java.util.Date()),
+    ): CarDiagnosticsResult? {
+        if (!reply.ok || reply.binary.isEmpty() || reply.binary.size > MAX_RESP_BIN_BYTES) return null
+        val preview = String(reply.binary, 0, minOf(reply.binary.size, 64), Charsets.UTF_8).trimStart()
+        if (!preview.startsWith("{")) return null
+        val candidateName = when {
+            reply.title.trim().endsWith(".json", ignoreCase = true) -> reply.title
+            reply.message.trim().endsWith(".json", ignoreCase = true) -> reply.message
+            else -> reply.title.ifBlank { reply.message }
+        }
+        val name = sanitizeDiagFileName(candidateName, fallbackStamp)
+        return CarDiagnosticsResult(fileName = name, jsonBytes = reply.binary)
+    }
+
+    /**
+     * Fetches the full English diagnostics `.json` from `zeekr-shortcut-car` over encrypted Classic
+     * Bluetooth RFCOMM only (never uploaded to `ntfy`).
+     */
+    suspend fun requestDiagnosticsJson(
+        context: Context,
+        topic: String,
+        reqId: String = SentryNtfyClient.newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): CarDiagnosticsResult? {
+        val payload = buildDiagJsonCommand(reqId, nowSec)
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 30_000L) ?: return null
+        return parseDiagJsonReply(reply)
+    }
 }

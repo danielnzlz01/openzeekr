@@ -60,6 +60,7 @@ class ParkGateActionReceiver : BroadcastReceiver() {
         when (action) {
             ParkGateReceiver.ACTION_LOCK_AND_SENTRY -> {
                 val label = intent.getStringExtra(ParkGateReceiver.EXTRA_DEVICE_NAME).orEmpty().ifBlank { "Zeekr" }
+                AutomationStatusNotifier.dismiss(appCtx, CloudRemoteParkObserver.NOTIF_ID_REMOTE_UNLOCKED)
                 Logx.d("parkgate", "user tapped Lock + Sentry from notification")
                 ParkGateWorker.enqueueExplicitLockAndSentry(appCtx, label)
             }

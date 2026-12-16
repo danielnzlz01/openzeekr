@@ -43,6 +43,7 @@ object BtAutoSentryLocation {
         context: Context,
         status: VehicleStatusBean?,
         zones: List<GeoZone>,
+        allowPhoneFallback: Boolean = true,
     ): ZoneVerdict {
         if (zones.isEmpty()) return ZoneVerdict.OutsideZones(source = "no-zones-configured")
         val carFix = extractTrustedCarCoords(status?.basicVehicleStatus?.position)
@@ -50,9 +51,11 @@ object BtAutoSentryLocation {
             return classifyPoint(carFix.first, carFix.second, zones, source = "vehicle-cloud-gps")
         }
 
-        val phoneFix = phoneLocation(context)
-        if (phoneFix != null && isValidLatLng(phoneFix.latitude, phoneFix.longitude)) {
-            return classifyPoint(phoneFix.latitude, phoneFix.longitude, zones, source = "phone-location-manager")
+        if (allowPhoneFallback) {
+            val phoneFix = phoneLocation(context)
+            if (phoneFix != null && isValidLatLng(phoneFix.latitude, phoneFix.longitude)) {
+                return classifyPoint(phoneFix.latitude, phoneFix.longitude, zones, source = "phone-location-manager")
+            }
         }
 
         val liveSnap = runCatching { com.openzeekr.app.carbridge.CarBridgeStore.get(context).currentLiveStatus() }.getOrNull()

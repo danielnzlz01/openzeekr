@@ -71,6 +71,8 @@ data class TripLogEntry(
     val phoneBaroLossM: Int? = null,
     val phoneAccelRms: Double? = null,
     val phoneHardAccelCount: Int? = null,
+    // Cloud Journey fallback efficiency (Wh/km) when car-side trip logger did not run (id < 0)
+    val cloudWhPerKm: Int? = null,
 ) {
     val durationMin: Int get() = (((endSec - startSec).coerceAtLeast(0L) + 30L) / 60L).toInt()
     val socUsedPct: Int get() = if (startSoc in 0..100 && endSoc in 0..100) (startSoc - endSoc).coerceAtLeast(0) else 0
@@ -85,10 +87,12 @@ data class TripLogEntry(
         (socUsedPrecisePct / 100.0) * batteryCapacityKwh.coerceIn(40.0, 150.0)
 
     fun whPerKm(batteryCapacityKwh: Double): Int? {
-        if (distKm < 0.5 || socUsedPrecisePct <= 0.05) return null
-        val wh = estimatedKwh(batteryCapacityKwh) * 1000.0
-        val v = (wh / distKm).toInt()
-        return v.takeIf { it in 50..600 }
+        if (distKm >= 0.5 && socUsedPrecisePct > 0.05) {
+            val wh = estimatedKwh(batteryCapacityKwh) * 1000.0
+            val v = (wh / distKm).toInt()
+            return v.takeIf { it in 50..600 }
+        }
+        return cloudWhPerKm?.takeIf { it in 50..600 }
     }
 }
 
@@ -407,6 +411,33 @@ class CarLogsStore private constructor(
         addedTrips to addedCharges
     }
 
+    /**
+     * Merges trips backfilled from Zeekr Cloud Journey API (assigned negative IDs so the car-side
+     * `lastTripId` incremental cursor is never disturbed). Skips deleted IDs and any trip already
+     * covered by a richer car-side or prior Cloud trip.
+     */
+    fun mergeCloudJourneyTrips(
+        journeyTrips: List<com.openzeekr.app.net.model.JourneyTrip>,
+        zones: List<com.openzeekr.app.config.GeoZone> = emptyList(),
+        nowMs: Long = System.currentTimeMillis(),
+    ): Int = synchronized(lock) {
+        val prev = _state.value
+        val converted = journeyTrips
+            .mapNotNull { fromCloudJourneyTrip(it, zones) }
+            .filterNot { it.id in prev.deletedTripIds }
+        val (mergedTrips, added) = mergeCloudTrips(prev.trips, converted)
+        if (added > 0) {
+            val next = prev.copy(
+                trips = mergedTrips,
+                lastSyncedAtMs = nowMs,
+                lastTransport = "cloud",
+            )
+            write(next)
+            _state.value = next
+        }
+        added
+    }
+
     /** Merges restored backup data into the store without losing newer local sessions. */
     fun restoreFromBackup(
         tariffs: TariffConfig?,
@@ -586,12 +617,113 @@ class CarLogsStore private constructor(
             return ParsedLogsDelta(trips = trips, charges = charges, latestTripId = latestTrip, latestChargeId = latestCharge)
         }
 
-        /** Pure merge preserving newest-first order and deduplicating by ID. */
+        private const val CLOUD_TRIP_OVERLAP_SEC = 180L
+
+        internal fun tripsOverlap(a: TripLogEntry, b: TripLogEntry): Boolean {
+            if (a.startSec <= 0L || b.startSec <= 0L) return false
+            if (kotlin.math.abs(a.startSec - b.startSec) <= CLOUD_TRIP_OVERLAP_SEC) return true
+            val aEnd = maxOf(a.startSec, a.endSec)
+            val bEnd = maxOf(b.startSec, b.endSec)
+            return a.startSec <= bEnd + CLOUD_TRIP_OVERLAP_SEC && b.startSec <= aEnd + CLOUD_TRIP_OVERLAP_SEC
+        }
+
+        /**
+         * Converts a Zeekr Cloud [com.openzeekr.app.net.model.JourneyTrip] into a negative-ID
+         * [TripLogEntry] placeholder so trips driven while `zeekr-shortcut-car` was offline still
+         * appear in Trip Logs without disturbing `lastTripId` or polluting PersonalEnergyModel.
+         */
+        fun fromCloudJourneyTrip(
+            jt: com.openzeekr.app.net.model.JourneyTrip,
+            zones: List<com.openzeekr.app.config.GeoZone> = emptyList(),
+        ): TripLogEntry? {
+            val distKm = jt.distanceKm?.toDouble() ?: return null
+            if (distKm <= 0.0) return null
+            val rawStart = jt.startTime ?: return null
+            val rawEnd = jt.endTime ?: rawStart
+            if (rawStart <= 0L || rawEnd < rawStart) return null
+            val startSec = if (rawStart >= 100_000_000_000L) rawStart / 1000L else rawStart
+            val endSec = if (rawEnd >= 100_000_000_000L) rawEnd / 1000L else rawEnd
+            val negId = -(jt.tripId?.toLong()?.takeIf { it > 0L } ?: startSec)
+            val cloudWh = jt.electricConsumption
+                ?.takeIf { it.isFinite() && it in 5.0..60.0 }
+                ?.let { (it * 10.0).toInt().takeIf { w -> w in 50..600 } }
+            val startZone = if (jt.startLat != null && jt.startLon != null && zones.isNotEmpty()) {
+                com.openzeekr.app.btautosentry.BtAutoSentryLocation.findEnclosingZone(
+                    jt.startLat!!,
+                    jt.startLon!!,
+                    zones,
+                )?.name.orEmpty()
+            } else {
+                ""
+            }
+            val endZone = if (jt.endLat != null && jt.endLon != null && zones.isNotEmpty()) {
+                com.openzeekr.app.btautosentry.BtAutoSentryLocation.findEnclosingZone(
+                    jt.endLat!!,
+                    jt.endLon!!,
+                    zones,
+                )?.name.orEmpty()
+            } else {
+                ""
+            }
+            return TripLogEntry(
+                id = negId,
+                startSec = startSec,
+                endSec = endSec,
+                distKm = distKm,
+                startSoc = -1,
+                endSoc = -1,
+                startRangeKm = -1,
+                endRangeKm = -1,
+                avgSpeedKmh = jt.avgSpeedKmh?.toDouble()?.coerceAtLeast(0.0) ?: 0.0,
+                maxSpeedKmh = 0,
+                regenPct = 0,
+                startZone = startZone,
+                endZone = endZone,
+                startLat = jt.startLat,
+                startLon = jt.startLon,
+                endLat = jt.endLat,
+                endLon = jt.endLon,
+                cloudWhPerKm = cloudWh,
+            )
+        }
+
+        /**
+         * Pure merge of negative-ID Cloud-backfilled trips: skips any Cloud trip that matches an
+         * existing ID or overlaps an existing car-side/Cloud trip within ±180 s.
+         */
+        fun mergeCloudTrips(
+            existing: List<TripLogEntry>,
+            cloudIncoming: List<TripLogEntry>,
+        ): Pair<List<TripLogEntry>, Int> {
+            val map = LinkedHashMap<Long, TripLogEntry>()
+            existing.forEach { map[it.id] = it }
+            var added = 0
+            for (c in cloudIncoming) {
+                if (map.containsKey(c.id)) continue
+                if (map.values.any { tripsOverlap(it, c) }) continue
+                map[c.id] = c
+                added++
+            }
+            val sorted = map.values.sortedByDescending { it.startSec }.take(MAX_STORED)
+            return sorted to added
+        }
+
+        /**
+         * Pure merge preserving newest-first order and deduplicating by ID.
+         * When a richer car-side trip (`id > 0`) arrives, any overlapping negative-ID Cloud
+         * placeholder is upgraded/replaced automatically.
+         */
         fun mergeTrips(existing: List<TripLogEntry>, incoming: List<TripLogEntry>): Pair<List<TripLogEntry>, Int> {
             val map = LinkedHashMap<Long, TripLogEntry>()
             existing.forEach { map[it.id] = it }
             var added = 0
             incoming.forEach { t ->
+                if (t.id > 0L) {
+                    val staleCloudIds = map.values
+                        .filter { it.id < 0L && tripsOverlap(it, t) }
+                        .map { it.id }
+                    staleCloudIds.forEach { map.remove(it) }
+                }
                 if (!map.containsKey(t.id)) added++
                 map[t.id] = t
             }
@@ -732,6 +864,7 @@ class CarLogsStore private constructor(
                         t.phoneBaroLossM?.let { put("phoneBaroLossM", it) }
                         t.phoneAccelRms?.let { put("phoneAccelRms", it) }
                         t.phoneHardAccelCount?.let { put("phoneHardAccelCount", it) }
+                        t.cloudWhPerKm?.let { put("cloudWhPerKm", it) }
                     },
                 )
             }
@@ -820,6 +953,7 @@ class CarLogsStore private constructor(
                 phoneBaroLossM = o.intOf("phoneBaroLossM"),
                 phoneAccelRms = o.doubleOf("phoneAccelRms"),
                 phoneHardAccelCount = o.intOf("phoneHardAccelCount"),
+                cloudWhPerKm = o.intOf("cloudWhPerKm"),
             )
         }
 

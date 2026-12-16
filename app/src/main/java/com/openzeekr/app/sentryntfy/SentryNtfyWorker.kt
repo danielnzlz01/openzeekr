@@ -117,6 +117,12 @@ class SentryNtfyWorker(
             ) {
                 com.openzeekr.app.parkgate.ValetModeStore.get(applicationContext).noteCarGeofenceAlert()
             }
+            if (latestValet.title.contains("speed", ignoreCase = true) ||
+                latestValet.message.contains("km/h", ignoreCase = true) ||
+                latestValet.title.contains("velocidad", ignoreCase = true)
+            ) {
+                com.openzeekr.app.parkgate.ValetModeStore.get(applicationContext).noteCarSpeedAlert()
+            }
             if (notifyNew) {
                 AutomationStatusNotifier.postFailure(
                     context = applicationContext,
@@ -736,11 +742,26 @@ class SentryNtfyWorker(
             }
             SentryNtfyClient.SnapshotReplyOutcome.TimedOutCarNoReply -> {
                 val liveStatus = com.openzeekr.app.carbridge.CarBridgeStore.get(applicationContext).currentLiveStatus()
+                val deps = (applicationContext as? DepsHolder)?.deps
+                val cloudBean = deps?.vehicleState?.state?.value
+                    ?: (deps?.control?.status() as? CallResult.Ok)?.value
+                val cloudDriving = cloudBean?.basicVehicleStatus?.let { b ->
+                    com.openzeekr.app.overheat.CabinOverheatWorker.isVehicleActive(
+                        speed = b.speed,
+                        engineStatus = b.engineStatus,
+                        usageMode = b.usageMode,
+                    )
+                } == true
                 val status = resolveManualTimeoutStatus(
                     liveStatus = liveStatus,
                     view = view,
                     quality = quality,
                     sentryArmedTimeoutMsg = applicationContext.getString(R.string.sentry_ntfy_snap_timeout_sentry_armed),
+                    cloudDrivingOfflineMsg = if (cloudDriving) {
+                        applicationContext.getString(R.string.sentry_ntfy_snap_timeout_car_driving_offline)
+                    } else {
+                        null
+                    },
                 )
                 store.setManualStatus(status)
                 if (status is ManualSnapshotStatus.TimeoutHeadUnitAsleep) {
@@ -881,7 +902,19 @@ class SentryNtfyWorker(
         if (pub.isSuccess) {
             val ack = SentryNtfyClient.awaitWarnAck(ntfyCfg.serverUrl, ntfyCfg.topic, reqId, maxWaitMs = 9_000L)
             val body = when {
-                ack == null -> applicationContext.getString(R.string.deter_warn_queued)
+                ack == null -> {
+                    val deps = (applicationContext as? DepsHolder)?.deps
+                    val cloudRes = if (deps != null && deps.config.current().cloudReady) {
+                        com.openzeekr.app.resilience.CloudCommandChain.sendCommand(deps.control, Command.FLASH_HORN)
+                    } else {
+                        null
+                    }
+                    if (cloudRes is CallResult.Ok) {
+                        applicationContext.getString(R.string.deter_warn_cloud_fallback_ok)
+                    } else {
+                        applicationContext.getString(R.string.deter_warn_queued)
+                    }
+                }
                 ack.ok -> applicationContext.getString(R.string.deter_warn_confirmed)
                 else -> applicationContext.getString(R.string.deter_warn_failed, ack.message)
             }
@@ -891,7 +924,7 @@ class SentryNtfyWorker(
                 category = CarNotificationCategory.SECURITY,
                 title = applicationContext.getString(R.string.deter_notif_action_warn),
                 body = body,
-                silent = true,
+                silent = ack != null,
             )
         }
         return Result.success()
@@ -972,7 +1005,11 @@ class SentryNtfyWorker(
             quality: SnapshotQuality,
             sentryArmedTimeoutMsg: String,
             nowMs: Long = System.currentTimeMillis(),
+            cloudDrivingOfflineMsg: String? = null,
         ): ManualSnapshotStatus {
+            if (!cloudDrivingOfflineMsg.isNullOrBlank()) {
+                return ManualSnapshotStatus.Error(cloudDrivingOfflineMsg)
+            }
             val knownArmed = liveStatus != null &&
                 (liveStatus.sentry ?: 0) in 1..4 &&
                 liveStatus.receivedAtMs > 0L &&

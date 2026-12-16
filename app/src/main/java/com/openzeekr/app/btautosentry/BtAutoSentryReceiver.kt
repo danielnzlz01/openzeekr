@@ -45,12 +45,14 @@ class BtAutoSentryReceiver : BroadcastReceiver() {
             store.onAclConnected(mac)
             if (BtAutoSentryStore.matchesTargetDevice(cfg.deviceMac, mac, name, isBonded = bonded)) {
                 com.openzeekr.app.carbridge.CarBridgeStore.get(appCtx).clearOfflineAutoSentryHint()
+                com.openzeekr.app.parkgate.CloudRemoteParkObserver.noteLocalBtActivity(appCtx)
                 com.openzeekr.app.energy.PhoneDriveSensorTracker.startDriveCapture(appCtx)
                 com.openzeekr.app.carbridge.CarBtBridgeClient.resetFailureCooldown()
                 com.openzeekr.app.carlogs.CarLogsSyncWorker.enqueueBtAutoSync(appCtx)
                 com.openzeekr.app.parkgate.ParkGateWorker.cancelAutomaticGate(appCtx)
                 SentryLockWidget.updateState(appCtx, armed = false)
                 AutomationStatusNotifier.dismiss(appCtx, com.openzeekr.app.parkgate.ParkGateWorker.NOTIF_ID_ALERT)
+                AutomationStatusNotifier.dismiss(appCtx, com.openzeekr.app.parkgate.CloudRemoteParkObserver.NOTIF_ID_REMOTE_UNLOCKED)
             }
             Logx.d("btsentry", "ACL_CONNECTED ($mac) -> cleared cooldown & cancelled any pending gate")
             return
@@ -68,6 +70,7 @@ class BtAutoSentryReceiver : BroadcastReceiver() {
             return
         }
 
+        com.openzeekr.app.parkgate.CloudRemoteParkObserver.noteLocalBtActivity(appCtx)
         com.openzeekr.app.energy.PhoneDriveSensorTracker.stopDriveCapture(appCtx)
         val valetStore = com.openzeekr.app.parkgate.ValetModeStore.get(appCtx)
         val valetActive = valetStore.current().isValetActive
