@@ -327,6 +327,7 @@ fun SentryNtfySection(
                             text = stringResource(R.string.usb_browser_btn),
                             modifier = Modifier.weight(1f),
                             style = StudioButtonStyle.Tonal,
+                            enabled = cfg.isConfigured,
                             onClick = { showUsbBrowser = true },
                         )
                     }

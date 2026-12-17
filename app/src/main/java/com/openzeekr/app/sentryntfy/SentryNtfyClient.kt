@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -943,6 +944,37 @@ object SentryNtfyClient {
         val bytes: Long,
     )
 
+    data class UsbPhotoListResult(
+        val files: List<UsbPhotoEntry>,
+        val usbMounted: Boolean,
+    )
+
+    data class UsbVideoEntry(
+        val name: String,
+        val tsSec: Long,
+        val bytes: Long,
+        val durationSec: Int,
+        val locked: Boolean,
+    )
+
+    data class UsbVideoListResult(
+        val files: List<UsbVideoEntry>,
+        val usbMounted: Boolean,
+    )
+
+    data class UsbVideoClipMeta(
+        val clipId: String,
+        val totalBytes: Long,
+        val chunkBytes: Int,
+        val durationSec: Int,
+    )
+
+    data class UsbVideoChunkMeta(
+        val offset: Long,
+        val totalBytes: Long,
+        val eof: Boolean,
+    )
+
     /** Publishes a `cmd: "car_action"` command to `<topic>-cmd`. */
     fun publishCarAction(
         serverUrl: String,
@@ -979,13 +1011,17 @@ object SentryNtfyClient {
         match?.let { ActionAckResult(ok = it.isAckOk, message = it.message) }
     }
 
-    /** Parses `{"files":[{"name":"...","tsSec":...,"bytes":...}]}` returned by `cmd: "usb_list"`. */
-    fun parseUsbPhotoListJson(rawJson: String): List<UsbPhotoEntry> {
+    /** Parses `{"usbMounted":true,"files":[...]}` returned by `cmd: "usb_list"`. */
+    fun parseUsbPhotoListDetailed(rawJson: String): UsbPhotoListResult {
         val trimmed = rawJson.trim()
-        if (trimmed.isEmpty() || !trimmed.startsWith("{")) return emptyList()
-        val root = runCatching { json.parseToJsonElement(trimmed).jsonObject }.getOrNull() ?: return emptyList()
-        val arr = root["files"] as? JsonArray ?: return emptyList()
-        return arr.mapNotNull { el ->
+        if (trimmed.isEmpty() || !trimmed.startsWith("{")) {
+            return UsbPhotoListResult(emptyList(), usbMounted = true)
+        }
+        val root = runCatching { json.parseToJsonElement(trimmed).jsonObject }.getOrNull()
+            ?: return UsbPhotoListResult(emptyList(), usbMounted = true)
+        val mounted = (root["usbMounted"] as? JsonPrimitive)?.booleanOrNull ?: true
+        val arr = root["files"] as? JsonArray ?: return UsbPhotoListResult(emptyList(), usbMounted = mounted)
+        val list = arr.mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             val name = o.str("name")?.trim()?.takeIf { it.isNotEmpty() && "/" !in it && "\\" !in it && ".." !in it }
                 ?: return@mapNotNull null
@@ -993,15 +1029,65 @@ object SentryNtfyClient {
             val bytes = o.longOf("bytes") ?: 0L
             UsbPhotoEntry(name = name, tsSec = ts, bytes = bytes)
         }
+        return UsbPhotoListResult(files = list, usbMounted = mounted)
     }
 
-    /** Requests the newest USB photo filenames over `ntfy` (`cmd: "usb_list"`). */
-    suspend fun requestUsbPhotoList(
+    /** Parses `{"files":[{"name":"...","tsSec":...,"bytes":...}]}` returned by `cmd: "usb_list"`. */
+    fun parseUsbPhotoListJson(rawJson: String): List<UsbPhotoEntry> =
+        parseUsbPhotoListDetailed(rawJson).files
+
+    /** Parses `{"usbMounted":true,"files":[{"name":"...","tsSec":...,"bytes":...,"durationSec":...,"locked":...}]}`. */
+    fun parseUsbVideoListJson(rawJson: String): UsbVideoListResult {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty() || !trimmed.startsWith("{")) {
+            return UsbVideoListResult(emptyList(), usbMounted = true)
+        }
+        val root = runCatching { json.parseToJsonElement(trimmed).jsonObject }.getOrNull()
+            ?: return UsbVideoListResult(emptyList(), usbMounted = true)
+        val mounted = (root["usbMounted"] as? JsonPrimitive)?.booleanOrNull ?: true
+        val arr = root["files"] as? JsonArray ?: return UsbVideoListResult(emptyList(), usbMounted = mounted)
+        val list = arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val name = o.str("name")?.trim()?.takeIf {
+                it.isNotEmpty() && "/" !in it && "\\" !in it && ".." !in it && it.endsWith(".mp4", ignoreCase = true)
+            } ?: return@mapNotNull null
+            val ts = o.longOf("tsSec") ?: 0L
+            val bytes = o.longOf("bytes") ?: 0L
+            val dur = (o.longOf("durationSec") ?: 0L).toInt().coerceAtLeast(0)
+            val locked = (o["locked"] as? JsonPrimitive)?.booleanOrNull ?: false
+            UsbVideoEntry(name = name, tsSec = ts, bytes = bytes, durationSec = dur, locked = locked)
+        }
+        return UsbVideoListResult(files = list, usbMounted = mounted)
+    }
+
+    fun parseUsbVideoClipJson(rawJson: String): UsbVideoClipMeta? {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty() || !trimmed.startsWith("{")) return null
+        val root = runCatching { json.parseToJsonElement(trimmed).jsonObject }.getOrNull() ?: return null
+        val clipId = root.str("clipId")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val total = root.longOf("totalBytes")?.takeIf { it > 0L } ?: return null
+        val chunk = (root.longOf("chunkBytes") ?: (512L * 1024L)).toInt().coerceIn(32 * 1024, 512 * 1024)
+        val dur = (root.longOf("durationSec") ?: 0L).toInt().coerceAtLeast(0)
+        return UsbVideoClipMeta(clipId = clipId, totalBytes = total, chunkBytes = chunk, durationSec = dur)
+    }
+
+    fun parseUsbVideoChunkJson(rawJson: String): UsbVideoChunkMeta? {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty() || !trimmed.startsWith("{")) return null
+        val root = runCatching { json.parseToJsonElement(trimmed).jsonObject }.getOrNull() ?: return null
+        val offset = root.longOf("offset") ?: return null
+        val total = root.longOf("totalBytes") ?: return null
+        val eof = (root["eof"] as? JsonPrimitive)?.booleanOrNull ?: false
+        return UsbVideoChunkMeta(offset = offset, totalBytes = total, eof = eof)
+    }
+
+    /** Requests the newest USB photo filenames + USB mount status over `ntfy` (`cmd: "usb_list"`). */
+    suspend fun requestUsbPhotoListDetailed(
         serverUrl: String,
         topic: String,
         limit: Int = 24,
         maxWaitMs: Long = 12_000L,
-    ): List<UsbPhotoEntry>? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    ): UsbPhotoListResult? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val base = SentryNtfyStore.normalizeServer(serverUrl)
         val cmdTopic = commandTopic(topic)
         if (base.isEmpty() || cmdTopic.isEmpty()) return@withContext null
@@ -1022,8 +1108,16 @@ object SentryNtfyClient {
             it.isUsbListReply && it.requestIdTag == reqId
         } ?: return@withContext null
         if (!reply.isAckOk) return@withContext null
-        parseUsbPhotoListJson(reply.message)
+        parseUsbPhotoListDetailed(reply.message)
     }
+
+    /** Requests the newest USB photo filenames over `ntfy` (`cmd: "usb_list"`). */
+    suspend fun requestUsbPhotoList(
+        serverUrl: String,
+        topic: String,
+        limit: Int = 24,
+        maxWaitMs: Long = 12_000L,
+    ): List<UsbPhotoEntry>? = requestUsbPhotoListDetailed(serverUrl, topic, limit, maxWaitMs)?.files
 
     /** Requests a specific USB photo JPEG over `ntfy` (`cmd: "usb_photo"`) and downloads its bounded attachment. */
     suspend fun fetchUsbPhotoBytes(
