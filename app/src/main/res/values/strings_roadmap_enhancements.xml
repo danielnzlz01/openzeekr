@@ -173,13 +173,6 @@
     <string name="telemetry_src_car_app_offline_driving">Car app offline while driving (Zeekr Shortcut did not start)</string>
     <string name="telemetry_refresh_cloud_driving_car_offline">Cloud refreshed · Car is driving, but Zeekr Shortcut did not reply (app offline on head unit)</string>
     <string name="sentry_ntfy_snap_timeout_car_driving_offline">Car is driving via Zeekr Cloud, but Zeekr Shortcut did not reply (head-unit app not started).</string>
-    <string name="sentry_cloud_fallback_btn">Check Zeekr Cloud Sentry</string>
-    <string name="sentry_cloud_fallback_loading">Checking Zeekr Cloud Sentry events &amp; snapshots…</string>
-    <string name="sentry_cloud_fallback_not_signed_in">Sign in to Zeekr Cloud first to check Cloud Sentry</string>
-    <string name="sentry_cloud_fallback_result_both">Zeekr Cloud: %1$d sentry events (7d) · %2$d parking snapshots</string>
-    <string name="sentry_cloud_fallback_result_events">Zeekr Cloud: %1$d sentry events in the last 7 days</string>
-    <string name="sentry_cloud_fallback_result_snaps">Zeekr Cloud: %1$d parking snapshots available</string>
-    <string name="sentry_cloud_fallback_err">Zeekr Cloud Sentry unavailable: %1$s</string>
     <string name="deter_warn_cloud_fallback_ok">Warning sent via Zeekr Cloud (Flash &amp; Horn)</string>
     <string name="car_qa_tag_cloud_fallback">Cloud fallback</string>
     <string name="car_qa_tag_car_app_only">Car app</string>

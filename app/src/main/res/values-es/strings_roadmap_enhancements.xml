@@ -173,13 +173,6 @@
     <string name="telemetry_src_car_app_offline_driving">App del auto sin conexión al conducir (Zeekr Shortcut no inició)</string>
     <string name="telemetry_refresh_cloud_driving_car_offline">Nube actualizada · El auto va en marcha, pero Zeekr Shortcut no respondió (app sin iniciar en la pantalla)</string>
     <string name="sentry_ntfy_snap_timeout_car_driving_offline">El auto va en marcha según Zeekr Cloud, pero Zeekr Shortcut no respondió (app del auto sin iniciar).</string>
-    <string name="sentry_cloud_fallback_btn">Consultar Centinela en Zeekr Cloud</string>
-    <string name="sentry_cloud_fallback_loading">Consultando eventos y fotos de Centinela en Zeekr Cloud…</string>
-    <string name="sentry_cloud_fallback_not_signed_in">Inicia sesión en Zeekr Cloud para consultar Centinela en la nube</string>
-    <string name="sentry_cloud_fallback_result_both">Zeekr Cloud: %1$d eventos Centinela (7d) · %2$d fotos de estacionamiento</string>
-    <string name="sentry_cloud_fallback_result_events">Zeekr Cloud: %1$d eventos Centinela en los últimos 7 días</string>
-    <string name="sentry_cloud_fallback_result_snaps">Zeekr Cloud: %1$d fotos de estacionamiento disponibles</string>
-    <string name="sentry_cloud_fallback_err">Centinela en Zeekr Cloud no disponible: %1$s</string>
     <string name="deter_warn_cloud_fallback_ok">Aviso enviado por Zeekr Cloud (Luces y Claxon)</string>
     <string name="car_qa_tag_cloud_fallback">Respaldo Nube</string>
     <string name="car_qa_tag_car_app_only">App auto</string>

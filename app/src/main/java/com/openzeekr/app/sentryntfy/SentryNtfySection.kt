@@ -91,41 +91,7 @@ fun SentryNtfySection(
     var serverDraft by remember(cfg.serverUrl) { mutableStateOf(cfg.serverUrl) }
     var expandedPhotoEventId by remember { mutableStateOf<String?>(null) }
     var showUsbBrowser by remember { mutableStateOf(false) }
-    var checkingCloudSentry by remember { mutableStateOf(false) }
     val pendingDeepLink by SentryDeepLink.pending.collectAsState()
-
-    fun checkCloudSentryFallback() {
-        if (checkingCloudSentry) return
-        if (!deps.config.current().cloudReady) {
-            snackbar(ctx.getString(R.string.sentry_cloud_fallback_not_signed_in))
-            return
-        }
-        checkingCloudSentry = true
-        snackbar(ctx.getString(R.string.sentry_cloud_fallback_loading))
-        scope.launch {
-            val end = System.currentTimeMillis()
-            val start = end - 24L * 3600_000L
-            val eventsRes = withContext(Dispatchers.IO) { deps.sentry.events(start, end) }
-            val snapsRes = withContext(Dispatchers.IO) { deps.sentry.parkingSnapshots() }
-            val evCount = (eventsRes as? CallResult.Ok)?.value?.size
-            val snapCount = (snapsRes as? CallResult.Ok)?.value?.size
-            checkingCloudSentry = false
-            val msg = when {
-                evCount != null && snapCount != null ->
-                    ctx.getString(R.string.sentry_cloud_fallback_result_both, evCount, snapCount)
-                evCount != null ->
-                    ctx.getString(R.string.sentry_cloud_fallback_result_events, evCount)
-                snapCount != null ->
-                    ctx.getString(R.string.sentry_cloud_fallback_result_snaps, snapCount)
-                else -> {
-                    val err = (eventsRes as? CallResult.Err)?.message
-                        ?: (snapsRes as? CallResult.Err)?.message ?: "unavailable"
-                    ctx.getString(R.string.sentry_cloud_fallback_err, err)
-                }
-            }
-            snackbar(msg)
-        }
-    }
 
     LaunchedEffect(pendingDeepLink, cfg.events) {
         val req = pendingDeepLink ?: return@LaunchedEffect
@@ -331,13 +297,6 @@ fun SentryNtfySection(
                             onClick = { showUsbBrowser = true },
                         )
                     }
-                    StudioButton(
-                        text = stringResource(R.string.sentry_cloud_fallback_btn),
-                        modifier = Modifier.fillMaxWidth(),
-                        style = StudioButtonStyle.Outline,
-                        enabled = !checkingCloudSentry,
-                        onClick = ::checkCloudSentryFallback,
-                    )
                 }
 
                 if (cfg.events.isNotEmpty()) {
@@ -558,12 +517,6 @@ fun SentryNtfySection(
                                 showUsbBrowser = true
                             }
                         }
-                        GhostButton(
-                            text = stringResource(R.string.sentry_cloud_fallback_btn),
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !checkingCloudSentry,
-                            onClick = ::checkCloudSentryFallback,
-                        )
                     }
                     if (cfg.events.isNotEmpty()) {
                         val classicLatestStr = remember(cfg.events.firstOrNull()?.timeSec) {
