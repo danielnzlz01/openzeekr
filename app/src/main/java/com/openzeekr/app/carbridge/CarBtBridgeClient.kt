@@ -11,8 +11,12 @@ import com.openzeekr.app.sentryntfy.SentryNtfyStore
 import com.openzeekr.app.sentryntfy.SnapshotQuality
 import com.openzeekr.app.sentryntfy.SnapshotView
 import com.openzeekr.app.util.Logx
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -33,6 +37,9 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Optional local-first Classic Bluetooth RFCOMM/SPP client paired with `zeekr-shortcut-car`'s
@@ -40,10 +47,12 @@ import java.util.UUID
  *
  * - Attempts direct encrypted RFCOMM only when the car's paired Classic BT ACL is actively
  *   connected (so remote/parked requests never pay a BT connect delay).
- * - Uses the exact same JSON command schema as `ntfy <topic>-cmd` plus a SHA-256 topic-derived
- *   auth token (`oz-bt-v1:<topic>`, 32 hex chars) — never transmits or logs the raw topic name.
- * - Falls back seamlessly to `ntfy` on any connect/SDP failure with a 60 s cooldown so blocked
- *   automotive containers incur zero repeated latency.
+ * - Serializes RFCOMM exchanges via a [Mutex] so concurrent callers never collide on the same
+ *   Classic BT `(MAC, UUID)` channel.
+ * - Uses an active socket-closing watchdog on both `connect()` and `readFrame()` so blocking
+ *   `BluetoothSocket` syscalls can never hang indefinitely.
+ * - Uses a short connect-failure cooldown (`10 s`) only when RFCOMM connect fails (never locking
+ *   out subsequent BT calls after a single mid-transfer read error).
  */
 object CarBtBridgeClient {
 
@@ -53,18 +62,27 @@ object CarBtBridgeClient {
     const val MAX_REQ_BIN_BYTES = 512 * 1024
     const val MAX_RESP_BIN_BYTES = 4 * 1024 * 1024
 
+    private const val WRITE_CHUNK_BYTES = 16 * 1024
     private const val AUTH_SALT = "oz-bt-v1:"
     private const val AUTH_HEX_LEN = 32
-    private const val CONNECT_TIMEOUT_MS = 3_500L
-    private const val FAILURE_COOLDOWN_MS = 60_000L
+    private const val CONNECT_TIMEOUT_MS = 4_000L
+    private const val MUTEX_ACQUIRE_TIMEOUT_MS = 10_000L
+    internal const val CONNECT_FAILURE_COOLDOWN_MS = 10_000L
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val rfcommMutex = Mutex()
+    private val socketWatchdog = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "CarBtBridgeClientWatchdog").apply { isDaemon = true }
+    }
 
     @Volatile
-    private var lastFailureAtMs: Long = 0L
+    private var lastConnectFailureAtMs: Long = 0L
 
     @Volatile
     private var lastUsedTransport: String = ""
+
+    @Volatile
+    private var lastErrorSummary: String = ""
 
     data class Frame(
         val json: String,
@@ -84,13 +102,16 @@ object CarBtBridgeClient {
             get() = tags.split(',').any { it.trim().equals("skipped_manual", ignoreCase = true) }
     }
 
-    /** Clears failure cooldown when a fresh Bluetooth ACL connection to the car is established. */
+    /** Clears connect-failure cooldown when a fresh BT ACL connects or the user explicitly retries. */
     fun resetFailureCooldown() {
-        lastFailureAtMs = 0L
+        lastConnectFailureAtMs = 0L
     }
 
     /** Last successful transport observed (`"bt"`, `"ntfy"`, or `""`). */
     fun lastTransport(): String = lastUsedTransport
+
+    /** Human-readable detail of the most recent BT RFCOMM failure (or `""` if last call succeeded). */
+    fun lastErrorDetail(): String = lastErrorSummary
 
     internal fun noteTransport(transport: String) {
         lastUsedTransport = transport
@@ -133,18 +154,24 @@ object CarBtBridgeClient {
         require(binary.size <= MAX_REQ_BIN_BYTES) {
             "Binary request frame size out of bounds: ${binary.size}"
         }
-        val dos = DataOutputStream(BufferedOutputStream(out))
+        val dos = DataOutputStream(BufferedOutputStream(out, WRITE_CHUNK_BYTES))
         dos.writeInt(jsonBytes.size)
         dos.write(jsonBytes)
         dos.writeInt(binary.size)
-        if (binary.isNotEmpty()) {
-            dos.write(binary)
-        }
         dos.flush()
+        if (binary.isNotEmpty()) {
+            var offset = 0
+            while (offset < binary.size) {
+                val step = minOf(WRITE_CHUNK_BYTES, binary.size - offset)
+                dos.write(binary, offset, step)
+                dos.flush()
+                offset += step
+            }
+        }
     }
 
     internal fun readFrame(input: InputStream, maxBinaryBytes: Int = MAX_RESP_BIN_BYTES): Frame {
-        val dis = DataInputStream(BufferedInputStream(input))
+        val dis = DataInputStream(BufferedInputStream(input, WRITE_CHUNK_BYTES))
         val jsonLen = dis.readInt()
         if (jsonLen <= 0 || jsonLen > MAX_JSON_BYTES) {
             throw IOException("Invalid JSON reply length: $jsonLen")
@@ -160,6 +187,39 @@ object CarBtBridgeClient {
             dis.readFully(binBytes)
         }
         return Frame(String(jsonBytes, Charsets.UTF_8), binBytes)
+    }
+
+    /**
+     * Runs a blocking socket operation with an active timer and coroutine-cancellation hook that
+     * invokes [closeTarget] immediately on timeout or cancellation. Standard `withTimeoutOrNull`
+     * cannot interrupt blocking `BluetoothSocket.connect()` or `InputStream.read()` calls.
+     */
+    internal suspend fun <T> runWithActiveCloseTimeout(
+        timeoutMs: Long,
+        closeTarget: () -> Unit,
+        block: () -> T,
+    ): T? {
+        val timedOut = AtomicBoolean(false)
+        val guard = socketWatchdog.schedule(
+            {
+                timedOut.set(true)
+                runCatching { closeTarget() }
+            },
+            timeoutMs.coerceAtLeast(1L),
+            TimeUnit.MILLISECONDS,
+        )
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion {
+            runCatching { closeTarget() }
+        }
+        return try {
+            block()
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            if (timedOut.get()) null else throw t
+        } finally {
+            guard.cancel(false)
+            cancelHandle?.dispose()
+        }
     }
 
     internal fun parseReply(frame: Frame): BtReply? {
@@ -218,9 +278,10 @@ object CarBtBridgeClient {
     }
 
     /**
-     * Attempts a single framed RFCOMM exchange with `zeekr-shortcut-car`.
-     * Returns `null` immediately if BT isn't actively connected, permission is missing, cooldown is
-     * active, or the car's RFCOMM server is unreachable — allowing callers to fall back to `ntfy`.
+     * Attempts a single serialized, framed RFCOMM exchange with `zeekr-shortcut-car`.
+     * Returns `null` immediately if BT isn't actively connected, permission is missing, connect
+     * cooldown is active, or the car's RFCOMM server is unreachable — allowing callers to fall back
+     * to `ntfy` without ever wedging the BT socket or blocking concurrent callers.
      */
     @SuppressLint("MissingPermission")
     suspend fun sendCommand(
@@ -231,50 +292,93 @@ object CarBtBridgeClient {
         readTimeoutMs: Long = 12_000L,
     ): BtReply? = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        if (lastFailureAtMs > 0L && (now - lastFailureAtMs) < FAILURE_COOLDOWN_MS) {
+        if (lastConnectFailureAtMs > 0L && (now - lastConnectFailureAtMs) < CONNECT_FAILURE_COOLDOWN_MS) {
+            lastErrorSummary = "BT connect cooldown"
             return@withContext null
         }
         val auth = computeAuthToken(topic)
-        if (auth.isEmpty()) return@withContext null
+        if (auth.isEmpty()) {
+            lastErrorSummary = "Invalid ntfy topic"
+            return@withContext null
+        }
         val signedJson = injectAuth(commandJson, auth) ?: return@withContext null
-        val device = findConnectedCarDevice(context) ?: return@withContext null
+        val device = findConnectedCarDevice(context)
+        if (device == null) {
+            lastErrorSummary = "Car Bluetooth not connected"
+            return@withContext null
+        }
+
+        val acquired = withTimeoutOrNull(MUTEX_ACQUIRE_TIMEOUT_MS) {
+            rfcommMutex.lock()
+            true
+        } ?: false
+        if (!acquired) {
+            lastErrorSummary = "BT channel busy"
+            Logx.d("carbridge", "BT RFCOMM busy (> ${MUTEX_ACQUIRE_TIMEOUT_MS}ms) -> falling back")
+            return@withContext null
+        }
 
         var socket: BluetoothSocket? = null
+        var connectPhase = true
         try {
             val s = device.createRfcommSocketToServiceRecord(BRIDGE_UUID)
             socket = s
-            val connected = withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
+            val connected = runWithActiveCloseTimeout(
+                timeoutMs = CONNECT_TIMEOUT_MS,
+                closeTarget = { runCatching { s.close() } },
+            ) {
                 s.connect()
                 true
             } ?: false
             if (!connected) {
                 runCatching { s.close() }
-                lastFailureAtMs = System.currentTimeMillis()
-                Logx.d("carbridge", "BT RFCOMM connect timed out -> falling back to ntfy")
+                lastConnectFailureAtMs = System.currentTimeMillis()
+                lastErrorSummary = "BT connect timed out"
+                Logx.d("carbridge", "BT RFCOMM connect timed out -> falling back")
                 return@withContext null
             }
 
-            val replyFrame = withTimeoutOrNull(readTimeoutMs) {
+            connectPhase = false
+            lastConnectFailureAtMs = 0L
+
+            val replyFrame = runWithActiveCloseTimeout(
+                timeoutMs = readTimeoutMs,
+                closeTarget = { runCatching { s.close() } },
+            ) {
                 writeFrame(s.outputStream, signedJson, binaryPayload)
                 readFrame(s.inputStream, MAX_RESP_BIN_BYTES)
             }
             if (replyFrame == null) {
                 runCatching { s.close() }
-                Logx.d("carbridge", "BT RFCOMM reply timed out -> falling back to ntfy")
+                lastErrorSummary = "Car reply timed out (${readTimeoutMs / 1000L}s)"
+                Logx.d("carbridge", "BT RFCOMM reply timed out (${readTimeoutMs}ms)")
                 return@withContext null
             }
             val parsed = parseReply(replyFrame)
             if (parsed != null) {
-                lastFailureAtMs = 0L
+                lastConnectFailureAtMs = 0L
+                lastErrorSummary = if (parsed.ok) "" else parsed.message.ifBlank { parsed.title }
                 noteTransport("bt")
+            } else {
+                lastErrorSummary = "Malformed car reply"
             }
             parsed
+        } catch (ce: CancellationException) {
+            runCatching { socket?.close() }
+            throw ce
         } catch (t: Throwable) {
-            lastFailureAtMs = System.currentTimeMillis()
-            Logx.d("carbridge", "BT RFCOMM unavailable (${t.javaClass.simpleName}) -> falling back to ntfy")
+            if (connectPhase) {
+                lastConnectFailureAtMs = System.currentTimeMillis()
+                lastErrorSummary = "BT connect failed (${t.javaClass.simpleName})"
+            } else {
+                // Do NOT trip the global connect cooldown on a mid-transfer read/EOF error
+                lastErrorSummary = "BT transfer interrupted (${t.javaClass.simpleName})"
+            }
+            Logx.d("carbridge", "BT RFCOMM error [$lastErrorSummary]")
             null
         } finally {
             runCatching { socket?.close() }
+            rfcommMutex.unlock()
         }
     }
 
@@ -876,7 +980,7 @@ object CarBtBridgeClient {
         nowSec: Long = System.currentTimeMillis() / 1000L,
     ): CarDiagnosticsResult? {
         val payload = buildDiagJsonCommand(reqId, nowSec)
-        val reply = sendCommand(context, topic, payload, readTimeoutMs = 30_000L) ?: return null
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 35_000L) ?: return null
         return parseDiagJsonReply(reply)
     }
 
