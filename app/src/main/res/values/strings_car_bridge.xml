@@ -441,6 +441,45 @@
     <string name="location_save_zone_radius_fmt">Zone radius: %1$d m</string>
     <string name="location_save_zone_saved_fmt">Saved Trusted Area: %1$s</string>
 
+    <string name="remote_drive_started_title">Car is on the move (without your phone)</string>
+    <string name="remote_drive_started_speed_body">%1$s is driving (%2$d km/h) while your phone is away. Tap to check live location.</string>
+    <string name="remote_drive_started_body">%1$s started moving while your phone is away. Tap to check live location.</string>
+    <string name="auto_sunshade_reason_remote_park">Remote park (Cloud)</string>
+
+    <string name="location_weather_clear">Clear</string>
+    <string name="location_weather_cloudy">Cloudy</string>
+    <string name="location_weather_fog">Fog</string>
+    <string name="location_weather_rain">Rain</string>
+    <string name="location_weather_snow">Snow</string>
+    <string name="location_weather_storm">Storm</string>
+    <string name="location_weather_pill_fmt">%1$d°C · %2$s</string>
+    <string name="location_map_fit_both_cd">Fit you and car on map</string>
+    <string name="location_map_last_drive_btn">Last drive</string>
+    <string name="location_map_last_drive_loading">Loading route…</string>
+    <string name="location_map_last_drive_empty">No recent cloud route available</string>
+    <string name="location_btn_watch_spot">Watch Spot</string>
+    <string name="location_btn_stop_watch">Stop Watch</string>
+    <string name="location_watch_started_toast">Valet / spot geofence armed (300 m)</string>
+    <string name="location_watch_stopped_toast">Spot watch stopped</string>
+    <string name="location_memo_title">Parking spot memo</string>
+    <string name="location_memo_summary_empty">Save level/pillar note or 4-cam surround photo</string>
+    <string name="location_memo_summary_photo_only">4-cam / spot photo saved · auto-clears on drive</string>
+    <string name="location_memo_note_hint">Level / row / pillar (e.g. B2 · Pillar C14)</string>
+    <string name="location_memo_btn_4cam">4-Cam Photo</string>
+    <string name="location_memo_btn_phone_cam">Phone Photo</string>
+    <string name="location_memo_btn_clear">Clear</string>
+    <string name="location_memo_saved_toast">Parking spot memo saved</string>
+    <string name="location_memo_4cam_loading">Grabbing 4-camera surround photo…</string>
+    <string name="location_memo_4cam_ok_bt">4-camera spot photo saved via Bluetooth</string>
+    <string name="location_memo_4cam_err">Could not fetch 4-cam photo (connect BT or ensure car app is awake)</string>
+    <string name="location_memo_photo_src_bt">4-cam surround (BT auto)</string>
+    <string name="location_memo_photo_src_phone">Phone camera</string>
+    <string name="location_memo_tap_expand">Tap photo to enlarge</string>
+    <string name="location_recent_stops_title">Recent stops</string>
+    <string name="location_recent_stops_summary_fmt">Last %1$d stop(s) · tap to preview on map</string>
+    <string name="location_preview_banner_fmt">Previewing: %1$s</string>
+    <string name="location_preview_back_btn">Back to car</string>
+
     <!-- Phase 3: Offline Trip & Charging Tracker + Tariff/Cost Calculator -->
     <string name="car_logs_charging_sub">Recorded offline on the head unit — auto-syncs on BT connect/park, with ntfy fallback when away.</string>
     <string name="car_logs_pill_offline_ready">Offline-ready</string>

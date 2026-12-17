@@ -69,19 +69,31 @@ class CloudFallbackTest {
             nowMs = t1,
             phoneBtConnected = false,
         )
-        assertEquals(CloudRemoteParkObserver.TransitionAction.TrackActiveRemoteDrive, driving.action)
+        assertEquals(CloudRemoteParkObserver.TransitionAction.TrackActiveRemoteDrive(notifyStarted = true), driving.action)
         assertTrue(driving.nextState.wasDriving)
+        assertTrue(driving.nextState.notifiedRemoteDrive)
+
+        // Second 3-min check during the same drive -> tracks without duplicating the notification
+        val stillDriving = CloudRemoteParkObserver.evaluateTransition(
+            prev = driving.nextState,
+            snap = drivingSnap(odo = 10_008.0, speed = 55),
+            parkTimeMs = t0 - 3_600_000L,
+            nowMs = t1 + 3 * 60_000L,
+            phoneBtConnected = false,
+        )
+        assertEquals(CloudRemoteParkObserver.TransitionAction.TrackActiveRemoteDrive(notifyStarted = false), stillDriving.action)
 
         // Remote driver parks & locks at mall
         val t2 = t1 + 6 * 60_000L
         val parked = CloudRemoteParkObserver.evaluateTransition(
-            prev = driving.nextState,
+            prev = stillDriving.nextState,
             snap = parkedSnap(odo = 10_012.0, locked = true),
             parkTimeMs = t2 - 60_000L,
             nowMs = t2,
             phoneBtConnected = false,
         )
         assertTrue(parked.action is CloudRemoteParkObserver.TransitionAction.HandleNewLockedPark)
+        assertFalse(parked.nextState.notifiedRemoteDrive)
 
         // Repeat poll at same park stop -> does NOT re-trigger
         val repeat = CloudRemoteParkObserver.evaluateTransition(
