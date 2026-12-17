@@ -1845,16 +1845,6 @@ object VehicleStatus {
             if (v is JsonObject && depth > 0) "$k{${keyTree(v, depth - 1)}}" else k
         }
 
-    private val _latestRawFieldDiag = kotlinx.coroutines.flow.MutableStateFlow("")
-    /** Latest PII-safe raw Cloud enum/schema diagnostic string (zero VIN, GPS, or tokens). */
-    val latestRawFieldDiag: kotlinx.coroutines.flow.StateFlow<String> = _latestRawFieldDiag
-
-    fun recordRawFieldDiag(root: JsonObject): String {
-        val diag = rawFieldDiag(root)
-        _latestRawFieldDiag.value = diag
-        return diag
-    }
-
     /**
      * Builds a compact, 100% PII-safe diagnostic dump of non-identifying Cloud enum/status codes
      * (seatbelts, fluids, pollution/PM2.5, climate flags, EV flags, running lights, and schema keys)

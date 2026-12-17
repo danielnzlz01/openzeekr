@@ -123,7 +123,7 @@ class UiCollapseStore private constructor(private val prefs: SharedPreferences) 
         const val KEY_SETTINGS_CAR_ASSETS = "settings_car_assets"
         const val KEY_SETTINGS_DRIVE_BACKUP = "settings_drive_backup"
         const val KEY_SETTINGS_DIAGNOSTICS = "settings_diagnostics"
-        const val KEY_TELEMETRY_CLOUD_DIAG = "telemetry_cloud_diag"
+        const val KEY_TRACK_FREQ_SPOTS = "track_freq_spots"
     }
 }
 
