@@ -287,4 +287,83 @@ class FrequentPlacesAndRouteClientTest {
         assertEquals("2h 15m", com.openzeekr.app.ui.formatCompactParkedDuration((2L * 60 + 15L) * 60_000L))
         assertEquals("1d 4h", com.openzeekr.app.ui.formatCompactParkedDuration((28L * 60) * 60_000L))
     }
+
+    @Test
+    fun remoteParkSunshadeCatchupDispatchesDaytimeCloseEvenWhenPeriodHandled() {
+        assertTrue(
+            com.openzeekr.app.autosunshade.AutoSunshadeStore.shouldDispatch(
+                trigger = com.openzeekr.app.autosunshade.TriggerSource.REMOTE_PARK_CATCHUP,
+                desiredAction = com.openzeekr.app.autosunshade.SolarCalculator.SunshadeAction.CLOSE,
+                currentPeriodKey = "2026-12-17:SUNRISE",
+                lastCompletedPeriodKey = "2026-12-17:SUNRISE",
+                isCarBtConnected = false,
+            ),
+        )
+        assertFalse(
+            com.openzeekr.app.autosunshade.AutoSunshadeStore.shouldDispatch(
+                trigger = com.openzeekr.app.autosunshade.TriggerSource.REMOTE_PARK_CATCHUP,
+                desiredAction = com.openzeekr.app.autosunshade.SolarCalculator.SunshadeAction.OPEN,
+                currentPeriodKey = "2026-12-17:SUNSET",
+                lastCompletedPeriodKey = "",
+                isCarBtConnected = false,
+            ),
+        )
+    }
+
+    @Test
+    fun parkingSpotMemoAutoClearWeatherBearingHeadingAndBtParkPhotoWork() {
+        val t0 = 1_733_000_000_000L
+        val memo = com.openzeekr.app.ui.ParkingSpotMemo(
+            note = "B2 · Pillar C14",
+            savedAtMs = t0,
+            lat = 19.4326,
+            lng = -99.1332,
+        )
+        // Within 60s grace -> never clears
+        assertFalse(com.openzeekr.app.ui.ParkingSpotMemoStore.shouldAutoClearMemo(memo, 19.44, -99.13, true, t0 + 30_000L))
+        // After grace, driving -> clears
+        assertTrue(com.openzeekr.app.ui.ParkingSpotMemoStore.shouldAutoClearMemo(memo, 19.4326, -99.1332, true, t0 + 120_000L))
+        // After grace, parked nearby (< 150m) -> keeps
+        assertFalse(com.openzeekr.app.ui.ParkingSpotMemoStore.shouldAutoClearMemo(memo, 19.4328, -99.1332, false, t0 + 120_000L))
+        // After grace, parked > 150m away -> clears
+        assertTrue(com.openzeekr.app.ui.ParkingSpotMemoStore.shouldAutoClearMemo(memo, 19.4360, -99.1332, false, t0 + 120_000L))
+
+        // Open-Meteo weather parsing
+        val w = com.openzeekr.app.ui.CarWeatherClient.parseOpenMeteoCurrent(
+            """{"current":{"temperature_2m":19.4,"weather_code":63,"precipitation":1.2}}""",
+        )
+        assertNotNull(w)
+        assertEquals(19.4, w!!.tempC, 0.01)
+        assertTrue(w.isRainy)
+
+        // Bearing & compass octant (due East -> 90°, due North -> 0°)
+        val eastBearing = com.openzeekr.app.ui.initialBearingDeg(19.43, -99.14, 19.43, -99.13)
+        assertEquals("→ E", com.openzeekr.app.ui.formatCompassBearing(eastBearing))
+        val northBearing = com.openzeekr.app.ui.initialBearingDeg(19.43, -99.13, 19.44, -99.13)
+        assertEquals("↑ N", com.openzeekr.app.ui.formatCompassBearing(northBearing))
+
+        // Hero3d heading mapper (90° East -> frame 0; 270° West -> half-turn)
+        assertEquals(0, com.openzeekr.app.ui.headingToHero3dSpinIndex(90, 36))
+        assertEquals(18, com.openzeekr.app.ui.headingToHero3dSpinIndex(270, 36))
+
+        // BT park_photo command & reply parser
+        val cmd = com.openzeekr.app.carbridge.CarBtBridgeClient.buildParkPhotoCommand("pp_1", force = true, nowSec = 1733000100L)
+        assertTrue(cmd.contains("\"cmd\":\"park_photo\""))
+        assertTrue(cmd.contains("\"force\":true"))
+        val parsed = com.openzeekr.app.carbridge.CarBtBridgeClient.parseParkPhotoReply(
+            com.openzeekr.app.carbridge.CarBtBridgeClient.BtReply(
+                ok = true,
+                reqId = "pp_1",
+                tags = "car,park_photo,ok,req_pp_1",
+                title = "Park spot photo",
+                message = """{"tsSec":1733000100,"lat":19.4326,"lon":-99.1332,"bytes":4,"cached":true}""",
+                cfgVersion = 0L,
+                binary = byteArrayOf(1, 2, 3, 4),
+            ),
+        )
+        assertNotNull(parsed)
+        assertEquals(1733000100L, parsed!!.capturedAtSec)
+        assertEquals(19.4326, parsed.lat!!, 0.0001)
+        assertTrue(parsed.cached)
+    }
 }

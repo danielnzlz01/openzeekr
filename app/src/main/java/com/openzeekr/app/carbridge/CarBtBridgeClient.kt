@@ -879,4 +879,55 @@ object CarBtBridgeClient {
         val reply = sendCommand(context, topic, payload, readTimeoutMs = 30_000L) ?: return null
         return parseDiagJsonReply(reply)
     }
+
+    data class ParkSpotPhotoResult(
+        val jpegBytes: ByteArray,
+        val capturedAtSec: Long,
+        val lat: Double?,
+        val lon: Double?,
+        val cached: Boolean,
+    )
+
+    internal fun buildParkPhotoCommand(
+        reqId: String = SentryNtfyClient.newRequestId(),
+        force: Boolean = false,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): String = buildJsonObject {
+        put("cmd", "park_photo")
+        put("reqId", reqId)
+        if (force) put("force", true)
+        put("ts", nowSec)
+    }.toString()
+
+    internal fun parseParkPhotoReply(reply: BtReply): ParkSpotPhotoResult? {
+        if (!reply.ok || reply.binary.isEmpty() || reply.binary.size > MAX_RESP_BIN_BYTES) return null
+        val meta = runCatching { json.parseToJsonElement(reply.message).jsonObject }.getOrNull()
+        val tsSec = (meta?.get("tsSec") as? JsonPrimitive)?.longOrNull ?: (System.currentTimeMillis() / 1000L)
+        val lat = (meta?.get("lat") as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()
+        val lon = (meta?.get("lon") as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()
+        val cached = (meta?.get("cached") as? JsonPrimitive)?.booleanOrNull ?: false
+        return ParkSpotPhotoResult(
+            jpegBytes = reply.binary,
+            capturedAtSec = tsSec,
+            lat = lat,
+            lon = lon,
+            cached = cached,
+        )
+    }
+
+    /**
+     * Fetches the car's 4-camera 2x2 surround parking-spot snapshot over encrypted Classic Bluetooth
+     * RFCOMM (zero cell signal needed — works in underground garages right before stepping away).
+     */
+    suspend fun requestParkSpotPhoto(
+        context: Context,
+        topic: String,
+        force: Boolean = false,
+        reqId: String = SentryNtfyClient.newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): ParkSpotPhotoResult? {
+        val payload = buildParkPhotoCommand(reqId, force, nowSec)
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 28_000L) ?: return null
+        return parseParkPhotoReply(reply)
+    }
 }

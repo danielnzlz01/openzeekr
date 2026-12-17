@@ -356,6 +356,43 @@ object Hero3dAssets {
         synchronized(this@Hero3dAssets) { cacheKey = id; cached = pack }
         pack
     }
+
+    private var markerCacheKey: String? = null
+    private var markerCachedBitmap: ImageBitmap? = null
+
+    /**
+     * Loads a single tinted turntable frame of the vehicle matching compass [headingDeg] (`0..359`,
+     * or `null` for home angle) for use as a directional car marker on the Location map.
+     */
+    internal suspend fun loadMarkerSprite(
+        ctx: Context,
+        modelKey: String,
+        paint: Color,
+        headingDeg: Int?,
+    ): ImageBitmap? = withContext(Dispatchers.Default) {
+        val pack = load(ctx, modelKey, paint) ?: return@withContext null
+        val spinIdx = if (headingDeg != null && pack.spinCount > 1) {
+            headingToHero3dSpinIndex(headingDeg, pack.spinCount)
+        } else {
+            0
+        }
+        val mKey = "${packKey(modelKey)}|${paint.value}|$spinIdx"
+        synchronized(this@Hero3dAssets) {
+            if (markerCacheKey == mKey && markerCachedBitmap != null) {
+                return@withContext markerCachedBitmap
+            }
+        }
+        val layer = if (spinIdx == 0) {
+            pack.body
+        } else {
+            runCatching { pack.spinFrame(spinIdx) }.getOrNull() ?: pack.body
+        }
+        synchronized(this@Hero3dAssets) {
+            markerCacheKey = mKey
+            markerCachedBitmap = layer.bmp
+        }
+        layer.bmp
+    }
 }
 
 /** The animated hero: the car itself, no card behind it. Falls back to nothing but a spinner while loading;

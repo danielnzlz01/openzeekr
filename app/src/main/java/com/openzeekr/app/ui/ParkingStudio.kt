@@ -89,34 +89,48 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalContext
 
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.style.TextOverflow
+
 /*
  * The Location tab in the Studio look: the page title with freshness & manual refresh, a live vehicle
- * status/zone strip, an interactive-capable map card with floating Lock/Recenter/Style controls and
- * Trusted Area / Valet geofence overlay, compact side-by-side actions, and (in dev mode) remote parking.
+ * status/zone/weather strip, an interactive-capable map card with 3D turntable car heading marker,
+ * phone "you are here" dot + Fit-Both, live/last-drive trail, floating Lock/Recenter/Style controls,
+ * compact quick actions (incl. Watch Spot/Valet), Parking Spot Memo (note + 4-cam BT photo), and
+ * Recent Stops history.
  */
 
 /** Everything the Studio Location page draws, already resolved by ParkingScreen. */
 internal class StudioLocationState(
-    /** The car's position, or null while the car has reported none. */
     val lat: Double?,
     val lng: Double?,
-    /** Street address of that position, where the phone could resolve one. */
+    val headingDeg: Int?,
+    val carMarkerBitmap: ImageBitmap?,
+    val phonePos: Pair<Double, Double>?,
     val address: String?,
-    /** When the position was reported, ready to show, or null when unknown. */
     val updated: String?,
     val refreshing: Boolean,
     val drivingStatus: String?,
     val drivingStatusActive: Boolean,
     val zoneLabel: String?,
     val zoneIsTrusted: Boolean,
+    val weatherLabel: String?,
+    val weatherIsRainy: Boolean,
     val locked: Boolean?,
     val sentryArmed: Boolean,
     val valetActive: Boolean,
     val distanceFromYou: String?,
     val zoneOverlay: CarMapZoneOverlay?,
+    val trailPoints: List<Pair<Double, Double>>,
+    val showingLastDrive: Boolean,
+    val loadingLastDrive: Boolean,
+    val spotMemo: ParkingSpotMemo,
+    val fetching4CamPhoto: Boolean,
+    val recentStops: List<RecentStopItem>,
+    val previewStop: RecentStopItem?,
     val canSaveAsTrustedArea: Boolean,
     val findingCar: Boolean,
-    /** Developer mode: the remote-parking card is shown. */
     val devMode: Boolean,
     val rpa: RpaController.UiState,
 )
@@ -129,9 +143,18 @@ internal fun StudioLocationPage(
     onNavigate: () -> Unit,
     onOpenInMaps: () -> Unit,
     onFindCar: () -> Unit,
+    onToggleWatchSpot: () -> Unit,
     onShareLocation: () -> Unit,
     onCopyCoords: () -> Unit,
     onSaveTrustedArea: () -> Unit,
+    onToggleLastDrive: () -> Unit,
+    onSaveMemoNote: (String) -> Unit,
+    onFetch4CamPhoto: () -> Unit,
+    onTakePhonePhoto: () -> Unit,
+    onClearMemo: () -> Unit,
+    onSelectPreviewStop: (RecentStopItem) -> Unit,
+    onClearPreviewStop: () -> Unit,
+    onOpenStopInMaps: (RecentStopItem) -> Unit,
     onOpenRangeEstimator: (() -> Unit)?,
     rpa: RpaActions,
     modifier: Modifier = Modifier,
@@ -147,7 +170,7 @@ internal fun StudioLocationPage(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val cardWidth = maxWidth - 56.dp
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val mapHeight = if (s.devMode) (maxHeight * 0.38f).coerceIn(210.dp, 330.dp) else (maxHeight - 360.dp).coerceIn(220.dp, 460.dp)
+        val mapHeight = if (s.devMode) (maxHeight * 0.36f).coerceIn(210.dp, 320.dp) else (maxHeight - 380.dp).coerceIn(230.dp, 420.dp)
         StudioPage {
             StudioPageHeader(
                 stringResource(R.string.nav_tab_location),
@@ -187,11 +210,35 @@ internal fun StudioLocationPage(
                 onNavigate = onNavigate,
                 onOpenInMaps = onOpenInMaps,
                 onFindCar = onFindCar,
+                onToggleWatchSpot = onToggleWatchSpot,
                 onShareLocation = onShareLocation,
                 onCopyCoords = onCopyCoords,
                 onSaveTrustedArea = onSaveTrustedArea,
+                onToggleLastDrive = onToggleLastDrive,
+                onClearPreviewStop = onClearPreviewStop,
                 onOpenRangeEstimator = onOpenRangeEstimator,
             )
+
+            StudioCard(spacing = 10.dp) {
+                ParkingSpotMemoDrawer(
+                    memo = s.spotMemo,
+                    fetching4Cam = s.fetching4CamPhoto,
+                    onSaveNote = onSaveMemoNote,
+                    onFetch4CamPhoto = onFetch4CamPhoto,
+                    onTakePhonePhoto = onTakePhonePhoto,
+                    onClear = onClearMemo,
+                )
+                if (s.recentStops.isNotEmpty()) {
+                    StudioDivider()
+                    RecentStopsDrawer(
+                        stops = s.recentStops,
+                        previewedStopId = s.previewStop?.id,
+                        onPreviewStop = onSelectPreviewStop,
+                        onOpenStopInMaps = onOpenStopInMaps,
+                    )
+                }
+            }
+
             if (s.devMode) {
                 RemoteParkingCard(
                     state = s.rpa, a = rpa,
@@ -218,9 +265,12 @@ private fun LocationCard(
     onNavigate: () -> Unit,
     onOpenInMaps: () -> Unit,
     onFindCar: () -> Unit,
+    onToggleWatchSpot: () -> Unit,
     onShareLocation: () -> Unit,
     onCopyCoords: () -> Unit,
     onSaveTrustedArea: () -> Unit,
+    onToggleLastDrive: () -> Unit,
+    onClearPreviewStop: () -> Unit,
     onOpenRangeEstimator: (() -> Unit)?,
 ) {
     val ctx = LocalContext.current
@@ -228,10 +278,12 @@ private fun LocationCard(
     var interactive by remember { mutableStateOf(false) }
     var mapStyle by remember { mutableStateOf(loadSavedCarMapStyle(ctx)) }
     var recenterToken by remember { mutableIntStateOf(0) }
+    var fitBothToken by remember { mutableIntStateOf(0) }
 
     StudioCard(padding = PaddingValues(8.dp), spacing = 0.dp, radius = 28.dp) {
-        // Live car context & zone strip above the map
-        val hasAnyChip = s.drivingStatus != null || s.zoneLabel != null || s.locked != null || s.sentryArmed || s.valetActive
+        // Live car context, zone & weather strip above the map
+        val hasAnyChip = s.drivingStatus != null || s.zoneLabel != null || s.weatherLabel != null ||
+            s.locked != null || s.sentryArmed || s.valetActive
         if (hasAnyChip) {
             FlowRow(
                 modifier = Modifier
@@ -245,6 +297,9 @@ private fun LocationCard(
                 }
                 s.zoneLabel?.let {
                     LocationMiniChip(it, if (s.zoneIsTrusted) Brand.good else Brand.accent)
+                }
+                s.weatherLabel?.let {
+                    LocationMiniChip(it, if (s.weatherIsRainy) Brand.energy else Brand.muted)
                 }
                 s.locked?.let { isLocked ->
                     LocationMiniChip(
@@ -261,6 +316,39 @@ private fun LocationCard(
             }
         }
 
+        s.previewStop?.let { pv ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 6.dp, bottom = 8.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Brand.energy.copy(alpha = 0.14f))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.location_preview_banner_fmt, pv.label),
+                    fontSize = 11.5.sp,
+                    color = Brand.energy,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    stringResource(R.string.location_preview_back_btn),
+                    fontSize = 11.5.sp,
+                    color = Brand.accent,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable {
+                        onClearPreviewStop()
+                        recenterToken++
+                    },
+                )
+            }
+        }
+
         Box(Modifier.fillMaxWidth().height(mapHeight).clip(RoundedCornerShape(20.dp)).background(Brand.surface2)) {
             CarMap(
                 lat = s.lat,
@@ -269,7 +357,13 @@ private fun LocationCard(
                 interactive = interactive,
                 style = mapStyle,
                 recenterToken = recenterToken,
+                fitBothToken = fitBothToken,
                 zoneOverlay = s.zoneOverlay,
+                carHeadingDeg = s.headingDeg,
+                carMarkerBitmap = s.carMarkerBitmap,
+                phonePos = s.phonePos,
+                trailPoints = s.trailPoints,
+                previewStopPos = s.previewStop?.let { it.lat to it.lng },
             )
             // When locked (default), absorb touches so page scrolling feels effortless; when unlocked, pass touches to MapLibre.
             if (!interactive) {
@@ -284,8 +378,19 @@ private fun LocationCard(
                 interactive = interactive,
                 style = mapStyle,
                 hasPosition = known,
+                hasPhonePosition = s.phonePos != null,
+                showingLastDrive = s.showingLastDrive,
+                loadingLastDrive = s.loadingLastDrive,
                 onToggleInteractive = { interactive = !interactive },
-                onRecenter = { recenterToken++ },
+                onRecenter = {
+                    onClearPreviewStop()
+                    recenterToken++
+                },
+                onFitBoth = {
+                    onClearPreviewStop()
+                    fitBothToken++
+                },
+                onToggleLastDrive = onToggleLastDrive,
                 onCycleStyle = {
                     mapStyle = mapStyle.next()
                     saveCarMapStyle(ctx, mapStyle)
@@ -345,7 +450,7 @@ private fun LocationCard(
                 )
             }
 
-            // Row 2: Compact utility row — Find Car, Share, Save Zone (when outside Trusted Areas)
+            // Row 2: Utility row — Find Car, Watch Spot (Valet Geofence), Share
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StudioButton(
                     stringResource(R.string.location_btn_find_car),
@@ -357,6 +462,14 @@ private fun LocationCard(
                     onClick = onFindCar,
                 )
                 StudioButton(
+                    stringResource(if (s.valetActive) R.string.location_btn_stop_watch else R.string.location_btn_watch_spot),
+                    Modifier.weight(1f),
+                    style = if (s.valetActive) StudioButtonStyle.Danger else StudioButtonStyle.Tonal,
+                    icon = Icons.Filled.Shield,
+                    enabled = known || s.valetActive,
+                    onClick = onToggleWatchSpot,
+                )
+                StudioButton(
                     stringResource(R.string.location_btn_share),
                     Modifier.weight(1f),
                     style = StudioButtonStyle.Outline,
@@ -364,28 +477,32 @@ private fun LocationCard(
                     enabled = known,
                     onClick = onShareLocation,
                 )
-                if (s.canSaveAsTrustedArea) {
-                    StudioButton(
-                        stringResource(R.string.location_btn_save_zone),
-                        Modifier.weight(1f),
-                        style = StudioButtonStyle.Outline,
-                        icon = Icons.Filled.AddLocationAlt,
-                        enabled = known,
-                        onClick = onSaveTrustedArea,
-                    )
-                }
             }
 
-            // Row 3: Quick jump to Smart Range & Trip Estimator
-            if (onOpenRangeEstimator != null) {
-                StudioButton(
-                    stringResource(R.string.location_btn_estimate_range),
-                    Modifier.fillMaxWidth(),
-                    style = StudioButtonStyle.Outline,
-                    icon = Icons.Filled.Route,
-                    enabled = known,
-                    onClick = onOpenRangeEstimator,
-                )
+            // Row 3: Save Zone (when outside Trusted Areas) + Estimate drive from here
+            if (s.canSaveAsTrustedArea || onOpenRangeEstimator != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (s.canSaveAsTrustedArea) {
+                        StudioButton(
+                            stringResource(R.string.location_btn_save_zone),
+                            Modifier.weight(1f),
+                            style = StudioButtonStyle.Outline,
+                            icon = Icons.Filled.AddLocationAlt,
+                            enabled = known,
+                            onClick = onSaveTrustedArea,
+                        )
+                    }
+                    if (onOpenRangeEstimator != null) {
+                        StudioButton(
+                            stringResource(R.string.location_btn_estimate_range),
+                            Modifier.weight(1f),
+                            style = StudioButtonStyle.Outline,
+                            icon = Icons.Filled.Route,
+                            enabled = known,
+                            onClick = onOpenRangeEstimator,
+                        )
+                    }
+                }
             }
         }
     }
