@@ -394,6 +394,52 @@
     <string name="range_pred_spot_name_lbl">Spot name</string>
     <string name="range_pred_spot_radius_fmt">Match radius: %1$d m</string>
     <string name="range_pred_spot_reset_btn">Reset</string>
+    <string name="range_pred_spot_hide_cd">Hide frequent spot</string>
+    <string name="range_pred_spots_hidden_count_fmt">%1$d hidden spot(s) (drive data kept)</string>
+    <string name="range_pred_spots_restore_btn">Restore hidden</string>
+    <string name="range_pred_from_current_title">From current location →</string>
+    <string name="range_pred_from_place_title_fmt">From %1$s →</string>
+    <string name="range_pred_current_loc_short">Current location</string>
+    <string name="range_pred_spot_here_fmt">%1$s · Here</string>
+    <string name="range_pred_gps_unavailable">Vehicle GPS unavailable</string>
+
+    <string name="location_refresh_cd">Refresh car location</string>
+    <string name="location_refreshed_toast">Location updated</string>
+    <string name="location_refresh_failed_toast">Could not refresh location</string>
+    <string name="location_status_driving_speed_fmt">Driving · %1$d km/h</string>
+    <string name="location_status_driving">Driving</string>
+    <string name="location_status_parked_dur_fmt">Parked · %1$s</string>
+    <string name="location_status_parked">Parked</string>
+    <string name="location_zone_at_fmt">At %1$s</string>
+    <string name="location_pill_locked">Locked</string>
+    <string name="location_pill_unlocked">Unlocked</string>
+    <string name="location_pill_sentry">Sentry</string>
+    <string name="location_pill_valet">Valet</string>
+    <string name="location_distance_m_fmt">%1$d m away</string>
+    <string name="location_distance_km_fmt">%1$.1f km away</string>
+    <string name="location_map_unlock_cd">Unlock map to pan and zoom</string>
+    <string name="location_map_lock_cd">Lock map to car</string>
+    <string name="location_map_recenter_cd">Recenter on car</string>
+    <string name="location_map_style_cd">Switch map style</string>
+    <string name="location_map_style_liberty">Street</string>
+    <string name="location_map_style_bright">Bright</string>
+    <string name="location_map_style_positron">Minimal</string>
+    <string name="location_btn_navigate_short">Navigate</string>
+    <string name="location_btn_gmaps_short">Google Maps</string>
+    <string name="location_btn_find_car">Find Car</string>
+    <string name="location_btn_share">Share</string>
+    <string name="location_btn_copy">Copy</string>
+    <string name="location_btn_save_zone">Save Zone</string>
+    <string name="location_btn_estimate_range">Estimate drive from here</string>
+    <string name="location_find_car_sent">Flash &amp; horn sent</string>
+    <string name="location_coords_copied">Coordinates copied</string>
+    <string name="location_share_chooser">Share car location</string>
+    <string name="location_share_body_fmt">My Zeekr location (%1$s)\nhttps://maps.google.com/?q=%2$s,%3$s</string>
+    <string name="location_save_zone_title">Save as Trusted Area</string>
+    <string name="location_save_zone_hint">Auto-Sentry and overheat vent will recognize this spot.</string>
+    <string name="location_save_zone_name_lbl">Area name</string>
+    <string name="location_save_zone_radius_fmt">Zone radius: %1$d m</string>
+    <string name="location_save_zone_saved_fmt">Saved Trusted Area: %1$s</string>
 
     <!-- Phase 3: Offline Trip & Charging Tracker + Tariff/Cost Calculator -->
     <string name="car_logs_charging_sub">Recorded offline on the head unit — auto-syncs on BT connect/park, with ntfy fallback when away.</string>
