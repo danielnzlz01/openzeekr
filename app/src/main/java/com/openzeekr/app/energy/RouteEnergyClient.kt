@@ -163,8 +163,33 @@ object RouteEnergyClient {
         }
         val dest = resolveDestination(originLat, originLon, queryOrShareText, context)
             ?: return RouteLookupResult.Err("Could not find destination")
+        return fetchRouteToCoordinates(
+            originLat = originLat,
+            originLon = originLon,
+            destLat = dest.lat,
+            destLon = dest.lon,
+            destName = dest.name,
+            fallbackTempC = fallbackTempC,
+        )
+    }
 
-        val osrm = fetchOsrmRoute(originLat, originLon, dest.lat, dest.lon)
+    /** Direct route + elevation + weather lookup between known WGS-84 coordinates (no geocoding step). */
+    fun fetchRouteToCoordinates(
+        originLat: Double,
+        originLon: Double,
+        destLat: Double,
+        destLon: Double,
+        destName: String,
+        fallbackTempC: Double = 21.0,
+    ): RouteLookupResult {
+        if (!FrequentPlacesEngine.isValidCoord(originLat, originLon)) {
+            return RouteLookupResult.Err("Current vehicle GPS location unavailable")
+        }
+        if (!FrequentPlacesEngine.isValidCoord(destLat, destLon)) {
+            return RouteLookupResult.Err("Destination coordinates unavailable")
+        }
+
+        val osrm = fetchOsrmRoute(originLat, originLon, destLat, destLon)
             ?: return RouteLookupResult.Err("Routing service unavailable")
 
         val (gainM, lossM) = fetchOpenMeteoElevation(osrm.sampledPoints)
@@ -174,9 +199,9 @@ object RouteEnergyClient {
             RouteEnergyProfile(
                 originLat = originLat,
                 originLon = originLon,
-                destName = dest.name,
-                destLat = dest.lat,
-                destLon = dest.lon,
+                destName = destName.ifBlank { String.format(Locale.US, "%.4f, %.4f", destLat, destLon) },
+                destLat = destLat,
+                destLon = destLon,
                 distKm = osrm.distKm,
                 durationSec = osrm.durationSec,
                 elevGainM = gainM,

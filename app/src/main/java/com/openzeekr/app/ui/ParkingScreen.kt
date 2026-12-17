@@ -51,7 +51,23 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.openzeekr.app.Deps
 import com.openzeekr.app.ble.rpa.RpaController
 import com.openzeekr.app.ble.rpa.RpaReq
+import com.openzeekr.app.btautosentry.BtAutoSentryLocation
+import com.openzeekr.app.carlogs.CarLogsStore
+import com.openzeekr.app.config.GeoZone
+import com.openzeekr.app.energy.FrequentPlacesEngine
+import com.openzeekr.app.parkgate.ValetModeStore
+import com.openzeekr.app.remote.CallResult
+import com.openzeekr.app.remote.Command
 import com.openzeekr.app.ui.theme.Brand
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import kotlin.math.roundToInt
 
 /**
  * What the remote-parking controls can ask of the car. Built once from the controller and handed to whichever
@@ -110,42 +126,328 @@ internal val ParkOutOptions = listOf(
     ParkOutOption(R.string.parking_tail_perp_l, ParkOutKind.TAIL_PERPENDICULAR, false, RpaReq.TAIL_PERPENDICULAR_LEFT_OUT),
 )
 
+/** Resolved location state + actions shared identically by Studio ([StudioLocationPage]) and Classic ([CarLocationSection]). */
+internal class ResolvedLocationContext(
+    val lat: Double?,
+    val lng: Double?,
+    val address: String?,
+    val updated: String?,
+    val refreshing: Boolean,
+    val drivingStatus: String?,
+    val drivingStatusActive: Boolean,
+    val zoneLabel: String?,
+    val zoneIsTrusted: Boolean,
+    val locked: Boolean?,
+    val sentryArmed: Boolean,
+    val valetActive: Boolean,
+    val distanceFromYou: String?,
+    val zoneOverlay: CarMapZoneOverlay?,
+    val canSaveAsTrustedArea: Boolean,
+    val findingCar: Boolean,
+    val onRefresh: () -> Unit,
+    val onNavigate: () -> Unit,
+    val onOpenInMaps: () -> Unit,
+    val onFindCar: () -> Unit,
+    val onShareLocation: () -> Unit,
+    val onCopyCoords: () -> Unit,
+    val onRequestSaveZone: () -> Unit,
+    val onOpenRangeEstimator: (() -> Unit)?,
+    val SaveZoneDialogIfOpen: @Composable () -> Unit,
+)
+
+@Composable
+internal fun rememberResolvedLocationContext(
+    deps: Deps,
+    snackbar: (String) -> Unit,
+    onOpenRangeEstimator: (() -> Unit)?,
+): ResolvedLocationContext {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val cfg by deps.config.config.collectAsState()
+    val logsState by remember(ctx) { CarLogsStore.get(ctx).state }.collectAsState()
+    val valetState by remember(ctx) { ValetModeStore.get(ctx).state }.collectAsState()
+    val loc = rememberCarLocation(deps)
+    val pos = loc.pos
+    val merged = loc.merged
+    val address = rememberCarAddress(pos)
+
+    var refreshing by remember { mutableStateOf(false) }
+    var findingCar by remember { mutableStateOf(false) }
+    var distanceRefreshToken by remember { mutableIntStateOf(0) }
+    var showSaveZoneDialog by remember { mutableStateOf(false) }
+
+    val phoneDistMeters = rememberPhoneDistanceMeters(pos, distanceRefreshToken)
+    val distanceText = remember(phoneDistMeters) {
+        phoneDistMeters?.let { formatDistanceFromYou(ctx, it) }?.takeIf { it.isNotBlank() }
+    }
+
+    // Match Trusted Areas first, then discovered Frequent Spots
+    val enclosingTrustedZone = remember(pos, cfg.sentryExclusionZones) {
+        if (pos == null) null
+        else BtAutoSentryLocation.findEnclosingZone(pos.first, pos.second, cfg.sentryExclusionZones)
+    }
+    val customLabels = remember(ctx, logsState.trips.size) { FrequentPlacesEngine.loadCustomLabels(ctx) }
+    val spotOverrides = remember(ctx, logsState.trips.size) { FrequentPlacesEngine.loadSpotOverrides(ctx) }
+    val hiddenSpots = remember(ctx, logsState.trips.size) { FrequentPlacesEngine.loadHiddenSpots(ctx) }
+    val discoveredPlaces = remember(logsState.trips, cfg.sentryExclusionZones, logsState.tariffs.batteryCapacityKwh, customLabels, spotOverrides, hiddenSpots) {
+        FrequentPlacesEngine.analyze(
+            trips = logsState.trips,
+            trustedZones = cfg.sentryExclusionZones,
+            batteryCapacityKwh = logsState.tariffs.batteryCapacityKwh,
+            customLabels = customLabels,
+            spotOverrides = spotOverrides,
+            hiddenSpots = hiddenSpots,
+        ).first
+    }
+    val enclosingSpot = remember(pos, discoveredPlaces, enclosingTrustedZone) {
+        if (pos == null || enclosingTrustedZone != null) null
+        else FrequentPlacesEngine.findPlaceContaining(discoveredPlaces, pos.first, pos.second)
+    }
+
+    val zoneLabel = when {
+        enclosingTrustedZone != null ->
+            stringResource(R.string.location_zone_at_fmt, enclosingTrustedZone.name.ifBlank { "Trusted Area" })
+        enclosingSpot != null ->
+            stringResource(R.string.location_zone_at_fmt, enclosingSpot.label)
+        else -> null
+    }
+    val zoneIsTrusted = enclosingTrustedZone != null
+
+    // Driving vs Parked status pill
+    val speedKmh = merged?.speedKmh?.value
+    val gear = merged?.gear?.value?.uppercase()
+    val isDriving = (speedKmh != null && speedKmh > 0) ||
+        gear in setOf("D", "R", "N") ||
+        merged?.cloudDrivingCarAppOffline == true
+    val parkedDurStr = remember(merged?.parkedSinceMs?.value, isDriving) {
+        val since = merged?.parkedSinceMs?.value
+        if (!isDriving && since != null && since > 0L) {
+            formatCompactParkedDuration((System.currentTimeMillis() - since).coerceAtLeast(0L))
+        } else {
+            null
+        }
+    }
+    val drivingStatus = when {
+        isDriving && speedKmh != null && speedKmh > 0 ->
+            stringResource(R.string.location_status_driving_speed_fmt, speedKmh)
+        isDriving -> stringResource(R.string.location_status_driving)
+        parkedDurStr != null -> stringResource(R.string.location_status_parked_dur_fmt, parkedDurStr)
+        pos != null -> stringResource(R.string.location_status_parked)
+        else -> null
+    }
+
+    // Valet Guard geofence circle takes precedence over Trusted Area circle when armed
+    val valetSession = valetState.activeSession
+    val zoneOverlay = remember(valetSession, enclosingTrustedZone) {
+        when {
+            valetSession?.anchorLat != null && valetSession.anchorLon != null &&
+                FrequentPlacesEngine.isValidCoord(valetSession.anchorLat, valetSession.anchorLon) ->
+                CarMapZoneOverlay(
+                    lat = valetSession.anchorLat,
+                    lng = valetSession.anchorLon,
+                    radiusMeters = 300.0,
+                    isValet = true,
+                )
+            enclosingTrustedZone != null && FrequentPlacesEngine.isValidCoord(enclosingTrustedZone.lat, enclosingTrustedZone.lng) ->
+                CarMapZoneOverlay(
+                    lat = enclosingTrustedZone.lat,
+                    lng = enclosingTrustedZone.lng,
+                    radiusMeters = enclosingTrustedZone.radiusMeters.coerceAtLeast(100.0),
+                    isValet = false,
+                )
+            else -> null
+        }
+    }
+
+    val onRefresh: () -> Unit = {
+        if (!refreshing) {
+            refreshing = true
+            distanceRefreshToken++
+            scope.launch {
+                val ok = runCatching { deps.vehicleState.refresh() }.isSuccess
+                refreshing = false
+                snackbar(ctx.getString(if (ok) R.string.location_refreshed_toast else R.string.location_refresh_failed_toast))
+            }
+        }
+    }
+
+    val onFindCar: () -> Unit = {
+        if (!findingCar) {
+            findingCar = true
+            scope.launch {
+                val res = deps.vehicleControl.send(Command.FLASH_HORN)
+                findingCar = false
+                when (res) {
+                    is CallResult.Ok -> snackbar(ctx.getString(R.string.location_find_car_sent))
+                    is CallResult.Err -> snackbar(res.message)
+                }
+            }
+        }
+    }
+
+    return ResolvedLocationContext(
+        lat = pos?.first,
+        lng = pos?.second,
+        address = address,
+        updated = if (pos != null) loc.updatedAt?.takeIf { it > 0L }?.let { formatLocationTime(ctx, it) } else null,
+        refreshing = refreshing,
+        drivingStatus = drivingStatus,
+        drivingStatusActive = isDriving,
+        zoneLabel = zoneLabel,
+        zoneIsTrusted = zoneIsTrusted,
+        locked = merged?.locked?.value,
+        sentryArmed = merged?.sentry?.value == 1,
+        valetActive = valetSession != null,
+        distanceFromYou = distanceText,
+        zoneOverlay = zoneOverlay,
+        canSaveAsTrustedArea = pos != null && enclosingTrustedZone == null,
+        findingCar = findingCar,
+        onRefresh = onRefresh,
+        onNavigate = { if (pos != null) navigateToCar(ctx, pos.first, pos.second) },
+        onOpenInMaps = { if (pos != null) openCarInGoogleMaps(ctx, pos.first, pos.second) },
+        onFindCar = onFindCar,
+        onShareLocation = { if (pos != null) shareCarLocation(ctx, pos.first, pos.second, address) },
+        onCopyCoords = {
+            if (pos != null) {
+                copyCarCoordinates(ctx, pos.first, pos.second)
+                snackbar(ctx.getString(R.string.location_coords_copied))
+            }
+        },
+        onRequestSaveZone = { if (pos != null) showSaveZoneDialog = true },
+        onOpenRangeEstimator = onOpenRangeEstimator,
+        SaveZoneDialogIfOpen = {
+            if (showSaveZoneDialog && pos != null) {
+                SaveTrustedAreaHereDialog(
+                    initialName = address?.substringBefore(",")?.trim()?.take(30).orEmpty().ifBlank { "Home" },
+                    onDismiss = { showSaveZoneDialog = false },
+                    onSave = { name, radiusM ->
+                        deps.config.addSentryExclusionZone(
+                            GeoZone(
+                                name = name,
+                                lat = pos.first,
+                                lng = pos.second,
+                                radiusMeters = radiusM,
+                            ),
+                        )
+                        showSaveZoneDialog = false
+                        snackbar(ctx.getString(R.string.location_save_zone_saved_fmt, name))
+                    },
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun SaveTrustedAreaHereDialog(
+    initialName: String,
+    onDismiss: () -> Unit,
+    onSave: (name: String, radiusMeters: Double) -> Unit,
+) {
+    var nameText by remember { mutableStateOf(initialName) }
+    var radiusM by remember { mutableStateOf(150f) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.location_save_zone_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(R.string.location_save_zone_hint),
+                    fontSize = 12.sp,
+                    color = Brand.muted,
+                )
+                OutlinedTextField(
+                    value = nameText,
+                    onValueChange = { nameText = it.take(36) },
+                    label = { Text(stringResource(R.string.location_save_zone_name_lbl)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = stringResource(R.string.location_save_zone_radius_fmt, radiusM.roundToInt()),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Brand.text,
+                )
+                Slider(
+                    value = radiusM,
+                    onValueChange = { raw -> radiusM = ((raw / 50f).roundToInt() * 50f).coerceIn(100f, 500f) },
+                    valueRange = 100f..500f,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = nameText.trim().isNotEmpty(),
+                onClick = { onSave(nameText.trim(), radiusM.toDouble()) },
+            ) {
+                Text(stringResource(R.string.car_logs_save_btn))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.usb_browser_cancel))
+            }
+        },
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ParkingScreen(deps: Deps, modifier: Modifier = Modifier) {
+fun ParkingScreen(
+    deps: Deps,
+    modifier: Modifier = Modifier,
+    snackbar: (String) -> Unit = {},
+    onOpenRangeEstimator: (() -> Unit)? = null,
+) {
     val state by deps.rpa.state.collectAsState()
     val cfg by deps.config.config.collectAsState()
     val rpa = remember(deps.rpa) { RpaActions(deps.rpa) }
     if (Brand.isStudio) {
-        // The Studio look: the same position, the same navigation hand-off and the same remote-parking calls;
-        // only the layout (ParkingStudio.kt) is different.
-        val ctx = LocalContext.current
-        val loc = rememberCarLocation(deps)
-        val pos = loc.pos
+        val loc = rememberResolvedLocationContext(deps, snackbar, onOpenRangeEstimator)
         StudioLocationPage(
             StudioLocationState(
-                lat = pos?.first, lng = pos?.second,
-                // Street address from the phone's own geocoder (the owner chose to have it, 2026-11-25). This hands
-                // the car position to the phone's geocoding service, once per position: results are cached for
-                // the life of the process. Pass null to show coordinates only.
-                address = rememberCarAddress(pos),
-                updated = if (pos != null) loc.updatedAt?.takeIf { it > 0L }?.let { formatLocationTime(ctx, it) } else null,
+                lat = loc.lat,
+                lng = loc.lng,
+                address = loc.address,
+                updated = loc.updated,
+                refreshing = loc.refreshing,
+                drivingStatus = loc.drivingStatus,
+                drivingStatusActive = loc.drivingStatusActive,
+                zoneLabel = loc.zoneLabel,
+                zoneIsTrusted = loc.zoneIsTrusted,
+                locked = loc.locked,
+                sentryArmed = loc.sentryArmed,
+                valetActive = loc.valetActive,
+                distanceFromYou = loc.distanceFromYou,
+                zoneOverlay = loc.zoneOverlay,
+                canSaveAsTrustedArea = loc.canSaveAsTrustedArea,
+                findingCar = loc.findingCar,
                 devMode = cfg.devMode,
                 rpa = state,
             ),
-            onNavigate = { if (pos != null) navigateToCar(ctx, pos.first, pos.second) },
-            onOpenInMaps = { if (pos != null) openCarInGoogleMaps(ctx, pos.first, pos.second) },
+            onRefresh = loc.onRefresh,
+            onNavigate = loc.onNavigate,
+            onOpenInMaps = loc.onOpenInMaps,
+            onFindCar = loc.onFindCar,
+            onShareLocation = loc.onShareLocation,
+            onCopyCoords = loc.onCopyCoords,
+            onSaveTrustedArea = loc.onRequestSaveZone,
+            onOpenRangeEstimator = loc.onOpenRangeEstimator,
             rpa = rpa,
             modifier = modifier,
         )
+        loc.SaveZoneDialogIfOpen()
         return
     }
     Column(
         modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Where's my car — MapLibre location + navigate deeplink. Always shown.
-        CarLocationSection(deps)
+        // Where's my car — MapLibre location + live status + quick actions. Always shown.
+        CarLocationSection(deps, snackbar = snackbar, onOpenRangeEstimator = onOpenRangeEstimator)
 
         // Remote Parking is an IN-DEVELOPMENT tool, gated behind developer mode (Settings -> tap the
         // version 10x). Normal users only see "where's my car" above. (Proximity calibration + car-side

@@ -44,6 +44,18 @@ data class FrequentSpotOverride(
     val radiusMeters: Double,
 )
 
+/**
+ * Dismissed/hidden Frequent Spot kept in preferences so irrelevant recurring stops stay hidden from
+ * Frequent Spots & Routes without deleting any trip log entries or PersonalEnergyModel observations.
+ */
+data class HiddenFrequentSpot(
+    val id: String,
+    val label: String,
+    val lat: Double,
+    val lon: Double,
+    val radiusMeters: Double = FrequentPlacesEngine.DEFAULT_SPOT_RADIUS_M,
+)
+
 data class FrequentRouteSummary(
     val originId: String,
     val originLabel: String,
@@ -70,6 +82,8 @@ data class FrequentRouteSummary(
  *  3. Auto-clustered endpoints (`>= 2` visits, default [DEFAULT_SPOT_RADIUS_M] = `300 m`).
  *
  * When multiple spots' radiuses overlap, each trip endpoint matches the **nearest** enclosing spot.
+ * Dismissed spots ([HiddenFrequentSpot]) are excluded from output places & routes while keeping all
+ * underlying [TripLogEntry] records intact.
  */
 object FrequentPlacesEngine {
 
@@ -80,6 +94,8 @@ object FrequentPlacesEngine {
     private const val PREFS_LABELS = "oz_frequent_place_labels_v1"
     private const val PREFS_OVERRIDES = "oz_frequent_place_overrides_v1"
     private const val KEY_OVERRIDES_JSON = "overrides_json"
+    private const val PREFS_HIDDEN = "oz_frequent_place_hidden_v1"
+    private const val KEY_HIDDEN_JSON = "hidden_json"
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -130,6 +146,40 @@ object FrequentPlacesEngine {
         prefs.edit().putString(KEY_OVERRIDES_JSON, serializeOverridesJson(list)).apply()
     }
 
+    fun loadHiddenSpots(context: Context): List<HiddenFrequentSpot> {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_HIDDEN, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_HIDDEN_JSON, null).orEmpty()
+        return parseHiddenSpotsJson(raw)
+    }
+
+    fun hideSpot(context: Context, place: DiscoveredPlace) {
+        if (place.id.isBlank()) return
+        val clean = HiddenFrequentSpot(
+            id = place.id.trim().take(64),
+            label = place.label.trim().take(36),
+            lat = place.lat,
+            lon = place.lon,
+            radiusMeters = sanitizeRadiusMeters(place.radiusMeters),
+        )
+        val current = loadHiddenSpots(context).filterNot { it.id == clean.id }.toMutableList()
+        current.add(clean)
+        persistHiddenSpots(context, current)
+    }
+
+    fun unhideSpot(context: Context, spotId: String) {
+        val current = loadHiddenSpots(context).filterNot { it.id == spotId }
+        persistHiddenSpots(context, current)
+    }
+
+    fun restoreAllHiddenSpots(context: Context) {
+        persistHiddenSpots(context, emptyList())
+    }
+
+    private fun persistHiddenSpots(context: Context, list: List<HiddenFrequentSpot>) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_HIDDEN, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_HIDDEN_JSON, serializeHiddenSpotsJson(list)).apply()
+    }
+
     internal fun serializeOverridesJson(list: List<FrequentSpotOverride>): String = buildJsonArray {
         list.forEach { o ->
             add(
@@ -160,11 +210,61 @@ object FrequentPlacesEngine {
         }
     }
 
+    internal fun serializeHiddenSpotsJson(list: List<HiddenFrequentSpot>): String = buildJsonArray {
+        list.forEach { h ->
+            add(
+                buildJsonObject {
+                    put("id", h.id)
+                    put("label", h.label)
+                    put("lat", h.lat)
+                    put("lon", h.lon)
+                    put("radiusMeters", sanitizeRadiusMeters(h.radiusMeters))
+                },
+            )
+        }
+    }.toString()
+
+    internal fun parseHiddenSpotsJson(raw: String): List<HiddenFrequentSpot> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || !trimmed.startsWith("[")) return emptyList()
+        val arr = runCatching { json.parseToJsonElement(trimmed).jsonArray }.getOrNull() ?: return emptyList()
+        return arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val id = (o["id"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val label = (o["label"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val lat = (o["lat"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+            val lon = (o["lon"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+            val rad = (o["radiusMeters"] as? JsonPrimitive)?.doubleOrNull ?: DEFAULT_SPOT_RADIUS_M
+            HiddenFrequentSpot(id = id, label = label, lat = lat, lon = lon, radiusMeters = sanitizeRadiusMeters(rad))
+        }
+    }
+
+    /**
+     * Returns the nearest [DiscoveredPlace] enclosing `(lat, lon)` within its own match radius,
+     * or `null` if coordinates are invalid or outside all spots.
+     */
+    fun findPlaceContaining(
+        places: List<DiscoveredPlace>,
+        lat: Double?,
+        lon: Double?,
+    ): DiscoveredPlace? {
+        if (lat == null || lon == null || !isValidCoord(lat, lon)) return null
+        return places
+            .mapNotNull { p ->
+                if (!isValidCoord(p.lat, p.lon)) return@mapNotNull null
+                val d = distanceMeters(p.lat, p.lon, lat, lon)
+                if (d <= sanitizeRadiusMeters(p.radiusMeters)) p to d else null
+            }
+            .minByOrNull { it.second }
+            ?.first
+    }
+
     /**
      * Discovers all places (Trusted Areas + pinned custom overrides + auto-clustered GPS endpoints
      * with `>= 2` visits) and directional frequent `A -> B` routes.
      *
      * Matches **only** each completed trip's start and park-end coordinates (never mid-drive pass-bys).
+     * Spots listed in [hiddenSpots] are silently suppressed without deleting trip data.
      */
     fun analyze(
         trips: List<TripLogEntry>,
@@ -172,9 +272,12 @@ object FrequentPlacesEngine {
         batteryCapacityKwh: Double,
         customLabels: Map<String, String> = emptyMap(),
         spotOverrides: List<FrequentSpotOverride> = emptyList(),
+        hiddenSpots: List<HiddenFrequentSpot> = emptyList(),
     ): Pair<List<DiscoveredPlace>, List<FrequentRouteSummary>> {
         val places = ArrayList<MutableCluster>()
         val overridesById = spotOverrides.associateBy { it.id }
+        val hiddenIds = hiddenSpots.map { it.id }.toHashSet()
+        val hiddenGeoSpots = hiddenSpots.filter { isValidCoord(it.lat, it.lon) }
 
         // 1) Seed configured Trusted Areas first (respecting any custom radius/label override)
         for (z in trustedZones) {
@@ -220,6 +323,11 @@ object FrequentPlacesEngine {
             )
         }
 
+        fun matchesHiddenGeo(lat: Double, lon: Double): Boolean =
+            hiddenGeoSpots.any { h ->
+                distanceMeters(h.lat, h.lon, lat, lon) <= sanitizeRadiusMeters(h.radiusMeters)
+            }
+
         fun assignEndpoint(lat: Double?, lon: Double?, zoneHint: String): MutableCluster? {
             if (lat != null && lon != null && isValidCoord(lat, lon)) {
                 // Pick the NEAREST enclosing spot when radiuses overlap
@@ -239,7 +347,10 @@ object FrequentPlacesEngine {
                     matched.count++
                     return matched
                 }
+                // Suppress dismissed auto-spots so future drives to the same stop never re-create them
+                if (matchesHiddenGeo(lat, lon)) return null
                 val id = String.format(Locale.US, "gps:%.3f,%.3f", lat, lon)
+                if (id in hiddenIds) return null
                 val label = customLabels[id] ?: zoneHint.trim().ifBlank { "" }
                 val created = MutableCluster(
                     id = id,
@@ -262,8 +373,10 @@ object FrequentPlacesEngine {
                     byName.count++
                     return byName
                 }
+                val synthId = "zone:${cleanHint.lowercase(Locale.ROOT)}"
+                if (synthId in hiddenIds) return null
                 val synthetic = MutableCluster(
-                    id = "zone:${cleanHint.lowercase(Locale.ROOT)}",
+                    id = synthId,
                     label = cleanHint,
                     latSum = 0.0,
                     lonSum = 0.0,
@@ -294,7 +407,7 @@ object FrequentPlacesEngine {
         // Assign friendly labels to unnamed frequent auto-clusters (visitCount >= 2 or customized/trusted)
         var unnamedIdx = 1
         val discovered = places
-            .filter { it.isTrustedArea || it.isCustomized || it.count >= 2 }
+            .filter { it.id !in hiddenIds && (it.isTrustedArea || it.isCustomized || it.count >= 2) }
             .sortedWith(compareByDescending<MutableCluster> { it.count }.thenBy { it.id })
             .map { c ->
                 val resolvedLabel = when {

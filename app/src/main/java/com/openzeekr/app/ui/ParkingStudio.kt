@@ -77,14 +77,22 @@ import com.openzeekr.app.ble.rpa.RpaController
 import com.openzeekr.app.ui.theme.Brand
 import java.util.Locale
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.filled.AddLocationAlt
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.LocalContext
+
 /*
- * The Location tab in the Studio look: the page title with how fresh the position is, the map as one large
- * card with the address and the hand-off to a navigation app under it, and, in developer mode only, the
- * remote-parking card.
- *
- * It is layout only. The position, the address and the remote-parking state arrive resolved in
- * [StudioLocationState]; every tap goes out through [onNavigate] or [RpaActions], which ParkingScreen builds
- * once for both looks, so the two can never drift apart in what they do.
+ * The Location tab in the Studio look: the page title with freshness & manual refresh, a live vehicle
+ * status/zone strip, an interactive-capable map card with floating Lock/Recenter/Style controls and
+ * Trusted Area / Valet geofence overlay, compact side-by-side actions, and (in dev mode) remote parking.
  */
 
 /** Everything the Studio Location page draws, already resolved by ParkingScreen. */
@@ -96,16 +104,35 @@ internal class StudioLocationState(
     val address: String?,
     /** When the position was reported, ready to show, or null when unknown. */
     val updated: String?,
+    val refreshing: Boolean,
+    val drivingStatus: String?,
+    val drivingStatusActive: Boolean,
+    val zoneLabel: String?,
+    val zoneIsTrusted: Boolean,
+    val locked: Boolean?,
+    val sentryArmed: Boolean,
+    val valetActive: Boolean,
+    val distanceFromYou: String?,
+    val zoneOverlay: CarMapZoneOverlay?,
+    val canSaveAsTrustedArea: Boolean,
+    val findingCar: Boolean,
     /** Developer mode: the remote-parking card is shown. */
     val devMode: Boolean,
     val rpa: RpaController.UiState,
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StudioLocationPage(
     s: StudioLocationState,
+    onRefresh: () -> Unit,
     onNavigate: () -> Unit,
     onOpenInMaps: () -> Unit,
+    onFindCar: () -> Unit,
+    onShareLocation: () -> Unit,
+    onCopyCoords: () -> Unit,
+    onSaveTrustedArea: () -> Unit,
+    onOpenRangeEstimator: (() -> Unit)?,
     rpa: RpaActions,
     modifier: Modifier = Modifier,
 ) {
@@ -113,13 +140,14 @@ internal fun StudioLocationPage(
     val lng = s.lng
     val known = lat != null && lng != null
     val coords = if (lat != null && lng != null) stringResource(R.string.location_coords_fmt, coordinate(lat), coordinate(lng)) else null
+    val placeDetail = listOfNotNull(s.distanceFromYou, if (s.address != null) coords else null)
+        .joinToString(" · ")
+        .ifBlank { null }
+
     BoxWithConstraints(modifier.fillMaxSize()) {
-        // What a card has to lay its content out in: the page less its gutters and the card's own padding.
         val cardWidth = maxWidth - 56.dp
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-        // The map takes the room the page has: nearly all of it when it is the only card, a good third when the
-        // remote-parking card follows, and never so little that the pin has no surroundings.
-        val mapHeight = if (s.devMode) (maxHeight * 0.4f).coerceIn(200.dp, 340.dp) else (maxHeight - 320.dp).coerceIn(200.dp, 520.dp)
+        val mapHeight = if (s.devMode) (maxHeight * 0.38f).coerceIn(210.dp, 330.dp) else (maxHeight - 360.dp).coerceIn(220.dp, 460.dp)
         StudioPage {
             StudioPageHeader(
                 stringResource(R.string.nav_tab_location),
@@ -128,18 +156,45 @@ internal fun StudioLocationPage(
                     s.updated != null -> stringResource(R.string.location_updated_fmt, s.updated)
                     else -> stringResource(R.string.map_wheres_my_car)
                 },
+                trailing = {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Brand.surface2)
+                            .border(0.8.dp, Brand.cardBorder, CircleShape)
+                            .clickable(enabled = !s.refreshing, onClick = onRefresh),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (s.refreshing) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Brand.accent)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = stringResource(R.string.location_refresh_cd),
+                                tint = Brand.accent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                },
             )
             LocationCard(
-                lat = lat, lng = lng, mapHeight = mapHeight,
+                s = s,
+                mapHeight = mapHeight,
                 place = s.address ?: coords,
-                placeDetail = if (s.address != null) coords else null,
+                placeDetail = placeDetail,
                 onNavigate = onNavigate,
                 onOpenInMaps = onOpenInMaps,
+                onFindCar = onFindCar,
+                onShareLocation = onShareLocation,
+                onCopyCoords = onCopyCoords,
+                onSaveTrustedArea = onSaveTrustedArea,
+                onOpenRangeEstimator = onOpenRangeEstimator,
             )
             if (s.devMode) {
                 RemoteParkingCard(
                     state = s.rpa, a = rpa,
-                    // Three tiles to a row where each still gets a comfortable width at the current font size.
                     columns = if (cardWidth >= 264.dp * fontScale) 3 else 2,
                     stackButtons = cardWidth < 280.dp * fontScale,
                 )
@@ -153,47 +208,185 @@ private fun coordinate(v: Double): String = String.format(Locale.US, "%.5f", v)
 
 // -------------------------------------------------------------------------------------------- where the car is
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LocationCard(
-    lat: Double?,
-    lng: Double?,
+    s: StudioLocationState,
     mapHeight: Dp,
     place: String?,
     placeDetail: String?,
     onNavigate: () -> Unit,
     onOpenInMaps: () -> Unit,
+    onFindCar: () -> Unit,
+    onShareLocation: () -> Unit,
+    onCopyCoords: () -> Unit,
+    onSaveTrustedArea: () -> Unit,
+    onOpenRangeEstimator: (() -> Unit)?,
 ) {
-    val known = lat != null && lng != null
+    val ctx = LocalContext.current
+    val known = s.lat != null && s.lng != null
+    var interactive by remember { mutableStateOf(false) }
+    var mapStyle by remember { mutableStateOf(loadSavedCarMapStyle(ctx)) }
+    var recenterToken by remember { mutableIntStateOf(0) }
+
     StudioCard(padding = PaddingValues(8.dp), spacing = 0.dp, radius = 28.dp) {
+        // Live car context & zone strip above the map
+        val hasAnyChip = s.drivingStatus != null || s.zoneLabel != null || s.locked != null || s.sentryArmed || s.valetActive
+        if (hasAnyChip) {
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                s.drivingStatus?.let {
+                    LocationMiniChip(it, if (s.drivingStatusActive) Brand.accent else Brand.muted)
+                }
+                s.zoneLabel?.let {
+                    LocationMiniChip(it, if (s.zoneIsTrusted) Brand.good else Brand.accent)
+                }
+                s.locked?.let { isLocked ->
+                    LocationMiniChip(
+                        stringResource(if (isLocked) R.string.location_pill_locked else R.string.location_pill_unlocked),
+                        if (isLocked) Brand.good else Brand.energy,
+                    )
+                }
+                if (s.sentryArmed) {
+                    LocationMiniChip(stringResource(R.string.location_pill_sentry), Brand.accent)
+                }
+                if (s.valetActive) {
+                    LocationMiniChip(stringResource(R.string.location_pill_valet), Brand.energy)
+                }
+            }
+        }
+
         Box(Modifier.fillMaxWidth().height(mapHeight).clip(RoundedCornerShape(20.dp)).background(Brand.surface2)) {
-            CarMap(lat, lng, Modifier.matchParentSize())
-            // The map is a display, not a control. This layer takes the touches instead of the map view and
-            // uses none of them, so a drag that starts on the map scrolls the page.
-            Box(Modifier.matchParentSize().pointerInput(Unit) {})
+            CarMap(
+                lat = s.lat,
+                lng = s.lng,
+                modifier = Modifier.matchParentSize(),
+                interactive = interactive,
+                style = mapStyle,
+                recenterToken = recenterToken,
+                zoneOverlay = s.zoneOverlay,
+            )
+            // When locked (default), absorb touches so page scrolling feels effortless; when unlocked, pass touches to MapLibre.
+            if (!interactive) {
+                Box(Modifier.matchParentSize().pointerInput(Unit) {})
+            }
             if (!known) {
-                // No pin to show: mark the map as empty (the page title says "Location unavailable").
                 Box(Modifier.align(Alignment.Center).size(56.dp).clip(CircleShape).background(Brand.surface), contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.LocationOff, null, tint = Brand.muted, modifier = Modifier.size(28.dp))
                 }
             }
+            CarMapOverlayControls(
+                interactive = interactive,
+                style = mapStyle,
+                hasPosition = known,
+                onToggleInteractive = { interactive = !interactive },
+                onRecenter = { recenterToken++ },
+                onCycleStyle = {
+                    mapStyle = mapStyle.next()
+                    saveCarMapStyle(ctx, mapStyle)
+                },
+                modifier = Modifier.align(Alignment.TopEnd),
+            )
         }
-        Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (place != null) StudioRow(place, subtitle = placeDetail, icon = Icons.Filled.Place, iconTint = Brand.accent)
-            StudioButton(
-                stringResource(R.string.map_navigate_to_car),
-                Modifier.fillMaxWidth(),
-                icon = Icons.Filled.Navigation,
-                enabled = known,
-                onClick = onNavigate,
-            )
-            StudioButton(
-                stringResource(R.string.map_open_in_google_maps),
-                Modifier.fillMaxWidth(),
-                style = StudioButtonStyle.Tonal,
-                icon = Icons.Filled.Place,
-                enabled = known,
-                onClick = onOpenInMaps,
-            )
+
+        Column(
+            Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (place != null) {
+                StudioRow(
+                    title = place,
+                    subtitle = placeDetail,
+                    icon = Icons.Filled.Place,
+                    iconTint = Brand.accent,
+                    trailing = {
+                        if (known) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(Brand.surface2)
+                                    .clickable(onClick = onCopyCoords),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Filled.ContentCopy,
+                                    contentDescription = stringResource(R.string.location_btn_copy),
+                                    tint = Brand.muted,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        }
+                    },
+                )
+            }
+
+            // Row 1: Side-by-side Navigate + Google Maps
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioButton(
+                    stringResource(R.string.location_btn_navigate_short),
+                    Modifier.weight(1f),
+                    icon = Icons.Filled.Navigation,
+                    enabled = known,
+                    onClick = onNavigate,
+                )
+                StudioButton(
+                    stringResource(R.string.location_btn_gmaps_short),
+                    Modifier.weight(1f),
+                    style = StudioButtonStyle.Tonal,
+                    icon = Icons.Filled.Place,
+                    enabled = known,
+                    onClick = onOpenInMaps,
+                )
+            }
+
+            // Row 2: Compact utility row — Find Car, Share, Save Zone (when outside Trusted Areas)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioButton(
+                    stringResource(R.string.location_btn_find_car),
+                    Modifier.weight(1f),
+                    style = StudioButtonStyle.Tonal,
+                    icon = Icons.Filled.Campaign,
+                    enabled = !s.findingCar,
+                    busy = s.findingCar,
+                    onClick = onFindCar,
+                )
+                StudioButton(
+                    stringResource(R.string.location_btn_share),
+                    Modifier.weight(1f),
+                    style = StudioButtonStyle.Outline,
+                    icon = Icons.Filled.Share,
+                    enabled = known,
+                    onClick = onShareLocation,
+                )
+                if (s.canSaveAsTrustedArea) {
+                    StudioButton(
+                        stringResource(R.string.location_btn_save_zone),
+                        Modifier.weight(1f),
+                        style = StudioButtonStyle.Outline,
+                        icon = Icons.Filled.AddLocationAlt,
+                        enabled = known,
+                        onClick = onSaveTrustedArea,
+                    )
+                }
+            }
+
+            // Row 3: Quick jump to Smart Range & Trip Estimator
+            if (onOpenRangeEstimator != null) {
+                StudioButton(
+                    stringResource(R.string.location_btn_estimate_range),
+                    Modifier.fillMaxWidth(),
+                    style = StudioButtonStyle.Outline,
+                    icon = Icons.Filled.Route,
+                    enabled = known,
+                    onClick = onOpenRangeEstimator,
+                )
+            }
         }
     }
 }

@@ -198,4 +198,93 @@ class FrequentPlacesAndRouteClientTest {
         assertFalse(chunkMeta.eof)
         assertNull(SentryNtfyClient.parseUsbVideoChunkJson("not json"))
     }
+
+    @Test
+    fun hidingFrequentSpotSuppressesSpotAndRoutesWithoutTouchingTripData() {
+        val home = GeoZone(name = "Home", lat = 19.3600, lng = -99.1800, radiusMeters = 200.0)
+        val junkLat = 19.4500
+        val junkLon = -99.1200
+        val officeLat = 19.4100
+        val officeLon = -99.1600
+
+        val trips = listOf(
+            trip(1L, 1_700_000_000L, 14.0, 19.3601, -99.1801, junkLat, junkLon, startSoc = 80, endSoc = 77),
+            trip(2L, 1_700_010_000L, 14.2, 19.3600, -99.1800, junkLat + 0.0002, junkLon, startSoc = 80, endSoc = 77),
+            trip(3L, 1_700_020_000L, 8.5, 19.3600, -99.1800, officeLat, officeLon, startSoc = 80, endSoc = 78),
+            trip(4L, 1_700_030_000L, 8.7, 19.3601, -99.1799, officeLat + 0.0001, officeLon, startSoc = 80, endSoc = 78),
+        )
+
+        val (beforePlaces, beforeRoutes) = FrequentPlacesEngine.analyze(
+            trips = trips,
+            trustedZones = listOf(home),
+            batteryCapacityKwh = 100.0,
+        )
+        val junkSpot = beforePlaces.firstOrNull { !it.isTrustedArea && kotlin.math.abs(it.lat - junkLat) < 0.005 }
+        assertNotNull(junkSpot)
+        assertEquals(2, beforeRoutes.size)
+
+        val hidden = listOf(
+            HiddenFrequentSpot(
+                id = junkSpot!!.id,
+                label = junkSpot.label,
+                lat = junkSpot.lat,
+                lon = junkSpot.lon,
+                radiusMeters = junkSpot.radiusMeters,
+            ),
+        )
+        val hiddenJson = FrequentPlacesEngine.serializeHiddenSpotsJson(hidden)
+        val parsedHidden = FrequentPlacesEngine.parseHiddenSpotsJson(hiddenJson)
+        assertEquals(1, parsedHidden.size)
+        assertEquals(junkSpot.id, parsedHidden[0].id)
+
+        // Add another future trip to the hidden junk spot; it must remain suppressed while trips stay intact
+        val moreTrips = trips + trip(5L, 1_700_040_000L, 14.1, 19.3600, -99.1800, junkLat + 0.0003, junkLon, startSoc = 80, endSoc = 77)
+        val (afterPlaces, afterRoutes) = FrequentPlacesEngine.analyze(
+            trips = moreTrips,
+            trustedZones = listOf(home),
+            batteryCapacityKwh = 100.0,
+            hiddenSpots = parsedHidden,
+        )
+        assertFalse(afterPlaces.any { kotlin.math.abs(it.lat - junkLat) < 0.005 })
+        assertEquals(1, afterRoutes.size)
+        assertEquals(5, moreTrips.size)
+
+        // PersonalEnergyModel still trains on all 5 trips (no trip data deleted)
+        val model = PersonalEnergyModel.fit(moreTrips, 100.0)
+        assertEquals(5, model.trainedObservations)
+    }
+
+    @Test
+    fun findPlaceContainingPicksNearestSpotAndRouteToCoordsValidatesInputs() {
+        val places = listOf(
+            DiscoveredPlace("p1", "Home", 19.3600, -99.1800, 10, true, radiusMeters = 300.0),
+            DiscoveredPlace("p2", "Gym", 19.3615, -99.1800, 4, false, radiusMeters = 300.0),
+        )
+        // Closer to Gym than Home (both within 300m)
+        val hit = FrequentPlacesEngine.findPlaceContaining(places, 19.3614, -99.1800)
+        assertNotNull(hit)
+        assertEquals("p2", hit!!.id)
+
+        // Far away -> null
+        assertNull(FrequentPlacesEngine.findPlaceContaining(places, 19.5000, -99.1800))
+
+        // Invalid coords fail fast without network
+        val badOrigin = RouteEnergyClient.fetchRouteToCoordinates(0.0, 0.0, 19.43, -99.20, "Mall")
+        assertTrue(badOrigin is RouteLookupResult.Err)
+        val badDest = RouteEnergyClient.fetchRouteToCoordinates(19.36, -99.18, 0.0, 0.0, "Nowhere")
+        assertTrue(badDest is RouteLookupResult.Err)
+    }
+
+    @Test
+    fun carMapStyleCyclesAndParkedDurationFormatsCleanly() {
+        assertEquals(com.openzeekr.app.ui.CarMapStyle.BRIGHT, com.openzeekr.app.ui.CarMapStyle.LIBERTY.next())
+        assertEquals(com.openzeekr.app.ui.CarMapStyle.POSITRON, com.openzeekr.app.ui.CarMapStyle.BRIGHT.next())
+        assertEquals(com.openzeekr.app.ui.CarMapStyle.LIBERTY, com.openzeekr.app.ui.CarMapStyle.POSITRON.next())
+        assertEquals(com.openzeekr.app.ui.CarMapStyle.LIBERTY, com.openzeekr.app.ui.CarMapStyle.fromKey("unknown"))
+
+        assertNull(com.openzeekr.app.ui.formatCompactParkedDuration(25_000L))
+        assertEquals("45m", com.openzeekr.app.ui.formatCompactParkedDuration(45L * 60_000L))
+        assertEquals("2h 15m", com.openzeekr.app.ui.formatCompactParkedDuration((2L * 60 + 15L) * 60_000L))
+        assertEquals("1d 4h", com.openzeekr.app.ui.formatCompactParkedDuration((28L * 60) * 60_000L))
+    }
 }

@@ -526,7 +526,12 @@ fun AppRoot(deps: Deps) {
             when (tab) {
                 Tab.VEHICLE -> VehicleScreen(deps, snackbar, tabMod, onOpenTelemetry = { selectTab(Tab.TELEMETRY) })
                 Tab.TELEMETRY -> com.openzeekr.app.carbridge.TelemetryScreen(snackbar = snackbar, modifier = tabMod)
-                Tab.PARKING -> ParkingScreen(deps, tabMod)
+                Tab.PARKING -> ParkingScreen(
+                    deps = deps,
+                    modifier = tabMod,
+                    snackbar = snackbar,
+                    onOpenRangeEstimator = { selectTab(Tab.TRACKERS) },
+                )
                 Tab.SECURITY -> SecurityScreen(deps, snackbar, tabMod)
                 Tab.AUTOMATIONS -> AutomationsScreen(deps, snackbar, tabMod)
                 Tab.TRACKERS -> TrackersScreen(deps, snackbar, tabMod)
@@ -614,7 +619,12 @@ fun AppRoot(deps: Deps) {
                                     com.openzeekr.app.foldable.CompanionPane.SECURITY ->
                                         SecurityScreen(deps, snackbar, cMod)
                                     com.openzeekr.app.foldable.CompanionPane.PARKING ->
-                                        ParkingScreen(deps, cMod)
+                                        ParkingScreen(
+                                            deps = deps,
+                                            modifier = cMod,
+                                            snackbar = snackbar,
+                                            onOpenRangeEstimator = { selectTab(Tab.TRACKERS) },
+                                        )
                                     com.openzeekr.app.foldable.CompanionPane.AUTOMATIONS ->
                                         AutomationsScreen(deps, snackbar, cMod, showPageHeader = false)
                                 }
