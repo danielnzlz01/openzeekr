@@ -14,8 +14,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -69,9 +74,9 @@ import kotlin.math.roundToInt
  *  - Shows Realistic Remaining Range (City / Mixed / Highway 110) side-by-side with Car est.
  *  - Surfaces live Waze / Android Auto arrival SoC % adjusted for traffic (ETA vs km), drive mode,
  *    and frequent route history whenever navigation is active.
- *  - Provides interactive Frequent Routes (A -> B) quick estimates with Drive Mode / AC / Traffic
- *    toggles + collapsible Any-Destination estimator (OSRM + Open-Meteo elevation & weather, or
- *    Share directly from Google Maps / Waze).
+ *  - Provides quick Current Location -> Frequent Spot estimator, interactive Frequent Routes (A -> B),
+ *    and collapsible Any-Destination estimator (OSRM + Open-Meteo elevation & weather, or
+ *    Share directly from Google Maps).
  */
 @Composable
 fun RangePredictorSection(
@@ -114,8 +119,18 @@ fun RangePredictorSection(
     val spotOverrides = remember(ctx, logsState.trips.size, spotsRevision) {
         FrequentPlacesEngine.loadSpotOverrides(ctx)
     }
-    val (places, routes) = remember(logsState.trips, appCfg.sentryExclusionZones, battKwh, customLabels, spotOverrides) {
-        FrequentPlacesEngine.analyze(logsState.trips, appCfg.sentryExclusionZones, battKwh, customLabels, spotOverrides)
+    val hiddenSpots = remember(ctx, logsState.trips.size, spotsRevision) {
+        FrequentPlacesEngine.loadHiddenSpots(ctx)
+    }
+    val (places, routes) = remember(logsState.trips, appCfg.sentryExclusionZones, battKwh, customLabels, spotOverrides, hiddenSpots) {
+        FrequentPlacesEngine.analyze(
+            trips = logsState.trips,
+            trustedZones = appCfg.sentryExclusionZones,
+            batteryCapacityKwh = battKwh,
+            customLabels = customLabels,
+            spotOverrides = spotOverrides,
+            hiddenSpots = hiddenSpots,
+        )
     }
 
     // Periodic tick while composed to refresh live Waze/AA nav status if driving
@@ -135,19 +150,35 @@ fun RangePredictorSection(
     var simHeavyTraffic by remember { mutableStateOf(false) }
     var selectedRouteIdx by remember { mutableStateOf(0) }
 
+    // Current location -> Frequent Spot X quick estimator state
+    var selectedSpotId by remember { mutableStateOf<String?>(null) }
+    var spotRouteLoading by remember { mutableStateOf(false) }
+    var spotRouteError by remember { mutableStateOf<String?>(null) }
+    var spotRouteProfile by remember { mutableStateOf<RouteEnergyProfile?>(null) }
+    val spotRouteCache = remember { mutableMapOf<String, RouteEnergyProfile>() }
+
     // Any-destination lookup state
     var destQuery by remember { mutableStateOf("") }
     var lookingUp by remember { mutableStateOf(false) }
     var lookupError by remember { mutableStateOf<String?>(null) }
     var customRoute by remember { mutableStateOf<RouteEnergyProfile?>(null) }
 
-    fun resolveOriginCoords(): Pair<Double, Double>? {
+    fun resolveLiveCarCoords(): Pair<Double, Double>? {
+        val mGps = merged.gps?.value
+        if (mGps != null && FrequentPlacesEngine.isValidCoord(mGps.first, mGps.second)) {
+            return mGps
+        }
         val pos = cloudStatus?.basicVehicleStatus?.position
         val cLat = pos?.latitude
         val cLon = pos?.longitude
         if (cLat != null && cLon != null && FrequentPlacesEngine.isValidCoord(cLat, cLon)) {
             return cLat to cLon
         }
+        return null
+    }
+
+    fun resolveOriginCoords(): Pair<Double, Double>? {
+        resolveLiveCarCoords()?.let { return it }
         val firstZone = appCfg.sentryExclusionZones.firstOrNull { FrequentPlacesEngine.isValidCoord(it.lat, it.lng) }
         if (firstZone != null) return firstZone.lat to firstZone.lng
         val firstPlace = places.firstOrNull { FrequentPlacesEngine.isValidCoord(it.lat, it.lon) }
@@ -155,12 +186,63 @@ fun RangePredictorSection(
         return null
     }
 
+    val liveCarCoords = resolveLiveCarCoords()
+    val currentPlace = remember(places, liveCarCoords) {
+        FrequentPlacesEngine.findPlaceContaining(places, liveCarCoords?.first, liveCarCoords?.second)
+    }
+
+    fun runSpotLookup(place: DiscoveredPlace) {
+        if (!FrequentPlacesEngine.isValidCoord(place.lat, place.lon)) return
+        val origin = resolveOriginCoords()
+        if (origin == null) {
+            selectedSpotId = place.id
+            spotRouteProfile = null
+            spotRouteError = ctx.getString(R.string.range_pred_gps_unavailable)
+            return
+        }
+        selectedSpotId = place.id
+        spotRouteError = null
+        val cacheKey = String.format(Locale.US, "%s@%.3f,%.3f", place.id, origin.first, origin.second)
+        spotRouteCache[cacheKey]?.let { cached ->
+            spotRouteProfile = cached
+            spotRouteLoading = false
+            return
+        }
+        spotRouteLoading = true
+        spotRouteProfile = null
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                RouteEnergyClient.fetchRouteToCoordinates(
+                    originLat = origin.first,
+                    originLon = origin.second,
+                    destLat = place.lat,
+                    destLon = place.lon,
+                    destName = place.label,
+                    fallbackTempC = curTempC,
+                )
+            }
+            if (selectedSpotId != place.id) return@launch
+            spotRouteLoading = false
+            when (res) {
+                is RouteLookupResult.Ok -> {
+                    spotRouteCache[cacheKey] = res.profile
+                    spotRouteProfile = res.profile
+                    spotRouteError = null
+                }
+                is RouteLookupResult.Err -> {
+                    spotRouteProfile = null
+                    spotRouteError = res.message
+                }
+            }
+        }
+    }
+
     fun runCustomLookup(query: String) {
         val clean = query.trim()
         if (clean.isEmpty() || lookingUp) return
         val origin = resolveOriginCoords()
         if (origin == null) {
-            lookupError = "Vehicle GPS unavailable"
+            lookupError = ctx.getString(R.string.range_pred_gps_unavailable)
             return
         }
         lookingUp = true
@@ -324,6 +406,108 @@ fun RangePredictorSection(
             )
         }
 
+        // 3b) Current location -> Frequent Spot X quick estimator
+        val routablePlaces = remember(places) {
+            places.filter { FrequentPlacesEngine.isValidCoord(it.lat, it.lon) }
+        }
+        if (routablePlaces.isNotEmpty()) {
+            if (Brand.isStudio) StudioDivider()
+            val originTitle = currentPlace?.let {
+                stringResource(R.string.range_pred_from_place_title_fmt, it.label)
+            } ?: stringResource(R.string.range_pred_from_current_title)
+            Text(
+                text = originTitle,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Brand.text,
+            )
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                routablePlaces.take(8).forEach { place ->
+                    val isHere = currentPlace?.id == place.id
+                    val chipLabel = if (isHere) {
+                        stringResource(R.string.range_pred_spot_here_fmt, place.label)
+                    } else {
+                        place.label
+                    }
+                    FilterPillChip(
+                        label = chipLabel,
+                        selected = !isHere && selectedSpotId == place.id,
+                        activeColor = Brand.good,
+                        enabled = !isHere,
+                        onClick = {
+                            if (selectedSpotId == place.id && !spotRouteLoading) {
+                                selectedSpotId = null
+                                spotRouteProfile = null
+                                spotRouteError = null
+                            } else {
+                                runSpotLookup(place)
+                            }
+                        },
+                    )
+                }
+            }
+            if (spotRouteLoading) {
+                Text(
+                    text = stringResource(R.string.range_pred_custom_loading),
+                    fontSize = 11.5.sp,
+                    color = Brand.muted,
+                )
+            }
+            spotRouteError?.let { err ->
+                Text(err, fontSize = 11.5.sp, color = Brand.crit)
+            }
+            spotRouteProfile?.let { sp ->
+                val activeDestSpot = routablePlaces.firstOrNull { it.id == selectedSpotId }
+                val matchingHist = remember(routes, currentPlace?.id, activeDestSpot?.id) {
+                    if (currentPlace != null && activeDestSpot != null) {
+                        routes.firstOrNull { it.originId == currentPlace.id && it.destId == activeDestSpot.id }
+                    } else {
+                        null
+                    }
+                }
+                val spotPred = remember(model, sp, matchingHist, curSoc, simMode, simHvacOn, simHeavyTraffic, battKwh) {
+                    model.predictTrip(
+                        TripQuery(
+                            distKm = sp.distKm,
+                            durationSec = sp.durationSec,
+                            elevGainM = sp.elevGainM,
+                            elevLossM = sp.elevLossM,
+                            ambientTempC = sp.ambientTempC,
+                            hvacOn = simHvacOn,
+                            hvacSetTempC = model.usualSettings.hvacSetTempC,
+                            driveMode = simMode,
+                            batteryCapacityKwh = battKwh,
+                            currentSocPct = curSoc,
+                            historicalRouteKwh = matchingHist?.avgKwh,
+                            historicalRouteSamples = matchingHist?.tripCount ?: 0,
+                            trafficOverrideHeavy = simHeavyTraffic,
+                        ),
+                    )
+                }
+                val fromLabel = currentPlace?.label ?: stringResource(R.string.range_pred_current_loc_short)
+                PredictionResultBox(
+                    title = "$fromLabel → ${sp.destName}",
+                    meta = stringResource(
+                        R.string.range_pred_route_meta_fmt,
+                        sp.distKm,
+                        (sp.durationSec / 60L).toInt().coerceAtLeast(1),
+                        sp.elevGainM.roundToInt(),
+                        sp.elevLossM.roundToInt(),
+                        sp.ambientTempC,
+                    ),
+                    pred = spotPred,
+                    onOpenInMaps = {
+                        com.openzeekr.app.ui.openCarInGoogleMaps(ctx, sp.destLat, sp.destLon, sp.destName)
+                    },
+                )
+            }
+        }
+
         // 4) Frequent A -> B Route Quick Estimator
         if (routes.isNotEmpty()) {
             if (Brand.isStudio) StudioDivider()
@@ -390,7 +574,7 @@ fun RangePredictorSection(
             )
         }
 
-        // 5) Collapsible Any-Destination Estimator (Search or Share from Maps/Waze)
+        // 5) Collapsible Any-Destination Estimator (Search or Share from Google Maps)
         PersistentCollapsibleDrawer(
             storageKey = UiCollapseStore.KEY_TRACK_RANGE_ESTIMATOR,
             title = stringResource(R.string.range_pred_custom_drawer_title),
@@ -467,8 +651,8 @@ fun RangePredictorSection(
             }
         }
 
-        // 5b) Collapsible Frequent Spots Manager (rename & customize radius 100m-1500m)
-        if (places.isNotEmpty()) {
+        // 5b) Collapsible Frequent Spots Manager (rename, resize 100m-1500m, or hide without deleting trips)
+        if (places.isNotEmpty() || hiddenSpots.isNotEmpty()) {
             PersistentCollapsibleDrawer(
                 storageKey = UiCollapseStore.KEY_TRACK_FREQ_SPOTS,
                 title = stringResource(R.string.range_pred_spots_drawer_title),
@@ -491,8 +675,8 @@ fun RangePredictorSection(
                             .background(Brand.surface2)
                             .border(0.7.dp, Brand.cardBorder, shape)
                             .clickable { editingSpot = place }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -519,6 +703,57 @@ fun RangePredictorSection(
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Brand.accent,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    FrequentPlacesEngine.hideSpot(ctx, place)
+                                    if (selectedSpotId == place.id) {
+                                        selectedSpotId = null
+                                        spotRouteProfile = null
+                                        spotRouteError = null
+                                    }
+                                    spotsRevision++
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.range_pred_spot_hide_cd),
+                                tint = Brand.muted,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+                if (hiddenSpots.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.range_pred_spots_hidden_count_fmt, hiddenSpots.size),
+                            fontSize = 11.sp,
+                            color = Brand.muted,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = stringResource(R.string.range_pred_spots_restore_btn),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Brand.accent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    FrequentPlacesEngine.restoreAllHiddenSpots(ctx)
+                                    spotsRevision++
+                                }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
                 }
@@ -661,26 +896,37 @@ private fun FilterPillChip(
     label: String,
     selected: Boolean,
     activeColor: Color,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(18.dp)
     Box(
         modifier = Modifier
             .clip(shape)
-            .background(if (selected) activeColor.copy(alpha = 0.18f) else Brand.surface2)
+            .background(
+                when {
+                    !enabled -> Brand.surface2.copy(alpha = 0.55f)
+                    selected -> activeColor.copy(alpha = 0.18f)
+                    else -> Brand.surface2
+                },
+            )
             .border(
-                width = if (selected) 1.dp else 0.7.dp,
-                color = if (selected) activeColor else Brand.cardBorder,
+                width = if (selected && enabled) 1.dp else 0.7.dp,
+                color = if (selected && enabled) activeColor else Brand.cardBorder,
                 shape = shape,
             )
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 5.dp),
     ) {
         Text(
             text = label,
             fontSize = 11.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) activeColor else Brand.muted,
+            fontWeight = if (selected && enabled) FontWeight.SemiBold else FontWeight.Medium,
+            color = when {
+                !enabled -> Brand.muted.copy(alpha = 0.65f)
+                selected -> activeColor
+                else -> Brand.muted
+            },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
