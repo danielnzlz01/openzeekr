@@ -168,6 +168,7 @@ internal class ResolvedLocationContext(
     val distanceFromYou: String?,
     val zoneOverlay: CarMapZoneOverlay?,
     val trailPoints: List<Pair<Double, Double>>,
+    val fitTrailToken: Int,
     val showingLastDrive: Boolean,
     val loadingLastDrive: Boolean,
     val spotMemo: ParkingSpotMemo,
@@ -405,33 +406,71 @@ internal fun rememberResolvedLocationContext(
     }
 
     var loadingLastDrive by remember { mutableStateOf(false) }
+    val fitTrailToken by trailStore.fitTrailToken.collectAsState()
+    val currentParkKey = remember(effectiveParkedSinceMs, pos?.first, pos?.second) {
+        if (pos == null) null
+        else String.format(Locale.US, "%d_%.4f_%.4f", effectiveParkedSinceMs ?: 0L, pos.first, pos.second)
+    }
+
+    suspend fun fetchLatestTripTrackPoints(): List<Pair<Double, Double>> = withContext(Dispatchers.IO) {
+        val page = (deps.journey.trips(page = 1, pageSize = 1, days = 14, attempts = 3) as? CallResult.Ok)?.value
+        val latest = page?.trips?.firstOrNull()
+        val rt = latest?.reportTime
+        val tid = latest?.tripId
+        if (rt != null && tid != null) {
+            val tp = (deps.journey.trackpoints(rt, tid) as? CallResult.Ok)?.value.orEmpty()
+            tp.mapNotNull { p ->
+                val la = p.latitude
+                val lo = p.longitude
+                if (la != null && lo != null && FrequentPlacesEngine.isValidCoord(la, lo)) la to lo else null
+            }
+        } else {
+            emptyList()
+        }
+    }
+
+    // Default when parked & locked: automatically show the last drive and fit the map to the full A -> B route.
+    // Auto-switch off when the car begins driving again so the live driving breadcrumb takes over.
+    LaunchedEffect(isDriving, locked, currentParkKey) {
+        if (isDriving) {
+            if (showingLastDrive) {
+                trailStore.setShowingLastDrive(false)
+            }
+            return@LaunchedEffect
+        }
+        val parkKey = currentParkKey ?: return@LaunchedEffect
+        if (locked != true || trailStore.isLastDriveDismissedFor(parkKey)) return@LaunchedEffect
+        if (trailStore.isLastDriveLoadedFor(parkKey)) {
+            if (!showingLastDrive) {
+                trailStore.setShowingLastDrive(true, parkKey = parkKey, userInitiated = false)
+            }
+            return@LaunchedEffect
+        }
+        if (loadingLastDrive) return@LaunchedEffect
+        loadingLastDrive = true
+        val points = fetchLatestTripTrackPoints()
+        loadingLastDrive = false
+        if (points.size >= 2) {
+            trailStore.setLastDriveTrack(points, parkKey = parkKey)
+            if (!trailStore.isLastDriveDismissedFor(parkKey)) {
+                trailStore.setShowingLastDrive(true, parkKey = parkKey, userInitiated = false)
+            }
+        }
+    }
 
     val onToggleLastDrive: () -> Unit = {
         if (showingLastDrive) {
-            trailStore.setShowingLastDrive(false)
+            trailStore.setShowingLastDrive(false, parkKey = currentParkKey, userInitiated = true)
         } else if (lastDriveTrack.size >= 2) {
-            trailStore.setShowingLastDrive(true)
+            trailStore.setShowingLastDrive(true, parkKey = currentParkKey, userInitiated = true)
         } else if (!loadingLastDrive) {
             loadingLastDrive = true
             scope.launch {
-                val points = withContext(Dispatchers.IO) {
-                    val page = (deps.journey.trips(page = 1, pageSize = 1, days = 14, attempts = 3) as? CallResult.Ok)?.value
-                    val latest = page?.trips?.firstOrNull()
-                    val rt = latest?.reportTime
-                    val tid = latest?.tripId
-                    if (rt != null && tid != null) {
-                        val tp = (deps.journey.trackpoints(rt, tid) as? CallResult.Ok)?.value.orEmpty()
-                        tp.mapNotNull { p ->
-                            val la = p.latitude
-                            val lo = p.longitude
-                            if (la != null && lo != null && FrequentPlacesEngine.isValidCoord(la, lo)) la to lo else null
-                        }
-                    } else emptyList()
-                }
+                val points = fetchLatestTripTrackPoints()
                 loadingLastDrive = false
                 if (points.size >= 2) {
-                    trailStore.setLastDriveTrack(points)
-                    trailStore.setShowingLastDrive(true)
+                    trailStore.setLastDriveTrack(points, parkKey = currentParkKey)
+                    trailStore.setShowingLastDrive(true, parkKey = currentParkKey, userInitiated = true)
                 } else {
                     snackbar(ctx.getString(R.string.location_map_last_drive_empty))
                 }
@@ -613,6 +652,7 @@ internal fun rememberResolvedLocationContext(
         distanceFromYou = distanceText,
         zoneOverlay = zoneOverlay,
         trailPoints = activeTrailPoints,
+        fitTrailToken = fitTrailToken,
         showingLastDrive = showingLastDrive,
         loadingLastDrive = loadingLastDrive,
         spotMemo = spotMemo,
@@ -769,6 +809,7 @@ fun ParkingScreen(
                 distanceFromYou = loc.distanceFromYou,
                 zoneOverlay = loc.zoneOverlay,
                 trailPoints = loc.trailPoints,
+                fitTrailToken = loc.fitTrailToken,
                 showingLastDrive = loc.showingLastDrive,
                 loadingLastDrive = loc.loadingLastDrive,
                 spotMemo = loc.spotMemo,

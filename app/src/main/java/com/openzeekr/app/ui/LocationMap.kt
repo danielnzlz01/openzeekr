@@ -169,6 +169,7 @@ fun CarMap(
     style: CarMapStyle = CarMapStyle.LIBERTY,
     recenterToken: Int = 0,
     fitBothToken: Int = 0,
+    fitTrailToken: Int = 0,
     zoneOverlay: CarMapZoneOverlay? = null,
     carHeadingDeg: Int? = null,
     carMarkerBitmap: ImageBitmap? = null,
@@ -187,6 +188,7 @@ fun CarMap(
     var lastCenteredPos by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var lastRecenterToken by remember { mutableIntStateOf(recenterToken) }
     var lastFitBothToken by remember { mutableIntStateOf(fitBothToken) }
+    var lastFitTrailToken by remember { mutableIntStateOf(-1) }
     var lastPreviewPos by remember { mutableStateOf<Pair<Double, Double>?>(null) }
 
     var pinScreenPx by remember { mutableStateOf<Offset?>(null) }
@@ -250,6 +252,35 @@ fun CarMap(
         } else emptyList()
     }
 
+    fun fitTrailBounds(map: MapLibreMap, points: List<Pair<Double, Double>>, carPos: Pair<Double, Double>?, animate: Boolean) {
+        val allPts = if (carPos != null) points + carPos else points
+        var minLat = Double.POSITIVE_INFINITY
+        var maxLat = Double.NEGATIVE_INFINITY
+        var minLon = Double.POSITIVE_INFINITY
+        var maxLon = Double.NEGATIVE_INFINITY
+        val builder = LatLngBounds.Builder()
+        for ((pLat, pLon) in allPts) {
+            builder.include(LatLng(pLat, pLon))
+            if (pLat < minLat) minLat = pLat
+            if (pLat > maxLat) maxLat = pLat
+            if (pLon < minLon) minLon = pLon
+            if (pLon > maxLon) maxLon = pLon
+        }
+        val spanM = FrequentPlacesEngine.distanceMeters(minLat, minLon, maxLat, maxLon)
+        if (spanM < 35.0) {
+            val c = carPos ?: points.last()
+            val target = CameraUpdateFactory.newLatLngZoom(LatLng(c.first, c.second), 16.0)
+            if (animate) map.animateCamera(target, 350) else map.moveCamera(target)
+        } else {
+            val padPx = with(density) { 52.dp.roundToPx() }
+            val padRightPx = with(density) { 86.dp.roundToPx() }
+            runCatching {
+                val update = CameraUpdateFactory.newLatLngBounds(builder.build(), padPx, padPx, padRightPx, padPx)
+                if (animate) map.animateCamera(update, 420) else map.moveCamera(update)
+            }
+        }
+    }
+
     DisposableEffect(Unit) {
         mapView.onStart(); mapView.onResume()
         onDispose { mapView.onPause(); mapView.onStop(); mapView.onDestroy() }
@@ -276,13 +307,15 @@ fun CarMap(
         }
     }
 
-    LaunchedEffect(lat, lng, interactive, recenterToken, fitBothToken, zoneOverlay, phonePos, trailPoints, previewStopPos, mapRef) {
+    LaunchedEffect(lat, lng, interactive, recenterToken, fitBothToken, fitTrailToken, zoneOverlay, phonePos, trailPoints, previewStopPos, mapRef) {
         val map = mapRef ?: return@LaunchedEffect
         val pos = if (lat != null && lng != null) lat to lng else null
         val forceRecenter = recenterToken != lastRecenterToken
         if (forceRecenter) lastRecenterToken = recenterToken
         val forceFitBoth = fitBothToken != lastFitBothToken
         if (forceFitBoth) lastFitBothToken = fitBothToken
+        val forceFitTrail = fitTrailToken > 0 && fitTrailToken != lastFitTrailToken && trailPoints.size >= 2
+        if (forceFitTrail) lastFitTrailToken = fitTrailToken
 
         if (previewStopPos != null && previewStopPos != lastPreviewPos) {
             lastPreviewPos = previewStopPos
@@ -304,6 +337,9 @@ fun CarMap(
                 val padPx = with(density) { 56.dp.roundToPx() }
                 runCatching { map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, padPx), 400) }
             }
+        } else if (forceFitTrail && previewStopPos == null) {
+            fitTrailBounds(map, trailPoints, pos, animate = lastCenteredPos != null)
+            if (pos != null) lastCenteredPos = pos
         } else if (pos != null && previewStopPos == null && (!interactive || lastCenteredPos == null || forceRecenter)) {
             val target = CameraUpdateFactory.newLatLngZoom(LatLng(pos.first, pos.second), 15.6)
             if (forceRecenter && lastCenteredPos != null) {
@@ -326,9 +362,17 @@ fun CarMap(
                     map.setStyle(style.styleUrl)
                     map.addOnCameraMoveListener { updateProjection(map) }
                     map.addOnCameraIdleListener { updateProjection(map) }
-                    if (lat != null && lng != null) {
-                        map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), 15.6))
-                        lastCenteredPos = lat to lng
+                    val curLat = latestLat.value
+                    val curLng = latestLng.value
+                    val curPos = if (curLat != null && curLng != null) curLat to curLng else null
+                    val curTrail = latestTrail.value
+                    if (fitTrailToken > 0 && curTrail.size >= 2) {
+                        fitTrailBounds(map, curTrail, curPos, animate = false)
+                        lastFitTrailToken = fitTrailToken
+                        if (curPos != null) lastCenteredPos = curPos
+                    } else if (curPos != null) {
+                        map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(curPos.first, curPos.second), 15.6))
+                        lastCenteredPos = curPos
                     }
                     updateProjection(map)
                 }
@@ -518,9 +562,9 @@ internal fun CarMapOverlayControls(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(18.dp))
-                    .background(if (showingLastDrive) Brand.accent.copy(alpha = 0.22f) else Brand.surface.copy(alpha = 0.90f))
+                    .background(Brand.surface.copy(alpha = 0.92f))
                     .border(
-                        width = if (showingLastDrive) 1.dp else 0.8.dp,
+                        width = if (showingLastDrive) 1.2.dp else 0.8.dp,
                         color = if (showingLastDrive) Brand.accent else Brand.cardBorder,
                         shape = RoundedCornerShape(18.dp),
                     )
@@ -1189,6 +1233,7 @@ fun CarLocationSection(
                 style = mapStyle,
                 recenterToken = recenterToken,
                 fitBothToken = fitBothToken,
+                fitTrailToken = locState.fitTrailToken,
                 zoneOverlay = locState.zoneOverlay,
                 carHeadingDeg = locState.headingDeg,
                 carMarkerBitmap = locState.carMarkerBitmap,
