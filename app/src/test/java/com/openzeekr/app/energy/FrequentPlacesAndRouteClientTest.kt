@@ -342,9 +342,14 @@ class FrequentPlacesAndRouteClientTest {
         val northBearing = com.openzeekr.app.ui.initialBearingDeg(19.43, -99.13, 19.44, -99.13)
         assertEquals("↑ N", com.openzeekr.app.ui.formatCompassBearing(northBearing))
 
-        // Hero3d heading mapper (90° East -> frame 0; 270° West -> half-turn)
+        // Hero3d heading mapper (CCW turntable: 90° East -> 0, 0° North -> 9, 270° West -> 18, 180° South -> 27)
         assertEquals(0, com.openzeekr.app.ui.headingToHero3dSpinIndex(90, 36))
+        assertEquals(9, com.openzeekr.app.ui.headingToHero3dSpinIndex(0, 36))
         assertEquals(18, com.openzeekr.app.ui.headingToHero3dSpinIndex(270, 36))
+        assertEquals(27, com.openzeekr.app.ui.headingToHero3dSpinIndex(180, 36))
+        assertFalse(com.openzeekr.app.ui.shouldMirrorSideSpriteWest(90))
+        assertTrue(com.openzeekr.app.ui.shouldMirrorSideSpriteWest(270))
+        assertTrue(com.openzeekr.app.ui.shouldMirrorSideSpriteWest(315))
 
         // BT park_photo command & reply parser
         val cmd = com.openzeekr.app.carbridge.CarBtBridgeClient.buildParkPhotoCommand("pp_1", force = true, nowSec = 1733000100L)
@@ -366,4 +371,68 @@ class FrequentPlacesAndRouteClientTest {
         assertEquals(19.4326, parsed.lat!!, 0.0001)
         assertTrue(parsed.cached)
     }
+
+    @Test
+    fun liveDriveTrailReducerPreservesBreadcrumbsOriginAndBearing() {
+        val t0 = 1_733_100_000_000L
+        // 1) Parked at Home -> stores lastParked anchor
+        val parked = com.openzeekr.app.ui.LiveDriveTrailStore.reduceSnapshot(
+            prev = com.openzeekr.app.ui.LiveDriveTrailState(),
+            lat = 19.3853,
+            lng = -99.1750,
+            isDriving = false,
+            locked = true,
+            parkedSinceMs = t0 - 3_600_000L,
+            nowMs = t0,
+        )
+        assertFalse(parked.active)
+        assertEquals(19.3853, parked.lastParkedLat!!, 0.0001)
+        assertEquals(-99.1750, parked.lastParkedLng!!, 0.0001)
+
+        // 2) Starts driving West (~750 m west of Home) -> seeds origin = Home, trail has 2 points, bearing ~270°
+        val driving1 = com.openzeekr.app.ui.LiveDriveTrailStore.reduceSnapshot(
+            prev = parked,
+            lat = 19.3853,
+            lng = -99.1822,
+            isDriving = true,
+            locked = false,
+            parkedSinceMs = null,
+            nowMs = t0 + 60_000L,
+        )
+        assertTrue(driving1.active)
+        assertEquals(t0 + 60_000L, driving1.driveStartedAtMs)
+        assertEquals(19.3853, driving1.originPos!!.first, 0.0001)
+        assertEquals(-99.1750, driving1.originPos!!.second, 0.0001)
+        assertEquals(2, driving1.points.size)
+        assertTrue(driving1.lastBearingDeg in 265..275)
+
+        // 3) Brief red light stop (unlocked, 30s) -> keeps trail & origin intact!
+        val redLight = com.openzeekr.app.ui.LiveDriveTrailStore.reduceSnapshot(
+            prev = driving1,
+            lat = 19.3853,
+            lng = -99.1822,
+            isDriving = false,
+            locked = false,
+            parkedSinceMs = null,
+            nowMs = t0 + 90_000L,
+        )
+        assertTrue(redLight.active)
+        assertEquals(2, redLight.points.size)
+
+        // 4) Genuine locked park -> clears active trail, saves new parked spot, keeps last bearing
+        val parkedNew = com.openzeekr.app.ui.LiveDriveTrailStore.reduceSnapshot(
+            prev = redLight,
+            lat = 19.3853,
+            lng = -99.1850,
+            isDriving = false,
+            locked = true,
+            parkedSinceMs = t0 + 300_000L,
+            nowMs = t0 + 305_000L,
+        )
+        assertFalse(parkedNew.active)
+        assertTrue(parkedNew.points.isEmpty())
+        assertEquals(-99.1850, parkedNew.lastParkedLng!!, 0.0001)
+        assertTrue(parkedNew.lastBearingDeg in 265..275)
+    }
 }
+

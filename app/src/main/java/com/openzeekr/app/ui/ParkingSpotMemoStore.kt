@@ -277,11 +277,298 @@ internal fun formatCompassBearing(bearingDeg: Double): String {
 
 /**
  * Maps a compass heading (`0° = North, 90° = East, 180° = South, 270° = West`) into a `Hero3d`
- * 360° turntable frame index (`0 until spinCount`). Home frame 0 faces roughly right/front-3/4 (East-ish).
+ * 360° turntable frame index (`0 until spinCount`).
+ *
+ * Home frame `0` shows the car's right flank with its nose pointing RIGHT (`90° = East`).
+ * Dragging right increases `spinDeg`, which rotates the car counter-clockwise when viewed from above
+ * (`90° East -> 0° North -> 270° West -> 180° South`). Therefore `spinDeg = (90 - headingDeg) mod 360`.
  */
 internal fun headingToHero3dSpinIndex(headingDeg: Int, spinCount: Int): Int {
     if (spinCount <= 1) return 0
-    // Offset by -90° so 90° (East) aligns with the home hero angle (facing right/east).
-    val relDeg = (((headingDeg - 90) % 360) + 360) % 360
-    return ((relDeg / 360.0) * spinCount).roundToInt() % spinCount
+    val spinDeg = (((90 - headingDeg) % 360) + 360) % 360
+    return ((spinDeg / 360.0) * spinCount).roundToInt() % spinCount
 }
+
+/** True when a right-facing side-profile sprite should be horizontally flipped to face West/left. */
+internal fun shouldMirrorSideSpriteWest(headingDeg: Int?): Boolean {
+    if (headingDeg == null) return false
+    val norm = ((headingDeg % 360) + 360) % 360
+    return norm in 181..359
+}
+
+/**
+ * Persistent live driving breadcrumb + origin + last movement bearing, shared across tab switches
+ * and background cloud status polls so switching tabs never erases the current drive's trail.
+ */
+data class LiveDriveTrailState(
+    val active: Boolean = false,
+    val driveStartedAtMs: Long = 0L,
+    val originLat: Double? = null,
+    val originLng: Double? = null,
+    val points: List<Pair<Double, Double>> = emptyList(),
+    val lastBearingDeg: Int? = null,
+    val lastParkedLat: Double? = null,
+    val lastParkedLng: Double? = null,
+    val lastParkedAtMs: Long = 0L,
+    val stationarySinceMs: Long = 0L,
+) {
+    val originPos: Pair<Double, Double>?
+        get() = if (originLat != null && originLng != null && FrequentPlacesEngine.isValidCoord(originLat, originLng)) {
+            originLat to originLng
+        } else {
+            points.firstOrNull()
+        }
+}
+
+class LiveDriveTrailStore private constructor(private val context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val _state = MutableStateFlow(loadFromPrefs())
+    val state: StateFlow<LiveDriveTrailState> = _state.asStateFlow()
+
+    // In-memory UI state for the "Last drive" cloud trackpoints toggle so tab switches preserve it too.
+    private val _showingLastDrive = MutableStateFlow(false)
+    val showingLastDrive: StateFlow<Boolean> = _showingLastDrive.asStateFlow()
+
+    private val _lastDriveTrack = MutableStateFlow<List<Pair<Double, Double>>>(emptyList())
+    val lastDriveTrack: StateFlow<List<Pair<Double, Double>>> = _lastDriveTrack.asStateFlow()
+
+    fun setShowingLastDrive(showing: Boolean) {
+        _showingLastDrive.value = showing
+    }
+
+    fun setLastDriveTrack(points: List<Pair<Double, Double>>) {
+        _lastDriveTrack.value = points
+    }
+
+    @Synchronized
+    fun onVehicleSnapshot(
+        lat: Double?,
+        lng: Double?,
+        isDriving: Boolean,
+        locked: Boolean?,
+        parkedSinceMs: Long?,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val prev = _state.value
+        val next = reduceSnapshot(
+            prev = prev,
+            lat = lat,
+            lng = lng,
+            isDriving = isDriving,
+            locked = locked,
+            parkedSinceMs = parkedSinceMs,
+            nowMs = nowMs,
+        )
+        if (next != prev) {
+            _state.value = next
+            saveToPrefs(next)
+        }
+    }
+
+    private fun loadFromPrefs(): LiveDriveTrailState {
+        val rawPts = prefs.getString(K_POINTS, "").orEmpty()
+        val pts = if (rawPts.isBlank()) {
+            emptyList()
+        } else {
+            rawPts.split(';').mapNotNull { entry ->
+                val parts = entry.split(',')
+                if (parts.size != 2) return@mapNotNull null
+                val la = parts[0].toDoubleOrNull() ?: return@mapNotNull null
+                val lo = parts[1].toDoubleOrNull() ?: return@mapNotNull null
+                if (FrequentPlacesEngine.isValidCoord(la, lo)) la to lo else null
+            }
+        }
+        val oLat = prefs.getString(K_ORIGIN_LAT, null)?.toDoubleOrNull()
+        val oLng = prefs.getString(K_ORIGIN_LNG, null)?.toDoubleOrNull()
+        val pLat = prefs.getString(K_PARKED_LAT, null)?.toDoubleOrNull()
+        val pLng = prefs.getString(K_PARKED_LNG, null)?.toDoubleOrNull()
+        val bearing = prefs.getInt(K_BEARING, -1).takeIf { it in 0..359 }
+        return LiveDriveTrailState(
+            active = prefs.getBoolean(K_ACTIVE, false),
+            driveStartedAtMs = prefs.getLong(K_STARTED_AT, 0L),
+            originLat = oLat,
+            originLng = oLng,
+            points = pts,
+            lastBearingDeg = bearing,
+            lastParkedLat = pLat,
+            lastParkedLng = pLng,
+            lastParkedAtMs = prefs.getLong(K_PARKED_AT, 0L),
+            stationarySinceMs = prefs.getLong(K_STATIONARY_SINCE, 0L),
+        )
+    }
+
+    private fun saveToPrefs(s: LiveDriveTrailState) {
+        val encodedPts = s.points.joinToString(";") { (la, lo) ->
+            String.format(Locale.US, "%.6f,%.6f", la, lo)
+        }
+        prefs.edit().apply {
+            putBoolean(K_ACTIVE, s.active)
+            putLong(K_STARTED_AT, s.driveStartedAtMs)
+            if (s.originLat != null && s.originLng != null) {
+                putString(K_ORIGIN_LAT, s.originLat.toString())
+                putString(K_ORIGIN_LNG, s.originLng.toString())
+            } else {
+                remove(K_ORIGIN_LAT)
+                remove(K_ORIGIN_LNG)
+            }
+            putString(K_POINTS, encodedPts)
+            putInt(K_BEARING, s.lastBearingDeg ?: -1)
+            if (s.lastParkedLat != null && s.lastParkedLng != null) {
+                putString(K_PARKED_LAT, s.lastParkedLat.toString())
+                putString(K_PARKED_LNG, s.lastParkedLng.toString())
+            }
+            putLong(K_PARKED_AT, s.lastParkedAtMs)
+            putLong(K_STATIONARY_SINCE, s.stationarySinceMs)
+        }.apply()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "oz_live_drive_trail"
+        private const val K_ACTIVE = "active"
+        private const val K_STARTED_AT = "started_at"
+        private const val K_ORIGIN_LAT = "origin_lat"
+        private const val K_ORIGIN_LNG = "origin_lng"
+        private const val K_POINTS = "points"
+        private const val K_BEARING = "bearing"
+        private const val K_PARKED_LAT = "parked_lat"
+        private const val K_PARKED_LNG = "parked_lng"
+        private const val K_PARKED_AT = "parked_at"
+        private const val K_STATIONARY_SINCE = "stationary_since"
+
+        internal const val MIN_POINT_STEP_M = 15.0
+        internal const val MIN_BEARING_STEP_M = 12.0
+        internal const val MAX_TRAIL_POINTS = 150
+        internal const val RED_LIGHT_GRACE_MS = 3 * 60_000L
+
+        @Volatile
+        private var instance: LiveDriveTrailStore? = null
+
+        fun get(context: Context): LiveDriveTrailStore =
+            instance ?: synchronized(this) {
+                instance ?: LiveDriveTrailStore(context.applicationContext).also { instance = it }
+            }
+
+        /** Pure state reducer for [LiveDriveTrailStore] (unit-testable on JVM). */
+        internal fun reduceSnapshot(
+            prev: LiveDriveTrailState,
+            lat: Double?,
+            lng: Double?,
+            isDriving: Boolean,
+            locked: Boolean?,
+            parkedSinceMs: Long?,
+            nowMs: Long,
+        ): LiveDriveTrailState {
+            val validPos = if (lat != null && lng != null && FrequentPlacesEngine.isValidCoord(lat, lng)) {
+                lat to lng
+            } else {
+                null
+            }
+
+            if (isDriving) {
+                if (!prev.active) {
+                    // Starting a fresh drive session: prefer last known parked coordinates as true origin!
+                    val parkedOrigin = if (prev.lastParkedLat != null && prev.lastParkedLng != null &&
+                        FrequentPlacesEngine.isValidCoord(prev.lastParkedLat, prev.lastParkedLng)
+                    ) {
+                        prev.lastParkedLat to prev.lastParkedLng
+                    } else {
+                        null
+                    }
+                    val origin = parkedOrigin ?: validPos
+                    val seedPoints = buildList {
+                        if (parkedOrigin != null) add(parkedOrigin)
+                        if (validPos != null && (parkedOrigin == null ||
+                                FrequentPlacesEngine.distanceMeters(parkedOrigin.first, parkedOrigin.second, validPos.first, validPos.second) >= MIN_POINT_STEP_M)
+                        ) {
+                            add(validPos)
+                        }
+                    }
+                    val bearing = if (seedPoints.size >= 2) {
+                        val a = seedPoints[seedPoints.size - 2]
+                        val b = seedPoints.last()
+                        if (FrequentPlacesEngine.distanceMeters(a.first, a.second, b.first, b.second) >= MIN_BEARING_STEP_M) {
+                            initialBearingDeg(a.first, a.second, b.first, b.second).roundToInt() % 360
+                        } else prev.lastBearingDeg
+                    } else prev.lastBearingDeg
+                    return prev.copy(
+                        active = true,
+                        driveStartedAtMs = nowMs,
+                        originLat = origin?.first,
+                        originLng = origin?.second,
+                        points = seedPoints,
+                        lastBearingDeg = bearing,
+                        stationarySinceMs = 0L,
+                    )
+                }
+
+                // Continuing an active drive: append point & refresh bearing when car moved >= 15 m.
+                if (validPos == null) {
+                    return if (prev.stationarySinceMs != 0L) prev.copy(stationarySinceMs = 0L) else prev
+                }
+                val last = prev.points.lastOrNull()
+                if (last == null) {
+                    return prev.copy(
+                        originLat = prev.originLat ?: validPos.first,
+                        originLng = prev.originLng ?: validPos.second,
+                        points = listOf(validPos),
+                        stationarySinceMs = 0L,
+                    )
+                }
+                val stepM = FrequentPlacesEngine.distanceMeters(last.first, last.second, validPos.first, validPos.second)
+                if (stepM < MIN_POINT_STEP_M) {
+                    return if (prev.stationarySinceMs != 0L) prev.copy(stationarySinceMs = 0L) else prev
+                }
+                val nextPoints = (prev.points + validPos).takeLast(MAX_TRAIL_POINTS)
+                val nextBearing = if (stepM >= MIN_BEARING_STEP_M) {
+                    initialBearingDeg(last.first, last.second, validPos.first, validPos.second).roundToInt() % 360
+                } else {
+                    prev.lastBearingDeg
+                }
+                return prev.copy(
+                    points = nextPoints,
+                    lastBearingDeg = nextBearing,
+                    stationarySinceMs = 0L,
+                )
+            }
+
+            // Not currently flagged as driving: distinguish brief red-light stops from genuine parking.
+            if (prev.active) {
+                val parkedAfterStart = parkedSinceMs != null && parkedSinceMs > 0L &&
+                    prev.driveStartedAtMs > 0L && parkedSinceMs >= prev.driveStartedAtMs - 60_000L
+                val stationaryStart = if (prev.stationarySinceMs > 0L) prev.stationarySinceMs else nowMs
+                val settledStationary = (nowMs - stationaryStart) >= RED_LIGHT_GRACE_MS
+                val genuinelyParked = locked == true || parkedAfterStart || settledStationary
+                if (!genuinelyParked) {
+                    // Brief stop (e.g., red light): keep trail & origin alive!
+                    return prev.copy(stationarySinceMs = stationaryStart)
+                }
+                return prev.copy(
+                    active = false,
+                    driveStartedAtMs = 0L,
+                    originLat = null,
+                    originLng = null,
+                    points = emptyList(),
+                    lastParkedLat = validPos?.first ?: prev.lastParkedLat,
+                    lastParkedLng = validPos?.second ?: prev.lastParkedLng,
+                    lastParkedAtMs = parkedSinceMs?.takeIf { it > 0L } ?: nowMs,
+                    stationarySinceMs = 0L,
+                )
+            }
+
+            // Already parked: keep lastParkedLat/Lng updated so the next drive knows where it started!
+            if (validPos != null) {
+                val movedFar = prev.lastParkedLat == null || prev.lastParkedLng == null ||
+                    FrequentPlacesEngine.distanceMeters(prev.lastParkedLat, prev.lastParkedLng, validPos.first, validPos.second) >= 25.0
+                if (movedFar || (parkedSinceMs != null && parkedSinceMs > 0L && parkedSinceMs != prev.lastParkedAtMs)) {
+                    return prev.copy(
+                        lastParkedLat = validPos.first,
+                        lastParkedLng = validPos.second,
+                        lastParkedAtMs = parkedSinceMs?.takeIf { it > 0L } ?: prev.lastParkedAtMs.takeIf { it > 0L } ?: nowMs,
+                    )
+                }
+            }
+            return prev
+        }
+    }
+}
+

@@ -113,6 +113,10 @@ internal class StudioLocationState(
     val refreshing: Boolean,
     val drivingStatus: String?,
     val drivingStatusActive: Boolean,
+    val driveOriginLabel: String?,
+    val drivingSinceLabel: String?,
+    val hasDriveOrigin: Boolean,
+    val parkedSinceLabel: String?,
     val zoneLabel: String?,
     val zoneIsTrusted: Boolean,
     val weatherLabel: String?,
@@ -142,6 +146,7 @@ internal fun StudioLocationPage(
     onRefresh: () -> Unit,
     onNavigate: () -> Unit,
     onOpenInMaps: () -> Unit,
+    onOpenDriveOriginInMaps: () -> Unit,
     onFindCar: () -> Unit,
     onToggleWatchSpot: () -> Unit,
     onShareLocation: () -> Unit,
@@ -209,6 +214,7 @@ internal fun StudioLocationPage(
                 placeDetail = placeDetail,
                 onNavigate = onNavigate,
                 onOpenInMaps = onOpenInMaps,
+                onOpenDriveOriginInMaps = onOpenDriveOriginInMaps,
                 onFindCar = onFindCar,
                 onToggleWatchSpot = onToggleWatchSpot,
                 onShareLocation = onShareLocation,
@@ -264,6 +270,7 @@ private fun LocationCard(
     placeDetail: String?,
     onNavigate: () -> Unit,
     onOpenInMaps: () -> Unit,
+    onOpenDriveOriginInMaps: () -> Unit,
     onFindCar: () -> Unit,
     onToggleWatchSpot: () -> Unit,
     onShareLocation: () -> Unit,
@@ -430,6 +437,16 @@ private fun LocationCard(
                     },
                 )
             }
+
+            LocationDriveOrParkSummaryRow(
+                isDriving = s.drivingStatusActive,
+                driveOriginLabel = s.driveOriginLabel,
+                drivingSinceLabel = s.drivingSinceLabel,
+                hasDriveOrigin = s.hasDriveOrigin,
+                parkedSinceLabel = s.parkedSinceLabel,
+                locked = s.locked,
+                onOpenDriveOriginInMaps = onOpenDriveOriginInMaps,
+            )
 
             // Row 1: Side-by-side Navigate + Google Maps
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
