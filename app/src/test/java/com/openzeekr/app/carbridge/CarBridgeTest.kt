@@ -954,4 +954,38 @@ class CarBridgeTest {
         assertNull(CarBtBridgeClient.parseDiagJsonReply(okReply.copy(binary = ByteArray(0))))
         assertNull(CarBtBridgeClient.parseDiagJsonReply(okReply.copy(binary = "not json".toByteArray())))
     }
+
+    @Test
+    fun btBridgeClient_chunkedLargeFrameAndActiveCloseTimeoutUnblockBlockingRead() {
+        // Large 130 KB binary payload spans >8 16 KB chunks cleanly
+        val largeBin = ByteArray(130 * 1024 + 33) { idx -> ((idx * 17) and 0xFF).toByte() }
+        val baos = java.io.ByteArrayOutputStream()
+        CarBtBridgeClient.writeFrame(
+            baos,
+            """{"cmd":"warn_audio","reqId":"wa_big","ts":1750000000}""",
+            largeBin,
+        )
+        val decoded = CarBtBridgeClient.readFrame(java.io.ByteArrayInputStream(baos.toByteArray()))
+        assertTrue(decoded.json.contains("wa_big"))
+        assertTrue(decoded.binary.contentEquals(largeBin))
+
+        // Active timeout closes the underlying blocking pipe/socket and returns null instead of hanging forever
+        val pipeOut = java.io.PipedOutputStream()
+        val pipeIn = java.io.PipedInputStream(pipeOut)
+        val closedByWatchdog = java.util.concurrent.atomic.AtomicBoolean(false)
+        val res = kotlinx.coroutines.runBlocking {
+            CarBtBridgeClient.runWithActiveCloseTimeout(
+                timeoutMs = 80L,
+                closeTarget = {
+                    closedByWatchdog.set(true)
+                    runCatching { pipeIn.close() }
+                    runCatching { pipeOut.close() }
+                },
+            ) {
+                CarBtBridgeClient.readFrame(pipeIn)
+            }
+        }
+        assertNull(res)
+        assertTrue(closedByWatchdog.get())
+    }
 }

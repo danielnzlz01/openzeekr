@@ -103,6 +103,7 @@ fun UsbPhotoBrowserSheet(
     var photoLoadedOnce by remember { mutableStateOf(false) }
 
     var fetchingPhotoName by remember { mutableStateOf<String?>(null) }
+    var photoFetchJob by remember { mutableStateOf<Job?>(null) }
     var previewPhoto by remember { mutableStateOf<SentryNtfyClient.UsbPhotoEntry?>(null) }
     var previewPhotoView by remember { mutableStateOf(SnapshotView.ALL) }
     var previewPhotoQuality by remember { mutableStateOf(SnapshotQuality.STANDARD) }
@@ -137,6 +138,9 @@ fun UsbPhotoBrowserSheet(
         photoError = null
         scope.launch {
             val (res, via) = withContext(Dispatchers.IO) {
+                if (CarBtBridgeClient.isCarBtLinkActive(ctx)) {
+                    CarBtBridgeClient.resetFailureCooldown()
+                }
                 val bt = CarBtBridgeClient.requestUsbPhotoListDetailed(ctx, topic, limit = 24)
                 if (bt != null) {
                     bt to "BT"
@@ -168,6 +172,9 @@ fun UsbPhotoBrowserSheet(
         videoError = null
         scope.launch {
             val res = withContext(Dispatchers.IO) {
+                if (CarBtBridgeClient.isCarBtLinkActive(ctx)) {
+                    CarBtBridgeClient.resetFailureCooldown()
+                }
                 CarBtBridgeClient.requestUsbVideoList(ctx, topic, limit = 30)
             }
             loadingVideos = false
@@ -194,26 +201,38 @@ fun UsbPhotoBrowserSheet(
         if (fetchingPhotoName != null || reloadingPreview) return
         if (isReload) reloadingPreview = true else fetchingPhotoName = entry.name
         photoError = null
-        scope.launch {
-            val bytes = withContext(Dispatchers.IO) {
-                CarBtBridgeClient.fetchUsbPhotoBytes(ctx, topic, entry.name, quality, view)
-                    ?: SentryNtfyClient.fetchUsbPhotoBytes(serverUrl, topic, entry.name, quality, view)
-            }
-            val bmp = withContext(Dispatchers.Default) {
-                bytes?.let { b ->
-                    runCatching { BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() }.getOrNull()
+        photoFetchJob = scope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    if (CarBtBridgeClient.isCarBtLinkActive(ctx)) {
+                        CarBtBridgeClient.resetFailureCooldown()
+                    }
+                    CarBtBridgeClient.fetchUsbPhotoBytes(ctx, topic, entry.name, quality, view)
+                        ?: SentryNtfyClient.fetchUsbPhotoBytes(serverUrl, topic, entry.name, quality, view)
                 }
-            }
-            fetchingPhotoName = null
-            reloadingPreview = false
-            if (bytes != null && bmp != null) {
-                previewPhoto = entry
-                previewPhotoView = view
-                previewPhotoQuality = quality
-                previewPhotoBytes = bytes
-                previewPhotoBmp = bmp
-            } else {
-                photoError = ctx.getString(R.string.usb_browser_fetch_failed)
+                val bmp = withContext(Dispatchers.Default) {
+                    bytes?.let { b ->
+                        runCatching { BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() }.getOrNull()
+                    }
+                }
+                if (bytes != null && bmp != null) {
+                    previewPhoto = entry
+                    previewPhotoView = view
+                    previewPhotoQuality = quality
+                    previewPhotoBytes = bytes
+                    previewPhotoBmp = bmp
+                } else {
+                    val detail = CarBtBridgeClient.lastErrorDetail().takeIf { it.isNotBlank() }
+                    photoError = if (detail != null) {
+                        "${ctx.getString(R.string.usb_browser_fetch_failed)} ($detail)"
+                    } else {
+                        ctx.getString(R.string.usb_browser_fetch_failed)
+                    }
+                }
+            } finally {
+                fetchingPhotoName = null
+                reloadingPreview = false
+                photoFetchJob = null
             }
         }
     }
@@ -331,8 +350,16 @@ fun UsbPhotoBrowserSheet(
         loadPhotos()
     }
 
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            photoFetchJob?.cancel()
+            downloadJob?.cancel()
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = {
+            photoFetchJob?.cancel()
             downloadJob?.cancel()
             onDismiss()
         },
