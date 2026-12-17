@@ -175,7 +175,13 @@ fun AaDiagLogSection(
                         result.jsonBytes,
                     )
                 } else {
-                    feedback = ctx.getString(R.string.aa_diag_car_diag_bt_fail)
+                    val detail = CarBtBridgeClient.lastErrorDetail().takeIf { it.isNotBlank() }
+                    AaDiagLog.log("CarDiag", "BT diagnostics fetch failed: ${detail ?: "unknown"}")
+                    feedback = if (detail != null) {
+                        "${ctx.getString(R.string.aa_diag_car_diag_bt_fail)} ($detail)"
+                    } else {
+                        ctx.getString(R.string.aa_diag_car_diag_bt_fail)
+                    }
                 }
                 fetchingCarDiag = false
             }

@@ -850,7 +850,13 @@ private fun LogViewer() {
                 copyMsg = if (result != null) {
                     saveAndShareCarDiagnosticsJson(ctx, result.fileName, result.jsonBytes)
                 } else {
-                    ctx.getString(R.string.aa_diag_car_diag_bt_fail)
+                    val detail = com.openzeekr.app.carbridge.CarBtBridgeClient.lastErrorDetail()
+                        .takeIf { it.isNotBlank() }
+                    if (detail != null) {
+                        "${ctx.getString(R.string.aa_diag_car_diag_bt_fail)} ($detail)"
+                    } else {
+                        ctx.getString(R.string.aa_diag_car_diag_bt_fail)
+                    }
                 }
                 fetchingCarDiag = false
             }
