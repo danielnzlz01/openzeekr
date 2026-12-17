@@ -332,12 +332,40 @@ class LiveDriveTrailStore private constructor(private val context: Context) {
     private val _lastDriveTrack = MutableStateFlow<List<Pair<Double, Double>>>(emptyList())
     val lastDriveTrack: StateFlow<List<Pair<Double, Double>>> = _lastDriveTrack.asStateFlow()
 
-    fun setShowingLastDrive(showing: Boolean) {
+    private val _fitTrailToken = MutableStateFlow(0)
+    val fitTrailToken: StateFlow<Int> = _fitTrailToken.asStateFlow()
+
+    @Volatile
+    private var lastDriveLoadedParkKey: String? = null
+
+    @Volatile
+    private var userDismissedLastDriveParkKey: String? = null
+
+    fun setShowingLastDrive(showing: Boolean, parkKey: String? = null, userInitiated: Boolean = false) {
         _showingLastDrive.value = showing
+        if (userInitiated && parkKey != null) {
+            userDismissedLastDriveParkKey = if (showing) null else parkKey
+        }
+        if (showing) {
+            _fitTrailToken.value = _fitTrailToken.value + 1
+        }
     }
 
-    fun setLastDriveTrack(points: List<Pair<Double, Double>>) {
+    fun setLastDriveTrack(points: List<Pair<Double, Double>>, parkKey: String? = null) {
         _lastDriveTrack.value = points
+        if (parkKey != null) {
+            lastDriveLoadedParkKey = parkKey
+        }
+    }
+
+    fun isLastDriveLoadedFor(parkKey: String): Boolean =
+        lastDriveLoadedParkKey == parkKey && _lastDriveTrack.value.size >= 2
+
+    fun isLastDriveDismissedFor(parkKey: String): Boolean =
+        userDismissedLastDriveParkKey == parkKey
+
+    fun bumpFitTrailToken() {
+        _fitTrailToken.value = _fitTrailToken.value + 1
     }
 
     @Synchronized
