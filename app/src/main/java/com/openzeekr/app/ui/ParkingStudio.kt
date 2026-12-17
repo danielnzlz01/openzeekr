@@ -282,7 +282,6 @@ private fun LocationCard(
 ) {
     val ctx = LocalContext.current
     val known = s.lat != null && s.lng != null
-    var interactive by remember { mutableStateOf(false) }
     var mapStyle by remember { mutableStateOf(loadSavedCarMapStyle(ctx)) }
     var recenterToken by remember { mutableIntStateOf(0) }
     var fitBothToken by remember { mutableIntStateOf(0) }
@@ -361,7 +360,7 @@ private fun LocationCard(
                 lat = s.lat,
                 lng = s.lng,
                 modifier = Modifier.matchParentSize(),
-                interactive = interactive,
+                interactive = true,
                 style = mapStyle,
                 recenterToken = recenterToken,
                 fitBothToken = fitBothToken,
@@ -372,23 +371,17 @@ private fun LocationCard(
                 trailPoints = s.trailPoints,
                 previewStopPos = s.previewStop?.let { it.lat to it.lng },
             )
-            // When locked (default), absorb touches so page scrolling feels effortless; when unlocked, pass touches to MapLibre.
-            if (!interactive) {
-                Box(Modifier.matchParentSize().pointerInput(Unit) {})
-            }
             if (!known) {
                 Box(Modifier.align(Alignment.Center).size(56.dp).clip(CircleShape).background(Brand.surface), contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.LocationOff, null, tint = Brand.muted, modifier = Modifier.size(28.dp))
                 }
             }
             CarMapOverlayControls(
-                interactive = interactive,
                 style = mapStyle,
                 hasPosition = known,
                 hasPhonePosition = s.phonePos != null,
                 showingLastDrive = s.showingLastDrive,
                 loadingLastDrive = s.loadingLastDrive,
-                onToggleInteractive = { interactive = !interactive },
                 onRecenter = {
                     onClearPreviewStop()
                     recenterToken++

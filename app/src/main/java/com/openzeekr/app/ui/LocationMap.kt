@@ -165,7 +165,7 @@ fun CarMap(
     lat: Double?,
     lng: Double?,
     modifier: Modifier = Modifier,
-    interactive: Boolean = false,
+    interactive: Boolean = true,
     style: CarMapStyle = CarMapStyle.LIBERTY,
     recenterToken: Int = 0,
     fitBothToken: Int = 0,
@@ -478,17 +478,15 @@ fun CarMap(
 
 /**
  * Floating map controls overlaid in the top-right corner of [CarMap]:
- * Lock/Pan-Zoom toggle, Recenter on car, Fit Both (you + car), Last Drive trail toggle, and style switcher.
+ * Recenter on car, Fit Both (you + car), Last Drive trail toggle, and style switcher.
  */
 @Composable
 internal fun CarMapOverlayControls(
-    interactive: Boolean,
     style: CarMapStyle,
     hasPosition: Boolean,
     hasPhonePosition: Boolean = false,
     showingLastDrive: Boolean = false,
     loadingLastDrive: Boolean = false,
-    onToggleInteractive: () -> Unit,
     onRecenter: () -> Unit,
     onFitBoth: (() -> Unit)? = null,
     onToggleLastDrive: (() -> Unit)? = null,
@@ -500,15 +498,6 @@ internal fun CarMapOverlayControls(
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        MapControlCircleButton(
-            icon = if (interactive) Icons.Filled.LockOpen else Icons.Filled.Lock,
-            contentDescription = stringResource(
-                if (interactive) R.string.location_map_lock_cd else R.string.location_map_unlock_cd,
-            ),
-            tint = if (interactive) Brand.accent else Brand.text,
-            highlighted = interactive,
-            onClick = onToggleInteractive,
-        )
         if (hasPosition) {
             MapControlCircleButton(
                 icon = Icons.Filled.MyLocation,
@@ -1095,7 +1084,6 @@ fun CarLocationSection(
 ) {
     val ctx = LocalContext.current
     val locState = rememberResolvedLocationContext(deps, snackbar, onOpenRangeEstimator)
-    var interactive by remember { mutableStateOf(false) }
     var mapStyle by remember { mutableStateOf(loadSavedCarMapStyle(ctx)) }
     var recenterToken by remember { mutableIntStateOf(0) }
     var fitBothToken by remember { mutableIntStateOf(0) }
@@ -1197,7 +1185,7 @@ fun CarLocationSection(
                 lat = locState.lat,
                 lng = locState.lng,
                 modifier = Modifier.matchParentSize(),
-                interactive = interactive,
+                interactive = true,
                 style = mapStyle,
                 recenterToken = recenterToken,
                 fitBothToken = fitBothToken,
@@ -1209,13 +1197,11 @@ fun CarLocationSection(
                 previewStopPos = locState.previewStop?.let { it.lat to it.lng },
             )
             CarMapOverlayControls(
-                interactive = interactive,
                 style = mapStyle,
                 hasPosition = locState.lat != null && locState.lng != null,
                 hasPhonePosition = locState.phonePos != null,
                 showingLastDrive = locState.showingLastDrive,
                 loadingLastDrive = locState.loadingLastDrive,
-                onToggleInteractive = { interactive = !interactive },
                 onRecenter = {
                     locState.onClearPreviewStop()
                     recenterToken++
