@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
@@ -361,8 +362,14 @@ object Hero3dAssets {
     private var markerCachedBitmap: ImageBitmap? = null
 
     /**
-     * Loads a single tinted turntable frame of the vehicle matching compass [headingDeg] (`0..359`,
+     * Loads a single tinted 3D sprite of the vehicle matching compass [headingDeg] (`0..359`,
      * or `null` for home angle) for use as a directional car marker on the Location map.
+     *
+     * - When the pack includes 360° turntable frames (`spinCount > 1`), renders the exact compass
+     *   turntable angle (compositing full wheels + glass + shadow on home frame `0`).
+     * - When the pack has only the side-profile hero (`spinCount <= 1`), composites full wheels +
+     *   glass + shadow and horizontally mirrors the sprite for Westward headings (`181..359°`) so
+     *   the car always faces the direction it is driving.
      */
     internal suspend fun loadMarkerSprite(
         ctx: Context,
@@ -371,27 +378,92 @@ object Hero3dAssets {
         headingDeg: Int?,
     ): ImageBitmap? = withContext(Dispatchers.Default) {
         val pack = load(ctx, modelKey, paint) ?: return@withContext null
-        val spinIdx = if (headingDeg != null && pack.spinCount > 1) {
+        val hasTurntable = pack.spinCount > 1
+        val spinIdx = if (headingDeg != null && hasTurntable) {
             headingToHero3dSpinIndex(headingDeg, pack.spinCount)
         } else {
             0
         }
-        val mKey = "${packKey(modelKey)}|${paint.value}|$spinIdx"
+        val mirrorWest = !hasTurntable && shouldMirrorSideSpriteWest(headingDeg)
+        val mKey = "${packKey(modelKey)}|${paint.value}|$spinIdx|$mirrorWest"
         synchronized(this@Hero3dAssets) {
             if (markerCacheKey == mKey && markerCachedBitmap != null) {
                 return@withContext markerCachedBitmap
             }
         }
-        val layer = if (spinIdx == 0) {
-            pack.body
+        val rendered: ImageBitmap = if (hasTurntable && spinIdx > 0) {
+            val spinLayer = runCatching { pack.spinFrame(spinIdx) }.getOrNull()
+            if (spinLayer != null) {
+                cropAndMirrorMarker(spinLayer.bmp.asAndroidBitmap(), mirrorHorizontal = false).asImageBitmap()
+            } else {
+                renderCompositeHomeMarker(pack, mirrorHorizontal = shouldMirrorSideSpriteWest(headingDeg)).asImageBitmap()
+            }
         } else {
-            runCatching { pack.spinFrame(spinIdx) }.getOrNull() ?: pack.body
+            renderCompositeHomeMarker(pack, mirrorHorizontal = mirrorWest).asImageBitmap()
         }
         synchronized(this@Hero3dAssets) {
             markerCacheKey = mKey
-            markerCachedBitmap = layer.bmp
+            markerCachedBitmap = rendered
         }
-        layer.bmp
+        rendered
+    }
+
+    /** Composites home body + wheels + window glass + shadow so the map marker never has missing wheels. */
+    private fun renderCompositeHomeMarker(pack: H3Pack, mirrorHorizontal: Boolean): Bitmap {
+        val full = Bitmap.createBitmap(pack.w, pack.h, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(full)
+        fun drawLayer(l: H3Layer?) {
+            if (l == null) return
+            canvas.drawBitmap(l.bmp.asAndroidBitmap(), l.x.toFloat(), l.y.toFloat(), null)
+        }
+        drawLayer(pack.shadow)
+        drawLayer(pack.body)
+        for (frames in pack.wheelFrames) {
+            drawLayer(frames.firstOrNull())
+        }
+        drawLayer(pack.glass["all"]?.firstOrNull())
+        val result = cropAndMirrorMarker(full, mirrorHorizontal = mirrorHorizontal)
+        if (result !== full) full.recycle()
+        return result
+    }
+
+    /** Tightly trims transparent margins around the car and optionally flips horizontally. */
+    private fun cropAndMirrorMarker(src: Bitmap, mirrorHorizontal: Boolean): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w <= 0 || h <= 0) return src
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        var minX = w
+        var minY = h
+        var maxX = -1
+        var maxY = -1
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                if ((pixels[row + x] ushr 24) > 12) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+        val cropX = if (maxX >= minX) (minX - 4).coerceAtLeast(0) else 0
+        val cropY = if (maxY >= minY) (minY - 4).coerceAtLeast(0) else 0
+        val cropW = if (maxX >= minX) ((maxX - minX + 9).coerceAtMost(w - cropX)) else w
+        val cropH = if (maxY >= minY) ((maxY - minY + 9).coerceAtMost(h - cropY)) else h
+
+        val maxDim = 256f
+        val scale = min(1f, maxDim / max(cropW, cropH).toFloat())
+        val m = android.graphics.Matrix().apply {
+            if (mirrorHorizontal) {
+                postScale(-scale, scale)
+            } else {
+                postScale(scale, scale)
+            }
+        }
+        return Bitmap.createBitmap(src, cropX, cropY, cropW, cropH, m, true)
     }
 }
 

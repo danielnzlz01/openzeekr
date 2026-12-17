@@ -363,6 +363,17 @@ object CloudRemoteParkObserver {
         // Passively keep Parked Drain accurate (closes stale park if car started driving remotely).
         ParkedDrainWorker.onLiveStatus(appCtx, status)
 
+        // Persist live driving breadcrumbs, drive origin, and last-parked anchor across tab switches & background polls.
+        val cloudPos = status.basicVehicleStatus?.position
+        com.openzeekr.app.ui.LiveDriveTrailStore.get(appCtx).onVehicleSnapshot(
+            lat = cloudPos?.latitude,
+            lng = cloudPos?.longitude,
+            isDriving = snap.isMovingOrActive,
+            locked = snap.locked,
+            parkedSinceMs = rawParkMs.takeIf { it > 0L },
+            nowMs = nowMs,
+        )
+
         when (val act = transition.action) {
             TransitionAction.None -> Unit
 

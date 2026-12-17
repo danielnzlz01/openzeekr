@@ -397,12 +397,12 @@ fun CarMap(
             }
         }
 
-        // 5) Car Marker: tinted 3D Zeekr turntable sprite (from Hero3d) OR crisp directional car badge fallback
+        // 5) Car Marker: tinted 3D Zeekr sprite (from Hero3d) OR crisp directional car badge fallback
         if (lat != null && lng != null) {
             val projected = pinScreenPx
             if (carMarkerBitmap != null) {
-                val markerW = 58.dp
-                val markerH = 42.dp
+                val markerW = 68.dp
+                val markerH = 44.dp
                 val wPx = with(density) { markerW.toPx() }
                 val hPx = with(density) { markerH.toPx() }
                 val mod = if (projected != null) {
@@ -415,24 +415,12 @@ fun CarMap(
                 } else {
                     Modifier.align(Alignment.Center)
                 }
-                Box(
+                Image(
+                    bitmap = carMarkerBitmap,
+                    contentDescription = stringResource(R.string.map_cd_car_location),
+                    contentScale = ContentScale.Fit,
                     modifier = mod.size(markerW, markerH),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Brand.surface.copy(alpha = 0.85f))
-                            .border(1.5.dp, Brand.accent, CircleShape),
-                    )
-                    Image(
-                        bitmap = carMarkerBitmap,
-                        contentDescription = stringResource(R.string.map_cd_car_location),
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(markerW, markerH),
-                    )
-                }
+                )
             } else {
                 val badgeSize = 36.dp
                 val badgePx = with(density) { badgeSize.toPx() }
@@ -1250,6 +1238,15 @@ fun CarLocationSection(
             locState.address?.let { addr ->
                 Text(addr, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = Brand.text)
             }
+            LocationDriveOrParkSummaryRow(
+                isDriving = locState.drivingStatusActive,
+                driveOriginLabel = locState.driveOriginLabel,
+                drivingSinceLabel = locState.drivingSinceLabel,
+                hasDriveOrigin = locState.hasDriveOrigin,
+                parkedSinceLabel = locState.parkedSinceLabel,
+                locked = locState.locked,
+                onOpenDriveOriginInMaps = locState.onOpenDriveOriginInMaps,
+            )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PrimaryButton(stringResource(R.string.location_btn_navigate_short), Modifier.weight(1f), tint = Brand.good, onClick = locState.onNavigate)
                 GhostButton(stringResource(R.string.location_btn_gmaps_short), Modifier.weight(1f), tint = Brand.accent, onClick = locState.onOpenInMaps)
@@ -1293,6 +1290,130 @@ fun CarLocationSection(
     }
 
     locState.SaveZoneDialogIfOpen()
+}
+
+/**
+ * Compact status banner shown below the car's current address:
+ * - When driving: "Started drive from X · Driving since ..." with a one-tap Google Maps button for origin X.
+ * - When parked: "Parked & locked since ..." (no redundant location since it's already the car's current spot).
+ */
+@Composable
+internal fun LocationDriveOrParkSummaryRow(
+    isDriving: Boolean,
+    driveOriginLabel: String?,
+    drivingSinceLabel: String?,
+    hasDriveOrigin: Boolean,
+    parkedSinceLabel: String?,
+    locked: Boolean?,
+    onOpenDriveOriginInMaps: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (isDriving) {
+        if (driveOriginLabel == null && drivingSinceLabel == null) return
+        val shape = RoundedCornerShape(12.dp)
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(Brand.surface2)
+                .border(0.7.dp, Brand.cardBorder, shape)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(Brand.good)
+                    .border(1.5.dp, Color.White, CircleShape),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                if (driveOriginLabel != null) {
+                    Text(
+                        text = stringResource(R.string.location_started_drive_from_fmt, driveOriginLabel),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Brand.text,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (drivingSinceLabel != null) {
+                    Text(
+                        text = drivingSinceLabel,
+                        fontSize = 11.sp,
+                        color = Brand.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (hasDriveOrigin) {
+                val pillShape = RoundedCornerShape(10.dp)
+                Row(
+                    modifier = Modifier
+                        .clip(pillShape)
+                        .background(Brand.accent.copy(alpha = 0.14f))
+                        .border(0.7.dp, Brand.accent.copy(alpha = 0.35f), pillShape)
+                        .clickable(onClick = onOpenDriveOriginInMaps)
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.location_origin_maps_btn),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Brand.accent,
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.OpenInNew,
+                        contentDescription = stringResource(R.string.location_btn_gmaps_short),
+                        tint = Brand.accent,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+            }
+        }
+    } else if (parkedSinceLabel != null) {
+        val tint = when (locked) {
+            true -> Brand.good
+            false -> Brand.energy
+            null -> Brand.muted
+        }
+        val icon = when (locked) {
+            true -> Icons.Filled.Lock
+            false -> Icons.Filled.LockOpen
+            null -> Icons.Filled.DirectionsCar
+        }
+        val shape = RoundedCornerShape(12.dp)
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(Brand.surface2)
+                .border(0.7.dp, Brand.cardBorder, shape)
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = parkedSinceLabel,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = Brand.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
 
 @Composable

@@ -154,6 +154,10 @@ internal class ResolvedLocationContext(
     val refreshing: Boolean,
     val drivingStatus: String?,
     val drivingStatusActive: Boolean,
+    val driveOriginLabel: String?,
+    val drivingSinceLabel: String?,
+    val hasDriveOrigin: Boolean,
+    val parkedSinceLabel: String?,
     val zoneLabel: String?,
     val zoneIsTrusted: Boolean,
     val weatherLabel: String?,
@@ -175,6 +179,7 @@ internal class ResolvedLocationContext(
     val onRefresh: () -> Unit,
     val onNavigate: () -> Unit,
     val onOpenInMaps: () -> Unit,
+    val onOpenDriveOriginInMaps: () -> Unit,
     val onFindCar: () -> Unit,
     val onToggleWatchSpot: () -> Unit,
     val onShareLocation: () -> Unit,
@@ -205,6 +210,10 @@ internal fun rememberResolvedLocationContext(
     val valetState by remember(ctx) { ValetModeStore.get(ctx).state }.collectAsState()
     val memoStore = remember(ctx) { ParkingSpotMemoStore.get(ctx) }
     val spotMemo by memoStore.state.collectAsState()
+    val trailStore = remember(ctx) { LiveDriveTrailStore.get(ctx) }
+    val trailState by trailStore.state.collectAsState()
+    val showingLastDrive by trailStore.showingLastDrive.collectAsState()
+    val lastDriveTrack by trailStore.lastDriveTrack.collectAsState()
     val loc = rememberCarLocation(deps)
     val pos = loc.pos
     val merged = loc.merged
@@ -217,7 +226,39 @@ internal fun rememberResolvedLocationContext(
     var fetching4Cam by remember { mutableStateOf(false) }
     var previewStop by remember { mutableStateOf<RecentStopItem?>(null) }
 
-    // 3D Car turntable sprite matching live heading & car paint color (falls back gracefully if asset pack absent)
+    // Driving vs Parked status
+    val speedKmh = merged?.speedKmh?.value
+    val gear = merged?.gear?.value?.uppercase()
+    val isDriving = (speedKmh != null && speedKmh > 0) ||
+        gear in setOf("D", "R", "N") ||
+        merged?.cloudDrivingCarAppOffline == true
+    val locked = merged?.locked?.value
+    val parkedSinceMs = merged?.parkedSinceMs?.value?.takeIf { it > 0L }
+
+    // Persist live driving breadcrumbs, origin, last movement bearing, and last parked location across tab switches
+    LaunchedEffect(pos?.first, pos?.second, isDriving, locked, parkedSinceMs) {
+        trailStore.onVehicleSnapshot(
+            lat = pos?.first,
+            lng = pos?.second,
+            isDriving = isDriving,
+            locked = locked,
+            parkedSinceMs = parkedSinceMs,
+        )
+    }
+
+    // Effective car compass heading: prefer real GPS movement bearing while driving (Zeekr Cloud direction
+    // is often 0 or stale), falling back to non-zero cloud direction or last recorded movement bearing.
+    val effectiveHeadingDeg = remember(isDriving, trailState.lastBearingDeg, loc.headingDeg) {
+        val cloudNonZero = loc.headingDeg?.takeIf { it in 1..359 }
+        when {
+            isDriving && trailState.lastBearingDeg != null -> trailState.lastBearingDeg
+            cloudNonZero != null -> cloudNonZero
+            trailState.lastBearingDeg != null -> trailState.lastBearingDeg
+            else -> loc.headingDeg
+        }
+    }
+
+    // 3D Car sprite matching live heading & car paint color (full wheels + glass, West-mirror fallback)
     var vehicleInfo by remember { mutableStateOf<VehicleInfo?>(null) }
     LaunchedEffect(cfg.vin) {
         when (val r = deps.control.vehicleInfo()) {
@@ -228,9 +269,9 @@ internal fun rememberResolvedLocationContext(
     val carModel = remember(vehicleInfo) { CarCatalog.forModel(vehicleInfo?.model) }
     val carPaint = remember(vehicleInfo, carModel) { CarCatalog.colorFor(carModel, vehicleInfo?.colorName) }
     var carMarkerBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(carModel.key, carPaint.color, loc.headingDeg) {
+    LaunchedEffect(carModel.key, carPaint.color, effectiveHeadingDeg) {
         carMarkerBitmap = if (Hero3dAssets.available(ctx, carModel.key)) {
-            Hero3dAssets.loadMarkerSprite(ctx, carModel.key, carPaint.color, loc.headingDeg)
+            Hero3dAssets.loadMarkerSprite(ctx, carModel.key, carPaint.color, effectiveHeadingDeg)
         } else {
             null
         }
@@ -299,16 +340,10 @@ internal fun rememberResolvedLocationContext(
     }
     val zoneIsTrusted = enclosingTrustedZone != null
 
-    // Driving vs Parked status pill
-    val speedKmh = merged?.speedKmh?.value
-    val gear = merged?.gear?.value?.uppercase()
-    val isDriving = (speedKmh != null && speedKmh > 0) ||
-        gear in setOf("D", "R", "N") ||
-        merged?.cloudDrivingCarAppOffline == true
-    val parkedDurStr = remember(merged?.parkedSinceMs?.value, isDriving) {
-        val since = merged?.parkedSinceMs?.value
-        if (!isDriving && since != null && since > 0L) {
-            formatCompactParkedDuration((System.currentTimeMillis() - since).coerceAtLeast(0L))
+    val effectiveParkedSinceMs = parkedSinceMs ?: trailState.lastParkedAtMs.takeIf { !isDriving && it > 0L }
+    val parkedDurStr = remember(effectiveParkedSinceMs, isDriving) {
+        if (!isDriving && effectiveParkedSinceMs != null && effectiveParkedSinceMs > 0L) {
+            formatCompactParkedDuration((System.currentTimeMillis() - effectiveParkedSinceMs).coerceAtLeast(0L))
         } else {
             null
         }
@@ -322,33 +357,60 @@ internal fun rememberResolvedLocationContext(
         else -> null
     }
 
+    // Drive origin ("Started drive from X · Driving since ...") and Parked since summary ("Parked & locked since ...")
+    val driveOriginPos = if (isDriving) trailState.originPos else null
+    val driveOriginAddress = rememberCarAddress(driveOriginPos)
+    val driveOriginLabel = remember(driveOriginPos, driveOriginAddress, cfg.sentryExclusionZones, discoveredPlaces) {
+        if (driveOriginPos == null) {
+            null
+        } else {
+            val tz = BtAutoSentryLocation.findEnclosingZone(driveOriginPos.first, driveOriginPos.second, cfg.sentryExclusionZones)
+            val fp = if (tz == null) FrequentPlacesEngine.findPlaceContaining(discoveredPlaces, driveOriginPos.first, driveOriginPos.second) else null
+            tz?.name?.takeIf { it.isNotBlank() }
+                ?: fp?.label?.takeIf { it.isNotBlank() }
+                ?: driveOriginAddress?.takeIf { it.isNotBlank() }
+                ?: String.format(Locale.US, "%.4f, %.4f", driveOriginPos.first, driveOriginPos.second)
+        }
+    }
+    val drivingSinceLabel = remember(isDriving, trailState.driveStartedAtMs) {
+        val startedAt = trailState.driveStartedAtMs
+        if (!isDriving || startedAt <= 0L) {
+            null
+        } else {
+            val timeText = formatLocationTime(ctx, startedAt)
+            val elapsedMs = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
+            if (elapsedMs >= 60_000L) {
+                ctx.getString(R.string.location_driving_since_dur_fmt, timeText, formatCompactParkedDuration(elapsedMs))
+            } else {
+                ctx.getString(R.string.location_driving_since_fmt, timeText)
+            }
+        }
+    }
+    val parkedSinceLabel = remember(isDriving, effectiveParkedSinceMs, locked) {
+        if (isDriving || effectiveParkedSinceMs == null || effectiveParkedSinceMs <= 0L) {
+            null
+        } else {
+            val timeText = formatLocationTime(ctx, effectiveParkedSinceMs)
+            when (locked) {
+                true -> ctx.getString(R.string.location_parked_locked_since_fmt, timeText)
+                false -> ctx.getString(R.string.location_parked_unlocked_since_fmt, timeText)
+                null -> ctx.getString(R.string.location_parked_since_fmt, timeText)
+            }
+        }
+    }
+
     // Auto-clear parking spot memo once the car starts driving away or moves > 150 m
     LaunchedEffect(pos?.first, pos?.second, isDriving) {
         memoStore.clearIfCarMoved(pos?.first, pos?.second, isDriving)
     }
 
-    // Live driving breadcrumb trail + optional "Last drive" cloud trackpoints overlay
-    val liveBreadcrumb = remember { mutableStateListOf<Pair<Double, Double>>() }
-    LaunchedEffect(pos?.first, pos?.second, isDriving) {
-        if (!isDriving) {
-            if (liveBreadcrumb.isNotEmpty()) liveBreadcrumb.clear()
-        } else if (pos != null) {
-            val last = liveBreadcrumb.lastOrNull()
-            if (last == null || FrequentPlacesEngine.distanceMeters(last.first, last.second, pos.first, pos.second) >= 20.0) {
-                liveBreadcrumb.add(pos)
-                if (liveBreadcrumb.size > 120) liveBreadcrumb.removeAt(0)
-            }
-        }
-    }
-    var showingLastDrive by remember { mutableStateOf(false) }
     var loadingLastDrive by remember { mutableStateOf(false) }
-    var lastDriveTrack by remember { mutableStateOf<List<Pair<Double, Double>>>(emptyList()) }
 
     val onToggleLastDrive: () -> Unit = {
         if (showingLastDrive) {
-            showingLastDrive = false
+            trailStore.setShowingLastDrive(false)
         } else if (lastDriveTrack.size >= 2) {
-            showingLastDrive = true
+            trailStore.setShowingLastDrive(true)
         } else if (!loadingLastDrive) {
             loadingLastDrive = true
             scope.launch {
@@ -368,8 +430,8 @@ internal fun rememberResolvedLocationContext(
                 }
                 loadingLastDrive = false
                 if (points.size >= 2) {
-                    lastDriveTrack = points
-                    showingLastDrive = true
+                    trailStore.setLastDriveTrack(points)
+                    trailStore.setShowingLastDrive(true)
                 } else {
                     snackbar(ctx.getString(R.string.location_map_last_drive_empty))
                 }
@@ -378,7 +440,7 @@ internal fun rememberResolvedLocationContext(
     }
     val activeTrailPoints = when {
         showingLastDrive && lastDriveTrack.size >= 2 -> lastDriveTrack
-        liveBreadcrumb.size >= 2 -> liveBreadcrumb.toList()
+        trailState.points.size >= 2 -> trailState.points
         else -> emptyList()
     }
 
@@ -529,7 +591,7 @@ internal fun rememberResolvedLocationContext(
     return ResolvedLocationContext(
         lat = pos?.first,
         lng = pos?.second,
-        headingDeg = loc.headingDeg,
+        headingDeg = effectiveHeadingDeg,
         carMarkerBitmap = carMarkerBitmap,
         phonePos = phonePos,
         address = address,
@@ -537,11 +599,15 @@ internal fun rememberResolvedLocationContext(
         refreshing = refreshing,
         drivingStatus = drivingStatus,
         drivingStatusActive = isDriving,
+        driveOriginLabel = driveOriginLabel,
+        drivingSinceLabel = drivingSinceLabel,
+        hasDriveOrigin = driveOriginPos != null,
+        parkedSinceLabel = parkedSinceLabel,
         zoneLabel = zoneLabel,
         zoneIsTrusted = zoneIsTrusted,
         weatherLabel = weatherLabel,
         weatherIsRainy = carWeather?.isRainy == true,
-        locked = merged?.locked?.value,
+        locked = locked,
         sentryArmed = merged?.sentry?.value == 1,
         valetActive = valetSession != null,
         distanceFromYou = distanceText,
@@ -558,6 +624,9 @@ internal fun rememberResolvedLocationContext(
         onRefresh = onRefresh,
         onNavigate = { if (pos != null) navigateToCar(ctx, pos.first, pos.second) },
         onOpenInMaps = { if (pos != null) openCarInGoogleMaps(ctx, pos.first, pos.second) },
+        onOpenDriveOriginInMaps = {
+            if (driveOriginPos != null) openCarInGoogleMaps(ctx, driveOriginPos.first, driveOriginPos.second, driveOriginLabel.orEmpty())
+        },
         onFindCar = onFindCar,
         onToggleWatchSpot = onToggleWatchSpot,
         onShareLocation = { if (pos != null) shareCarLocation(ctx, pos.first, pos.second, address) },
@@ -686,6 +755,10 @@ fun ParkingScreen(
                 refreshing = loc.refreshing,
                 drivingStatus = loc.drivingStatus,
                 drivingStatusActive = loc.drivingStatusActive,
+                driveOriginLabel = loc.driveOriginLabel,
+                drivingSinceLabel = loc.drivingSinceLabel,
+                hasDriveOrigin = loc.hasDriveOrigin,
+                parkedSinceLabel = loc.parkedSinceLabel,
                 zoneLabel = loc.zoneLabel,
                 zoneIsTrusted = loc.zoneIsTrusted,
                 weatherLabel = loc.weatherLabel,
@@ -710,6 +783,7 @@ fun ParkingScreen(
             onRefresh = loc.onRefresh,
             onNavigate = loc.onNavigate,
             onOpenInMaps = loc.onOpenInMaps,
+            onOpenDriveOriginInMaps = loc.onOpenDriveOriginInMaps,
             onFindCar = loc.onFindCar,
             onToggleWatchSpot = loc.onToggleWatchSpot,
             onShareLocation = loc.onShareLocation,

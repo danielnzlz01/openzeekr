@@ -684,4 +684,12 @@
     <string name="backup_drawer_summary_unset">Sin configurar — toca para elegir archivo</string>
 
     <string name="settings_diag_drawer_summary_fmt">HTTP %1$s · BLE %2$s</string>
+
+    <string name="location_started_drive_from_fmt">Viaje iniciado desde %1$s</string>
+    <string name="location_driving_since_fmt">Conduciendo desde %1$s</string>
+    <string name="location_driving_since_dur_fmt">Conduciendo desde %1$s (%2$s)</string>
+    <string name="location_parked_locked_since_fmt">Estacionado y bloqueado desde %1$s</string>
+    <string name="location_parked_unlocked_since_fmt">Estacionado y desbloqueado desde %1$s</string>
+    <string name="location_parked_since_fmt">Estacionado desde %1$s</string>
+    <string name="location_origin_maps_btn">Maps</string>
 </resources>
