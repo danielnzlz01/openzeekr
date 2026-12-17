@@ -134,6 +134,7 @@ fun ParkingScreen(deps: Deps, modifier: Modifier = Modifier) {
                 rpa = state,
             ),
             onNavigate = { if (pos != null) navigateToCar(ctx, pos.first, pos.second) },
+            onOpenInMaps = { if (pos != null) openCarInGoogleMaps(ctx, pos.first, pos.second) },
             rpa = rpa,
             modifier = modifier,
         )

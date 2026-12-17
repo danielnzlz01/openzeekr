@@ -158,6 +158,17 @@ fun navigateToCar(context: Context, lat: Double, lng: Double, label: String = co
         .recoverCatching { context.startActivity(geo) }
 }
 
+/** Opens the car's pin directly in Google Maps (view/satellite/street view) without forcing navigation. */
+fun openCarInGoogleMaps(context: Context, lat: Double, lng: Double, label: String = context.getString(R.string.map_my_zeekr)) {
+    val geoUri = Uri.parse("geo:$lat,$lng?q=$lat,$lng(${Uri.encode(label)})")
+    val gmaps = Intent(Intent.ACTION_VIEW, geoUri).setPackage("com.google.android.apps.maps")
+    val genericGeo = Intent(Intent.ACTION_VIEW, geoUri)
+    val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com/?q=$lat,$lng"))
+    runCatching { context.startActivity(gmaps) }
+        .recoverCatching { context.startActivity(genericGeo) }
+        .recoverCatching { context.startActivity(web) }
+}
+
 /** Where the car last reported itself: [pos] is latitude to longitude, [updatedAt] the snapshot's epoch ms. */
 internal class CarLocation(val pos: Pair<Double, Double>?, val updatedAt: Long?)
 
@@ -229,7 +240,15 @@ fun CarLocationSection(deps: Deps, modifier: Modifier = Modifier) {
         Box(Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(14.dp))) {
             CarMap(pos?.first, pos?.second, Modifier.matchParentSize())
         }
-        if (pos != null) PrimaryButton(stringResource(R.string.map_navigate_to_car), Modifier.fillMaxWidth(), tint = Brand.good) { navigateToCar(ctx, pos.first, pos.second) }
-        else GhostButton(stringResource(R.string.map_location_unavailable), Modifier.fillMaxWidth(), enabled = false, tint = Brand.muted) {}
+        if (pos != null) {
+            PrimaryButton(stringResource(R.string.map_navigate_to_car), Modifier.fillMaxWidth(), tint = Brand.good) {
+                navigateToCar(ctx, pos.first, pos.second)
+            }
+            GhostButton(stringResource(R.string.map_open_in_google_maps), Modifier.fillMaxWidth(), tint = Brand.accent) {
+                openCarInGoogleMaps(ctx, pos.first, pos.second)
+            }
+        } else {
+            GhostButton(stringResource(R.string.map_location_unavailable), Modifier.fillMaxWidth(), enabled = false, tint = Brand.muted) {}
+        }
     }
 }
