@@ -102,8 +102,9 @@ object AaHacksBridge {
             com.openzeekr.app.config.ConfigStore.get(context).config.value.sentryExclusionZones
         }.getOrDefault(emptyList())
         val customLabels = com.openzeekr.app.energy.FrequentPlacesEngine.loadCustomLabels(context)
+        val spotOverrides = com.openzeekr.app.energy.FrequentPlacesEngine.loadSpotOverrides(context)
         val (places, routes) = com.openzeekr.app.energy.FrequentPlacesEngine.analyze(
-            logsState.trips, trustedZones, batteryCapacityKwh, customLabels,
+            logsState.trips, trustedZones, batteryCapacityKwh, customLabels, spotOverrides,
         )
         val originLat = if (CarLocationStore.hasFix()) CarLocationStore.getLatitude() else null
         val originLon = if (CarLocationStore.hasFix()) CarLocationStore.getLongitude() else null

@@ -12,6 +12,7 @@ import com.openzeekr.app.sentryntfy.SnapshotQuality
 import com.openzeekr.app.sentryntfy.SnapshotView
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -557,6 +558,25 @@ object CarBtBridgeClient {
         return sendCommand(context, topic, payload, readTimeoutMs = 15_000L)
     }
 
+    /** Local-first `cmd: "usb_list"` over Bluetooth RFCOMM with explicit `usbMounted` status. */
+    suspend fun requestUsbPhotoListDetailed(
+        context: Context,
+        topic: String,
+        limit: Int = 24,
+        reqId: String = SentryNtfyClient.newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): SentryNtfyClient.UsbPhotoListResult? {
+        val payload = buildJsonObject {
+            put("cmd", "usb_list")
+            put("limit", limit.coerceIn(1, 48))
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 10_000L) ?: return null
+        if (!reply.ok) return null
+        return SentryNtfyClient.parseUsbPhotoListDetailed(reply.message)
+    }
+
     /** Local-first `cmd: "usb_list"` over Bluetooth RFCOMM. */
     suspend fun requestUsbPhotoList(
         context: Context,
@@ -564,17 +584,8 @@ object CarBtBridgeClient {
         limit: Int = 24,
         reqId: String = SentryNtfyClient.newRequestId(),
         nowSec: Long = System.currentTimeMillis() / 1000L,
-    ): List<SentryNtfyClient.UsbPhotoEntry>? {
-        val payload = buildJsonObject {
-            put("cmd", "usb_list")
-            put("limit", limit.coerceIn(1, 48))
-            put("reqId", reqId)
-            put("ts", nowSec)
-        }.toString()
-        val reply = sendCommand(context, topic, payload, readTimeoutMs = 8_000L) ?: return null
-        if (!reply.ok) return null
-        return SentryNtfyClient.parseUsbPhotoListJson(reply.message)
-    }
+    ): List<SentryNtfyClient.UsbPhotoEntry>? =
+        requestUsbPhotoListDetailed(context, topic, limit, reqId, nowSec)?.files
 
     /** Local-first `cmd: "usb_photo"` binary JPEG fetch over Bluetooth RFCOMM. */
     suspend fun fetchUsbPhotoBytes(
@@ -594,9 +605,129 @@ object CarBtBridgeClient {
             put("reqId", reqId)
             put("ts", nowSec)
         }.toString()
-        val reply = sendCommand(context, topic, payload, readTimeoutMs = 18_000L) ?: return null
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 28_000L) ?: return null
         if (!reply.ok || !isValidJpegOrPng(reply.binary)) return null
         return reply.binary
+    }
+
+    /** Bluetooth-only `cmd: "usb_video_list"` listing recent MP4 clips from `DCIM/EVCam_Video`. */
+    suspend fun requestUsbVideoList(
+        context: Context,
+        topic: String,
+        limit: Int = 30,
+        reqId: String = SentryNtfyClient.newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): SentryNtfyClient.UsbVideoListResult? {
+        val payload = buildJsonObject {
+            put("cmd", "usb_video_list")
+            put("limit", limit.coerceIn(1, 48))
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 26_000L) ?: return null
+        if (!reply.ok) return null
+        return SentryNtfyClient.parseUsbVideoListJson(reply.message)
+    }
+
+    /** Bluetooth-only `cmd: "usb_video_thumb"` extracting a JPEG keyframe at [posMs] from a car USB video. */
+    suspend fun fetchUsbVideoThumb(
+        context: Context,
+        topic: String,
+        fileName: String,
+        posMs: Long,
+        view: SnapshotView = SnapshotView.ALL,
+        quality: SnapshotQuality = SnapshotQuality.STANDARD,
+        reqId: String = SentryNtfyClient.newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): ByteArray? {
+        val payload = buildJsonObject {
+            put("cmd", "usb_video_thumb")
+            put("file", fileName.trim())
+            put("posMs", posMs.coerceAtLeast(0L))
+            put("view", view.wire)
+            put("quality", quality.wire)
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 26_000L) ?: return null
+        if (!reply.ok || !isValidJpegOrPng(reply.binary)) return null
+        return reply.binary
+    }
+
+    /** Bluetooth-only `cmd: "usb_video_clip"` losslessly trims a sub-clip on the car for fast BT download. */
+    suspend fun requestUsbVideoClip(
+        context: Context,
+        topic: String,
+        fileName: String,
+        startMs: Long,
+        durationMs: Long = 30_000L,
+        reqId: String = SentryNtfyClient.newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): SentryNtfyClient.UsbVideoClipMeta? {
+        val payload = buildJsonObject {
+            put("cmd", "usb_video_clip")
+            put("file", fileName.trim())
+            put("startMs", startMs.coerceAtLeast(0L))
+            put("durationMs", durationMs.coerceIn(5_000L, 90_000L))
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 28_000L) ?: return null
+        if (!reply.ok) return null
+        return SentryNtfyClient.parseUsbVideoClipJson(reply.message)
+    }
+
+    /**
+     * Bluetooth-only chunked download (`cmd: "usb_video_chunk"`) streaming either a trimmed [clipId]
+     * or a raw [fileName] directly into [destFile] in 512 KB slices with progress reporting.
+     */
+    suspend fun downloadUsbVideoToFile(
+        context: Context,
+        topic: String,
+        destFile: java.io.File,
+        fileName: String? = null,
+        clipId: String? = null,
+        expectedTotalBytes: Long = 0L,
+        chunkBytes: Int = 512 * 1024,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (fileName.isNullOrBlank() && clipId.isNullOrBlank()) return@withContext false
+        val safeChunk = chunkBytes.coerceIn(64 * 1024, 512 * 1024)
+        var offset = 0L
+        var total = expectedTotalBytes
+        try {
+            java.io.FileOutputStream(destFile).use { fos ->
+                while (true) {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    val payload = buildJsonObject {
+                        put("cmd", "usb_video_chunk")
+                        if (!clipId.isNullOrBlank()) put("clipId", clipId.trim())
+                        else put("file", fileName!!.trim())
+                        put("offset", offset)
+                        put("length", safeChunk)
+                        put("reqId", SentryNtfyClient.newRequestId())
+                        put("ts", System.currentTimeMillis() / 1000L)
+                    }.toString()
+                    val reply = sendCommand(context, topic, payload, readTimeoutMs = 20_000L) ?: return@withContext false
+                    if (!reply.ok || reply.binary.isEmpty()) return@withContext false
+                    val meta = SentryNtfyClient.parseUsbVideoChunkJson(reply.message) ?: return@withContext false
+                    if (meta.offset != offset) return@withContext false
+                    fos.write(reply.binary)
+                    offset += reply.binary.size.toLong()
+                    if (meta.totalBytes > 0L) total = meta.totalBytes
+                    onProgress(offset, total.coerceAtLeast(offset))
+                    if (meta.eof || (total > 0L && offset >= total)) {
+                        fos.flush()
+                        return@withContext offset > 0L
+                    }
+                }
+            }
+            false
+        } catch (t: Throwable) {
+            runCatching { destFile.delete() }
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            false
+        }
     }
 
     /** Local-first `cmd: "sync_logs"` incremental trip & charge log sync over Bluetooth RFCOMM. */

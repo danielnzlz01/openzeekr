@@ -211,7 +211,7 @@ class RemoteControlRepository(private val store: ConfigStore, private val client
                 lastStatusKeyTree = keyTree
                 com.openzeekr.app.util.Logx.d("status", "keys=$keyTree")
             }
-            val rawDiag = VehicleStatus.recordRawFieldDiag(obj)
+            val rawDiag = VehicleStatus.rawFieldDiag(obj)
             if (rawDiag != lastStatusRawDiag) {
                 lastStatusRawDiag = rawDiag
                 com.openzeekr.app.util.Logx.d("status", "rawDiag=${rawDiag.replace('\n', ' ')}")

@@ -193,11 +193,6 @@
     <string name="telemetry_card_powertrain">Powertrain &amp; Driving</string>
     <string name="telemetry_card_cabin_lights">Cabin Seats &amp; Exterior Lights</string>
     <string name="telemetry_card_headunit">Head Unit &amp; Storage</string>
-    <string name="telemetry_cloud_diag_title">Cloud Field Diagnostics (PII-safe)</string>
-    <string name="telemetry_cloud_diag_summary">Raw enum codes &amp; schema keys (zero VIN/GPS)</string>
-    <string name="telemetry_cloud_diag_empty">Tap Refresh Telemetry above to capture raw Cloud field codes.</string>
-    <string name="telemetry_cloud_diag_copy">Copy Cloud Codes</string>
-    <string name="telemetry_cloud_diag_copied">Copied to clipboard</string>
 
     <string name="telemetry_lbl_lock">Central Lock</string>
     <string name="telemetry_lbl_sentry">Sentry Mode</string>
@@ -351,18 +346,54 @@
     <string name="car_qa_offline">Car did not reply (asleep or offline)</string>
 
     <string name="usb_browser_btn">Browse Car USB</string>
-    <string name="usb_browser_title">Car USB Photos</string>
-    <string name="usb_browser_sub">Browse recent dashcam &amp; Sentry photos directly from the car USB drive (BT first, ntfy fallback).</string>
+    <string name="usb_browser_title">Car USB Media</string>
+    <string name="usb_browser_sub">Photos via BT or ntfy · Videos via Bluetooth link only.</string>
     <string name="usb_browser_refresh">Refresh list</string>
     <string name="usb_browser_loading">Loading USB photo list…</string>
+    <string name="usb_browser_loading_videos">Loading USB videos over Bluetooth…</string>
     <string name="usb_browser_empty">No photos found on car USB (or car is asleep).</string>
+    <string name="usb_browser_car_offline">Car did not reply (asleep or offline).</string>
+    <string name="usb_browser_no_usb">USB drive not mounted on head unit.</string>
+    <string name="usb_browser_no_photos_connected">Connected via %1$s · 0 photos in DCIM/EVCam_Photo.</string>
+    <string name="usb_browser_no_videos">No dashcam videos found in DCIM/EVCam_Video.</string>
+    <string name="usb_browser_tab_photos">Photos</string>
+    <string name="usb_browser_tab_videos_bt">Videos (BT)</string>
+    <string name="usb_browser_videos_sub">Dashcam &amp; Sentry MP4 clips over Bluetooth RFCOMM.</string>
+    <string name="usb_browser_videos_count_fmt">%1$d videos · via BT</string>
+    <string name="usb_browser_videos_bt_only">Videos require an active Bluetooth link to the car (photos work via ntfy too).</string>
+    <string name="usb_browser_filter_all">All (%1$d)</string>
+    <string name="usb_browser_filter_locked">Locked (%1$d)</string>
+    <string name="usb_browser_locked_badge">LOCKED</string>
     <string name="usb_browser_fetching">Fetching photo…</string>
+    <string name="usb_browser_fetching_frame">Loading frame…</string>
+    <string name="usb_browser_frame_unavailable">Frame preview unavailable</string>
     <string name="usb_browser_fetch_failed">Could not load photo from car USB.</string>
     <string name="usb_browser_save_gallery">Save to Gallery</string>
+    <string name="usb_browser_save_frame">Save Frame</string>
     <string name="usb_browser_saved_toast">Saved to DCIM/Sentry</string>
     <string name="usb_browser_save_failed_toast">Could not save photo to Gallery</string>
+    <string name="usb_browser_video_trimming">Trimming clip on car…</string>
+    <string name="usb_browser_video_downloading">Downloading over BT…</string>
+    <string name="usb_browser_video_saved_toast">Saved video to Movies/OpenZeekr</string>
+    <string name="usb_browser_video_failed_toast">Could not download video over Bluetooth</string>
+    <string name="usb_browser_video_cancelled">Video download cancelled</string>
+    <string name="usb_browser_download_clip_fmt">Download %1$ds Clip</string>
+    <string name="usb_browser_download_full">Full Video</string>
+    <string name="usb_browser_play_video">Play Downloaded Video</string>
+    <string name="usb_browser_cancel">Cancel</string>
     <string name="usb_browser_close">Close</string>
     <string name="usb_browser_count_fmt">%1$d photos · via %2$s</string>
+
+    <string name="map_open_in_google_maps">Open in Google Maps</string>
+    <string name="range_pred_spots_drawer_title">Frequent spots &amp; radiuses</string>
+    <string name="range_pred_spots_drawer_summary">%1$d spot(s) · tap to rename or resize</string>
+    <string name="range_pred_spots_hint">Only whole drives (start → park) are matched; driving past a spot never splits your trip.</string>
+    <string name="range_pred_spot_meta_fmt">%1$d visits · %2$d m radius</string>
+    <string name="range_pred_spot_edit_btn">Edit</string>
+    <string name="range_pred_spot_dialog_title">Edit Frequent Spot</string>
+    <string name="range_pred_spot_name_lbl">Spot name</string>
+    <string name="range_pred_spot_radius_fmt">Match radius: %1$d m</string>
+    <string name="range_pred_spot_reset_btn">Reset</string>
 
     <!-- Phase 3: Offline Trip & Charging Tracker + Tariff/Cost Calculator -->
     <string name="car_logs_charging_sub">Recorded offline on the head unit — auto-syncs on BT connect/park, with ntfy fallback when away.</string>

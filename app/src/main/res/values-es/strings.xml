@@ -963,8 +963,8 @@
     <string name="range_pred_result_fmt">Consumo est.: %1$.1f%% (~%2$.1f kWh · %3$d Wh/km)</string>
     <string name="range_pred_arrival_fmt">Llegada ~%1$d%% · Ida y vuelta ~%2$d%%</string>
     <string name="range_pred_custom_drawer_title">Estimar cualquier destino</string>
-    <string name="range_pred_custom_drawer_summary">Buscar o compartir desde Google Maps / Waze</string>
-    <string name="range_pred_custom_hint">Dirección, lugar o enlace de Maps/Waze</string>
+    <string name="range_pred_custom_drawer_summary">Buscar dirección o compartir desde Google Maps</string>
+    <string name="range_pred_custom_hint">Dirección, lugar o enlace de Google Maps</string>
     <string name="range_pred_custom_btn">Estimar</string>
     <string name="range_pred_custom_loading">Consultando ruta, elevación y clima…</string>
     <string name="range_pred_model_drawer_title">Detalles del modelo local</string>

@@ -253,4 +253,54 @@ object SentryGalleryExporter {
         MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), arrayOf("image/jpeg"), null)
         return true
     }
+
+    /** Saves a downloaded car USB MP4 video into `Movies/OpenZeekr` and returns its playable content [android.net.Uri]. */
+    @Synchronized
+    fun exportVideo(context: Context, sourceFile: File, rawName: String, timeSec: Long): android.net.Uri? {
+        val appCtx = context.applicationContext
+        if (!sourceFile.exists() || sourceFile.length() <= 0L) return null
+        val cleanBase = rawName.substringAfterLast('/').substringAfterLast('\\')
+            .filter { it.isLetterOrDigit() || it == '_' || it == '-' || it == '.' }
+            .ifBlank { "CarUSB_${timeSec}.mp4" }
+        val displayName = if (cleanBase.endsWith(".mp4", ignoreCase = true)) cleanBase else "$cleanBase.mp4"
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = appCtx.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                    put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/OpenZeekr")
+                    if (timeSec > 0L) {
+                        put(MediaStore.Video.Media.DATE_TAKEN, timeSec * 1000L)
+                    }
+                    put(MediaStore.Video.Media.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return@runCatching null
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        sourceFile.inputStream().use { input -> input.copyTo(out) }
+                    } ?: run {
+                        resolver.delete(uri, null, null)
+                        return@runCatching null
+                    }
+                    val done = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
+                    resolver.update(uri, done, null, null)
+                    uri
+                } catch (t: Throwable) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw t
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "OpenZeekr")
+                if (!dir.exists() && !dir.mkdirs()) return@runCatching null
+                val dest = File(dir, displayName)
+                sourceFile.copyTo(dest, overwrite = true)
+                MediaScannerConnection.scanFile(appCtx, arrayOf(dest.absolutePath), arrayOf("video/mp4"), null)
+                android.net.Uri.fromFile(dest)
+            }
+        }.onFailure { err ->
+            Logx.w("sentryntfy", "Movies/OpenZeekr export failed for $displayName: ${err.message}")
+        }.getOrNull()
+    }
 }

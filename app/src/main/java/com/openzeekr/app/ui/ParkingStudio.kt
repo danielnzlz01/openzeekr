@@ -102,7 +102,13 @@ internal class StudioLocationState(
 )
 
 @Composable
-internal fun StudioLocationPage(s: StudioLocationState, onNavigate: () -> Unit, rpa: RpaActions, modifier: Modifier = Modifier) {
+internal fun StudioLocationPage(
+    s: StudioLocationState,
+    onNavigate: () -> Unit,
+    onOpenInMaps: () -> Unit,
+    rpa: RpaActions,
+    modifier: Modifier = Modifier,
+) {
     val lat = s.lat
     val lng = s.lng
     val known = lat != null && lng != null
@@ -113,7 +119,7 @@ internal fun StudioLocationPage(s: StudioLocationState, onNavigate: () -> Unit, 
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         // The map takes the room the page has: nearly all of it when it is the only card, a good third when the
         // remote-parking card follows, and never so little that the pin has no surroundings.
-        val mapHeight = if (s.devMode) (maxHeight * 0.4f).coerceIn(200.dp, 340.dp) else (maxHeight - 280.dp).coerceIn(220.dp, 560.dp)
+        val mapHeight = if (s.devMode) (maxHeight * 0.4f).coerceIn(200.dp, 340.dp) else (maxHeight - 320.dp).coerceIn(200.dp, 520.dp)
         StudioPage {
             StudioPageHeader(
                 stringResource(R.string.nav_tab_location),
@@ -128,6 +134,7 @@ internal fun StudioLocationPage(s: StudioLocationState, onNavigate: () -> Unit, 
                 place = s.address ?: coords,
                 placeDetail = if (s.address != null) coords else null,
                 onNavigate = onNavigate,
+                onOpenInMaps = onOpenInMaps,
             )
             if (s.devMode) {
                 RemoteParkingCard(
@@ -147,7 +154,15 @@ private fun coordinate(v: Double): String = String.format(Locale.US, "%.5f", v)
 // -------------------------------------------------------------------------------------------- where the car is
 
 @Composable
-private fun LocationCard(lat: Double?, lng: Double?, mapHeight: Dp, place: String?, placeDetail: String?, onNavigate: () -> Unit) {
+private fun LocationCard(
+    lat: Double?,
+    lng: Double?,
+    mapHeight: Dp,
+    place: String?,
+    placeDetail: String?,
+    onNavigate: () -> Unit,
+    onOpenInMaps: () -> Unit,
+) {
     val known = lat != null && lng != null
     StudioCard(padding = PaddingValues(8.dp), spacing = 0.dp, radius = 28.dp) {
         Box(Modifier.fillMaxWidth().height(mapHeight).clip(RoundedCornerShape(20.dp)).background(Brand.surface2)) {
@@ -162,10 +177,23 @@ private fun LocationCard(lat: Double?, lng: Double?, mapHeight: Dp, place: Strin
                 }
             }
         }
-        Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (place != null) StudioRow(place, subtitle = placeDetail, icon = Icons.Filled.Place, iconTint = Brand.accent)
-            StudioButton(stringResource(R.string.map_navigate_to_car), Modifier.fillMaxWidth(), icon = Icons.Filled.Navigation,
-                enabled = known, onClick = onNavigate)
+            StudioButton(
+                stringResource(R.string.map_navigate_to_car),
+                Modifier.fillMaxWidth(),
+                icon = Icons.Filled.Navigation,
+                enabled = known,
+                onClick = onNavigate,
+            )
+            StudioButton(
+                stringResource(R.string.map_open_in_google_maps),
+                Modifier.fillMaxWidth(),
+                style = StudioButtonStyle.Tonal,
+                icon = Icons.Filled.Place,
+                enabled = known,
+                onClick = onOpenInMaps,
+            )
         }
     }
 }
