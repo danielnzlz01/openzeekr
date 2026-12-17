@@ -378,6 +378,7 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
             }
             TriggerSource.CLOUDY_PARKED_WATCH -> true
             TriggerSource.DRIVING_CLOUDY_WATCH -> true
+            TriggerSource.REMOTE_PARK_CATCHUP -> desiredAction == SolarCalculator.SunshadeAction.CLOSE
             TriggerSource.MANUAL -> true
         }
 
@@ -494,5 +495,6 @@ enum class TriggerSource {
     BT_CONNECT,
     CLOUDY_PARKED_WATCH,
     DRIVING_CLOUDY_WATCH,
+    REMOTE_PARK_CATCHUP,
     MANUAL,
 }

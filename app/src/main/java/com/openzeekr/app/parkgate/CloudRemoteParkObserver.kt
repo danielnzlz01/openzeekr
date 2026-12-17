@@ -106,12 +106,14 @@ object CloudRemoteParkObserver {
     private const val K_UNLOCKED_SINCE_MS = "unlocked_since_ms"
     private const val K_UNLOCKED_ALERT_KEY = "unlocked_alert_key"
     private const val K_LAST_LOCAL_BT_MS = "last_local_bt_ms"
+    private const val K_NOTIFIED_REMOTE_DRIVE = "notified_remote_drive"
 
     private const val WORK_PERIODIC = "oz_cloud_remote_park_periodic"
     private const val WORK_ACTIVE_DRIVE = "oz_cloud_remote_park_active_drive"
 
     internal const val NOTIF_ID_REMOTE_SENTRY = 0x5E71
     internal const val NOTIF_ID_REMOTE_UNLOCKED = 0x5E72
+    internal const val NOTIF_ID_REMOTE_DRIVE = 0x5E74
     private const val REQ_REMOTE_LOCK_SENTRY = 0x5E73
 
     internal const val FRESH_PARK_WINDOW_MS = 25 * 60_000L
@@ -127,12 +129,13 @@ object CloudRemoteParkObserver {
         val unlockedSinceMs: Long = 0L,
         val unlockedAlertedParkKey: String = "",
         val lastLocalBtActivityMs: Long = 0L,
+        val notifiedRemoteDrive: Boolean = false,
     )
 
     sealed interface TransitionAction {
         data object None : TransitionAction
-        /** Car is actively moving/driving remotely -> schedule fast 3-min check to catch park promptly. */
-        data object TrackActiveRemoteDrive : TransitionAction
+        /** Car is actively moving/driving remotely -> schedule fast 3-min check; [notifyStarted] is true once per drive. */
+        data class TrackActiveRemoteDrive(val notifyStarted: Boolean = false) : TransitionAction
         /** Fresh locked & closed remote park -> run Cloud Auto-Sentry + parked watches + trip backfill. */
         data class HandleNewLockedPark(val parkKey: String, val parkTimeMs: Long) : TransitionAction
         /** Remote park settled unlocked & closed for >= 5 min -> check zone & alert if outside Trusted Area. */
@@ -172,6 +175,7 @@ object CloudRemoteParkObserver {
                     handledParkKey = parkKey,
                     unlockedSinceMs = 0L,
                     lastLocalBtActivityMs = nowMs,
+                    notifiedRemoteDrive = false,
                 ),
                 action = TransitionAction.None,
             )
@@ -182,13 +186,15 @@ object CloudRemoteParkObserver {
             (nowMs - prev.lastLocalBtActivityMs) in 0L..LOCAL_BT_SUPPRESS_WINDOW_MS
 
         if (snap.isMovingOrActive) {
+            val shouldNotifyStart = !recentLocalBt && !prev.wasDriving && !prev.notifiedRemoteDrive
             return TransitionResult(
                 nextState = prev.copy(
                     wasDriving = true,
                     lastOdoKm = if (odoInt > 0) odoInt else prev.lastOdoKm,
                     unlockedSinceMs = 0L,
+                    notifiedRemoteDrive = prev.notifiedRemoteDrive || shouldNotifyStart,
                 ),
-                action = if (recentLocalBt) TransitionAction.None else TransitionAction.TrackActiveRemoteDrive,
+                action = if (recentLocalBt) TransitionAction.None else TransitionAction.TrackActiveRemoteDrive(notifyStarted = shouldNotifyStart),
             )
         }
 
@@ -211,6 +217,7 @@ object CloudRemoteParkObserver {
                     lastParkMs = effectiveParkMs,
                     handledParkKey = parkKey,
                     unlockedSinceMs = 0L,
+                    notifiedRemoteDrive = false,
                 ),
                 action = TransitionAction.None,
             )
@@ -227,6 +234,7 @@ object CloudRemoteParkObserver {
                 lastParkMs = if (effectiveParkMs > 0L) effectiveParkMs else prev.lastParkMs,
                 handledParkKey = parkKey,
                 unlockedSinceMs = 0L,
+                notifiedRemoteDrive = false,
             )
             return if (isNewPark && parkIsFresh && !recentLocalBt) {
                 TransitionResult(next, TransitionAction.HandleNewLockedPark(parkKey, effectiveParkMs.takeIf { it > 0L } ?: nowMs))
@@ -246,6 +254,7 @@ object CloudRemoteParkObserver {
                         lastParkMs = if (effectiveParkMs > 0L) effectiveParkMs else prev.lastParkMs,
                         unlockedSinceMs = since,
                         unlockedAlertedParkKey = parkKey,
+                        notifiedRemoteDrive = false,
                     ),
                     action = TransitionAction.CheckRemoteUnlockedAlert(parkKey),
                 )
@@ -255,6 +264,7 @@ object CloudRemoteParkObserver {
                         lastOdoKm = if (odoInt > 0) odoInt else prev.lastOdoKm,
                         lastParkMs = if (effectiveParkMs > 0L) effectiveParkMs else prev.lastParkMs,
                         unlockedSinceMs = since,
+                        notifiedRemoteDrive = false,
                     ),
                     action = TransitionAction.WaitSettlingUnlocked,
                 )
@@ -265,6 +275,7 @@ object CloudRemoteParkObserver {
             nextState = prev.copy(
                 lastOdoKm = if (odoInt > 0) odoInt else prev.lastOdoKm,
                 lastParkMs = if (effectiveParkMs > 0L) effectiveParkMs else prev.lastParkMs,
+                notifiedRemoteDrive = false,
             ),
             action = if (prev.wasDriving && !recentLocalBt) TransitionAction.WaitSettlingUnlocked else TransitionAction.None,
         )
@@ -355,8 +366,26 @@ object CloudRemoteParkObserver {
         when (val act = transition.action) {
             TransitionAction.None -> Unit
 
-            TransitionAction.TrackActiveRemoteDrive -> {
-                Logx.d("remotepark", "remote drive detected (speed=${snap.speedKmh}, odo=${snap.odometerKm}) -> re-checking in ${ACTIVE_DRIVE_RECHECK_MIN}m")
+            is TransitionAction.TrackActiveRemoteDrive -> {
+                Logx.d("remotepark", "remote drive detected (speed=${snap.speedKmh}, odo=${snap.odometerKm}, notify=${act.notifyStarted}) -> re-checking in ${ACTIVE_DRIVE_RECHECK_MIN}m")
+                if (act.notifyStarted) {
+                    val btCfg = BtAutoSentryStore.get(appCtx).current()
+                    val deviceLabel = btCfg.deviceName.ifBlank { "Zeekr" }
+                    val speedKmh = snap.speedKmh?.takeIf { it > 0 }
+                    val body = if (speedKmh != null) {
+                        appCtx.getString(R.string.remote_drive_started_speed_body, deviceLabel, speedKmh)
+                    } else {
+                        appCtx.getString(R.string.remote_drive_started_body, deviceLabel)
+                    }
+                    AutomationStatusNotifier.postCompleted(
+                        context = appCtx,
+                        notificationId = NOTIF_ID_REMOTE_DRIVE,
+                        category = CarNotificationCategory.SECURITY,
+                        title = appCtx.getString(R.string.remote_drive_started_title),
+                        body = body,
+                        silent = false,
+                    )
+                }
                 enqueueActiveDriveRecheck(appCtx, ACTIVE_DRIVE_RECHECK_MIN)
             }
 
@@ -527,6 +556,7 @@ object CloudRemoteParkObserver {
             unlockedSinceMs = p.getLong(K_UNLOCKED_SINCE_MS, 0L),
             unlockedAlertedParkKey = p.getString(K_UNLOCKED_ALERT_KEY, "").orEmpty(),
             lastLocalBtActivityMs = p.getLong(K_LAST_LOCAL_BT_MS, 0L),
+            notifiedRemoteDrive = p.getBoolean(K_NOTIFIED_REMOTE_DRIVE, false),
         )
     }
 
@@ -540,6 +570,7 @@ object CloudRemoteParkObserver {
             .putLong(K_UNLOCKED_SINCE_MS, s.unlockedSinceMs)
             .putString(K_UNLOCKED_ALERT_KEY, s.unlockedAlertedParkKey)
             .putLong(K_LAST_LOCAL_BT_MS, s.lastLocalBtActivityMs)
+            .putBoolean(K_NOTIFIED_REMOTE_DRIVE, s.notifiedRemoteDrive)
             .apply()
     }
 }

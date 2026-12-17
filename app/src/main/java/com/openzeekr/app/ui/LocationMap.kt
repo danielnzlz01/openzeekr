@@ -5,11 +5,13 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.location.Geocoder
 import android.net.Uri
 import android.text.format.DateUtils
 import android.view.MotionEvent
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,21 +23,32 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.FitScreen
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Timeline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -48,13 +61,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,8 +94,10 @@ import kotlinx.coroutines.withContext
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
@@ -81,7 +105,8 @@ import kotlin.math.roundToInt
 /**
  * Free, key-less map (MapLibre GL + OpenFreeMap vector tiles). Two uses:
  *  - [CarMap]: centred on the car by default; supports optional interactive pan/zoom, style switching,
- *    recentering, and live projected Trusted Area / Valet geofence circles.
+ *    recentering, Fit-Both (car + phone), 3D turntable car heading marker, live/last-drive trail,
+ *    and projected Trusted Area / Valet geofence circles.
  *  - [ZonePickerMap]: an INTERACTIVE picker - the pin is a fixed centre crosshair and you pan the map under
  *    it to choose a spot, with a live radius circle. Used to add a Sentry exclusion zone anywhere.
  */
@@ -124,6 +149,16 @@ data class CarMapZoneOverlay(
     val isValet: Boolean = false,
 )
 
+/** One historical stop shown in the Recent Stops ("Where the car has been") drawer. */
+data class RecentStopItem(
+    val id: Long,
+    val label: String,
+    val timeLabel: String,
+    val distSummary: String,
+    val lat: Double,
+    val lng: Double,
+)
+
 @SuppressLint("ClickableViewAccessibility")
 @Composable
 fun CarMap(
@@ -133,7 +168,13 @@ fun CarMap(
     interactive: Boolean = false,
     style: CarMapStyle = CarMapStyle.LIBERTY,
     recenterToken: Int = 0,
+    fitBothToken: Int = 0,
     zoneOverlay: CarMapZoneOverlay? = null,
+    carHeadingDeg: Int? = null,
+    carMarkerBitmap: ImageBitmap? = null,
+    phonePos: Pair<Double, Double>? = null,
+    trailPoints: List<Pair<Double, Double>> = emptyList(),
+    previewStopPos: Pair<Double, Double>? = null,
 ) {
     val ctx = LocalContext.current
     val density = LocalDensity.current
@@ -145,27 +186,46 @@ fun CarMap(
     var appliedStyleUrl by remember { mutableStateOf<String?>(null) }
     var lastCenteredPos by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var lastRecenterToken by remember { mutableIntStateOf(recenterToken) }
+    var lastFitBothToken by remember { mutableIntStateOf(fitBothToken) }
+    var lastPreviewPos by remember { mutableStateOf<Pair<Double, Double>?>(null) }
 
     var pinScreenPx by remember { mutableStateOf<Offset?>(null) }
+    var phoneScreenPx by remember { mutableStateOf<Offset?>(null) }
+    var previewScreenPx by remember { mutableStateOf<Offset?>(null) }
     var overlayCenterPx by remember { mutableStateOf<Offset?>(null) }
     var overlayRadiusPx by remember { mutableStateOf(0f) }
+    var trailScreenPx by remember { mutableStateOf<List<Offset>>(emptyList()) }
 
     val latestLat = remember { mutableStateOf(lat) }
     val latestLng = remember { mutableStateOf(lng) }
     val latestOverlay = remember { mutableStateOf(zoneOverlay) }
+    val latestPhone = remember { mutableStateOf(phonePos) }
+    val latestTrail = remember { mutableStateOf(trailPoints) }
+    val latestPreview = remember { mutableStateOf(previewStopPos) }
     latestLat.value = lat
     latestLng.value = lng
     latestOverlay.value = zoneOverlay
+    latestPhone.value = phonePos
+    latestTrail.value = trailPoints
+    latestPreview.value = previewStopPos
 
     fun updateProjection(map: MapLibreMap) {
         val la = latestLat.value
         val lo = latestLng.value
-        if (la != null && lo != null) {
-            val pt = runCatching { map.projection.toScreenLocation(LatLng(la, lo)) }.getOrNull()
-            pinScreenPx = pt?.let { Offset(it.x, it.y) }
-        } else {
-            pinScreenPx = null
-        }
+        pinScreenPx = if (la != null && lo != null) {
+            runCatching { map.projection.toScreenLocation(LatLng(la, lo)) }.getOrNull()?.let { Offset(it.x, it.y) }
+        } else null
+
+        val pp = latestPhone.value
+        phoneScreenPx = if (pp != null) {
+            runCatching { map.projection.toScreenLocation(LatLng(pp.first, pp.second)) }.getOrNull()?.let { Offset(it.x, it.y) }
+        } else null
+
+        val pv = latestPreview.value
+        previewScreenPx = if (pv != null) {
+            runCatching { map.projection.toScreenLocation(LatLng(pv.first, pv.second)) }.getOrNull()?.let { Offset(it.x, it.y) }
+        } else null
+
         val ov = latestOverlay.value
         if (ov != null && ov.radiusMeters > 0.0) {
             val pt = runCatching { map.projection.toScreenLocation(LatLng(ov.lat, ov.lng)) }.getOrNull()
@@ -181,6 +241,13 @@ fun CarMap(
             overlayCenterPx = null
             overlayRadiusPx = 0f
         }
+
+        val tr = latestTrail.value
+        trailScreenPx = if (tr.size >= 2) {
+            tr.mapNotNull { (tLat, tLon) ->
+                runCatching { map.projection.toScreenLocation(LatLng(tLat, tLon)) }.getOrNull()?.let { Offset(it.x, it.y) }
+            }
+        } else emptyList()
     }
 
     DisposableEffect(Unit) {
@@ -209,12 +276,35 @@ fun CarMap(
         }
     }
 
-    LaunchedEffect(lat, lng, interactive, recenterToken, zoneOverlay, mapRef) {
+    LaunchedEffect(lat, lng, interactive, recenterToken, fitBothToken, zoneOverlay, phonePos, trailPoints, previewStopPos, mapRef) {
         val map = mapRef ?: return@LaunchedEffect
         val pos = if (lat != null && lng != null) lat to lng else null
         val forceRecenter = recenterToken != lastRecenterToken
         if (forceRecenter) lastRecenterToken = recenterToken
-        if (pos != null && (!interactive || lastCenteredPos == null || forceRecenter)) {
+        val forceFitBoth = fitBothToken != lastFitBothToken
+        if (forceFitBoth) lastFitBothToken = fitBothToken
+
+        if (previewStopPos != null && previewStopPos != lastPreviewPos) {
+            lastPreviewPos = previewStopPos
+            map.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(previewStopPos.first, previewStopPos.second), 15.8), 350)
+        } else if (previewStopPos == null && lastPreviewPos != null) {
+            lastPreviewPos = null
+            if (pos != null) {
+                map.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(pos.first, pos.second), 15.6), 350)
+            }
+        } else if (forceFitBoth && pos != null && phonePos != null) {
+            val d = FrequentPlacesEngine.distanceMeters(pos.first, pos.second, phonePos.first, phonePos.second)
+            if (d < 35.0) {
+                map.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(pos.first, pos.second), 17.0), 350)
+            } else {
+                val bounds = LatLngBounds.Builder()
+                    .include(LatLng(pos.first, pos.second))
+                    .include(LatLng(phonePos.first, phonePos.second))
+                    .build()
+                val padPx = with(density) { 56.dp.roundToPx() }
+                runCatching { map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, padPx), 400) }
+            }
+        } else if (pos != null && previewStopPos == null && (!interactive || lastCenteredPos == null || forceRecenter)) {
             val target = CameraUpdateFactory.newLatLngZoom(LatLng(pos.first, pos.second), 15.6)
             if (forceRecenter && lastCenteredPos != null) {
                 map.animateCamera(target, 350)
@@ -245,42 +335,153 @@ fun CarMap(
             }
         }
 
-        // Trusted Area or Valet Guard geofence radius circle projected onto real coordinates
+        // Overlay canvas: Trusted Area / Valet circle, live/last-drive trail, phone blue dot, directional cone
         val ovCenter = overlayCenterPx
         val ovRad = overlayRadiusPx
-        if (zoneOverlay != null && ovCenter != null && ovRad > 4f) {
-            val circleColor = if (zoneOverlay.isValet) Brand.energy else Brand.good
-            Canvas(Modifier.matchParentSize()) {
+        val trailPts = trailScreenPx
+        val phonePt = phoneScreenPx
+        val carPt = pinScreenPx
+        val circleColor = if (zoneOverlay?.isValet == true) Brand.energy else Brand.good
+        val trailColor = Brand.accent
+        val startDotColor = Brand.good
+        val phoneBlue = Color(0xFF2F80ED)
+
+        Canvas(Modifier.matchParentSize()) {
+            // 1) Geofence / Trusted Area circle
+            if (zoneOverlay != null && ovCenter != null && ovRad > 4f) {
                 drawCircle(color = circleColor.copy(alpha = 0.14f), radius = ovRad, center = ovCenter)
                 drawCircle(color = circleColor.copy(alpha = 0.72f), radius = ovRad, center = ovCenter, style = Stroke(width = 2.dp.toPx()))
             }
+
+            // 2) Live driving breadcrumb or Last Drive polyline
+            if (trailPts.size >= 2) {
+                val path = Path().apply {
+                    moveTo(trailPts.first().x, trailPts.first().y)
+                    for (i in 1 until trailPts.size) {
+                        lineTo(trailPts[i].x, trailPts[i].y)
+                    }
+                }
+                drawPath(
+                    path = path,
+                    color = Color.Black.copy(alpha = 0.25f),
+                    style = Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+                drawPath(
+                    path = path,
+                    color = trailColor,
+                    style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+                drawCircle(color = Color.White, radius = 6.dp.toPx(), center = trailPts.first())
+                drawCircle(color = startDotColor, radius = 4.dp.toPx(), center = trailPts.first())
+            }
+
+            // 3) Phone "You are here" blue dot
+            if (phonePt != null) {
+                drawCircle(color = phoneBlue.copy(alpha = 0.20f), radius = 15.dp.toPx(), center = phonePt)
+                drawCircle(color = Color.White, radius = 7.5.dp.toPx(), center = phonePt)
+                drawCircle(color = phoneBlue, radius = 5.dp.toPx(), center = phonePt)
+            }
+
+            // 4) Car directional heading cone underneath car marker (when heading is known)
+            val heading = carHeadingDeg
+            if (carPt != null && heading != null && heading in 0..360) {
+                rotate(degrees = heading.toFloat(), pivot = carPt) {
+                    val cone = Path().apply {
+                        moveTo(carPt.x, carPt.y - 34.dp.toPx())
+                        lineTo(carPt.x - 13.dp.toPx(), carPt.y - 6.dp.toPx())
+                        lineTo(carPt.x + 13.dp.toPx(), carPt.y - 6.dp.toPx())
+                        close()
+                    }
+                    drawPath(cone, color = trailColor.copy(alpha = 0.30f))
+                }
+            }
         }
 
+        // 5) Car Marker: tinted 3D Zeekr turntable sprite (from Hero3d) OR crisp directional car badge fallback
         if (lat != null && lng != null) {
-            val pinSize = 38.dp
-            val pinPx = with(density) { pinSize.toPx() }
             val projected = pinScreenPx
-            if (projected != null) {
+            if (carMarkerBitmap != null) {
+                val markerW = 58.dp
+                val markerH = 42.dp
+                val wPx = with(density) { markerW.toPx() }
+                val hPx = with(density) { markerH.toPx() }
+                val mod = if (projected != null) {
+                    Modifier.offset {
+                        IntOffset(
+                            x = (projected.x - wPx / 2f).roundToInt(),
+                            y = (projected.y - hPx / 2f).roundToInt(),
+                        )
+                    }
+                } else {
+                    Modifier.align(Alignment.Center)
+                }
+                Box(
+                    modifier = mod.size(markerW, markerH),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Brand.surface.copy(alpha = 0.85f))
+                            .border(1.5.dp, Brand.accent, CircleShape),
+                    )
+                    Image(
+                        bitmap = carMarkerBitmap,
+                        contentDescription = stringResource(R.string.map_cd_car_location),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(markerW, markerH),
+                    )
+                }
+            } else {
+                val badgeSize = 36.dp
+                val badgePx = with(density) { badgeSize.toPx() }
+                val mod = if (projected != null) {
+                    Modifier.offset {
+                        IntOffset(
+                            x = (projected.x - badgePx / 2f).roundToInt(),
+                            y = (projected.y - badgePx / 2f).roundToInt(),
+                        )
+                    }
+                } else {
+                    Modifier.align(Alignment.Center)
+                }
+                Box(
+                    modifier = mod
+                        .size(badgeSize)
+                        .clip(CircleShape)
+                        .background(Brand.accent)
+                        .border(2.dp, Color.White, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DirectionsCar,
+                        contentDescription = stringResource(R.string.map_cd_car_location),
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+
+        // 6) Previewed Recent Stop pin (amber)
+        if (previewStopPos != null) {
+            val pvPt = previewScreenPx
+            val pinSize = 36.dp
+            val pinPx = with(density) { pinSize.toPx() }
+            if (pvPt != null) {
                 Icon(
-                    Icons.Filled.LocationOn,
-                    contentDescription = stringResource(R.string.map_cd_car_location),
-                    tint = Brand.accent,
+                    imageVector = Icons.Filled.LocationOn,
+                    contentDescription = null,
+                    tint = Brand.energy,
                     modifier = Modifier
                         .offset {
                             IntOffset(
-                                x = (projected.x - pinPx / 2f).roundToInt(),
-                                y = (projected.y - pinPx).roundToInt(),
+                                x = (pvPt.x - pinPx / 2f).roundToInt(),
+                                y = (pvPt.y - pinPx).roundToInt(),
                             )
                         }
                         .size(pinSize),
-                )
-            } else {
-                // Fallback centered pin before the first projection callback fires
-                Icon(
-                    Icons.Filled.LocationOn,
-                    contentDescription = stringResource(R.string.map_cd_car_location),
-                    tint = Brand.accent,
-                    modifier = Modifier.align(Alignment.Center).size(pinSize).offset(y = (-19).dp),
                 )
             }
         }
@@ -289,22 +490,27 @@ fun CarMap(
 
 /**
  * Floating map controls overlaid in the top-right corner of [CarMap]:
- * Lock/Pan-Zoom toggle, Recenter on car, and OpenFreeMap style switcher.
+ * Lock/Pan-Zoom toggle, Recenter on car, Fit Both (you + car), Last Drive trail toggle, and style switcher.
  */
 @Composable
 internal fun CarMapOverlayControls(
     interactive: Boolean,
     style: CarMapStyle,
     hasPosition: Boolean,
+    hasPhonePosition: Boolean = false,
+    showingLastDrive: Boolean = false,
+    loadingLastDrive: Boolean = false,
     onToggleInteractive: () -> Unit,
     onRecenter: () -> Unit,
+    onFitBoth: (() -> Unit)? = null,
+    onToggleLastDrive: (() -> Unit)? = null,
     onCycleStyle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier.padding(10.dp),
         horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         MapControlCircleButton(
             icon = if (interactive) Icons.Filled.LockOpen else Icons.Filled.Lock,
@@ -322,6 +528,47 @@ internal fun CarMapOverlayControls(
                 tint = Brand.text,
                 onClick = onRecenter,
             )
+        }
+        if (hasPosition && hasPhonePosition && onFitBoth != null) {
+            MapControlCircleButton(
+                icon = Icons.Filled.FitScreen,
+                contentDescription = stringResource(R.string.location_map_fit_both_cd),
+                tint = Color(0xFF2F80ED),
+                onClick = onFitBoth,
+            )
+        }
+        if (onToggleLastDrive != null) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(if (showingLastDrive) Brand.accent.copy(alpha = 0.22f) else Brand.surface.copy(alpha = 0.90f))
+                    .border(
+                        width = if (showingLastDrive) 1.dp else 0.8.dp,
+                        color = if (showingLastDrive) Brand.accent else Brand.cardBorder,
+                        shape = RoundedCornerShape(18.dp),
+                    )
+                    .clickable(enabled = !loadingLastDrive, onClick = onToggleLastDrive)
+                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (loadingLastDrive) {
+                    CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.6.dp, color = Brand.accent)
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Timeline,
+                        contentDescription = stringResource(R.string.location_map_last_drive_btn),
+                        tint = if (showingLastDrive) Brand.accent else Brand.text,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.location_map_last_drive_btn),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (showingLastDrive) Brand.accent else Brand.text,
+                )
+            }
         }
         Row(
             modifier = Modifier
@@ -502,15 +749,16 @@ internal fun formatCompactParkedDuration(durationMs: Long): String? {
     }
 }
 
-/** Where the car last reported itself plus its merged telemetry context. */
+/** Where the car last reported itself plus its compass heading and merged telemetry context. */
 internal class CarLocation(
     val pos: Pair<Double, Double>?,
     val updatedAt: Long?,
+    val headingDeg: Int? = null,
     val merged: MergedTelemetry? = null,
 )
 
 /**
- * The car's position from live merged telemetry (Car Live GPS + Zeekr Cloud GPS), for both looks.
+ * The car's position & heading from live merged telemetry (Car Live GPS + Zeekr Cloud GPS), for both looks.
  * Follows the car as it moves (no tab switch needed) and asks for a fresh status once when opened.
  */
 @Composable
@@ -545,36 +793,27 @@ internal fun rememberCarLocation(deps: Deps): CarLocation {
         mergedGps != null && mergedGps.timestampMs > 0L -> mergedGps.timestampMs
         else -> status?.updateTime
     }
-    return CarLocation(pos = pos, updatedAt = updatedAt, merged = merged)
+    val heading = cloudPos?.direction?.takeIf { it in 0..360 }
+    return CarLocation(pos = pos, updatedAt = updatedAt, headingDeg = heading, merged = merged)
 }
 
 /**
- * Straight-line distance in metres from the phone's location to [carPos], or `null` if location
- * permission has not been granted or no recent phone fix is available (never triggers a permission prompt).
+ * Phone's last-known / live WGS-84 coordinates (only when location permission is already granted;
+ * never prompts for permission). Used for both "You are here" blue dot and walking bearing/distance.
  */
 @Composable
-internal fun rememberPhoneDistanceMeters(carPos: Pair<Double, Double>?, refreshToken: Int): Double? {
+internal fun rememberPhoneLocation(refreshToken: Int): Pair<Double, Double>? {
     val ctx = LocalContext.current
-    var distMeters by remember { mutableStateOf<Double?>(null) }
-    LaunchedEffect(carPos?.first, carPos?.second, refreshToken) {
-        if (carPos == null) {
-            distMeters = null
-            return@LaunchedEffect
+    var phonePos by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    LaunchedEffect(refreshToken) {
+        val loc = withContext(Dispatchers.IO) {
+            runCatching { BtAutoSentryLocation.phoneLocation(ctx) }.getOrNull()
         }
-        val d = withContext(Dispatchers.IO) {
-            runCatching {
-                val phoneLoc = BtAutoSentryLocation.phoneLocation(ctx) ?: return@runCatching null
-                FrequentPlacesEngine.distanceMeters(
-                    phoneLoc.latitude,
-                    phoneLoc.longitude,
-                    carPos.first,
-                    carPos.second,
-                )
-            }.getOrNull()
-        }
-        distMeters = d
+        phonePos = if (loc != null && FrequentPlacesEngine.isValidCoord(loc.latitude, loc.longitude)) {
+            loc.latitude to loc.longitude
+        } else null
     }
-    return distMeters
+    return phonePos
 }
 
 /** Reverse-geocode cache (rounded lat,lon -> address line), kept for the life of the process. */
@@ -620,6 +859,243 @@ internal fun formatLocationTime(context: Context, epochMs: Long): String {
     return DateUtils.formatDateTime(context, epochMs, flags)
 }
 
+/** Shared Parking Spot Memo drawer (level/pillar note + auto 4-camera BT surround photo + phone camera). */
+@Composable
+internal fun ParkingSpotMemoDrawer(
+    memo: ParkingSpotMemo,
+    fetching4Cam: Boolean,
+    onSaveNote: (String) -> Unit,
+    onFetch4CamPhoto: () -> Unit,
+    onTakePhonePhoto: () -> Unit,
+    onClear: () -> Unit,
+) {
+    var noteDraft by remember(memo.note) { mutableStateOf(memo.note) }
+    var expandPhoto by remember { mutableStateOf(false) }
+
+    val photoBitmap = remember(memo.photoPath, memo.photoVersion) {
+        if (memo.hasPhoto) {
+            runCatching { BitmapFactory.decodeFile(memo.photoPath)?.asImageBitmap() }.getOrNull()
+        } else null
+    }
+
+    val summary = when {
+        memo.hasNote -> memo.note
+        memo.hasPhoto -> stringResource(R.string.location_memo_summary_photo_only)
+        else -> stringResource(R.string.location_memo_summary_empty)
+    }
+
+    PersistentCollapsibleDrawer(
+        storageKey = UiCollapseStore.KEY_LOC_SPOT_MEMO,
+        title = stringResource(R.string.location_memo_title),
+        summary = summary,
+        defaultExpanded = !memo.isEmpty,
+        summaryColor = if (!memo.isEmpty) Brand.accent else Brand.muted,
+    ) {
+        if (photoBitmap != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(170.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Brand.surface2)
+                    .clickable { expandPhoto = true },
+            ) {
+                Image(
+                    bitmap = photoBitmap,
+                    contentDescription = stringResource(R.string.location_memo_title),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                )
+                val srcLabel = when (memo.photoSource) {
+                    "car_4cam_bt" -> stringResource(R.string.location_memo_photo_src_bt)
+                    "phone_camera" -> stringResource(R.string.location_memo_photo_src_phone)
+                    else -> stringResource(R.string.location_memo_tap_expand)
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Text(srcLabel, fontSize = 10.5.sp, color = Color.White, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+
+        if (Brand.isStudio) {
+            StudioTextField(
+                value = noteDraft,
+                onValueChange = { noteDraft = it.take(120) },
+                label = stringResource(R.string.location_memo_note_hint),
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioButton(
+                    text = stringResource(R.string.car_logs_save_btn),
+                    modifier = Modifier.weight(1f),
+                    enabled = noteDraft.trim() != memo.note && noteDraft.isNotBlank(),
+                    onClick = { onSaveNote(noteDraft) },
+                )
+                if (!memo.isEmpty) {
+                    StudioButton(
+                        text = stringResource(R.string.location_memo_btn_clear),
+                        modifier = Modifier.weight(1f),
+                        style = StudioButtonStyle.Outline,
+                        onClick = {
+                            noteDraft = ""
+                            onClear()
+                        },
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioButton(
+                    text = stringResource(R.string.location_memo_btn_4cam),
+                    modifier = Modifier.weight(1f),
+                    style = StudioButtonStyle.Tonal,
+                    icon = Icons.Filled.PhotoCamera,
+                    enabled = !fetching4Cam,
+                    busy = fetching4Cam,
+                    onClick = onFetch4CamPhoto,
+                )
+                StudioButton(
+                    text = stringResource(R.string.location_memo_btn_phone_cam),
+                    modifier = Modifier.weight(1f),
+                    style = StudioButtonStyle.Outline,
+                    icon = Icons.Filled.CameraAlt,
+                    onClick = onTakePhonePhoto,
+                )
+            }
+        } else {
+            OutlinedTextField(
+                value = noteDraft,
+                onValueChange = { noteDraft = it.take(120) },
+                label = { Text(stringResource(R.string.location_memo_note_hint)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GhostButton(stringResource(R.string.car_logs_save_btn), Modifier.weight(1f), tint = Brand.accent, enabled = noteDraft.isNotBlank()) {
+                    onSaveNote(noteDraft)
+                }
+                GhostButton(stringResource(R.string.location_memo_btn_4cam), Modifier.weight(1f), enabled = !fetching4Cam) {
+                    onFetch4CamPhoto()
+                }
+                GhostButton(stringResource(R.string.location_memo_btn_phone_cam), Modifier.weight(1f)) {
+                    onTakePhonePhoto()
+                }
+            }
+            if (!memo.isEmpty) {
+                GhostButton(stringResource(R.string.location_memo_btn_clear), Modifier.fillMaxWidth(), tint = Brand.muted) {
+                    noteDraft = ""
+                    onClear()
+                }
+            }
+        }
+    }
+
+    if (expandPhoto && photoBitmap != null) {
+        AlertDialog(
+            onDismissRequest = { expandPhoto = false },
+            title = { Text(memo.note.ifBlank { stringResource(R.string.location_memo_title) }) },
+            text = {
+                Image(
+                    bitmap = photoBitmap,
+                    contentDescription = stringResource(R.string.location_memo_title),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .clip(RoundedCornerShape(12.dp)),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { expandPhoto = false }) {
+                    Text(stringResource(R.string.usb_browser_close))
+                }
+            },
+        )
+    }
+}
+
+/** Shared collapsible "Recent stops" list built from synced trip endpoints. */
+@Composable
+internal fun RecentStopsDrawer(
+    stops: List<RecentStopItem>,
+    previewedStopId: Long?,
+    onPreviewStop: (RecentStopItem) -> Unit,
+    onOpenStopInMaps: (RecentStopItem) -> Unit,
+) {
+    if (stops.isEmpty()) return
+    PersistentCollapsibleDrawer(
+        storageKey = UiCollapseStore.KEY_LOC_RECENT_STOPS,
+        title = stringResource(R.string.location_recent_stops_title),
+        summary = stringResource(R.string.location_recent_stops_summary_fmt, stops.size),
+        defaultExpanded = false,
+        summaryColor = Brand.muted,
+    ) {
+        stops.forEach { stop ->
+            val selected = previewedStopId == stop.id
+            val shape = RoundedCornerShape(10.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(if (selected) Brand.energy.copy(alpha = 0.14f) else Brand.surface2)
+                    .border(
+                        width = if (selected) 1.dp else 0.7.dp,
+                        color = if (selected) Brand.energy else Brand.cardBorder,
+                        shape = shape,
+                    )
+                    .clickable { onPreviewStop(stop) }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.History,
+                    contentDescription = null,
+                    tint = if (selected) Brand.energy else Brand.muted,
+                    modifier = Modifier.size(16.dp),
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = stop.label,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Brand.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${stop.timeLabel} · ${stop.distSummary}",
+                        fontSize = 11.sp,
+                        color = Brand.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Brand.surface)
+                        .clickable { onOpenStopInMaps(stop) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.OpenInNew,
+                        contentDescription = stringResource(R.string.map_open_in_google_maps),
+                        tint = Brand.accent,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** Classic look "Where's my car" card — shares the same rich location state & actions as Studio. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -634,6 +1110,7 @@ fun CarLocationSection(
     var interactive by remember { mutableStateOf(false) }
     var mapStyle by remember { mutableStateOf(loadSavedCarMapStyle(ctx)) }
     var recenterToken by remember { mutableIntStateOf(0) }
+    var fitBothToken by remember { mutableIntStateOf(0) }
 
     CockpitCard(modifier) {
         Row(
@@ -663,7 +1140,7 @@ fun CarLocationSection(
             }
         }
 
-        // Live status chips (Driving/Parked, Zone, Lock, Sentry, Distance)
+        // Live status chips (Driving/Parked, Zone, Weather, Lock, Sentry, Valet, Distance/Bearing)
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -674,6 +1151,9 @@ fun CarLocationSection(
             }
             locState.zoneLabel?.let {
                 LocationMiniChip(it, if (locState.zoneIsTrusted) Brand.good else Brand.accent)
+            }
+            locState.weatherLabel?.let {
+                LocationMiniChip(it, if (locState.weatherIsRainy) Brand.energy else Brand.muted)
             }
             locState.locked?.let { isLocked ->
                 LocationMiniChip(
@@ -688,11 +1168,43 @@ fun CarLocationSection(
                 LocationMiniChip(stringResource(R.string.location_pill_valet), Brand.energy)
             }
             locState.distanceFromYou?.let {
-                LocationMiniChip(it, Brand.text)
+                LocationMiniChip(it, Color(0xFF2F80ED))
             }
         }
 
-        Box(Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(14.dp))) {
+        locState.previewStop?.let { pv ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Brand.energy.copy(alpha = 0.14f))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.location_preview_banner_fmt, pv.label),
+                    fontSize = 11.5.sp,
+                    color = Brand.energy,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    stringResource(R.string.location_preview_back_btn),
+                    fontSize = 11.5.sp,
+                    color = Brand.accent,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable {
+                        locState.onClearPreviewStop()
+                        recenterToken++
+                    },
+                )
+            }
+        }
+
+        Box(Modifier.fillMaxWidth().height(235.dp).clip(RoundedCornerShape(14.dp))) {
             CarMap(
                 lat = locState.lat,
                 lng = locState.lng,
@@ -700,14 +1212,31 @@ fun CarLocationSection(
                 interactive = interactive,
                 style = mapStyle,
                 recenterToken = recenterToken,
+                fitBothToken = fitBothToken,
                 zoneOverlay = locState.zoneOverlay,
+                carHeadingDeg = locState.headingDeg,
+                carMarkerBitmap = locState.carMarkerBitmap,
+                phonePos = locState.phonePos,
+                trailPoints = locState.trailPoints,
+                previewStopPos = locState.previewStop?.let { it.lat to it.lng },
             )
             CarMapOverlayControls(
                 interactive = interactive,
                 style = mapStyle,
                 hasPosition = locState.lat != null && locState.lng != null,
+                hasPhonePosition = locState.phonePos != null,
+                showingLastDrive = locState.showingLastDrive,
+                loadingLastDrive = locState.loadingLastDrive,
                 onToggleInteractive = { interactive = !interactive },
-                onRecenter = { recenterToken++ },
+                onRecenter = {
+                    locState.onClearPreviewStop()
+                    recenterToken++
+                },
+                onFitBoth = {
+                    locState.onClearPreviewStop()
+                    fitBothToken++
+                },
+                onToggleLastDrive = locState.onToggleLastDrive,
                 onCycleStyle = {
                     mapStyle = mapStyle.next()
                     saveCarMapStyle(ctx, mapStyle)
@@ -727,17 +1256,40 @@ fun CarLocationSection(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GhostButton(stringResource(R.string.location_btn_find_car), Modifier.weight(1f), enabled = !locState.findingCar, tint = Brand.energy, onClick = locState.onFindCar)
+                GhostButton(
+                    stringResource(if (locState.valetActive) R.string.location_btn_stop_watch else R.string.location_btn_watch_spot),
+                    Modifier.weight(1f),
+                    tint = if (locState.valetActive) Brand.crit else Brand.good,
+                    onClick = locState.onToggleWatchSpot,
+                )
                 GhostButton(stringResource(R.string.location_btn_share), Modifier.weight(1f), onClick = locState.onShareLocation)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (locState.canSaveAsTrustedArea) {
                     GhostButton(stringResource(R.string.location_btn_save_zone), Modifier.weight(1f), tint = Brand.good, onClick = locState.onRequestSaveZone)
                 }
-            }
-            if (onOpenRangeEstimator != null) {
-                GhostButton(stringResource(R.string.location_btn_estimate_range), Modifier.fillMaxWidth(), tint = Brand.accent, onClick = onOpenRangeEstimator)
+                if (onOpenRangeEstimator != null) {
+                    GhostButton(stringResource(R.string.location_btn_estimate_range), Modifier.weight(1f), tint = Brand.accent, onClick = onOpenRangeEstimator)
+                }
             }
         } else {
             GhostButton(stringResource(R.string.map_location_unavailable), Modifier.fillMaxWidth(), enabled = false, tint = Brand.muted) {}
         }
+
+        ParkingSpotMemoDrawer(
+            memo = locState.spotMemo,
+            fetching4Cam = locState.fetching4CamPhoto,
+            onSaveNote = locState.onSaveMemoNote,
+            onFetch4CamPhoto = locState.onFetch4CamPhoto,
+            onTakePhonePhoto = locState.onTakePhonePhoto,
+            onClear = locState.onClearMemo,
+        )
+        RecentStopsDrawer(
+            stops = locState.recentStops,
+            previewedStopId = locState.previewStop?.id,
+            onPreviewStop = locState.onSelectPreviewStop,
+            onOpenStopInMaps = locState.onOpenStopInMaps,
+        )
     }
 
     locState.SaveZoneDialogIfOpen()

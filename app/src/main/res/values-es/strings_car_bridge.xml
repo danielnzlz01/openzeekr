@@ -441,6 +441,45 @@
     <string name="location_save_zone_radius_fmt">Radio de zona: %1$d m</string>
     <string name="location_save_zone_saved_fmt">Zona de confianza guardada: %1$s</string>
 
+    <string name="remote_drive_started_title">El coche está en movimiento (sin tu teléfono)</string>
+    <string name="remote_drive_started_speed_body">%1$s va circulando (%2$d km/h) sin tu teléfono. Toca para ver ubicación en vivo.</string>
+    <string name="remote_drive_started_body">%1$s comenzó a moverse sin tu teléfono. Toca para ver ubicación en vivo.</string>
+    <string name="auto_sunshade_reason_remote_park">Estacionado remoto (Nube)</string>
+
+    <string name="location_weather_clear">Despejado</string>
+    <string name="location_weather_cloudy">Nublado</string>
+    <string name="location_weather_fog">Niebla</string>
+    <string name="location_weather_rain">Lluvia</string>
+    <string name="location_weather_snow">Nieve</string>
+    <string name="location_weather_storm">Tormenta</string>
+    <string name="location_weather_pill_fmt">%1$d°C · %2$s</string>
+    <string name="location_map_fit_both_cd">Ver tu posición y el coche en el mapa</string>
+    <string name="location_map_last_drive_btn">Último viaje</string>
+    <string name="location_map_last_drive_loading">Cargando ruta…</string>
+    <string name="location_map_last_drive_empty">No hay ruta reciente en la nube</string>
+    <string name="location_btn_watch_spot">Vigilar lugar</string>
+    <string name="location_btn_stop_watch">Detener vigilancia</string>
+    <string name="location_watch_started_toast">Geocerca Valet activada (300 m)</string>
+    <string name="location_watch_stopped_toast">Vigilancia detenida</string>
+    <string name="location_memo_title">Nota de estacionamiento</string>
+    <string name="location_memo_summary_empty">Guarda nivel/columna o foto 360° de 4 cámaras</string>
+    <string name="location_memo_summary_photo_only">Foto del lugar guardada · se borra al conducir</string>
+    <string name="location_memo_note_hint">Nivel / fila / columna (ej. S2 · Columna C14)</string>
+    <string name="location_memo_btn_4cam">Foto 4 Cám.</string>
+    <string name="location_memo_btn_phone_cam">Cámara tel.</string>
+    <string name="location_memo_btn_clear">Borrar</string>
+    <string name="location_memo_saved_toast">Nota de estacionamiento guardada</string>
+    <string name="location_memo_4cam_loading">Capturando foto 360° de 4 cámaras…</string>
+    <string name="location_memo_4cam_ok_bt">Foto 4 cámaras guardada por Bluetooth</string>
+    <string name="location_memo_4cam_err">No se pudo obtener la foto (conecta BT o verifica app del coche)</string>
+    <string name="location_memo_photo_src_bt">360° 4 cámaras (BT auto)</string>
+    <string name="location_memo_photo_src_phone">Cámara del teléfono</string>
+    <string name="location_memo_tap_expand">Toca la foto para ampliar</string>
+    <string name="location_recent_stops_title">Paradas recientes</string>
+    <string name="location_recent_stops_summary_fmt">Últimas %1$d parada(s) · toca para ver en el mapa</string>
+    <string name="location_preview_banner_fmt">Viendo: %1$s</string>
+    <string name="location_preview_back_btn">Volver al coche</string>
+
     <!-- Fase 3: Registro offline de viajes y cargas + Calculadora de tarifas -->
     <string name="car_logs_charging_sub">Registrado offline en el coche — sincroniza al conectar BT o estacionar, con respaldo ntfy a distancia.</string>
     <string name="car_logs_pill_offline_ready">Listo offline</string>

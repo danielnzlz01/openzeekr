@@ -290,6 +290,15 @@ class AutoSunshadeWorker(
                         isCarBtConnected = carBtConnected,
                     )
                 ) {
+                    if (trigger == TriggerSource.REMOTE_PARK_CATCHUP &&
+                        solar.desiredAction == SolarCalculator.SunshadeAction.OPEN
+                    ) {
+                        // A remote driver drove the car at night without the owner's phone:
+                        // stamp nightTripOpenedKey so tomorrow morning's Sunrise closes it via Cloud!
+                        store.markNightTripOpened(solar.currentPeriodKey)
+                        Logx.d("sunshade", "remote night park stamped nightTripOpenedKey=${solar.currentPeriodKey}")
+                        return Result.success()
+                    }
                     if (trigger == TriggerSource.SOLAR_ALARM &&
                         solar.desiredAction == SolarCalculator.SunshadeAction.OPEN &&
                         !carBtConnected &&
@@ -319,7 +328,9 @@ class AutoSunshadeWorker(
             //  - Night opens (BT_CONNECT or driving across sunset) are handled 100% offline in-car.
             //  - Sunrise while driving (BT connected) is closed locally in-car.
             //  - Sunrise while parked: close via cloud ONLY if a night trip opened the shade!
-            if (liveCfg.managedInCarByShortcut) {
+            //  - REMOTE_PARK_CATCHUP bypasses this guard because the car app may be offline while
+            //    someone else drove without the owner's phone!
+            if (liveCfg.managedInCarByShortcut && trigger != TriggerSource.REMOTE_PARK_CATCHUP) {
                 if (effectiveAction == SolarCalculator.SunshadeAction.OPEN &&
                     solar.desiredAction == SolarCalculator.SunshadeAction.OPEN
                 ) {
@@ -364,15 +375,15 @@ class AutoSunshadeWorker(
             // Optional Covered Trusted Areas guard:
             //  - SOLAR_ALARM (parked sunrise): skip and record parkedSkippedSunriseKey (leaving
             //    daytime drive catch-up armed).
-            //  - BT_CONNECT (daytime CLOSE inside garage, e.g. moving car in garage to open trunk):
-            //    defer without closing or marking completed — Zeekr Shortcut closes automatically
-            //    once live GPS exits the covered zone.
+            //  - REMOTE_PARK_CATCHUP: evaluate strictly by car Cloud GPS (never the owner's phone at Home!).
+            //  - BT_CONNECT (daytime CLOSE inside garage): defer until GPS exits covered zone.
             val checkCoveredZone = liveCfg.skipTrustedAreas &&
                 secrets.sentryExclusionZones.isNotEmpty() &&
                 effectiveAction == SolarCalculator.SunshadeAction.CLOSE &&
-                (trigger == TriggerSource.SOLAR_ALARM || trigger == TriggerSource.BT_CONNECT)
+                (trigger == TriggerSource.SOLAR_ALARM || trigger == TriggerSource.BT_CONNECT || trigger == TriggerSource.REMOTE_PARK_CATCHUP)
             if (checkCoveredZone) {
-                when (val zone = BtAutoSentryLocation.evaluateZones(applicationContext, status, secrets.sentryExclusionZones)) {
+                val allowPhone = trigger == TriggerSource.BT_CONNECT
+                when (val zone = BtAutoSentryLocation.evaluateZones(applicationContext, status, secrets.sentryExclusionZones, allowPhoneFallback = allowPhone)) {
                     is BtAutoSentryLocation.ZoneVerdict.InsideZone -> {
                         if (AutoSunshadeStore.isZoneCovered(zone.zoneName, liveCfg.coveredZoneNames)) {
                             val msg = applicationContext.getString(R.string.auto_sunshade_status_skipped_zone, zone.zoneName)
@@ -380,7 +391,7 @@ class AutoSunshadeWorker(
                                 Logx.d("sunshade", "scheduled $effectiveAction skipped inside covered trusted area '${zone.zoneName}' (daytime exit catch-up kept armed)")
                                 store.recordOutcome(summary = msg, parkedSkippedSunriseKey = solar.currentPeriodKey)
                             } else {
-                                Logx.d("sunshade", "BT_CONNECT $effectiveAction deferred while still inside covered trusted area '${zone.zoneName}'")
+                                Logx.d("sunshade", "$trigger $effectiveAction skipped inside covered trusted area '${zone.zoneName}'")
                                 store.recordOutcome(summary = msg)
                             }
                             return Result.success()
@@ -697,6 +708,7 @@ class AutoSunshadeWorker(
         periodKey: String,
         nextOpenedCloudsKey: String?,
         retryAttempt: Int,
+        silent: Boolean = store.isCarBtCurrentlyConnected(applicationContext),
     ) {
         val summary = if (effectiveAction == SolarCalculator.SunshadeAction.OPEN) {
             applicationContext.getString(R.string.auto_sunshade_status_opened, reason, timeStr)
@@ -721,7 +733,7 @@ class AutoSunshadeWorker(
             ),
             body = summary,
             recoveredAfterAttempt = retryAttempt,
-            silent = true,
+            silent = silent,
         )
     }
 
@@ -1226,6 +1238,7 @@ class AutoSunshadeWorker(
         TriggerSource.BT_CONNECT -> applicationContext.getString(R.string.auto_sunshade_reason_bt_connect, deviceLabel)
         TriggerSource.CLOUDY_PARKED_WATCH -> applicationContext.getString(R.string.auto_sunshade_reason_parked_sunny_breakout)
         TriggerSource.DRIVING_CLOUDY_WATCH -> applicationContext.getString(R.string.auto_sunshade_reason_bt_connect, deviceLabel)
+        TriggerSource.REMOTE_PARK_CATCHUP -> applicationContext.getString(R.string.auto_sunshade_reason_remote_park)
         TriggerSource.MANUAL -> applicationContext.getString(R.string.auto_sunshade_reason_manual)
     }
 
@@ -1244,6 +1257,7 @@ class AutoSunshadeWorker(
         private const val WORK_BT_EVENT = "auto_sunshade_bt_event"
         private const val WORK_CLOUDY_WATCH = "auto_sunshade_cloudy_parked_watch"
         private const val WORK_DRIVING_CLOUDY_WATCH = "auto_sunshade_driving_cloudy_watch"
+        private const val WORK_REMOTE_PARK_CATCHUP = "auto_sunshade_remote_park_catchup"
         private const val NOTIF_ID_PROGRESS = 42_610
         private const val NOTIF_ID_RESULT = 42_612
         private const val REQ_RETRY_NOW = 42_613
@@ -1285,8 +1299,9 @@ class AutoSunshadeWorker(
         }
 
         /**
-         * Enqueues a parked solar catch-up check after a remote driver parks so Auto-Sunshade can
-         * close via Zeekr Cloud if a daytime close was missed while the car app was offline.
+         * Enqueues a dedicated parked catch-up check after a remote driver parks so Auto-Sunshade
+         * closes via Zeekr Cloud during daytime (even if Sunrise skipped at Home or car app was
+         * offline) and stamps night trips so next morning's Sunrise knows to close it.
          */
         fun enqueueParkedRemoteCatchup(context: Context) {
             val req = OneTimeWorkRequestBuilder<AutoSunshadeWorker>()
@@ -1294,15 +1309,15 @@ class AutoSunshadeWorker(
                 .setConstraints(NET_CONSTRAINTS)
                 .setInputData(
                     workDataOf(
-                        KEY_TRIGGER to TriggerSource.SOLAR_ALARM.name,
+                        KEY_TRIGGER to TriggerSource.REMOTE_PARK_CATCHUP.name,
                         KEY_EXPECTED_PERIOD to "",
                         KEY_RETRY_ATTEMPT to 0,
                     ),
                 )
                 .build()
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-                WORK_SOLAR_NOW,
-                ExistingWorkPolicy.KEEP,
+                WORK_REMOTE_PARK_CATCHUP,
+                ExistingWorkPolicy.REPLACE,
                 req,
             )
         }

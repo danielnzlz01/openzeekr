@@ -124,6 +124,8 @@ class UiCollapseStore private constructor(private val prefs: SharedPreferences) 
         const val KEY_SETTINGS_DRIVE_BACKUP = "settings_drive_backup"
         const val KEY_SETTINGS_DIAGNOSTICS = "settings_diagnostics"
         const val KEY_TRACK_FREQ_SPOTS = "track_freq_spots"
+        const val KEY_LOC_SPOT_MEMO = "loc_spot_memo"
+        const val KEY_LOC_RECENT_STOPS = "loc_recent_stops"
     }
 }
 

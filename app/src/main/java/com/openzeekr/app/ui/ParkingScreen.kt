@@ -48,25 +48,41 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.openzeekr.app.Deps
-import com.openzeekr.app.ble.rpa.RpaController
-import com.openzeekr.app.ble.rpa.RpaReq
-import com.openzeekr.app.btautosentry.BtAutoSentryLocation
-import com.openzeekr.app.carlogs.CarLogsStore
-import com.openzeekr.app.config.GeoZone
-import com.openzeekr.app.energy.FrequentPlacesEngine
-import com.openzeekr.app.parkgate.ValetModeStore
-import com.openzeekr.app.remote.CallResult
-import com.openzeekr.app.remote.Command
-import com.openzeekr.app.ui.theme.Brand
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import com.openzeekr.app.Deps
+import com.openzeekr.app.ble.rpa.RpaController
+import com.openzeekr.app.ble.rpa.RpaReq
+import com.openzeekr.app.btautosentry.BtAutoSentryLocation
+import com.openzeekr.app.carbridge.CarBtBridgeClient
+import com.openzeekr.app.carlogs.CarLogsStore
+import com.openzeekr.app.config.GeoZone
+import com.openzeekr.app.energy.FrequentPlacesEngine
+import com.openzeekr.app.net.model.VehicleInfo
+import com.openzeekr.app.parkgate.ParkGateWorker
+import com.openzeekr.app.parkgate.ValetModeStore
+import com.openzeekr.app.remote.CallResult
+import com.openzeekr.app.remote.Command
+import com.openzeekr.app.sentryntfy.SentryNtfyStore
+import com.openzeekr.app.ui.theme.Brand
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -130,6 +146,9 @@ internal val ParkOutOptions = listOf(
 internal class ResolvedLocationContext(
     val lat: Double?,
     val lng: Double?,
+    val headingDeg: Int?,
+    val carMarkerBitmap: ImageBitmap?,
+    val phonePos: Pair<Double, Double>?,
     val address: String?,
     val updated: String?,
     val refreshing: Boolean,
@@ -137,20 +156,38 @@ internal class ResolvedLocationContext(
     val drivingStatusActive: Boolean,
     val zoneLabel: String?,
     val zoneIsTrusted: Boolean,
+    val weatherLabel: String?,
+    val weatherIsRainy: Boolean,
     val locked: Boolean?,
     val sentryArmed: Boolean,
     val valetActive: Boolean,
     val distanceFromYou: String?,
     val zoneOverlay: CarMapZoneOverlay?,
+    val trailPoints: List<Pair<Double, Double>>,
+    val showingLastDrive: Boolean,
+    val loadingLastDrive: Boolean,
+    val spotMemo: ParkingSpotMemo,
+    val fetching4CamPhoto: Boolean,
+    val recentStops: List<RecentStopItem>,
+    val previewStop: RecentStopItem?,
     val canSaveAsTrustedArea: Boolean,
     val findingCar: Boolean,
     val onRefresh: () -> Unit,
     val onNavigate: () -> Unit,
     val onOpenInMaps: () -> Unit,
     val onFindCar: () -> Unit,
+    val onToggleWatchSpot: () -> Unit,
     val onShareLocation: () -> Unit,
     val onCopyCoords: () -> Unit,
     val onRequestSaveZone: () -> Unit,
+    val onToggleLastDrive: () -> Unit,
+    val onSaveMemoNote: (String) -> Unit,
+    val onFetch4CamPhoto: () -> Unit,
+    val onTakePhonePhoto: () -> Unit,
+    val onClearMemo: () -> Unit,
+    val onSelectPreviewStop: (RecentStopItem) -> Unit,
+    val onClearPreviewStop: () -> Unit,
+    val onOpenStopInMaps: (RecentStopItem) -> Unit,
     val onOpenRangeEstimator: (() -> Unit)?,
     val SaveZoneDialogIfOpen: @Composable () -> Unit,
 )
@@ -166,6 +203,8 @@ internal fun rememberResolvedLocationContext(
     val cfg by deps.config.config.collectAsState()
     val logsState by remember(ctx) { CarLogsStore.get(ctx).state }.collectAsState()
     val valetState by remember(ctx) { ValetModeStore.get(ctx).state }.collectAsState()
+    val memoStore = remember(ctx) { ParkingSpotMemoStore.get(ctx) }
+    val spotMemo by memoStore.state.collectAsState()
     val loc = rememberCarLocation(deps)
     val pos = loc.pos
     val merged = loc.merged
@@ -175,10 +214,57 @@ internal fun rememberResolvedLocationContext(
     var findingCar by remember { mutableStateOf(false) }
     var distanceRefreshToken by remember { mutableIntStateOf(0) }
     var showSaveZoneDialog by remember { mutableStateOf(false) }
+    var fetching4Cam by remember { mutableStateOf(false) }
+    var previewStop by remember { mutableStateOf<RecentStopItem?>(null) }
 
-    val phoneDistMeters = rememberPhoneDistanceMeters(pos, distanceRefreshToken)
-    val distanceText = remember(phoneDistMeters) {
-        phoneDistMeters?.let { formatDistanceFromYou(ctx, it) }?.takeIf { it.isNotBlank() }
+    // 3D Car turntable sprite matching live heading & car paint color (falls back gracefully if asset pack absent)
+    var vehicleInfo by remember { mutableStateOf<VehicleInfo?>(null) }
+    LaunchedEffect(cfg.vin) {
+        when (val r = deps.control.vehicleInfo()) {
+            is CallResult.Ok -> vehicleInfo = r.value
+            is CallResult.Err -> Unit
+        }
+    }
+    val carModel = remember(vehicleInfo) { CarCatalog.forModel(vehicleInfo?.model) }
+    val carPaint = remember(vehicleInfo, carModel) { CarCatalog.colorFor(carModel, vehicleInfo?.colorName) }
+    var carMarkerBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(carModel.key, carPaint.color, loc.headingDeg) {
+        carMarkerBitmap = if (Hero3dAssets.available(ctx, carModel.key)) {
+            Hero3dAssets.loadMarkerSprite(ctx, carModel.key, carPaint.color, loc.headingDeg)
+        } else {
+            null
+        }
+    }
+
+    // Phone "You are here" coordinates + straight-line distance & walking bearing (< 350 m)
+    val phonePos = rememberPhoneLocation(distanceRefreshToken)
+    val distanceText = remember(phonePos, pos) {
+        if (phonePos == null || pos == null) {
+            null
+        } else {
+            val d = FrequentPlacesEngine.distanceMeters(phonePos.first, phonePos.second, pos.first, pos.second)
+            val base = formatDistanceFromYou(ctx, d)
+            if (base.isBlank()) null
+            else if (d <= 350.0) {
+                val bearing = formatCompassBearing(initialBearingDeg(phonePos.first, phonePos.second, pos.first, pos.second))
+                "$bearing · $base"
+            } else {
+                base
+            }
+        }
+    }
+
+    // Weather at car's GPS (cached 10 min via Open-Meteo)
+    var carWeather by remember { mutableStateOf<CarWeatherInfo?>(null) }
+    LaunchedEffect(pos?.first, pos?.second, distanceRefreshToken) {
+        if (pos == null) {
+            carWeather = null
+            return@LaunchedEffect
+        }
+        carWeather = withContext(Dispatchers.IO) { CarWeatherClient.fetchAt(pos.first, pos.second) }
+    }
+    val weatherLabel = carWeather?.let { w ->
+        stringResource(R.string.location_weather_pill_fmt, w.tempC.roundToInt(), stringResource(w.conditionRes))
     }
 
     // Match Trusted Areas first, then discovered Frequent Spots
@@ -236,6 +322,114 @@ internal fun rememberResolvedLocationContext(
         else -> null
     }
 
+    // Auto-clear parking spot memo once the car starts driving away or moves > 150 m
+    LaunchedEffect(pos?.first, pos?.second, isDriving) {
+        memoStore.clearIfCarMoved(pos?.first, pos?.second, isDriving)
+    }
+
+    // Live driving breadcrumb trail + optional "Last drive" cloud trackpoints overlay
+    val liveBreadcrumb = remember { mutableStateListOf<Pair<Double, Double>>() }
+    LaunchedEffect(pos?.first, pos?.second, isDriving) {
+        if (!isDriving) {
+            if (liveBreadcrumb.isNotEmpty()) liveBreadcrumb.clear()
+        } else if (pos != null) {
+            val last = liveBreadcrumb.lastOrNull()
+            if (last == null || FrequentPlacesEngine.distanceMeters(last.first, last.second, pos.first, pos.second) >= 20.0) {
+                liveBreadcrumb.add(pos)
+                if (liveBreadcrumb.size > 120) liveBreadcrumb.removeAt(0)
+            }
+        }
+    }
+    var showingLastDrive by remember { mutableStateOf(false) }
+    var loadingLastDrive by remember { mutableStateOf(false) }
+    var lastDriveTrack by remember { mutableStateOf<List<Pair<Double, Double>>>(emptyList()) }
+
+    val onToggleLastDrive: () -> Unit = {
+        if (showingLastDrive) {
+            showingLastDrive = false
+        } else if (lastDriveTrack.size >= 2) {
+            showingLastDrive = true
+        } else if (!loadingLastDrive) {
+            loadingLastDrive = true
+            scope.launch {
+                val points = withContext(Dispatchers.IO) {
+                    val page = (deps.journey.trips(page = 1, pageSize = 1, days = 14, attempts = 3) as? CallResult.Ok)?.value
+                    val latest = page?.trips?.firstOrNull()
+                    val rt = latest?.reportTime
+                    val tid = latest?.tripId
+                    if (rt != null && tid != null) {
+                        val tp = (deps.journey.trackpoints(rt, tid) as? CallResult.Ok)?.value.orEmpty()
+                        tp.mapNotNull { p ->
+                            val la = p.latitude
+                            val lo = p.longitude
+                            if (la != null && lo != null && FrequentPlacesEngine.isValidCoord(la, lo)) la to lo else null
+                        }
+                    } else emptyList()
+                }
+                loadingLastDrive = false
+                if (points.size >= 2) {
+                    lastDriveTrack = points
+                    showingLastDrive = true
+                } else {
+                    snackbar(ctx.getString(R.string.location_map_last_drive_empty))
+                }
+            }
+        }
+    }
+    val activeTrailPoints = when {
+        showingLastDrive && lastDriveTrack.size >= 2 -> lastDriveTrack
+        liveBreadcrumb.size >= 2 -> liveBreadcrumb.toList()
+        else -> emptyList()
+    }
+
+    // Recent stops ("Where the car has been") from synced trips
+    val recentStops = remember(logsState.trips, discoveredPlaces, cfg.sentryExclusionZones) {
+        val fmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
+        logsState.trips
+            .sortedByDescending { it.endSec }
+            .mapNotNull { t ->
+                val eLat = t.endLat ?: return@mapNotNull null
+                val eLon = t.endLon ?: return@mapNotNull null
+                if (!FrequentPlacesEngine.isValidCoord(eLat, eLon)) return@mapNotNull null
+                val zoneMatch = BtAutoSentryLocation.findEnclosingZone(eLat, eLon, cfg.sentryExclusionZones)?.name
+                val spotMatch = FrequentPlacesEngine.findPlaceContaining(discoveredPlaces, eLat, eLon)?.label
+                val label = zoneMatch?.takeIf(String::isNotBlank)
+                    ?: spotMatch?.takeIf(String::isNotBlank)
+                    ?: t.endZone.takeIf(String::isNotBlank)
+                    ?: String.format(Locale.US, "%.4f, %.4f", eLat, eLon)
+                val tsMs = if (t.endSec > 0L) t.endSec * 1000L else t.startSec * 1000L
+                val timeStr = if (tsMs > 0L) fmt.format(Date(tsMs)) else "—"
+                val distStr = String.format(Locale.US, "%.1f km", t.distKm)
+                RecentStopItem(
+                    id = t.id,
+                    label = label,
+                    timeLabel = timeStr,
+                    distSummary = distStr,
+                    lat = eLat,
+                    lng = eLon,
+                )
+            }
+            .take(5)
+    }
+
+    // Phone camera launcher (zero storage permissions needed) for manual pillar/level photo
+    val phoneCameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicturePreview(),
+    ) { bmp: Bitmap? ->
+        if (bmp != null) {
+            scope.launch(Dispatchers.IO) {
+                val baos = ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, 85, baos)
+                val ok = memoStore.savePhotoBytes(baos.toByteArray(), "phone_camera", pos?.first, pos?.second)
+                if (ok) {
+                    withContext(Dispatchers.Main) {
+                        snackbar(ctx.getString(R.string.location_memo_saved_toast))
+                    }
+                }
+            }
+        }
+    }
+
     // Valet Guard geofence circle takes precedence over Trusted Area circle when armed
     val valetSession = valetState.activeSession
     val zoneOverlay = remember(valetSession, enclosingTrustedZone) {
@@ -285,9 +479,59 @@ internal fun rememberResolvedLocationContext(
         }
     }
 
+    val onToggleWatchSpot: () -> Unit = {
+        if (valetSession != null) {
+            ParkGateWorker.stopValetFromUser(ctx)
+            snackbar(ctx.getString(R.string.location_watch_stopped_toast))
+        } else {
+            ParkGateWorker.startValetFromUser(ctx)
+            snackbar(ctx.getString(R.string.location_watch_started_toast))
+        }
+    }
+
+    val onFetch4CamPhoto: () -> Unit = {
+        if (!fetching4Cam) {
+            val ntfyCfg = SentryNtfyStore.get(ctx).current()
+            if (!ntfyCfg.isConfigured) {
+                snackbar(ctx.getString(R.string.location_memo_4cam_err))
+            } else {
+                fetching4Cam = true
+                snackbar(ctx.getString(R.string.location_memo_4cam_loading))
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        CarBtBridgeClient.resetFailureCooldown()
+                        CarBtBridgeClient.requestParkSpotPhoto(ctx, ntfyCfg.topic, force = true)
+                    }
+                    fetching4Cam = false
+                    if (res != null) {
+                        val saved = withContext(Dispatchers.IO) {
+                            memoStore.savePhotoBytes(
+                                jpegBytes = res.jpegBytes,
+                                source = "car_4cam_bt",
+                                lat = res.lat ?: pos?.first,
+                                lng = res.lon ?: pos?.second,
+                                capturedAtMs = if (res.capturedAtSec > 0L) res.capturedAtSec * 1000L else System.currentTimeMillis(),
+                            )
+                        }
+                        snackbar(
+                            ctx.getString(
+                                if (saved) R.string.location_memo_4cam_ok_bt else R.string.location_memo_4cam_err,
+                            ),
+                        )
+                    } else {
+                        snackbar(ctx.getString(R.string.location_memo_4cam_err))
+                    }
+                }
+            }
+        }
+    }
+
     return ResolvedLocationContext(
         lat = pos?.first,
         lng = pos?.second,
+        headingDeg = loc.headingDeg,
+        carMarkerBitmap = carMarkerBitmap,
+        phonePos = phonePos,
         address = address,
         updated = if (pos != null) loc.updatedAt?.takeIf { it > 0L }?.let { formatLocationTime(ctx, it) } else null,
         refreshing = refreshing,
@@ -295,17 +539,27 @@ internal fun rememberResolvedLocationContext(
         drivingStatusActive = isDriving,
         zoneLabel = zoneLabel,
         zoneIsTrusted = zoneIsTrusted,
+        weatherLabel = weatherLabel,
+        weatherIsRainy = carWeather?.isRainy == true,
         locked = merged?.locked?.value,
         sentryArmed = merged?.sentry?.value == 1,
         valetActive = valetSession != null,
         distanceFromYou = distanceText,
         zoneOverlay = zoneOverlay,
+        trailPoints = activeTrailPoints,
+        showingLastDrive = showingLastDrive,
+        loadingLastDrive = loadingLastDrive,
+        spotMemo = spotMemo,
+        fetching4CamPhoto = fetching4Cam,
+        recentStops = recentStops,
+        previewStop = previewStop,
         canSaveAsTrustedArea = pos != null && enclosingTrustedZone == null,
         findingCar = findingCar,
         onRefresh = onRefresh,
         onNavigate = { if (pos != null) navigateToCar(ctx, pos.first, pos.second) },
         onOpenInMaps = { if (pos != null) openCarInGoogleMaps(ctx, pos.first, pos.second) },
         onFindCar = onFindCar,
+        onToggleWatchSpot = onToggleWatchSpot,
         onShareLocation = { if (pos != null) shareCarLocation(ctx, pos.first, pos.second, address) },
         onCopyCoords = {
             if (pos != null) {
@@ -314,6 +568,19 @@ internal fun rememberResolvedLocationContext(
             }
         },
         onRequestSaveZone = { if (pos != null) showSaveZoneDialog = true },
+        onToggleLastDrive = onToggleLastDrive,
+        onSaveMemoNote = { note ->
+            memoStore.saveNote(note, pos?.first, pos?.second)
+            snackbar(ctx.getString(R.string.location_memo_saved_toast))
+        },
+        onFetch4CamPhoto = onFetch4CamPhoto,
+        onTakePhonePhoto = { runCatching { phoneCameraLauncher.launch(null) } },
+        onClearMemo = { memoStore.clear() },
+        onSelectPreviewStop = { stop ->
+            previewStop = if (previewStop?.id == stop.id) null else stop
+        },
+        onClearPreviewStop = { previewStop = null },
+        onOpenStopInMaps = { stop -> openCarInGoogleMaps(ctx, stop.lat, stop.lng, stop.label) },
         onOpenRangeEstimator = onOpenRangeEstimator,
         SaveZoneDialogIfOpen = {
             if (showSaveZoneDialog && pos != null) {
@@ -411,6 +678,9 @@ fun ParkingScreen(
             StudioLocationState(
                 lat = loc.lat,
                 lng = loc.lng,
+                headingDeg = loc.headingDeg,
+                carMarkerBitmap = loc.carMarkerBitmap,
+                phonePos = loc.phonePos,
                 address = loc.address,
                 updated = loc.updated,
                 refreshing = loc.refreshing,
@@ -418,11 +688,20 @@ fun ParkingScreen(
                 drivingStatusActive = loc.drivingStatusActive,
                 zoneLabel = loc.zoneLabel,
                 zoneIsTrusted = loc.zoneIsTrusted,
+                weatherLabel = loc.weatherLabel,
+                weatherIsRainy = loc.weatherIsRainy,
                 locked = loc.locked,
                 sentryArmed = loc.sentryArmed,
                 valetActive = loc.valetActive,
                 distanceFromYou = loc.distanceFromYou,
                 zoneOverlay = loc.zoneOverlay,
+                trailPoints = loc.trailPoints,
+                showingLastDrive = loc.showingLastDrive,
+                loadingLastDrive = loc.loadingLastDrive,
+                spotMemo = loc.spotMemo,
+                fetching4CamPhoto = loc.fetching4CamPhoto,
+                recentStops = loc.recentStops,
+                previewStop = loc.previewStop,
                 canSaveAsTrustedArea = loc.canSaveAsTrustedArea,
                 findingCar = loc.findingCar,
                 devMode = cfg.devMode,
@@ -432,9 +711,18 @@ fun ParkingScreen(
             onNavigate = loc.onNavigate,
             onOpenInMaps = loc.onOpenInMaps,
             onFindCar = loc.onFindCar,
+            onToggleWatchSpot = loc.onToggleWatchSpot,
             onShareLocation = loc.onShareLocation,
             onCopyCoords = loc.onCopyCoords,
             onSaveTrustedArea = loc.onRequestSaveZone,
+            onToggleLastDrive = loc.onToggleLastDrive,
+            onSaveMemoNote = loc.onSaveMemoNote,
+            onFetch4CamPhoto = loc.onFetch4CamPhoto,
+            onTakePhonePhoto = loc.onTakePhonePhoto,
+            onClearMemo = loc.onClearMemo,
+            onSelectPreviewStop = loc.onSelectPreviewStop,
+            onClearPreviewStop = loc.onClearPreviewStop,
+            onOpenStopInMaps = loc.onOpenStopInMaps,
             onOpenRangeEstimator = loc.onOpenRangeEstimator,
             rpa = rpa,
             modifier = modifier,

@@ -78,9 +78,24 @@ class CarLogsSyncWorker(
         if (CarBridgeStore.get(applicationContext).current().syncRequested) {
             CarBridgeSyncWorker.syncNow(applicationContext, force = false)
         }
+        val parkPhoto = runCatching {
+            CarBtBridgeClient.requestParkSpotPhoto(applicationContext, ntfy.topic, force = false)
+        }.getOrNull()
+        val parkPhotoSaved = if (parkPhoto != null) {
+            val live = CarBridgeStore.get(applicationContext).currentLiveStatus()
+            com.openzeekr.app.ui.ParkingSpotMemoStore.get(applicationContext).savePhotoBytes(
+                jpegBytes = parkPhoto.jpegBytes,
+                source = "car_4cam_bt",
+                lat = parkPhoto.lat ?: live?.lat,
+                lng = parkPhoto.lon ?: live?.lon,
+                capturedAtMs = if (parkPhoto.capturedAtSec > 0L) parkPhoto.capturedAtSec * 1000L else System.currentTimeMillis(),
+            )
+        } else {
+            false
+        }
         Logx.d(
             "carlogs",
-            "BT exit sync done: telemetry=$statusOk logs=${logsOutcome.ok}(+${logsOutcome.addedTrips}t/+${logsOutcome.addedCharges}c)",
+            "BT exit sync done: telemetry=$statusOk logs=${logsOutcome.ok}(+${logsOutcome.addedTrips}t/+${logsOutcome.addedCharges}c) parkPhoto=$parkPhotoSaved",
         )
         return Result.success()
     }
