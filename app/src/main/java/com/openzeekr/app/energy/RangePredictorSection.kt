@@ -15,8 +15,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -99,14 +102,20 @@ fun RangePredictorSection(
     val curTempC = merged.outC?.value ?: 21.0
     val battKwh = logsState.tariffs.batteryCapacityKwh
 
+    var spotsRevision by remember { mutableStateOf(0) }
+    var editingSpot by remember { mutableStateOf<DiscoveredPlace?>(null) }
+
     val model = remember(logsState.trips, battKwh) {
         PersonalEnergyModel.fit(logsState.trips, battKwh)
     }
-    val customLabels = remember(ctx, logsState.trips.size) {
+    val customLabels = remember(ctx, logsState.trips.size, spotsRevision) {
         FrequentPlacesEngine.loadCustomLabels(ctx)
     }
-    val (places, routes) = remember(logsState.trips, appCfg.sentryExclusionZones, battKwh, customLabels) {
-        FrequentPlacesEngine.analyze(logsState.trips, appCfg.sentryExclusionZones, battKwh, customLabels)
+    val spotOverrides = remember(ctx, logsState.trips.size, spotsRevision) {
+        FrequentPlacesEngine.loadSpotOverrides(ctx)
+    }
+    val (places, routes) = remember(logsState.trips, appCfg.sentryExclusionZones, battKwh, customLabels, spotOverrides) {
+        FrequentPlacesEngine.analyze(logsState.trips, appCfg.sentryExclusionZones, battKwh, customLabels, spotOverrides)
     }
 
     // Periodic tick while composed to refresh live Waze/AA nav status if driving
@@ -158,7 +167,13 @@ fun RangePredictorSection(
         lookupError = null
         scope.launch {
             val res = withContext(Dispatchers.IO) {
-                RouteEnergyClient.fetchRouteProfile(origin.first, origin.second, clean, fallbackTempC = curTempC)
+                RouteEnergyClient.fetchRouteProfile(
+                    originLat = origin.first,
+                    originLon = origin.second,
+                    queryOrShareText = clean,
+                    fallbackTempC = curTempC,
+                    context = ctx,
+                )
             }
             lookingUp = false
             when (res) {
@@ -173,7 +188,7 @@ fun RangePredictorSection(
         }
     }
 
-    // Consume shared Maps/Waze pin from Share Sheet
+    // Consume shared Google Maps pin/link from Share Sheet
     LaunchedEffect(pendingShare?.token) {
         val req = pendingShare ?: return@LaunchedEffect
         destQuery = RouteEnergyClient.extractSearchQuery(req.queryText).ifBlank { req.queryText }
@@ -445,7 +460,68 @@ fun RangePredictorSection(
                         cr.ambientTempC,
                     ),
                     pred = customPred,
+                    onOpenInMaps = {
+                        com.openzeekr.app.ui.openCarInGoogleMaps(ctx, cr.destLat, cr.destLon, cr.destName)
+                    },
                 )
+            }
+        }
+
+        // 5b) Collapsible Frequent Spots Manager (rename & customize radius 100m-1500m)
+        if (places.isNotEmpty()) {
+            PersistentCollapsibleDrawer(
+                storageKey = UiCollapseStore.KEY_TRACK_FREQ_SPOTS,
+                title = stringResource(R.string.range_pred_spots_drawer_title),
+                summary = stringResource(R.string.range_pred_spots_drawer_summary, places.size),
+                defaultExpanded = false,
+                summaryColor = Brand.muted,
+            ) {
+                Text(
+                    text = stringResource(R.string.range_pred_spots_hint),
+                    fontSize = 11.sp,
+                    color = Brand.muted,
+                    lineHeight = 15.sp,
+                )
+                places.forEach { place ->
+                    val shape = RoundedCornerShape(10.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(shape)
+                            .background(Brand.surface2)
+                            .border(0.7.dp, Brand.cardBorder, shape)
+                            .clickable { editingSpot = place }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = place.label,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Brand.text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.range_pred_spot_meta_fmt,
+                                    place.visitCount,
+                                    place.radiusMeters.roundToInt(),
+                                ),
+                                fontSize = 11.sp,
+                                color = Brand.muted,
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.range_pred_spot_edit_btn),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Brand.accent,
+                        )
+                    }
+                }
             }
         }
 
@@ -511,6 +587,37 @@ fun RangePredictorSection(
                 body()
             }
         }
+    }
+
+    editingSpot?.let { spot ->
+        EditFrequentSpotDialog(
+            place = spot,
+            onDismiss = { editingSpot = null },
+            onOpenInMaps = {
+                if (FrequentPlacesEngine.isValidCoord(spot.lat, spot.lon)) {
+                    com.openzeekr.app.ui.openCarInGoogleMaps(ctx, spot.lat, spot.lon, spot.label)
+                }
+            },
+            onSave = { newLabel, newRadiusM ->
+                FrequentPlacesEngine.saveSpotOverride(
+                    ctx,
+                    FrequentSpotOverride(
+                        id = spot.id,
+                        label = newLabel.ifBlank { spot.label },
+                        lat = spot.lat,
+                        lon = spot.lon,
+                        radiusMeters = newRadiusM,
+                    ),
+                )
+                spotsRevision++
+                editingSpot = null
+            },
+            onReset = {
+                FrequentPlacesEngine.removeSpotOverride(ctx, spot.id)
+                spotsRevision++
+                editingSpot = null
+            },
+        )
     }
 }
 
@@ -585,6 +692,7 @@ private fun PredictionResultBox(
     title: String,
     meta: String,
     pred: TripEnergyPrediction,
+    onOpenInMaps: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(12.dp)
     val arrColor = when {
@@ -617,5 +725,107 @@ private fun PredictionResultBox(
                 color = arrColor,
             )
         }
+        if (onOpenInMaps != null) {
+            Text(
+                text = stringResource(R.string.map_open_in_google_maps),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Brand.accent,
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .clickable(onClick = onOpenInMaps),
+            )
+        }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditFrequentSpotDialog(
+    place: DiscoveredPlace,
+    onDismiss: () -> Unit,
+    onOpenInMaps: () -> Unit,
+    onSave: (label: String, radiusMeters: Double) -> Unit,
+    onReset: () -> Unit,
+) {
+    var labelText by remember(place.id) { mutableStateOf(place.label) }
+    var radiusM by remember(place.id) {
+        mutableStateOf(
+            FrequentPlacesEngine.sanitizeRadiusMeters(place.radiusMeters).toFloat(),
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.range_pred_spot_dialog_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = labelText,
+                    onValueChange = { labelText = it.take(36) },
+                    label = { Text(stringResource(R.string.range_pred_spot_name_lbl)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = stringResource(R.string.range_pred_spot_radius_fmt, radiusM.roundToInt()),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Brand.text,
+                )
+                Slider(
+                    value = radiusM,
+                    onValueChange = { raw ->
+                        val snapped = ((raw / 50f).roundToInt() * 50f).coerceIn(
+                            FrequentPlacesEngine.MIN_SPOT_RADIUS_M.toFloat(),
+                            FrequentPlacesEngine.MAX_SPOT_RADIUS_M.toFloat(),
+                        )
+                        radiusM = snapped
+                    },
+                    valueRange = FrequentPlacesEngine.MIN_SPOT_RADIUS_M.toFloat()..FrequentPlacesEngine.MAX_SPOT_RADIUS_M.toFloat(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(150, 300, 600, 1000).forEach { preset ->
+                        FilterPillChip(
+                            label = "${preset} m",
+                            selected = radiusM.roundToInt() == preset,
+                            activeColor = Brand.accent,
+                            onClick = { radiusM = preset.toFloat() },
+                        )
+                    }
+                }
+                if (FrequentPlacesEngine.isValidCoord(place.lat, place.lon)) {
+                    Text(
+                        text = stringResource(R.string.map_open_in_google_maps),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Brand.accent,
+                        modifier = Modifier.clickable(onClick = onOpenInMaps),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(labelText.trim(), radiusM.toDouble()) }) {
+                Text(stringResource(R.string.car_logs_save_btn))
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (place.isCustomized) {
+                    TextButton(onClick = onReset) {
+                        Text(stringResource(R.string.range_pred_spot_reset_btn))
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.usb_browser_close))
+                }
+            }
+        },
+    )
 }
