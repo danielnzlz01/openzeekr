@@ -121,6 +121,27 @@ object BtAutoSentryLocation {
         return r * c
     }
 
+    /** Synchronous lookup of the freshest valid cached phone GPS fix within [maxAgeMs]. */
+    @SuppressLint("MissingPermission")
+    fun lastKnownPhoneLocation(context: Context, maxAgeMs: Long = MAX_CACHED_AGE_MS): Location? {
+        if (!hasLocationPermission(context)) return null
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+        val providers = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
+            add(LocationManager.GPS_PROVIDER)
+            add(LocationManager.NETWORK_PROVIDER)
+            add(LocationManager.PASSIVE_PROVIDER)
+        }.distinct()
+        val nowMs = System.currentTimeMillis()
+        return providers.mapNotNull { p ->
+            runCatching { lm.getLastKnownLocation(p) }.getOrNull()
+        }.filter { loc ->
+            isValidLatLng(loc.latitude, loc.longitude) &&
+                (loc.time > 0L && (nowMs - loc.time) in 0L..maxAgeMs) &&
+                (!loc.hasAccuracy() || loc.accuracy <= MAX_ACCEPTABLE_ACCURACY_M)
+        }.maxByOrNull { it.time }
+    }
+
     /**
      * Native Android [LocationManager] lookup (no Google Play Services). Tries a fresh cached fix
      * first; if none is recent enough, requests a live fix across enabled providers.
@@ -132,22 +153,7 @@ object BtAutoSentryLocation {
             return null
         }
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-        val providers = buildList {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
-            add(LocationManager.GPS_PROVIDER)
-            add(LocationManager.NETWORK_PROVIDER)
-            add(LocationManager.PASSIVE_PROVIDER)
-        }.distinct()
-
-        val nowMs = System.currentTimeMillis()
-        val cached = providers.mapNotNull { p ->
-            runCatching { lm.getLastKnownLocation(p) }.getOrNull()
-        }.filter { loc ->
-            isValidLatLng(loc.latitude, loc.longitude) &&
-                (loc.time <= 0L || (nowMs - loc.time) <= MAX_CACHED_AGE_MS) &&
-                (!loc.hasAccuracy() || loc.accuracy <= MAX_ACCEPTABLE_ACCURACY_M)
-        }.maxByOrNull { it.time }
-
+        val cached = lastKnownPhoneLocation(context, MAX_CACHED_AGE_MS)
         if (cached != null) return cached
 
         val activeProviders = buildList {

@@ -301,6 +301,11 @@ object CloudRemoteParkObserver {
         WorkManager.getInstance(context.applicationContext).cancelUniqueWork(WORK_ACTIVE_DRIVE)
     }
 
+    /** Epoch ms of the most recent local owner BT connect/disconnect with the car (0 if unknown). */
+    fun lastLocalBtActivityMs(context: Context): Long =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong(K_LAST_LOCAL_BT_MS, 0L)
+
     /** Schedules (or cancels) the zero-wake 15-min periodic Cloud observer. */
     fun syncSchedule(context: Context) {
         val appCtx = context.applicationContext

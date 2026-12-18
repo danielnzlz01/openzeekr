@@ -57,12 +57,11 @@ fun ValetModeSection(
     val liveStatus by deps.vehicleState.state.collectAsState()
 
     fun enableValetNow() {
-        val cachedOdo = liveStatus?.additionalVehicleStatus?.maintenanceStatus?.odometer
         val label = BtAutoSentryStore.get(context).current().deviceName.ifBlank { "Zeekr" }
         ParkGateWorker.startValetFromUser(
             context = context,
             deviceName = label,
-            initialOdometerKm = cachedOdo,
+            initialOdometerKm = null,
             delaySec = 10,
         )
         snackbar(context.getString(R.string.valet_snackbar_enabled))

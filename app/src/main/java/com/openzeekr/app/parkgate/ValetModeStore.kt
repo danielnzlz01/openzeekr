@@ -905,6 +905,83 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
             val alarmPart = if (session.sentryAlarmsCount == 1) "1 Sentry alarm" else "${session.sentryAlarmsCount} Sentry alarms"
             return "Valet: $movesWord · $kmPart · $lockPart · $alarmPart"
         }
+        internal const val HANDOVER_CACHE_MAX_AGE_MS = 3 * 60_000L
+        internal const val RECENT_BT_HANDOVER_WINDOW_MS = 5 * 60_000L
+
+        /** Normalizes Zeekr Cloud `updateTime` (seconds or milliseconds) and checks if it is within [maxAgeMs]. */
+        internal fun isStatusFresh(
+            updateTimeRaw: Long?,
+            nowMs: Long,
+            maxAgeMs: Long = HANDOVER_CACHE_MAX_AGE_MS,
+        ): Boolean {
+            if (updateTimeRaw == null || updateTimeRaw <= 0L) return false
+            val tsMs = if (updateTimeRaw < 10_000_000_000L) updateTimeRaw * 1000L else updateTimeRaw
+            return (nowMs - tsMs) in 0L..maxAgeMs
+        }
+
+        /**
+         * Chooses the safest Valet Geofence anchor at handover without ever latching stale
+         * hours-old cached Home coordinates:
+         *  1. Fresh live car GPS (`receivedAtMs` <= 3 min).
+         *  2. Fresh Cloud car GPS (`updateTime` <= 3 min).
+         *  3. Fresh phone GPS (<= 3 min) ONLY while BT is connected or disconnected <= 5 min ago.
+         *  4. Otherwise `null`, letting `ValetGuard` & the first fresh Cloud poll auto-latch.
+         */
+        internal fun selectHandoverAnchor(
+            liveCarAnchor: Pair<Double, Double>?,
+            liveCarReceivedAtMs: Long,
+            cloudAnchor: Pair<Double, Double>?,
+            cloudUpdateTimeRaw: Long?,
+            phoneAnchor: Pair<Double, Double>?,
+            phoneFixTimeMs: Long,
+            btConnected: Boolean,
+            lastLocalBtActivityMs: Long,
+            nowMs: Long,
+        ): Pair<Double, Double>? {
+            if (liveCarAnchor != null &&
+                BtAutoSentryLocation.isValidLatLng(liveCarAnchor.first, liveCarAnchor.second) &&
+                liveCarReceivedAtMs > 0L &&
+                (nowMs - liveCarReceivedAtMs) in 0L..HANDOVER_CACHE_MAX_AGE_MS
+            ) {
+                return liveCarAnchor
+            }
+            if (cloudAnchor != null &&
+                BtAutoSentryLocation.isValidLatLng(cloudAnchor.first, cloudAnchor.second) &&
+                isStatusFresh(cloudUpdateTimeRaw, nowMs)
+            ) {
+                return cloudAnchor
+            }
+            val recentBtHandover = btConnected ||
+                (lastLocalBtActivityMs > 0L && (nowMs - lastLocalBtActivityMs) in 0L..RECENT_BT_HANDOVER_WINDOW_MS)
+            if (recentBtHandover &&
+                phoneAnchor != null &&
+                BtAutoSentryLocation.isValidLatLng(phoneAnchor.first, phoneAnchor.second) &&
+                phoneFixTimeMs > 0L &&
+                (nowMs - phoneFixTimeMs) in 0L..HANDOVER_CACHE_MAX_AGE_MS
+            ) {
+                return phoneAnchor
+            }
+            return null
+        }
+
+        /**
+         * Seeds initial Valet odometer only from an explicit value or a fresh (< 3 min) Cloud
+         * status so activating Valet Mode after driving doesn't attribute the owner's own trip
+         * mileage to the valet.
+         */
+        internal fun selectHandoverOdometer(
+            explicitOdoKm: Number?,
+            cachedOdoKm: Number?,
+            cloudUpdateTimeRaw: Long?,
+            nowMs: Long,
+        ): Double? {
+            if (explicitOdoKm != null) return explicitOdoKm.toDouble()
+            if (cachedOdoKm != null && isStatusFresh(cloudUpdateTimeRaw, nowMs)) {
+                return cachedOdoKm.toDouble()
+            }
+            return null
+        }
+
         /**
          * Pure Valet remote Cloud speed-limit check: alerts when speed exceeds [maxSpeedKmh] by at
          * least 2 km/h, suppressing duplicates within 60 s of a car-side alert or 3 min of a prior
