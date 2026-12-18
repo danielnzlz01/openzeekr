@@ -302,4 +302,80 @@ class ValetParkGateTest {
             ),
         )
     }
+
+    @Test fun handoverAnchorAndOdometerRejectStaleHomeCacheAndHandlePostHandover() {
+        val now = 1_766_000_000_000L
+        val home = 19.3500 to -99.2000
+        val restaurant = 19.4326 to -99.1332
+        val phoneSpot = 19.4328 to -99.1330
+
+        // 1. Stale 2-hour-old Cloud cache (Home) MUST NOT be latched when activating Valet away from BT
+        val staleAnchor = ValetModeStore.selectHandoverAnchor(
+            liveCarAnchor = null,
+            liveCarReceivedAtMs = 0L,
+            cloudAnchor = home,
+            cloudUpdateTimeRaw = now - 2 * 3600_000L,
+            phoneAnchor = phoneSpot,
+            phoneFixTimeMs = now - 10_000L,
+            btConnected = false,
+            lastLocalBtActivityMs = now - 20 * 60_000L, // disconnected 20 min ago -> phone may be elsewhere
+            nowMs = now,
+        )
+        assertNull(staleAnchor)
+
+        // 2. Activating 2 min AFTER handover (BT disconnected 2m ago): fresh phone GPS latches drop-off curb
+        val recentPostHandover = ValetModeStore.selectHandoverAnchor(
+            liveCarAnchor = null,
+            liveCarReceivedAtMs = 0L,
+            cloudAnchor = home,
+            cloudUpdateTimeRaw = now - 2 * 3600_000L,
+            phoneAnchor = phoneSpot,
+            phoneFixTimeMs = now - 15_000L,
+            btConnected = false,
+            lastLocalBtActivityMs = now - 2 * 60_000L,
+            nowMs = now,
+        )
+        assertEquals(phoneSpot, recentPostHandover)
+
+        // 3. Fresh live car GPS takes priority over Cloud and phone GPS
+        val livePreferred = ValetModeStore.selectHandoverAnchor(
+            liveCarAnchor = restaurant,
+            liveCarReceivedAtMs = now - 20_000L,
+            cloudAnchor = home,
+            cloudUpdateTimeRaw = now - 20_000L,
+            phoneAnchor = phoneSpot,
+            phoneFixTimeMs = now - 5_000L,
+            btConnected = true,
+            lastLocalBtActivityMs = now,
+            nowMs = now,
+        )
+        assertEquals(restaurant, livePreferred)
+
+        // 4. Stale cached odometer is rejected (seeded from fresh Cloud poll instead); fresh (<3m) is accepted
+        assertNull(
+            ValetModeStore.selectHandoverOdometer(
+                explicitOdoKm = null,
+                cachedOdoKm = 12_340.0,
+                cloudUpdateTimeRaw = now - 10 * 60_000L,
+                nowMs = now,
+            ),
+        )
+        assertEquals(
+            12_355.0,
+            ValetModeStore.selectHandoverOdometer(
+                explicitOdoKm = null,
+                cachedOdoKm = 12_355.0,
+                cloudUpdateTimeRaw = (now - 45_000L) / 1000L, // epoch seconds also normalized
+                nowMs = now,
+            )!!,
+            0.001,
+        )
+
+        // 5. Distinct notification IDs for trunk, seat, speed, geofence alerts
+        val idGeo = com.openzeekr.app.sentryntfy.SentryNtfyWorker.valetAlertNotificationId("Valet geofence alert", "450 m")
+        val idSpeed = com.openzeekr.app.sentryntfy.SentryNtfyWorker.valetAlertNotificationId("Valet speed alert", "45 km/h")
+        val idTrunk = com.openzeekr.app.sentryntfy.SentryNtfyWorker.valetAlertNotificationId("Valet trunk opened", "Trunk opened")
+        val idSeat = com.openzeekr.app.sentryntfy.SentryNtfyWorker.valetAlertNotificationId("Valet seat alert", "Passenger seat")
+        assertEquals(4, setOf(idGeo, idSpeed, idTrunk, idSeat).size)
+    }
 }
