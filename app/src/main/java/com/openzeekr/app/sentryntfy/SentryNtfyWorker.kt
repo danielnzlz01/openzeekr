@@ -108,28 +108,27 @@ class SentryNtfyWorker(
         if (messages.any { (nowSec - it.timeSec) in 0L..300L }) {
             com.openzeekr.app.carbridge.CarBridgeSyncWorker.flushIfPendingOnCarAwake(applicationContext)
         }
-        // Surface car-side offline ValetGuard alerts prominently without polluting Sentry photo gallery
+        // Surface all unread car-side offline ValetGuard alerts prominently without polluting Sentry photo gallery
         val valetAlerts = messages.filter { it.isValetAlert && it.id != cfg.lastCursorId }
-        val latestValet = valetAlerts.lastOrNull()
-        if (latestValet != null) {
-            if (latestValet.title.contains("geofence", ignoreCase = true) ||
-                latestValet.message.contains("geofence", ignoreCase = true)
+        for (alert in valetAlerts) {
+            if (alert.title.contains("geofence", ignoreCase = true) ||
+                alert.message.contains("geofence", ignoreCase = true)
             ) {
                 com.openzeekr.app.parkgate.ValetModeStore.get(applicationContext).noteCarGeofenceAlert()
             }
-            if (latestValet.title.contains("speed", ignoreCase = true) ||
-                latestValet.message.contains("km/h", ignoreCase = true) ||
-                latestValet.title.contains("velocidad", ignoreCase = true)
+            if (alert.title.contains("speed", ignoreCase = true) ||
+                alert.message.contains("km/h", ignoreCase = true) ||
+                alert.title.contains("velocidad", ignoreCase = true)
             ) {
                 com.openzeekr.app.parkgate.ValetModeStore.get(applicationContext).noteCarSpeedAlert()
             }
             if (notifyNew) {
                 AutomationStatusNotifier.postFailure(
                     context = applicationContext,
-                    notificationId = NOTIF_ID_VALET_CAR,
+                    notificationId = valetAlertNotificationId(alert.title, alert.message),
                     category = CarNotificationCategory.SECURITY,
-                    title = latestValet.title,
-                    body = latestValet.message,
+                    title = alert.title,
+                    body = alert.message,
                     alertUser = true,
                 )
             }
@@ -977,7 +976,25 @@ class SentryNtfyWorker(
         private const val REQ_ARM_AND_SNAP = 42_718
         private const val NOTIF_ID_SNAP_STATUS = 42_719
         private const val REQ_WARN_PRESET = 42_720
-        private const val NOTIF_ID_VALET_CAR = 42_721
+        internal const val NOTIF_ID_VALET_CAR = 42_721
+        internal const val NOTIF_ID_VALET_CAR_SPEED = 42_722
+        internal const val NOTIF_ID_VALET_CAR_GEO = 42_723
+        internal const val NOTIF_ID_VALET_CAR_TRUNK = 42_724
+        internal const val NOTIF_ID_VALET_CAR_SEAT = 42_725
+
+        internal fun valetAlertNotificationId(title: String, message: String): Int {
+            val combined = "$title $message"
+            return when {
+                combined.contains("geofence", ignoreCase = true) -> NOTIF_ID_VALET_CAR_GEO
+                combined.contains("speed", ignoreCase = true) ||
+                    combined.contains("km/h", ignoreCase = true) ||
+                    combined.contains("velocidad", ignoreCase = true) -> NOTIF_ID_VALET_CAR_SPEED
+                combined.contains("trunk", ignoreCase = true) ||
+                    combined.contains("frunk", ignoreCase = true) -> NOTIF_ID_VALET_CAR_TRUNK
+                combined.contains("seat", ignoreCase = true) -> NOTIF_ID_VALET_CAR_SEAT
+                else -> NOTIF_ID_VALET_CAR
+            }
+        }
 
         private const val MAX_NOTIF_BITMAP_DIM_PX = 1024
         private const val AUTO_CLOUD_LIGHT_MAX_AGE_SEC = 90L

@@ -213,12 +213,19 @@ class ParkGateWorker(
             return Result.success()
         }
 
-        // If the valet started moving the car again after a SECURED stop, tear down parked watches immediately!
+        // If the valet started moving the car again after a SECURED stop, stop Cabin Overheat
+        // and clear Sentry widget, but keep ntfy polling alive so car-side ValetGuard alerts arrive!
         if (prevSession.watchesArmedThisStop && !step.nextSession.watchesArmedThisStop) {
-            Logx.d("parkgate", "valet car moved after SECURED stop -> stopping parked watches & clearing Sentry widget")
+            Logx.d("parkgate", "valet car moved after SECURED stop -> stopping Cabin Overheat & clearing Sentry widget")
             CabinOverheatWorker.stopParkedWatch(applicationContext)
-            SentryNtfyWorker.stopParkedWatch(applicationContext)
             SentryLockWidget.updateState(applicationContext, armed = false)
+        }
+
+        // Poll ntfy on every active Valet cycle so car-side ValetGuard alerts (trunk, frunk,
+        // passenger seat, speed, geofence) arrive on the phone within ~1 min while driving.
+        val ntfyCfg = SentryNtfyStore.get(applicationContext).current()
+        if (ntfyCfg.enabled && ntfyCfg.isConfigured) {
+            SentryNtfyWorker.enqueueManualPoll(applicationContext)
         }
 
         ValetLockWidget.refreshAll(applicationContext)
@@ -1134,31 +1141,58 @@ class ParkGateWorker(
             val appCtx = context.applicationContext
             val valetStore = ValetModeStore.get(appCtx)
             if (valetStore.current().isValetActive) return
+            val nowMs = System.currentTimeMillis()
             val cachedStatus = (appCtx as? DepsHolder)?.deps?.vehicleState?.state?.value
-            val odo = initialOdometerKm ?: cachedStatus?.additionalVehicleStatus?.maintenanceStatus?.odometer
+            val cloudUpdateRaw = cachedStatus?.updateTime
+            val odo = ValetModeStore.selectHandoverOdometer(
+                explicitOdoKm = initialOdometerKm,
+                cachedOdoKm = cachedStatus?.additionalVehicleStatus?.maintenanceStatus?.odometer,
+                cloudUpdateTimeRaw = cloudUpdateRaw,
+                nowMs = nowMs,
+            )
             val cloudAnchor = BtAutoSentryLocation.extractTrustedCarCoords(cachedStatus?.basicVehicleStatus?.position)
-            val liveAnchor = com.openzeekr.app.carbridge.CarBridgeStore.get(appCtx).currentLiveStatus()?.let { st ->
+            val liveStatus = com.openzeekr.app.carbridge.CarBridgeStore.get(appCtx).currentLiveStatus()
+            val liveAnchor = liveStatus?.let { st ->
                 if (st.lat != null && st.lon != null && BtAutoSentryLocation.isValidLatLng(st.lat, st.lon)) {
                     st.lat to st.lon
                 } else null
             }
-            val anchor = cloudAnchor ?: liveAnchor
+            val phoneLoc = BtAutoSentryLocation.lastKnownPhoneLocation(appCtx, ValetModeStore.HANDOVER_CACHE_MAX_AGE_MS)
+            val phoneAnchor = phoneLoc?.let { it.latitude to it.longitude }
+            val btConnected = BtAutoSentryStore.get(appCtx).isTargetDeviceConnected(appCtx)
+            val lastBtMs = CloudRemoteParkObserver.lastLocalBtActivityMs(appCtx)
+            val anchor = ValetModeStore.selectHandoverAnchor(
+                liveCarAnchor = liveAnchor,
+                liveCarReceivedAtMs = liveStatus?.receivedAtMs ?: 0L,
+                cloudAnchor = cloudAnchor,
+                cloudUpdateTimeRaw = cloudUpdateRaw,
+                phoneAnchor = phoneAnchor,
+                phoneFixTimeMs = phoneLoc?.time ?: 0L,
+                btConnected = btConnected,
+                lastLocalBtActivityMs = lastBtMs,
+                nowMs = nowMs,
+            )
             val label = deviceName?.takeIf { it.isNotBlank() }
                 ?: BtAutoSentryStore.get(appCtx).current().deviceName.ifBlank { "Zeekr" }
-            val btConnected = BtAutoSentryStore.get(appCtx).isTargetDeviceConnected(appCtx)
             valetStore.startValetSession(
                 initialOdometerKm = odo,
                 sawBtDisconnect = !btConnected,
                 anchorLat = anchor?.first,
                 anchorLon = anchor?.second,
+                nowMs = nowMs,
             )
             com.openzeekr.app.widget.WidgetConfirmGuard.clearPending(
                 appCtx,
                 com.openzeekr.app.widget.WidgetConfirmGuard.GuardedAction.VALET,
             )
+            AutomationStatusNotifier.dismiss(appCtx, NOTIF_ID_ALERT)
             cancelAutomaticGate(appCtx)
             postValetActiveNotification(appCtx, label)
             enqueueValetPoll(appCtx, label, delaySec = delaySec, append = false)
+            val ntfyCfg = SentryNtfyStore.get(appCtx).current()
+            if (ntfyCfg.enabled && ntfyCfg.isConfigured) {
+                SentryNtfyWorker.startParkedWatch(appCtx)
+            }
             ValetLockWidget.refreshAll(appCtx)
             com.openzeekr.app.carbridge.CarBridgeStore.get(appCtx).markDirty(valetSessionChange = true)
             com.openzeekr.app.carbridge.CarBridgeSyncWorker.syncNow(appCtx, force = true)
