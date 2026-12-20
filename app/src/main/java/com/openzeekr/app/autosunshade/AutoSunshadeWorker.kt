@@ -382,24 +382,40 @@ class AutoSunshadeWorker(
                 effectiveAction == SolarCalculator.SunshadeAction.CLOSE &&
                 (trigger == TriggerSource.SOLAR_ALARM || trigger == TriggerSource.BT_CONNECT || trigger == TriggerSource.REMOTE_PARK_CATCHUP)
             if (checkCoveredZone) {
-                val allowPhone = trigger == TriggerSource.BT_CONNECT
-                when (val zone = BtAutoSentryLocation.evaluateZones(applicationContext, status, secrets.sentryExclusionZones, allowPhoneFallback = allowPhone)) {
+                val hadRemoteDrive = com.openzeekr.app.parkgate.CloudRemoteParkObserver.hadRemoteDriveSinceLocalBt(applicationContext)
+                val allowPhone = trigger == TriggerSource.BT_CONNECT ||
+                    (trigger == TriggerSource.SOLAR_ALARM && !hadRemoteDrive)
+                val allowUntrustedParked = trigger != TriggerSource.BT_CONNECT
+                when (
+                    val zone = BtAutoSentryLocation.evaluateCoveredCloseZones(
+                        context = applicationContext,
+                        status = status,
+                        zones = secrets.sentryExclusionZones,
+                        allowPhoneFallback = allowPhone,
+                        allowUntrustedParkedCarCoords = allowUntrustedParked,
+                    )
+                ) {
                     is BtAutoSentryLocation.ZoneVerdict.InsideZone -> {
                         if (AutoSunshadeStore.isZoneCovered(zone.zoneName, liveCfg.coveredZoneNames)) {
                             val msg = applicationContext.getString(R.string.auto_sunshade_status_skipped_zone, zone.zoneName)
                             if (trigger == TriggerSource.SOLAR_ALARM) {
-                                Logx.d("sunshade", "scheduled $effectiveAction skipped inside covered trusted area '${zone.zoneName}' (daytime exit catch-up kept armed)")
+                                Logx.d("sunshade", "scheduled $effectiveAction skipped inside covered trusted area '${zone.zoneName}' via ${zone.source} (daytime exit catch-up kept armed)")
                                 store.recordOutcome(summary = msg, parkedSkippedSunriseKey = solar.currentPeriodKey)
                             } else {
-                                Logx.d("sunshade", "$trigger $effectiveAction skipped inside covered trusted area '${zone.zoneName}'")
+                                Logx.d("sunshade", "$trigger $effectiveAction skipped inside covered trusted area '${zone.zoneName}' via ${zone.source}")
                                 store.recordOutcome(summary = msg)
                             }
                             return Result.success()
                         } else {
-                            Logx.d("sunshade", "zone '${zone.zoneName}' is uncovered -> proceeding with $effectiveAction")
+                            Logx.d("sunshade", "zone '${zone.zoneName}' (${zone.source}) is uncovered -> proceeding with $effectiveAction")
                         }
                     }
-                    else -> Unit
+                    is BtAutoSentryLocation.ZoneVerdict.OutsideZones -> {
+                        Logx.d("sunshade", "$trigger $effectiveAction outside trusted areas (${zone.source}) -> proceeding")
+                    }
+                    BtAutoSentryLocation.ZoneVerdict.LocationUnavailable -> {
+                        Logx.w("sunshade", "$trigger $effectiveAction covered-zone check had LocationUnavailable (allowPhone=$allowPhone, hadRemoteDrive=$hadRemoteDrive)")
+                    }
                 }
             }
 
