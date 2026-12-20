@@ -70,10 +70,104 @@ object BtAutoSentryLocation {
         return ZoneVerdict.LocationUnavailable
     }
 
+    /**
+     * Covered-zone evaluator specifically for parked/sunrise Auto-Sunshade CLOSE guards.
+     *
+     * Unlike Auto-Sentry arming (which stays strict on trusted GPS), a car parked overnight inside
+     * a covered home garage routinely reports `posCanBeTrusted == false` and lets local bridge GPS
+     * age past 15 min. Precedence:
+     *  1. Trusted vehicle cloud GPS (`vehicle-cloud-gps`)
+     *  2. Last-known non-zero vehicle cloud GPS even if `posCanBeTrusted == false` (`vehicle-cloud-last-known`)
+     *  3. Fresh CarBridge local GPS (`vehicle-local-gps`)
+     *  4. Owner's phone GPS when [allowPhoneFallback] is true (`phone-location-manager`)
+     *  5. Overnight CarBridge GPS up to 24h old (`vehicle-local-overnight`)
+     */
+    suspend fun evaluateCoveredCloseZones(
+        context: Context,
+        status: VehicleStatusBean?,
+        zones: List<GeoZone>,
+        allowPhoneFallback: Boolean,
+        allowUntrustedParkedCarCoords: Boolean = true,
+    ): ZoneVerdict {
+        if (zones.isEmpty()) return ZoneVerdict.OutsideZones(source = "no-zones-configured")
+        val nowMs = System.currentTimeMillis()
+        val liveSnap = runCatching { com.openzeekr.app.carbridge.CarBridgeStore.get(context).currentLiveStatus() }.getOrNull()
+        val liveAgeMs = liveSnap?.let { nowMs - it.receivedAtMs } ?: Long.MAX_VALUE
+        val freshBridgeCoords = if (liveSnap != null && liveSnap.lat != null && liveSnap.lon != null &&
+            isValidLatLng(liveSnap.lat, liveSnap.lon) && liveAgeMs in 0L..MAX_CACHED_AGE_MS
+        ) {
+            liveSnap.lat to liveSnap.lon
+        } else {
+            null
+        }
+        val overnightBridgeCoords = if (allowUntrustedParkedCarCoords &&
+            liveSnap != null && liveSnap.lat != null && liveSnap.lon != null &&
+            isValidLatLng(liveSnap.lat, liveSnap.lon) && liveAgeMs in 0L..OVERNIGHT_CAR_CACHE_MAX_AGE_MS
+        ) {
+            liveSnap.lat to liveSnap.lon
+        } else {
+            null
+        }
+        val phoneCoords = if (allowPhoneFallback) {
+            phoneLocation(context)?.takeIf { isValidLatLng(it.latitude, it.longitude) }?.let { it.latitude to it.longitude }
+        } else {
+            null
+        }
+        return evaluateCoveredCloseZonePure(
+            position = status?.basicVehicleStatus?.position,
+            zones = zones,
+            freshBridgeCoords = freshBridgeCoords,
+            phoneCoords = phoneCoords,
+            overnightBridgeCoords = overnightBridgeCoords,
+            allowUntrustedParkedCarCoords = allowUntrustedParkedCarCoords,
+        )
+    }
+
+    /** Pure, JVM-testable core of [evaluateCoveredCloseZones]. */
+    internal fun evaluateCoveredCloseZonePure(
+        position: PositionVo?,
+        zones: List<GeoZone>,
+        freshBridgeCoords: Pair<Double, Double>? = null,
+        phoneCoords: Pair<Double, Double>? = null,
+        overnightBridgeCoords: Pair<Double, Double>? = null,
+        allowUntrustedParkedCarCoords: Boolean = true,
+    ): ZoneVerdict {
+        if (zones.isEmpty()) return ZoneVerdict.OutsideZones(source = "no-zones-configured")
+        extractTrustedCarCoords(position)?.let { (lat, lng) ->
+            return classifyPoint(lat, lng, zones, source = "vehicle-cloud-gps")
+        }
+        if (allowUntrustedParkedCarCoords) {
+            extractAnyValidCarCoords(position)?.let { (lat, lng) ->
+                return classifyPoint(lat, lng, zones, source = "vehicle-cloud-last-known")
+            }
+        }
+        freshBridgeCoords?.takeIf { isValidLatLng(it.first, it.second) }?.let { (lat, lng) ->
+            return classifyPoint(lat, lng, zones, source = "vehicle-local-gps")
+        }
+        phoneCoords?.takeIf { isValidLatLng(it.first, it.second) }?.let { (lat, lng) ->
+            return classifyPoint(lat, lng, zones, source = "phone-location-manager")
+        }
+        if (allowUntrustedParkedCarCoords) {
+            overnightBridgeCoords?.takeIf { isValidLatLng(it.first, it.second) }?.let { (lat, lng) ->
+                return classifyPoint(lat, lng, zones, source = "vehicle-local-overnight")
+            }
+        }
+        return ZoneVerdict.LocationUnavailable
+    }
+
     /** Extract valid, trusted WGS-84 coordinates from the car's TSP status snapshot, or null. */
     internal fun extractTrustedCarCoords(pos: PositionVo?): Pair<Double, Double>? {
         if (pos == null) return null
         if (pos.posCanBeTrusted == false) return null
+        val lat = pos.latitude ?: return null
+        val lng = pos.longitude ?: return null
+        if (!isValidLatLng(lat, lng)) return null
+        return lat to lng
+    }
+
+    /** Extract valid non-zero WGS-84 coordinates even when indoor parking sets `posCanBeTrusted == false`. */
+    internal fun extractAnyValidCarCoords(pos: PositionVo?): Pair<Double, Double>? {
+        if (pos == null) return null
         val lat = pos.latitude ?: return null
         val lng = pos.longitude ?: return null
         if (!isValidLatLng(lat, lng)) return null
@@ -198,6 +292,7 @@ object BtAutoSentryLocation {
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     private const val MAX_CACHED_AGE_MS = 900_000L // 15 minutes (matches car-side pre-garage cache)
+    private const val OVERNIGHT_CAR_CACHE_MAX_AGE_MS = 24 * 3_600_000L // 24 hours for overnight covered garage parking
     private const val MAX_ACCEPTABLE_ACCURACY_M = 300f
     private const val PROVIDER_TIMEOUT_MS = 6_000L
 }

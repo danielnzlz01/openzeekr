@@ -106,6 +106,7 @@ object CloudRemoteParkObserver {
     private const val K_UNLOCKED_SINCE_MS = "unlocked_since_ms"
     private const val K_UNLOCKED_ALERT_KEY = "unlocked_alert_key"
     private const val K_LAST_LOCAL_BT_MS = "last_local_bt_ms"
+    private const val K_LAST_REMOTE_DRIVE_MS = "last_remote_drive_ms"
     private const val K_NOTIFIED_REMOTE_DRIVE = "notified_remote_drive"
 
     private const val WORK_PERIODIC = "oz_cloud_remote_park_periodic"
@@ -306,6 +307,23 @@ object CloudRemoteParkObserver {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getLong(K_LAST_LOCAL_BT_MS, 0L)
 
+    /** Records that a remote driver moved/parked the car without the owner's phone connected. */
+    fun noteRemoteDriveActivity(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(K_LAST_REMOTE_DRIVE_MS, nowMs)
+            .apply()
+    }
+
+    /** True if a remote drive was observed AFTER the owner's most recent local BT session. */
+    fun hadRemoteDriveSinceLocalBt(context: Context): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val remoteMs = prefs.getLong(K_LAST_REMOTE_DRIVE_MS, 0L)
+        if (remoteMs <= 0L) return false
+        val localMs = prefs.getLong(K_LAST_LOCAL_BT_MS, 0L)
+        return remoteMs > localMs
+    }
+
     /** Schedules (or cancels) the zero-wake 15-min periodic Cloud observer. */
     fun syncSchedule(context: Context) {
         val appCtx = context.applicationContext
@@ -383,6 +401,7 @@ object CloudRemoteParkObserver {
             TransitionAction.None -> Unit
 
             is TransitionAction.TrackActiveRemoteDrive -> {
+                noteRemoteDriveActivity(appCtx, nowMs)
                 Logx.d("remotepark", "remote drive detected (speed=${snap.speedKmh}, odo=${snap.odometerKm}, notify=${act.notifyStarted}) -> re-checking in ${ACTIVE_DRIVE_RECHECK_MIN}m")
                 if (act.notifyStarted) {
                     val btCfg = BtAutoSentryStore.get(appCtx).current()
@@ -411,10 +430,12 @@ object CloudRemoteParkObserver {
             }
 
             is TransitionAction.HandleNewLockedPark -> {
+                noteRemoteDriveActivity(appCtx, nowMs)
                 handleRemoteLockedPark(appCtx, deps, status, act.parkTimeMs)
             }
 
             is TransitionAction.CheckRemoteUnlockedAlert -> {
+                noteRemoteDriveActivity(appCtx, nowMs)
                 handleRemoteUnlockedAlert(appCtx, deps, status)
             }
         }
