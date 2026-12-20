@@ -955,8 +955,33 @@ object CarBtBridgeClient {
     ): String = buildJsonObject {
         put("cmd", "diag_json")
         put("reqId", reqId)
+        put("gzip", true)
         put("ts", nowSec)
     }.toString()
+
+    internal fun gunzipIfNeeded(
+        bytes: ByteArray,
+        maxDecompressedBytes: Int = 8 * 1024 * 1024,
+    ): ByteArray? {
+        if (bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()) {
+            return runCatching {
+                val out = java.io.ByteArrayOutputStream(minOf(maxDecompressedBytes, bytes.size * 6))
+                java.util.zip.GZIPInputStream(java.io.ByteArrayInputStream(bytes)).use { gis ->
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = gis.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxDecompressedBytes) return null
+                        out.write(buf, 0, n)
+                    }
+                }
+                out.toByteArray()
+            }.getOrNull()
+        }
+        return bytes
+    }
 
     internal fun sanitizeDiagFileName(raw: String, fallbackStamp: String): String {
         val base = raw.trim().substringAfterLast('/').substringAfterLast('\\')
@@ -974,7 +999,9 @@ object CarBtBridgeClient {
             .format(java.util.Date()),
     ): CarDiagnosticsResult? {
         if (!reply.ok || reply.binary.isEmpty() || reply.binary.size > MAX_RESP_BIN_BYTES) return null
-        val preview = String(reply.binary, 0, minOf(reply.binary.size, 64), Charsets.UTF_8).trimStart()
+        val decodedBytes = gunzipIfNeeded(reply.binary) ?: return null
+        if (decodedBytes.isEmpty()) return null
+        val preview = String(decodedBytes, 0, minOf(decodedBytes.size, 64), Charsets.UTF_8).trimStart()
         if (!preview.startsWith("{")) return null
         val candidateName = when {
             reply.title.trim().endsWith(".json", ignoreCase = true) -> reply.title
@@ -982,7 +1009,7 @@ object CarBtBridgeClient {
             else -> reply.title.ifBlank { reply.message }
         }
         val name = sanitizeDiagFileName(candidateName, fallbackStamp)
-        return CarDiagnosticsResult(fileName = name, jsonBytes = reply.binary)
+        return CarDiagnosticsResult(fileName = name, jsonBytes = decodedBytes)
     }
 
     /**
@@ -996,8 +1023,12 @@ object CarBtBridgeClient {
         nowSec: Long = System.currentTimeMillis() / 1000L,
     ): CarDiagnosticsResult? {
         val payload = buildDiagJsonCommand(reqId, nowSec)
-        val reply = sendCommand(context, topic, payload, readTimeoutMs = 35_000L) ?: return null
-        return parseDiagJsonReply(reply)
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 45_000L) ?: return null
+        val parsed = parseDiagJsonReply(reply)
+        if (parsed == null && reply.ok && lastErrorSummary.isBlank()) {
+            lastErrorSummary = "Invalid/corrupt diagnostics payload (${reply.binary.size} B)"
+        }
+        return parsed
     }
 
     data class ParkSpotPhotoResult(
