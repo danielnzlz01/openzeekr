@@ -257,6 +257,33 @@ object InAppUpdater {
             }
     }
 
+    /**
+     * Queries GitHub Releases for the rolling `dev-latest` pre-release build (used by the
+     * 1-tap Dev Bridge updater). Returns null if no dev build has been published yet.
+     */
+    suspend fun fetchDevLatestRelease(): ReleaseInfo? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val url = "https://api.github.com/repos/$REPO/releases/tags/dev-latest"
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "OpenZeekr-InAppUpdater")
+            .build()
+        runCatching {
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body?.string().orEmpty()
+                val obj = json.parseToJsonElement(body).jsonObject
+                if (obj["draft"]?.jsonPrimitive?.contentOrNull == "true") return@use null
+                val tag = obj["tag_name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "dev-latest"
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: tag
+                val htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull
+                    ?: "https://github.com/$REPO/releases/tag/$tag"
+                val notes = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                ReleaseInfo(version = name, tag = tag, url = htmlUrl, notes = notes)
+            }
+        }.getOrNull()
+    }
+
     private fun fetchApkAsset(rel: ReleaseInfo): ApkAsset? {
         val url = if (rel.tag.isNotBlank()) {
             "https://api.github.com/repos/$REPO/releases/tags/${Uri.encode(rel.tag)}"
