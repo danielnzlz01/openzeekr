@@ -632,6 +632,39 @@ object SentryNtfyClient {
     ): com.openzeekr.app.carbridge.CarLiveStatus? =
         requestLiveStatusWithRaw(serverUrl, topic, maxWaitMs)?.status
 
+    /** Sends `cmd: "diag_state"` over ntfy and awaits the compact JSON state probe reply. */
+    suspend fun requestDiagState(
+        serverUrl: String,
+        topic: String,
+        maxWaitMs: Long = 15_000L,
+    ): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val reqId = newRequestId()
+        val nowSec = System.currentTimeMillis() / 1000L
+        val base = SentryNtfyStore.normalizeServer(serverUrl)
+        val cmdTopic = commandTopic(topic)
+        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: return@withContext null
+        val payload = buildJsonObject {
+            put("cmd", "diag_state")
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        val pubOk = runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .post(payload.toRequestBody(jsonMediaType))
+                .header("Title", "Car diag state")
+                .header("Tags", "cmd,diag_state,req_$reqId")
+                .header("Priority", "3")
+                .build()
+            http.newCall(req).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+        if (!pubOk) return@withContext null
+        val match = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "1m") {
+            it.requestIdTag == reqId && it.tags.any { t -> t.equals("diag_state", ignoreCase = true) }
+        } ?: return@withContext null
+        match.message.takeIf { it.isNotBlank() }
+    }
+
     data class ActionAckResult(
         val ok: Boolean,
         val message: String,

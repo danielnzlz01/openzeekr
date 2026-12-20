@@ -1,0 +1,183 @@
+name: Build Rolling Dev APK
+
+on:
+  push:
+    branches:
+      - "dev"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: openzeekr-dev-build
+  cancel-in-progress: true
+
+jobs:
+  build-dev-apk:
+    name: Build & Publish Rolling Dev APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17 (Temurin with jlink)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Ensure required Android SDK packages
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          NDK_VER=$(grep '^openzeekr.ndkVersion=' gradle.properties | cut -d= -f2 | tr -d '\r')
+          MISSING=()
+          [ -d "${SDK_ROOT}/platforms/android-35" ] || MISSING+=("platforms;android-35")
+          [ -d "${SDK_ROOT}/build-tools/35.0.0" ] || MISSING+=("build-tools;35.0.0")
+          [ -d "${SDK_ROOT}/ndk/${NDK_VER}" ] || MISSING+=("ndk;${NDK_VER}")
+          [ -d "${SDK_ROOT}/cmake/3.22.1" ] || MISSING+=("cmake;3.22.1")
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            SDKMANAGER=$(find "${SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)
+            yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null || true
+            "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --install "${MISSING[@]}"
+          fi
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Decode secrets.properties (and optional Firebase config)
+        env:
+          SECRETS_PROPERTIES_B64: ${{ secrets.SECRETS_PROPERTIES_B64 }}
+          SECRETS_FIREBASE_XML_B64: ${{ secrets.SECRETS_FIREBASE_XML_B64 }}
+        run: |
+          if [ -n "${SECRETS_PROPERTIES_B64}" ]; then
+            printf '%s' "${SECRETS_PROPERTIES_B64}" | tr -d ' \t\r\n' | base64 --decode > secrets.properties
+          fi
+          if [ -n "${SECRETS_FIREBASE_XML_B64}" ]; then
+            mkdir -p core/src/main/res/values
+            printf '%s' "${SECRETS_FIREBASE_XML_B64}" | tr -d ' \t\r\n' | base64 --decode > core/src/main/res/values/secrets_firebase.xml
+          fi
+
+      - name: Configure release signing (or debug fallback)
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_TYPE: ${{ secrets.KEYSTORE_TYPE }}
+        run: |
+          if [ -n "${KEYSTORE_B64}" ] && [ -n "${KEYSTORE_PASSWORD}" ] && [ -n "${KEY_ALIAS}" ] && [ -n "${KEY_PASSWORD}" ]; then
+            KEYSTORE_PATH="${RUNNER_TEMP}/fork-release.keystore"
+            printf '%s' "${KEYSTORE_B64}" | tr -d ' \t\r\n' | base64 --decode > "${KEYSTORE_PATH}"
+            python3 - "${KEYSTORE_PATH}" <<'PY'
+          import os, sys
+          def esc(val: str) -> str:
+              return val.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+          lines = [
+              f"storeFile={esc(sys.argv[1])}",
+              f"storePassword={esc(os.environ['KEYSTORE_PASSWORD'])}",
+              f"keyAlias={esc(os.environ['KEY_ALIAS'])}",
+              f"keyPassword={esc(os.environ['KEY_PASSWORD'])}",
+          ]
+          store_type = os.environ.get("KEYSTORE_TYPE", "").strip()
+          if store_type:
+              lines.append(f"storeType={esc(store_type)}")
+          with open("keystore.properties", "w", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n")
+          PY
+            echo "signed=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "signed=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Resolve rolling dev version metadata
+        id: meta
+        run: |
+          python3 - <<'PY'
+          import datetime, os, pathlib, re, subprocess
+
+          gradle_text = pathlib.Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          base_code = int(re.search(r'versionCode\s*=\s*(\d+)', gradle_text).group(1))
+          base_name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text).group(1)
+
+          raw = subprocess.check_output(["git", "tag", "-l", f"v{base_name}.*"], text=True).splitlines()
+          pat = re.compile(rf"^v?{re.escape(base_name)}\.(\d+)$")
+          max_patch = 0
+          for t in raw:
+              m = pat.match(t.strip())
+              if m:
+                  max_patch = max(max_patch, int(m.group(1)))
+
+          short_sha = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
+          subject = subprocess.check_output(["git", "log", "-1", "--pretty=%s"], text=True).strip()
+          recent = subprocess.check_output(["git", "log", "-5", "--pretty=- %h %s"], text=True).strip()
+          built_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+          eff_code = base_code * 1000 + min(max_patch, 999)
+          eff_name = f"{base_name}.{max_patch}-dev+{short_sha}"
+
+          notes = (
+              f"Rolling Dev Build `{eff_name}`\n"
+              f"Commit: `{short_sha}` — {subject}\n"
+              f"Built: {built_at}\n\n"
+              f"Recent commits:\n{recent}\n"
+          )
+          pathlib.Path("DEV_NOTES.md").write_text(notes, encoding="utf-8")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version_name={eff_name}\n")
+              out.write(f"version_code={eff_code}\n")
+              out.write(f"short_sha={short_sha}\n")
+          PY
+
+      - name: Build & sign rolling dev APK
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          VER_CODE: ${{ steps.meta.outputs.version_code }}
+          VER_NAME: ${{ steps.meta.outputs.version_name }}
+        run: |
+          GRADLE_ARGS=(
+            "--parallel"
+            "--build-cache"
+            "-x" "lintVitalRelease"
+            "-Dorg.gradle.jvmargs=-Xmx5120m -Dfile.encoding=UTF-8"
+            "-PforkVersionCode=${VER_CODE}"
+            "-PforkVersionName=${VER_NAME}"
+          )
+          mkdir -p dist
+          if [ "${SIGNED}" = "true" ]; then
+            ./gradlew :app:assembleRelease "${GRADLE_ARGS[@]}"
+            RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            OUT_APK="dist/OpenZeekr-dev-release.apk"
+            cp "${RAW_APK}" "${OUT_APK}"
+            "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose "${OUT_APK}"
+          else
+            ./gradlew :app:assembleDebug "${GRADLE_ARGS[@]}"
+            RAW_APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+            OUT_APK="dist/OpenZeekr-dev-debug.apk"
+            cp "${RAW_APK}" "${OUT_APK}"
+          fi
+          (cd dist && sha256sum "$(basename "${OUT_APK}")" > "$(basename "${OUT_APK}").sha256")
+          ls -lh dist/
+
+      - name: Publish rolling dev-latest pre-release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: dev-latest
+          target_commitish: ${{ github.sha }}
+          name: "Dev Build (${{ steps.meta.outputs.version_name }})"
+          body_path: DEV_NOTES.md
+          files: |
+            dist/*.apk
+            dist/*.apk.sha256
+          prerelease: true
+          make_latest: false
+          draft: false
