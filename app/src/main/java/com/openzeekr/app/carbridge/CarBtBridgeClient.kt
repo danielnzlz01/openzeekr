@@ -403,6 +403,22 @@ object CarBtBridgeClient {
         return SentryNtfyClient.LiveStatusReply(parsed, reply.message)
     }
 
+    /** Local-first `cmd: "diag_state"` compact internal state probe over Bluetooth RFCOMM. */
+    suspend fun requestDiagState(
+        context: Context,
+        topic: String,
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): String? {
+        val reqId = SentryNtfyClient.newRequestId(nowSec)
+        val payload = buildJsonObject {
+            put("cmd", "diag_state")
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 10_000L) ?: return null
+        return reply.message.takeIf { reply.ok && it.isNotBlank() }
+    }
+
     /** Local-first `snap` / `enhance` / `event` over Bluetooth RFCOMM (JPEG returned directly in `binary`). */
     suspend fun requestSnapshot(
         context: Context,
