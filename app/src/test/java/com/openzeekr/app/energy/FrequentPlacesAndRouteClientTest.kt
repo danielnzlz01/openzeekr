@@ -319,14 +319,12 @@ class FrequentPlacesAndRouteClientTest {
             lat = 19.4326,
             lng = -99.1332,
         )
-        // Within 60s grace -> never clears
+        // Park spot memo/photo is persisted across driving, tab switches, and lot repositioning
+        // until replaced by a newer park photo or manually cleared.
         assertFalse(com.openzeekr.app.ui.ParkingSpotMemoStore.shouldAutoClearMemo(memo, 19.44, -99.13, true, t0 + 30_000L))
-        // After grace, driving -> clears
-        assertTrue(com.openzeekr.app.ui.ParkingSpotMemoStore.shouldAutoClearMemo(memo, 19.4326, -99.1332, true, t0 + 120_000L))
-        // After grace, parked nearby (< 150m) -> keeps
+        assertFalse(com.openzeekr.app.ui.ParkingSpotMemoStore.shouldAutoClearMemo(memo, 19.4326, -99.1332, true, t0 + 120_000L))
         assertFalse(com.openzeekr.app.ui.ParkingSpotMemoStore.shouldAutoClearMemo(memo, 19.4328, -99.1332, false, t0 + 120_000L))
-        // After grace, parked > 150m away -> clears
-        assertTrue(com.openzeekr.app.ui.ParkingSpotMemoStore.shouldAutoClearMemo(memo, 19.4360, -99.1332, false, t0 + 120_000L))
+        assertFalse(com.openzeekr.app.ui.ParkingSpotMemoStore.shouldAutoClearMemo(memo, 19.4360, -99.1332, false, t0 + 120_000L))
 
         // Open-Meteo weather parsing
         val w = com.openzeekr.app.ui.CarWeatherClient.parseOpenMeteoCurrent(

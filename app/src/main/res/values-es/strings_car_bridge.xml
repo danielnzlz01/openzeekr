@@ -463,7 +463,7 @@
     <string name="location_watch_stopped_toast">Vigilancia detenida</string>
     <string name="location_memo_title">Nota de estacionamiento</string>
     <string name="location_memo_summary_empty">Guarda nivel/columna o foto 360° de 4 cámaras</string>
-    <string name="location_memo_summary_photo_only">Foto del lugar guardada · se borra al conducir</string>
+    <string name="location_memo_summary_photo_only">Guardada en el teléfono · toca para ampliar o guardar</string>
     <string name="location_memo_note_hint">Nivel / fila / columna (ej. S2 · Columna C14)</string>
     <string name="location_memo_btn_4cam">Obtener foto</string>
     <string name="location_memo_btn_4cam_refresh">Actualizar foto</string>
@@ -477,7 +477,13 @@
     <string name="location_memo_photo_src_bt">360° 4 cámaras (BT HD)</string>
     <string name="location_memo_photo_src_ntfy">360° 4 cámaras (ntfy)</string>
     <string name="location_memo_photo_src_phone">Cámara del teléfono</string>
-    <string name="location_memo_tap_expand">Toca la foto para ampliar</string>
+    <string name="location_memo_tap_expand">Toca la foto para ampliar o guardar</string>
+    <string name="location_memo_viewer_save_btn">Guardar en galería</string>
+    <string name="location_memo_viewer_saved_ok">Guardada en DCIM/ZeekrParking</string>
+    <string name="location_memo_viewer_saved_err">No se pudo guardar en galería</string>
+    <string name="location_memo_viewer_share_btn">Compartir</string>
+    <string name="location_memo_viewer_share_title">Compartir foto de estacionamiento</string>
+    <string name="location_memo_viewer_refresh_btn">Actualizar</string>
     <string name="car_bt_event_channel_name">Puente Bluetooth del coche</string>
     <string name="car_bt_event_channel_desc">Enlace silencioso conectado a tu Zeekr para fotos de estacionamiento sin señal</string>
     <string name="car_bt_event_notif_title">Conectado a Zeekr</string>

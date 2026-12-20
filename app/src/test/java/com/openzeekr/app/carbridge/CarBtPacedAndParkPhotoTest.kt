@@ -33,16 +33,16 @@ class CarBtPacedAndParkPhotoTest {
         )
         assertEquals(json, frame.json)
         assertArrayEquals(payload, frame.binary)
-        // 25_000 / 8192 = 3 full chunks + 1 remainder chunk = 4 ACK bytes
+        // 25_000 / 4096 = 6 full chunks + 1 remainder chunk = 7 ACK bytes
         val acks = ackSink.toByteArray()
-        assertEquals(4, acks.size)
+        assertEquals(7, acks.size)
         for (b in acks) {
             assertEquals(CarBtBridgeClient.PACED_ACK_BYTE.toByte(), b)
         }
     }
 
     @Test
-    fun injectAuthAddsPacedFlagOnlyWhenRequested() {
+    fun injectAuthAddsPacedFlagAndChunkSizeOnlyWhenRequested() {
         val token = "0123456789abcdef0123456789abcdef"
         val plain = CarBtBridgeClient.injectAuth("""{"cmd":"status"}""", token, paced = false)
         val paced = CarBtBridgeClient.injectAuth("""{"cmd":"park_photo"}""", token, paced = true)
@@ -50,6 +50,16 @@ class CarBtPacedAndParkPhotoTest {
         assertNotNull(paced)
         assertFalse(plain!!.contains("\"paced\""))
         assertTrue(paced!!.contains("\"paced\":true"))
+        assertTrue(paced.contains("\"pacedChunkBytes\":4096"))
+    }
+
+    @Test
+    fun parkingPhotoDisplayNameUsesZeekrParkTimestampFormat() {
+        val name = com.openzeekr.app.sentryntfy.SentryGalleryExporter.buildParkingPhotoDisplayName(
+            savedAtMs = 1_766_275_200_000L, // 2025-12-21T00:00:00Z
+            zone = java.time.ZoneOffset.UTC,
+        )
+        assertEquals("ZeekrPark_20251221_000000.jpg", name)
     }
 
     @Test

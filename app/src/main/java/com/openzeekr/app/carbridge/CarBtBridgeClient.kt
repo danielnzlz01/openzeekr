@@ -62,7 +62,7 @@ object CarBtBridgeClient {
     const val MAX_JSON_BYTES = 64 * 1024
     const val MAX_REQ_BIN_BYTES = 512 * 1024
     const val MAX_RESP_BIN_BYTES = 4 * 1024 * 1024
-    const val PACED_CHUNK_BYTES = 8 * 1024
+    const val PACED_CHUNK_BYTES = 4 * 1024
     const val PACED_ACK_BYTE = 0x06
 
     private const val WRITE_CHUNK_BYTES = 16 * 1024
@@ -136,7 +136,7 @@ object CarBtBridgeClient {
         return sb.toString()
     }
 
-    /** Injects `"auth"` (and optional `"paced": true`) into a command JSON object string. */
+    /** Injects `"auth"` (and optional `"paced": true` + `"pacedChunkBytes"`) into a command JSON object string. */
     internal fun injectAuth(commandJson: String, authToken: String, paced: Boolean = false): String? {
         if (authToken.length != AUTH_HEX_LEN) return null
         val obj = runCatching { json.parseToJsonElement(commandJson).jsonObject }.getOrNull() ?: return null
@@ -145,7 +145,10 @@ object CarBtBridgeClient {
                 put(k, v)
             }
             put("auth", authToken)
-            if (paced) put("paced", true)
+            if (paced) {
+                put("paced", true)
+                put("pacedChunkBytes", PACED_CHUNK_BYTES)
+            }
         }
         return merged.toString()
     }
@@ -799,7 +802,7 @@ object CarBtBridgeClient {
     ): List<SentryNtfyClient.UsbPhotoEntry>? =
         requestUsbPhotoListDetailed(context, topic, limit, reqId, nowSec)?.files
 
-    /** Local-first `cmd: "usb_photo"` binary JPEG fetch over Bluetooth RFCOMM. */
+    /** Local-first `cmd: "usb_photo"` binary JPEG fetch over Bluetooth RFCOMM (with 1 fast retry). */
     suspend fun fetchUsbPhotoBytes(
         context: Context,
         topic: String,
@@ -809,17 +812,30 @@ object CarBtBridgeClient {
         reqId: String = SentryNtfyClient.newRequestId(),
         nowSec: Long = System.currentTimeMillis() / 1000L,
     ): ByteArray? {
-        val payload = buildJsonObject {
-            put("cmd", "usb_photo")
-            put("file", fileName.trim())
-            put("view", view.wire)
-            put("quality", quality.wire)
-            put("reqId", reqId)
-            put("ts", nowSec)
-        }.toString()
-        val reply = sendCommand(context, topic, payload, readTimeoutMs = 20_000L, paced = true) ?: return null
-        if (!reply.ok || !isValidJpegOrPng(reply.binary)) return null
-        return reply.binary
+        for (attempt in 0..1) {
+            val attemptReqId = if (attempt == 0) reqId else SentryNtfyClient.newRequestId()
+            val payload = buildJsonObject {
+                put("cmd", "usb_photo")
+                put("file", fileName.trim())
+                put("view", view.wire)
+                put("quality", quality.wire)
+                put("reqId", attemptReqId)
+                put("ts", if (attempt == 0) nowSec else System.currentTimeMillis() / 1000L)
+            }.toString()
+            val timeoutMs = if (attempt == 0) 14_000L else 12_000L
+            val reply = sendCommand(context, topic, payload, readTimeoutMs = timeoutMs, paced = true)
+            if (reply != null && reply.ok && isValidJpegOrPng(reply.binary)) {
+                return reply.binary
+            }
+            // Only retry if the car BT ACL is still connected and we didn't fail at RFCOMM connect
+            if (attempt == 0 && lastConnectFailureAtMs == 0L && isCarBtLinkActive(context)) {
+                Logx.d("carbridge", "BT usb_photo attempt #1 interrupted ($lastErrorSummary) -> fast retry (car RAM cache)")
+                kotlinx.coroutines.delay(250L)
+                continue
+            }
+            return null
+        }
+        return null
     }
 
     /** Bluetooth-only `cmd: "usb_video_list"` listing recent MP4 clips from `DCIM/EVCam_Video`. */

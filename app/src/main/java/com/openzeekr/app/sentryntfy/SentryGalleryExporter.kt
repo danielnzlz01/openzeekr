@@ -211,17 +211,80 @@ object SentryGalleryExporter {
         }.getOrDefault(false)
     }
 
+    /** Pure filename builder for parking spot photos exported to `DCIM/ZeekrParking` (unit-tested). */
+    internal fun buildParkingPhotoDisplayName(savedAtMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+        val effectiveMs = if (savedAtMs > 0L) savedAtMs else System.currentTimeMillis()
+        val ts = FILE_TS_FMT.format(Instant.ofEpochMilli(effectiveMs).atZone(zone))
+        return "ZeekrPark_${ts}.jpg"
+    }
+
+    /**
+     * Saves a parking spot photo into `DCIM/ZeekrParking` (creating the directory if needed).
+     * Kept separate from `DCIM/Sentry` so Sentry's auto-prune never deletes saved parking photos.
+     */
+    @Synchronized
+    fun exportParkingPhoto(context: Context, sourceFile: File, savedAtMs: Long): Boolean {
+        val appCtx = context.applicationContext
+        if (!sourceFile.exists() || sourceFile.length() <= 0L) return false
+        val displayName = buildParkingPhotoDisplayName(savedAtMs)
+        val timeSec = if (savedAtMs > 0L) savedAtMs / 1000L else System.currentTimeMillis() / 1000L
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                saveViaMediaStore(appCtx, sourceFile, displayName, timeSec, dcimSubfolder = "ZeekrParking")
+            } else {
+                saveLegacyDcim(appCtx, sourceFile, displayName, dcimSubfolder = "ZeekrParking")
+            }
+        }.onFailure { err ->
+            Logx.w("sentryntfy", "DCIM/ZeekrParking export failed for $displayName: ${err.message}")
+        }.getOrDefault(false)
+    }
+
+    /** Copies [sourceFile] into `cacheDir/exports/` and opens the Android share sheet via FileProvider. */
+    fun sharePhotoFile(
+        context: Context,
+        sourceFile: File,
+        chooserTitle: String,
+        shareName: String,
+    ): Boolean {
+        if (!sourceFile.exists() || sourceFile.length() <= 0L) return false
+        return runCatching {
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val safeName = shareName.filter { it.isLetterOrDigit() || it == '_' || it == '-' || it == '.' }
+                .ifBlank { "ZeekrPark.jpg" }
+            val shareFile = File(exportDir, safeName)
+            sourceFile.copyTo(shareFile, overwrite = true)
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                shareFile,
+            )
+            val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "image/jpeg"
+                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = android.content.Intent.createChooser(intent, chooserTitle).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            true
+        }.onFailure { err ->
+            Logx.w("sentryntfy", "Share photo failed: ${err.message}")
+        }.getOrDefault(false)
+    }
+
     private fun saveViaMediaStore(
         context: Context,
         sourceFile: File,
         displayName: String,
         eventTimeSec: Long,
+        dcimSubfolder: String = "Sentry",
     ): Boolean {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_DCIM + "/Sentry")
+            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_DCIM + "/" + dcimSubfolder)
             if (eventTimeSec > 0L) {
                 put(MediaStore.Images.Media.DATE_TAKEN, eventTimeSec * 1000L)
             }
@@ -245,8 +308,13 @@ object SentryGalleryExporter {
     }
 
     @Suppress("DEPRECATION")
-    private fun saveLegacyDcim(context: Context, sourceFile: File, displayName: String): Boolean {
-        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "Sentry")
+    private fun saveLegacyDcim(
+        context: Context,
+        sourceFile: File,
+        displayName: String,
+        dcimSubfolder: String = "Sentry",
+    ): Boolean {
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), dcimSubfolder)
         if (!dir.exists() && !dir.mkdirs()) return false
         val dest = File(dir, displayName)
         sourceFile.copyTo(dest, overwrite = true)

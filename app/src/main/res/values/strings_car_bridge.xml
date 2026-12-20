@@ -463,7 +463,7 @@
     <string name="location_watch_stopped_toast">Spot watch stopped</string>
     <string name="location_memo_title">Parking spot memo</string>
     <string name="location_memo_summary_empty">Save level/pillar note or 4-cam surround photo</string>
-    <string name="location_memo_summary_photo_only">4-cam / spot photo saved · auto-clears on drive</string>
+    <string name="location_memo_summary_photo_only">Saved on phone · tap photo to zoom &amp; save</string>
     <string name="location_memo_note_hint">Level / row / pillar (e.g. B2 · Pillar C14)</string>
     <string name="location_memo_btn_4cam">Fetch Park Photo</string>
     <string name="location_memo_btn_4cam_refresh">Refresh Park Photo</string>
@@ -477,7 +477,13 @@
     <string name="location_memo_photo_src_bt">4-cam surround (BT HD)</string>
     <string name="location_memo_photo_src_ntfy">4-cam surround (ntfy)</string>
     <string name="location_memo_photo_src_phone">Phone camera</string>
-    <string name="location_memo_tap_expand">Tap photo to enlarge</string>
+    <string name="location_memo_tap_expand">Tap photo to zoom &amp; save</string>
+    <string name="location_memo_viewer_save_btn">Save to Gallery</string>
+    <string name="location_memo_viewer_saved_ok">Saved to DCIM/ZeekrParking</string>
+    <string name="location_memo_viewer_saved_err">Could not save to gallery</string>
+    <string name="location_memo_viewer_share_btn">Share</string>
+    <string name="location_memo_viewer_share_title">Share parking spot photo</string>
+    <string name="location_memo_viewer_refresh_btn">Refresh</string>
     <string name="car_bt_event_channel_name">Car Bluetooth Bridge</string>
     <string name="car_bt_event_channel_desc">Silent link while connected to Zeekr for offline parking spot photos</string>
     <string name="car_bt_event_notif_title">Connected to Zeekr</string>

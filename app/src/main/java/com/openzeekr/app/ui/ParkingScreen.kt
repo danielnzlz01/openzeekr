@@ -400,10 +400,7 @@ internal fun rememberResolvedLocationContext(
         }
     }
 
-    // Auto-clear parking spot memo once the car starts driving away or moves > 150 m
-    LaunchedEffect(pos?.first, pos?.second, isDriving) {
-        memoStore.clearIfCarMoved(pos?.first, pos?.second, isDriving)
-    }
+    // Park spot memo/photo is persisted locally until replaced by a newer park photo or manual Clear.
 
     var loadingLastDrive by remember { mutableStateOf(false) }
     val fitTrailToken by trailStore.fitTrailToken.collectAsState()

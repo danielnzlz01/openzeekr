@@ -71,6 +71,9 @@ class CarLogsSyncWorker(
         } else {
             false
         }
+        if (saved) {
+            runCatching { refreshBtTelemetryOnce(applicationContext, ntfy.topic) }
+        }
         Logx.d(
             "carlogs",
             "BT park photo pull done: saved=$saved bytes=${parkPhoto?.jpegBytes?.size ?: 0}",

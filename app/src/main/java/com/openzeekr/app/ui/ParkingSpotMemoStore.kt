@@ -117,8 +117,8 @@ class ParkingSpotMemoStore private constructor(private val appCtx: Context) {
     }
 
     /**
-     * Auto-clears the memo when the car is actively driving away OR has moved > 150 m from where
-     * the memo was saved (with a 60 s grace window right after saving to ignore minor GPS jitter).
+     * Retained for API compatibility: park spot photos and notes stay saved on the phone until a
+     * newer park photo replaces them or the user taps Clear manually.
      */
     fun clearIfCarMoved(carLat: Double?, carLng: Double?, isDriving: Boolean, nowMs: Long = System.currentTimeMillis()) {
         val cur = _state.value
@@ -184,27 +184,19 @@ class ParkingSpotMemoStore private constructor(private val appCtx: Context) {
                 instance ?: ParkingSpotMemoStore(context.applicationContext).also { instance = it }
             }
 
+        /**
+         * Park spot memos/photos are never auto-deleted on tab switches, stale cloud state, or
+         * short parking-lot repositioning; they persist until a newer park photo replaces them or
+         * the user taps Clear manually.
+         */
+        @Suppress("UNUSED_PARAMETER")
         internal fun shouldAutoClearMemo(
             memo: ParkingSpotMemo,
             carLat: Double?,
             carLng: Double?,
             isDriving: Boolean,
             nowMs: Long,
-        ): Boolean {
-            if (memo.isEmpty) return false
-            if (memo.savedAtMs > 0L && (nowMs - memo.savedAtMs) in 0L..AUTO_CLEAR_GRACE_MS) {
-                return false
-            }
-            if (isDriving) return true
-            if (carLat != null && carLng != null &&
-                FrequentPlacesEngine.isValidCoord(carLat, carLng) &&
-                FrequentPlacesEngine.isValidCoord(memo.lat, memo.lng)
-            ) {
-                val moved = FrequentPlacesEngine.distanceMeters(memo.lat, memo.lng, carLat, carLng)
-                if (moved >= AUTO_CLEAR_DIST_M) return true
-            }
-            return false
-        }
+        ): Boolean = false
     }
 }
 
