@@ -172,21 +172,44 @@ object CarBtBridgeClient {
 
     internal fun readFrame(input: InputStream, maxBinaryBytes: Int = MAX_RESP_BIN_BYTES): Frame {
         val dis = DataInputStream(BufferedInputStream(input, WRITE_CHUNK_BYTES))
-        val jsonLen = dis.readInt()
+        val jsonLen = try {
+            dis.readInt()
+        } catch (e: IOException) {
+            throw IOException("at jsonLen: ${e.message ?: e.javaClass.simpleName}", e)
+        }
         if (jsonLen <= 0 || jsonLen > MAX_JSON_BYTES) {
             throw IOException("Invalid JSON reply length: $jsonLen")
         }
         val jsonBytes = ByteArray(jsonLen)
-        dis.readFully(jsonBytes)
-        val binLen = dis.readInt()
+        readExact(dis, jsonBytes, "jsonBody")
+        val binLen = try {
+            dis.readInt()
+        } catch (e: IOException) {
+            throw IOException("at binLen (json=$jsonLen): ${e.message ?: e.javaClass.simpleName}", e)
+        }
         if (binLen < 0 || binLen > maxBinaryBytes) {
             throw IOException("Invalid binary reply length: $binLen")
         }
         val binBytes = ByteArray(binLen)
         if (binLen > 0) {
-            dis.readFully(binBytes)
+            readExact(dis, binBytes, "binBody")
         }
         return Frame(String(jsonBytes, Charsets.UTF_8), binBytes)
+    }
+
+    private fun readExact(input: InputStream, dest: ByteArray, stage: String) {
+        var got = 0
+        while (got < dest.size) {
+            val n = try {
+                input.read(dest, got, dest.size - got)
+            } catch (e: IOException) {
+                throw IOException("at $stage $got/${dest.size}: ${e.message ?: e.javaClass.simpleName}", e)
+            }
+            if (n < 0) {
+                throw IOException("at $stage $got/${dest.size}: EOF")
+            }
+            got += n
+        }
     }
 
     /**
@@ -367,12 +390,21 @@ object CarBtBridgeClient {
             runCatching { socket?.close() }
             throw ce
         } catch (t: Throwable) {
+            val msg = t.message?.take(120)?.trim().orEmpty()
             if (connectPhase) {
                 lastConnectFailureAtMs = System.currentTimeMillis()
-                lastErrorSummary = "BT connect failed (${t.javaClass.simpleName})"
+                lastErrorSummary = if (msg.isNotEmpty()) {
+                    "BT connect failed (${t.javaClass.simpleName}: $msg)"
+                } else {
+                    "BT connect failed (${t.javaClass.simpleName})"
+                }
             } else {
                 // Do NOT trip the global connect cooldown on a mid-transfer read/EOF error
-                lastErrorSummary = "BT transfer interrupted (${t.javaClass.simpleName})"
+                lastErrorSummary = if (msg.isNotEmpty()) {
+                    "BT transfer interrupted ($msg)"
+                } else {
+                    "BT transfer interrupted (${t.javaClass.simpleName})"
+                }
             }
             Logx.d("carbridge", "BT RFCOMM error [$lastErrorSummary]")
             null
@@ -949,15 +981,49 @@ object CarBtBridgeClient {
         val jsonBytes: ByteArray,
     )
 
+    private const val DIAG_CHUNK_BYTES = 8 * 1024
+
     internal fun buildDiagJsonCommand(
         reqId: String = SentryNtfyClient.newRequestId(),
         nowSec: Long = System.currentTimeMillis() / 1000L,
+        offset: Int? = null,
+        chunkBytes: Int? = null,
     ): String = buildJsonObject {
         put("cmd", "diag_json")
         put("reqId", reqId)
         put("gzip", true)
+        if (offset != null && offset >= 0) put("offset", offset)
+        if (chunkBytes != null && chunkBytes > 0) put("chunkBytes", chunkBytes)
         put("ts", nowSec)
     }.toString()
+
+    internal data class DiagChunkMeta(
+        val fileName: String,
+        val totalBytes: Int,
+        val offset: Int,
+        val chunkLen: Int,
+        val gzip: Boolean,
+    )
+
+    internal fun parseDiagChunkMeta(reply: BtReply): DiagChunkMeta? {
+        if (!reply.ok || !reply.tags.split(',').any { it.trim().equals("chunk", ignoreCase = true) }) {
+            return null
+        }
+        val obj = runCatching { json.parseToJsonElement(reply.message).jsonObject }.getOrNull() ?: return null
+        val totalBytes = (obj["totalBytes"] as? JsonPrimitive)?.longOrNull?.toInt() ?: return null
+        val offset = (obj["offset"] as? JsonPrimitive)?.longOrNull?.toInt() ?: return null
+        val chunkLen = (obj["chunkLen"] as? JsonPrimitive)?.longOrNull?.toInt() ?: reply.binary.size
+        val fileName = (obj["fileName"] as? JsonPrimitive)?.contentOrNull.orEmpty().ifBlank { reply.title }
+        val gzip = (obj["gzip"] as? JsonPrimitive)?.booleanOrNull ?: false
+        if (totalBytes <= 0 || totalBytes > MAX_RESP_BIN_BYTES || offset < 0 || chunkLen < 0) return null
+        return DiagChunkMeta(
+            fileName = fileName,
+            totalBytes = totalBytes,
+            offset = offset,
+            chunkLen = chunkLen,
+            gzip = gzip,
+        )
+    }
 
     internal fun gunzipIfNeeded(
         bytes: ByteArray,
@@ -1014,7 +1080,8 @@ object CarBtBridgeClient {
 
     /**
      * Fetches the full English diagnostics `.json` from `zeekr-shortcut-car` over encrypted Classic
-     * Bluetooth RFCOMM only (never uploaded to `ntfy`).
+     * Bluetooth RFCOMM only (never uploaded to `ntfy`), using small 8 KB gzipped chunks so SA8295
+     * RFCOMM buffers never overflow. Automatically handles single-shot replies from older car builds.
      */
     suspend fun requestDiagnosticsJson(
         context: Context,
@@ -1022,11 +1089,64 @@ object CarBtBridgeClient {
         reqId: String = SentryNtfyClient.newRequestId(),
         nowSec: Long = System.currentTimeMillis() / 1000L,
     ): CarDiagnosticsResult? {
-        val payload = buildDiagJsonCommand(reqId, nowSec)
-        val reply = sendCommand(context, topic, payload, readTimeoutMs = 45_000L) ?: return null
-        val parsed = parseDiagJsonReply(reply)
-        if (parsed == null && reply.ok && lastErrorSummary.isBlank()) {
-            lastErrorSummary = "Invalid/corrupt diagnostics payload (${reply.binary.size} B)"
+        val firstPayload = buildDiagJsonCommand(
+            reqId = "${reqId}_c0",
+            nowSec = nowSec,
+            offset = 0,
+            chunkBytes = DIAG_CHUNK_BYTES,
+        )
+        val firstReply = sendCommand(context, topic, firstPayload, readTimeoutMs = 35_000L) ?: return null
+        val firstMeta = parseDiagChunkMeta(firstReply)
+        if (firstMeta == null) {
+            val parsed = parseDiagJsonReply(firstReply)
+            if (parsed == null && firstReply.ok && lastErrorSummary.isBlank()) {
+                lastErrorSummary = "Invalid/corrupt diagnostics payload (${firstReply.binary.size} B)"
+            }
+            return parsed
+        }
+
+        val totalBytes = firstMeta.totalBytes
+        val out = java.io.ByteArrayOutputStream(totalBytes)
+        if (firstReply.binary.isNotEmpty()) {
+            out.write(firstReply.binary)
+        }
+        var offset = out.size()
+        var chunkIdx = 1
+        while (offset < totalBytes && chunkIdx <= 512) {
+            currentCoroutineContext().ensureActive()
+            var chunkReply: BtReply? = null
+            for (attempt in 0..1) {
+                val cmd = buildDiagJsonCommand(
+                    reqId = "${reqId}_c${chunkIdx}_a$attempt",
+                    nowSec = System.currentTimeMillis() / 1000L,
+                    offset = offset,
+                    chunkBytes = DIAG_CHUNK_BYTES,
+                )
+                val r = sendCommand(context, topic, cmd, readTimeoutMs = 15_000L)
+                if (r != null && r.ok && r.binary.isNotEmpty()) {
+                    chunkReply = r
+                    break
+                }
+            }
+            val got = chunkReply ?: return null
+            out.write(got.binary)
+            offset = out.size()
+            chunkIdx++
+        }
+
+        val assembled = out.toByteArray()
+        if (assembled.size < totalBytes) {
+            lastErrorSummary = "Incomplete diagnostics transfer (${assembled.size}/$totalBytes B)"
+            return null
+        }
+        val syntheticReply = firstReply.copy(
+            title = firstMeta.fileName,
+            message = firstMeta.fileName,
+            binary = assembled,
+        )
+        val parsed = parseDiagJsonReply(syntheticReply)
+        if (parsed == null && lastErrorSummary.isBlank()) {
+            lastErrorSummary = "Failed to decode assembled diagnostics (${assembled.size} B)"
         }
         return parsed
     }

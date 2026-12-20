@@ -952,6 +952,30 @@ class CarBridgeTest {
         assertNotNull(parsedGz)
         assertEquals(String(payloadBytes, Charsets.UTF_8), String(parsedGz!!.jsonBytes, Charsets.UTF_8))
 
+        // Chunked diag_json command + chunk metadata parsing
+        val chunkCmd = CarBtBridgeClient.buildDiagJsonCommand(
+            reqId = "dg_c0",
+            nowSec = 1_750_000_000L,
+            offset = 8192,
+            chunkBytes = 8192,
+        )
+        val chunkObj = Json.parseToJsonElement(chunkCmd).jsonObject
+        assertEquals(8192L, chunkObj["offset"]!!.jsonPrimitive.long)
+        assertEquals(8192L, chunkObj["chunkBytes"]!!.jsonPrimitive.long)
+
+        val chunkReply = okReply.copy(
+            tags = "car,diag_json,ack,req_dg_c0,ok,gzip,chunk",
+            message = """{"fileName":"zeekr_diagnostics_20261220.json","totalBytes":65536,"offset":8192,"chunkLen":8192,"gzip":true}""",
+            binary = ByteArray(16),
+        )
+        val meta = CarBtBridgeClient.parseDiagChunkMeta(chunkReply)
+        assertNotNull(meta)
+        assertEquals("zeekr_diagnostics_20261220.json", meta!!.fileName)
+        assertEquals(65536, meta.totalBytes)
+        assertEquals(8192, meta.offset)
+        assertTrue(meta.gzip)
+        assertNull(CarBtBridgeClient.parseDiagChunkMeta(okReply))
+
         // Path traversal or non-json filename falls back safely
         val weirdName = okReply.copy(title = "../../etc/passwd", message = "nope")
         val sanitized = CarBtBridgeClient.parseDiagJsonReply(weirdName, fallbackStamp = "20261216_000000")
