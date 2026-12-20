@@ -131,6 +131,10 @@ object SentryNtfyClient {
             get() = tags.any { it.equals("hvac_probe", ignoreCase = true) } &&
                 tags.any { it.equals("car", ignoreCase = true) }
 
+        val isParkPhotoReply: Boolean
+            get() = tags.any { it.equals("park_photo", ignoreCase = true) } &&
+                tags.any { it.equals("car", ignoreCase = true) }
+
         val isParkSnap: Boolean
             get() = tags.any { it.equals("park_snap", ignoreCase = true) }
 
@@ -138,7 +142,7 @@ object SentryNtfyClient {
         val isSilentControlReply: Boolean
             get() = isSunshadeAck || isCfgAck || isStatusReply || isSecureAck || isFindAck ||
                 isWarnAck || isActionAck || isUsbListReply || isUsbPhotoReply || isLogsSyncReply ||
-                isHvacProbeReply
+                isHvacProbeReply || isParkPhotoReply
 
         val isAckOk: Boolean
             get() = tags.any { it.equals("ok", ignoreCase = true) }
@@ -1186,6 +1190,68 @@ object SentryNtfyClient {
         if (!reply.isAckOk) return@withContext null
         downloadSnapshotBytes(attUrl).getOrNull()
     }
+
+    internal data class ParkPhotoMeta(
+        val tsSec: Long,
+        val lat: Double?,
+        val lon: Double?,
+        val cached: Boolean,
+    )
+
+    internal fun parseParkPhotoMeta(message: String, fallbackSec: Long): ParkPhotoMeta {
+        val obj = runCatching { json.parseToJsonElement(message).jsonObject }.getOrNull()
+        val tsSec = (obj?.get("tsSec") as? JsonPrimitive)?.longOrNull
+            ?.takeIf { it > 0L }
+            ?: fallbackSec.takeIf { it > 0L }
+            ?: (System.currentTimeMillis() / 1000L)
+        val lat = (obj?.get("lat") as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()
+        val lon = (obj?.get("lon") as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()
+        val cached = (obj?.get("cached") as? JsonPrimitive)?.booleanOrNull ?: false
+        return ParkPhotoMeta(tsSec = tsSec, lat = lat, lon = lon, cached = cached)
+    }
+
+    /**
+     * Fetches the car's cached (or live when `force = true`) 4-cam parking spot photo over `ntfy`
+     * (`cmd: "park_photo"`). Used when BT is off or as a fallback when BT isn't reachable.
+     */
+    suspend fun requestParkSpotPhoto(
+        serverUrl: String,
+        topic: String,
+        force: Boolean = false,
+        maxWaitMs: Long = 25_000L,
+    ): com.openzeekr.app.carbridge.CarBtBridgeClient.ParkSpotPhotoResult? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val base = SentryNtfyStore.normalizeServer(serverUrl)
+            val cmdTopic = commandTopic(topic)
+            if (base.isEmpty() || cmdTopic.isEmpty()) return@withContext null
+            val reqId = newRequestId()
+            val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: return@withContext null
+            val payload = buildJsonObject {
+                put("cmd", "park_photo")
+                put("reqId", reqId)
+                if (force) put("force", true)
+                put("ts", System.currentTimeMillis() / 1000L)
+            }.toString()
+            val pubOk = runCatching {
+                val req = Request.Builder().url(url).post(payload.toRequestBody(jsonMediaType)).build()
+                http.newCall(req).execute().use { it.isSuccessful }
+            }.getOrDefault(false)
+            if (!pubOk) return@withContext null
+            val reply = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "1m") {
+                it.isParkPhotoReply && it.requestIdTag == reqId
+            } ?: return@withContext null
+            if (!reply.isAckOk || reply.isErrorReply) return@withContext null
+            val attUrl = reply.attachmentUrl ?: return@withContext null
+            val bytes = downloadSnapshotBytes(attUrl).getOrNull() ?: return@withContext null
+            val meta = parseParkPhotoMeta(reply.message, reply.timeSec)
+            com.openzeekr.app.carbridge.CarBtBridgeClient.ParkSpotPhotoResult(
+                jpegBytes = bytes,
+                capturedAtSec = meta.tsSec,
+                lat = meta.lat,
+                lon = meta.lon,
+                cached = meta.cached,
+            )
+        }
 
     /** Downloads a bounded JPEG/PNG attachment directly into memory (verifying size cap & magic bytes). */
     fun downloadSnapshotBytes(attachmentUrl: String): Result<ByteArray> = runCatching {

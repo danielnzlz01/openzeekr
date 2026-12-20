@@ -929,6 +929,7 @@ internal fun ParkingSpotMemoDrawer(
                 )
                 val srcLabel = when (memo.photoSource) {
                     "car_4cam_bt" -> stringResource(R.string.location_memo_photo_src_bt)
+                    "car_4cam_ntfy" -> stringResource(R.string.location_memo_photo_src_ntfy)
                     "phone_camera" -> stringResource(R.string.location_memo_photo_src_phone)
                     else -> stringResource(R.string.location_memo_tap_expand)
                 }
@@ -944,6 +945,10 @@ internal fun ParkingSpotMemoDrawer(
                 }
             }
         }
+
+        val fetchParkBtnLabel = stringResource(
+            if (memo.hasPhoto) R.string.location_memo_btn_4cam_refresh else R.string.location_memo_btn_4cam,
+        )
 
         if (Brand.isStudio) {
             StudioTextField(
@@ -972,7 +977,7 @@ internal fun ParkingSpotMemoDrawer(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StudioButton(
-                    text = stringResource(R.string.location_memo_btn_4cam),
+                    text = fetchParkBtnLabel,
                     modifier = Modifier.weight(1f),
                     style = StudioButtonStyle.Tonal,
                     icon = Icons.Filled.PhotoCamera,
@@ -1000,7 +1005,7 @@ internal fun ParkingSpotMemoDrawer(
                 GhostButton(stringResource(R.string.car_logs_save_btn), Modifier.weight(1f), tint = Brand.accent, enabled = noteDraft.isNotBlank()) {
                     onSaveNote(noteDraft)
                 }
-                GhostButton(stringResource(R.string.location_memo_btn_4cam), Modifier.weight(1f), enabled = !fetching4Cam) {
+                GhostButton(fetchParkBtnLabel, Modifier.weight(1f), enabled = !fetching4Cam) {
                     onFetch4CamPhoto()
                 }
                 GhostButton(stringResource(R.string.location_memo_btn_phone_cam), Modifier.weight(1f)) {

@@ -1514,6 +1514,44 @@ class SentryNtfyWorker(
                 addedCharges += cAdd
             }
 
+            // Silently ingest auto-pushed 4-cam park spot photo (e.g., when another driver without
+            // OpenZeekr BT parks outside a Trusted Area). Deduplicated by ntfy message ID so a
+            // cleared or driven-away memo never resurrects, and never overwrites a HIGH BT photo
+            // from the same park session.
+            val newestParkPhoto = messages
+                .filter {
+                    it.isParkPhotoReply && it.isParkSnap && it.isAckOk && !it.isErrorReply &&
+                        !it.attachmentUrl.isNullOrBlank()
+                }
+                .maxByOrNull { it.timeSec }
+            if (newestParkPhoto != null) {
+                val memoStore = com.openzeekr.app.ui.ParkingSpotMemoStore.get(appCtx)
+                if (!memoStore.isNtfyMessageIngested(newestParkPhoto.id)) {
+                    val meta = SentryNtfyClient.parseParkPhotoMeta(newestParkPhoto.message, newestParkPhoto.timeSec)
+                    val capturedAtMs = (meta.tsSec * 1000L).coerceAtMost(nowMs)
+                    val ageMs = nowMs - capturedAtMs
+                    val existing = memoStore.current()
+                    val alreadyHasBtSamePark = existing.hasPhoto &&
+                        existing.photoSource == "car_4cam_bt" &&
+                        kotlin.math.abs(existing.savedAtMs - capturedAtMs) <= 180_000L
+                    if (ageMs in 0L..(3L * 3600_000L) && !alreadyHasBtSamePark) {
+                        val bytes = SentryNtfyClient.downloadSnapshotBytes(newestParkPhoto.attachmentUrl!!).getOrNull()
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            memoStore.savePhotoBytes(
+                                jpegBytes = bytes,
+                                source = "car_4cam_ntfy",
+                                lat = meta.lat,
+                                lng = meta.lon,
+                                capturedAtMs = capturedAtMs,
+                            )
+                            memoStore.markNtfyMessageIngested(newestParkPhoto.id)
+                        }
+                    } else if (alreadyHasBtSamePark) {
+                        memoStore.markNtfyMessageIngested(newestParkPhoto.id)
+                    }
+                }
+            }
+
             return PassiveIngestResult(
                 statusUpdated = statusUpdated,
                 statusIsParkSnap = statusIsParkSnap,

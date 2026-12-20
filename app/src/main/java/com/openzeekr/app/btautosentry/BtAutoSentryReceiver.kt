@@ -48,6 +48,7 @@ class BtAutoSentryReceiver : BroadcastReceiver() {
                 com.openzeekr.app.parkgate.CloudRemoteParkObserver.noteLocalBtActivity(appCtx)
                 com.openzeekr.app.energy.PhoneDriveSensorTracker.startDriveCapture(appCtx)
                 com.openzeekr.app.carbridge.CarBtBridgeClient.resetFailureCooldown()
+                com.openzeekr.app.carbridge.CarBtEventService.startIfConfigured(appCtx)
                 com.openzeekr.app.carlogs.CarLogsSyncWorker.enqueueBtAutoSync(appCtx)
                 com.openzeekr.app.parkgate.ParkGateWorker.cancelAutomaticGate(appCtx)
                 SentryLockWidget.updateState(appCtx, armed = false)
@@ -69,6 +70,8 @@ class BtAutoSentryReceiver : BroadcastReceiver() {
             Logx.d("btsentry", "ACL_DISCONNECTED ignored: non-matching device name=\"$name\" mac=$mac bonded=$bonded")
             return
         }
+
+        com.openzeekr.app.carbridge.CarBtEventService.stop(appCtx)
 
         com.openzeekr.app.parkgate.CloudRemoteParkObserver.noteLocalBtActivity(appCtx)
         com.openzeekr.app.energy.PhoneDriveSensorTracker.stopDriveCapture(appCtx)

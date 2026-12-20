@@ -97,6 +97,25 @@ class ParkingSpotMemoStore private constructor(private val appCtx: Context) {
         persist(ParkingSpotMemo())
     }
 
+    /** True if this `ntfy` park-photo message ID was already processed (survives [clear]). */
+    fun isNtfyMessageIngested(messageId: String): Boolean {
+        val clean = messageId.trim()
+        if (clean.isEmpty()) return false
+        val seen = prefs.getString(K_INGESTED_NTFY_IDS, "").orEmpty()
+        return seen.split(',').any { it == clean }
+    }
+
+    /** Records an `ntfy` park-photo message ID as processed (bounded ring of last 12 IDs). */
+    fun markNtfyMessageIngested(messageId: String) {
+        val clean = messageId.trim().replace(",", "")
+        if (clean.isEmpty()) return
+        val list = prefs.getString(K_INGESTED_NTFY_IDS, "").orEmpty()
+            .split(',')
+            .filter { it.isNotBlank() && it != clean }
+            .takeLast(11) + clean
+        prefs.edit().putString(K_INGESTED_NTFY_IDS, list.joinToString(",")).apply()
+    }
+
     /**
      * Auto-clears the memo when the car is actively driving away OR has moved > 150 m from where
      * the memo was saved (with a 60 s grace window right after saving to ignore minor GPS jitter).
@@ -152,6 +171,7 @@ class ParkingSpotMemoStore private constructor(private val appCtx: Context) {
         private const val K_PHOTO_PATH = "photo_path"
         private const val K_PHOTO_SRC = "photo_src"
         private const val K_PHOTO_VER = "photo_ver"
+        private const val K_INGESTED_NTFY_IDS = "ingested_ntfy_ids"
 
         const val AUTO_CLEAR_GRACE_MS = 60_000L
         const val AUTO_CLEAR_DIST_M = 150.0
