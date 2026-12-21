@@ -199,6 +199,8 @@
     <string name="telemetry_mode_comfort">Comfort</string>
     <string name="telemetry_mode_standard">Estándar</string>
     <string name="telemetry_mode_sport">Sport</string>
+    <string name="telemetry_mode_snow">Nieve</string>
+    <string name="telemetry_mode_other">Otro</string>
     <string name="telemetry_seat_drv">Piloto</string>
     <string name="telemetry_seat_pas">Copiloto</string>
     <string name="telemetry_seat_rl">Tras. izq.</string>

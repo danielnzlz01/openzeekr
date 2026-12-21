@@ -390,6 +390,7 @@ class CarLogsStore private constructor(
         delta: ParsedLogsDelta,
         transport: String,
         nowMs: Long = System.currentTimeMillis(),
+        preserveNewerTimestamp: Boolean = false,
     ): Pair<Int, Int> = synchronized(lock) {
         val prev = _state.value
         val rawIncomingTrips = delta.trips.filterNot { it.id in prev.deletedTripIds }
@@ -402,13 +403,20 @@ class CarLogsStore private constructor(
         val (mergedCharges, addedCharges) = mergeCharges(prev.charges, incomingCharges)
         val nextTripId = maxOf(prev.lastTripId, delta.latestTripId, mergedTrips.maxOfOrNull { it.id } ?: 0L)
         val nextChargeId = maxOf(prev.lastChargeId, delta.latestChargeId, mergedCharges.maxOfOrNull { it.id } ?: 0L)
+        val (nextSyncedAtMs, nextTransport) = resolveSyncMetadata(
+            prevSyncedAtMs = prev.lastSyncedAtMs,
+            prevTransport = prev.lastTransport,
+            incomingSyncedAtMs = nowMs,
+            incomingTransport = transport,
+            preserveNewerTimestamp = preserveNewerTimestamp,
+        )
         val next = prev.copy(
             trips = mergedTrips,
             charges = mergedCharges,
             lastTripId = nextTripId,
             lastChargeId = nextChargeId,
-            lastSyncedAtMs = nowMs,
-            lastTransport = transport,
+            lastSyncedAtMs = nextSyncedAtMs,
+            lastTransport = nextTransport,
         )
         write(next)
         _state.value = next
@@ -587,6 +595,30 @@ class CarLogsStore private constructor(
 
         private fun parseIdSet(raw: String): Set<Long> =
             raw.split(',').mapNotNull { it.trim().toLongOrNull() }.toSet()
+
+        /**
+         * Resolves the next `(lastSyncedAtMs, lastTransport)` pair. When [preserveNewerTimestamp]
+         * is true (passive `ntfy` cache ingestion), an older cached `park_snap` never overwrites a
+         * fresher BT/ntfy/park_snap timestamp.
+         */
+        internal fun resolveSyncMetadata(
+            prevSyncedAtMs: Long,
+            prevTransport: String,
+            incomingSyncedAtMs: Long,
+            incomingTransport: String,
+            preserveNewerTimestamp: Boolean,
+        ): Pair<Long, String> {
+            if (!preserveNewerTimestamp || prevSyncedAtMs <= 0L) {
+                return incomingSyncedAtMs to incomingTransport
+            }
+            if (incomingSyncedAtMs > prevSyncedAtMs) {
+                return incomingSyncedAtMs to incomingTransport
+            }
+            if (incomingSyncedAtMs == prevSyncedAtMs && prevTransport.isBlank()) {
+                return incomingSyncedAtMs to incomingTransport
+            }
+            return prevSyncedAtMs to prevTransport
+        }
 
         /**
          * One-time cleanup for historical trips affected by the sticky-zone bug where `startZone`

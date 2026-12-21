@@ -1515,7 +1515,13 @@ class SentryNtfyWorker(
                 if (!raw.isLogsSyncReply || !raw.isAckOk || raw.isErrorReply) continue
                 val delta = com.openzeekr.app.carlogs.CarLogsStore.parseSyncPayloadJson(raw.message) ?: continue
                 val transport = if (raw.isParkSnap) "park_snap" else "ntfy"
-                val (tAdd, cAdd) = logsStore.mergeSyncDelta(delta, transport = transport)
+                val msgMs = if (raw.timeSec > 0L) (raw.timeSec * 1000L).coerceAtMost(nowMs) else nowMs
+                val (tAdd, cAdd) = logsStore.mergeSyncDelta(
+                    delta = delta,
+                    transport = transport,
+                    nowMs = msgMs,
+                    preserveNewerTimestamp = true,
+                )
                 addedTrips += tAdd
                 addedCharges += cAdd
             }

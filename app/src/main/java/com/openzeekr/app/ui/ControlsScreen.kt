@@ -172,7 +172,7 @@ fun ControlsScreen(deps: Deps, snackbar: (String) -> Unit, modifier: Modifier = 
         item { ProximityCard(deps) }
 
         byCategory.forEach { (cat, cmds) ->
-            item { SectionHeader(cat.name.lowercase().replaceFirstChar { it.uppercase() }) }
+            item { SectionHeader(UiTokenFormat.humanizeToken(cat.name, cat.name)) }
             item {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),

@@ -106,8 +106,9 @@ fun AaDiagLogSection(
     val content: @Composable () -> Unit = {
         val ghVer = remember(ctx) { GearheadSettings.getVersionName(ctx) ?: "—" }
         val mode = remember(ctx) { if (GearheadSettings.needsHeadUnitServer(ctx)) "DHU 5277" else "Legacy 6288" }
+        val certLabel = AppStatus.getCertSource().label.removePrefix("Cert: ")
         Text(
-            text = stringResource(R.string.aa_diag_env_fmt, ghVer, mode, AppStatus.getCertSource().name),
+            text = stringResource(R.string.aa_diag_env_fmt, ghVer, mode, certLabel),
             fontSize = 11.5.sp,
             color = Brand.muted,
         )

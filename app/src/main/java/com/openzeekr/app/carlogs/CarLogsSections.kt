@@ -122,7 +122,7 @@ fun ChargingTrackerSection(
         syncing -> stringResource(R.string.car_bridge_sync_pill_syncing)
         state.lastSyncedAtMs > 0L -> {
             val clock = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(state.lastSyncedAtMs))
-            val via = state.lastTransport.uppercase(Locale.ROOT).ifBlank { "BT" }
+            val via = com.openzeekr.app.ui.UiTokenFormat.formatCarLogsTransport(ctx, state.lastTransport)
             "$via · $clock"
         }
         else -> stringResource(R.string.car_logs_pill_offline_ready)

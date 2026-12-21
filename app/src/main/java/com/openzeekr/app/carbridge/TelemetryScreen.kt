@@ -954,7 +954,7 @@ private fun TelemetrySecurityCard(m: MergedTelemetry, nowMs: Long) {
         "ACC" -> stringResource(R.string.telemetry_ign_acc) to Brand.energy
         "OFF" -> stringResource(R.string.telemetry_ign_off) to Brand.muted
         null -> dash to Brand.muted
-        else -> m.ign.value to Brand.muted
+        else -> com.openzeekr.app.ui.UiTokenFormat.humanizeToken(m.ign.value, dash) to Brand.muted
     }
 
     val cells = buildList {
@@ -1000,7 +1000,7 @@ private fun TelemetrySecurityCard(m: MergedTelemetry, nowMs: Long) {
                 "ACTIVE" -> stringResource(R.string.telemetry_mode_active) to Brand.accent
                 "READY" -> stringResource(R.string.telemetry_mode_ready) to Brand.good
                 "DRIVING" -> stringResource(R.string.telemetry_ign_driving) to Brand.good
-                else -> sv.value to Brand.muted
+                else -> com.openzeekr.app.ui.UiTokenFormat.humanizeToken(sv.value, dash) to Brand.muted
             }
             add(MetricCell(stringResource(R.string.telemetry_lbl_usage_mode), modeLabel, modeColor, sv, cardState))
         }
@@ -1539,7 +1539,8 @@ private fun TelemetryPowertrainCard(m: MergedTelemetry, nowMs: Long, distanceUni
                 0x22010101 -> stringResource(R.string.telemetry_mode_comfort)
                 0x22010102 -> stringResource(R.string.telemetry_mode_standard)
                 0x22010103 -> stringResource(R.string.telemetry_mode_sport)
-                else -> "#${sv.value}"
+                0x22010109 -> stringResource(R.string.telemetry_mode_snow)
+                else -> stringResource(R.string.telemetry_mode_other)
             }
             add(MetricCell(stringResource(R.string.telemetry_lbl_drive_mode), name, Brand.accent, sv, cardState))
         }
@@ -1549,7 +1550,7 @@ private fun TelemetryPowertrainCard(m: MergedTelemetry, nowMs: Long, distanceUni
                 0x24010114 -> stringResource(R.string.telemetry_pwr_idle) to Brand.muted
                 0x24010115 -> stringResource(R.string.telemetry_pwr_regen) to Brand.good
                 0 -> stringResource(R.string.telemetry_pwr_not_ready) to Brand.muted
-                else -> "#${sv.value}" to Brand.muted
+                else -> "—" to Brand.muted
             }
             add(MetricCell(stringResource(R.string.telemetry_lbl_pwr_flow), label, tint, sv, cardState))
         }
@@ -1794,7 +1795,7 @@ private fun TelemetryHeadUnitCard(m: MergedTelemetry, nowMs: Long) {
                 raw == "no_permission" -> stringResource(R.string.telemetry_bt_no_perm) to Brand.energy
                 raw.startsWith("unsupported") -> stringResource(R.string.telemetry_bt_unsupported) to Brand.energy
                 raw == "stopped" -> stringResource(R.string.telemetry_bt_stopped) to Brand.muted
-                else -> raw to Brand.muted
+                else -> com.openzeekr.app.ui.UiTokenFormat.humanizeToken(raw) to Brand.muted
             }
             add(MetricCell(stringResource(R.string.telemetry_lbl_bt_bridge), label, tint, sv, cardState))
         }

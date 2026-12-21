@@ -124,4 +124,68 @@ class AuditImprovementsTest {
         assertEquals(1, dirtyCount)
         assertTrue(dirtySample!!.contains("停滞监控"))
     }
+
+    @Test
+    fun uiTokenFormatHumanizesWireTokensAndCarLogsTransports() {
+        assertEquals("Precondition Check Failed", com.openzeekr.app.ui.UiTokenFormat.humanizeToken("PRECONDITION_CHECK_FAILED"))
+        assertEquals("Error Bind", com.openzeekr.app.ui.UiTokenFormat.humanizeToken("error_bind"))
+        assertEquals("Engine Standby", com.openzeekr.app.ui.UiTokenFormat.humanizeToken("ENGINE-STANDBY"))
+        assertEquals("—", com.openzeekr.app.ui.UiTokenFormat.humanizeToken("5"))
+        assertEquals("—", com.openzeekr.app.ui.UiTokenFormat.humanizeToken("#570491145"))
+        assertEquals("—", com.openzeekr.app.ui.UiTokenFormat.humanizeToken("0x22010109"))
+        assertEquals("—", com.openzeekr.app.ui.UiTokenFormat.humanizeToken("   "))
+
+        assertEquals("Park snap", com.openzeekr.app.ui.UiTokenFormat.formatCarLogsTransportPure("park_snap"))
+        assertEquals("BT", com.openzeekr.app.ui.UiTokenFormat.formatCarLogsTransportPure("bt"))
+        assertEquals("ntfy", com.openzeekr.app.ui.UiTokenFormat.formatCarLogsTransportPure("ntfy"))
+        assertEquals("Cloud", com.openzeekr.app.ui.UiTokenFormat.formatCarLogsTransportPure("cloud"))
+        assertEquals("BT", com.openzeekr.app.ui.UiTokenFormat.formatCarLogsTransportPure(""))
+    }
+
+    @Test
+    fun carLogsSyncMetadataPreservesNewerTimestampOnPassiveReplay() {
+        val t0954 = 1_766_310_840_000L
+        val t1032 = 1_766_313_120_000L
+
+        // Initial passive park_snap stamps the car's capture time (09:54)
+        val first = com.openzeekr.app.carlogs.CarLogsStore.resolveSyncMetadata(
+            prevSyncedAtMs = 0L,
+            prevTransport = "",
+            incomingSyncedAtMs = t0954,
+            incomingTransport = "park_snap",
+            preserveNewerTimestamp = true,
+        )
+        assertEquals(t0954 to "park_snap", first)
+
+        // Older cached park_snap re-polled after a fresher BT sync does NOT overwrite newer timestamp/transport
+        val olderReplay = com.openzeekr.app.carlogs.CarLogsStore.resolveSyncMetadata(
+            prevSyncedAtMs = t1032,
+            prevTransport = "bt",
+            incomingSyncedAtMs = t0954,
+            incomingTransport = "park_snap",
+            preserveNewerTimestamp = true,
+        )
+        assertEquals(t1032 to "bt", olderReplay)
+
+        // Newer passive park_snap updates timestamp & transport
+        val newerParkSnap = com.openzeekr.app.carlogs.CarLogsStore.resolveSyncMetadata(
+            prevSyncedAtMs = t0954,
+            prevTransport = "bt",
+            incomingSyncedAtMs = t1032,
+            incomingTransport = "park_snap",
+            preserveNewerTimestamp = true,
+        )
+        assertEquals(t1032 to "park_snap", newerParkSnap)
+
+        // Direct live sync (preserveNewerTimestamp = false) always updates timestamp/transport
+        val liveSync = com.openzeekr.app.carlogs.CarLogsStore.resolveSyncMetadata(
+            prevSyncedAtMs = t1032,
+            prevTransport = "park_snap",
+            incomingSyncedAtMs = t1032 + 60_000L,
+            incomingTransport = "bt",
+            preserveNewerTimestamp = false,
+        )
+        assertEquals((t1032 + 60_000L) to "bt", liveSync)
+    }
 }
+

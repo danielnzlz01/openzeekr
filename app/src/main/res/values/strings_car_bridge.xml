@@ -199,6 +199,8 @@
     <string name="telemetry_mode_comfort">Comfort</string>
     <string name="telemetry_mode_standard">Standard</string>
     <string name="telemetry_mode_sport">Sport</string>
+    <string name="telemetry_mode_snow">Snow</string>
+    <string name="telemetry_mode_other">Other</string>
     <string name="telemetry_seat_drv">Driver Seat</string>
     <string name="telemetry_seat_pas">Pass Seat</string>
     <string name="telemetry_seat_rl">Rear Left</string>

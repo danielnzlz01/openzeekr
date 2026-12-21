@@ -70,7 +70,7 @@ private fun phaseLabel(context: Context, newStatus: String?): String = when (new
     "INSTALLATION_ABORTED" -> context.getString(R.string.ota_phase_install_aborted)
     "INSTALLATION_CONSENT_REVOKED", "USER_REVOKES_CONSENT_FOR_SCHEDULED" -> context.getString(R.string.ota_phase_install_cancelled)
     "TIMEOUT" -> context.getString(R.string.ota_phase_timed_out)
-    else -> newStatus
+    else -> UiTokenFormat.humanizeToken(newStatus, context.getString(R.string.ota_phase_checking))
 }
 
 /**
