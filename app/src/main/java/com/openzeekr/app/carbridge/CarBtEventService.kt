@@ -41,15 +41,23 @@ class CarBtEventService : Service() {
 
     private val running = AtomicBoolean(false)
     @Volatile
+    private var latestStartId: Int = 0
+    @Volatile
     private var activeSocket: BluetoothSocket? = null
     @Volatile
     private var workerThread: Thread? = null
+    private val connectWatchdog = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "CarBtEventWatchdog").apply { isDaemon = true }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         if (intent?.action == ACTION_STOP) {
-            stopSelf()
+            running.set(false)
+            runCatching { activeSocket?.close() }
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         val startedFg = runCatching {
@@ -63,7 +71,7 @@ class CarBtEventService : Service() {
         }.getOrDefault(false)
         if (!startedFg) {
             Logx.d("carbridge", "CarBtEventService: startForeground blocked by OS -> stopping")
-            stopSelf()
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         if (running.compareAndSet(false, true)) {
@@ -80,12 +88,14 @@ class CarBtEventService : Service() {
         activeSocket = null
         workerThread?.interrupt()
         workerThread = null
+        runCatching { connectWatchdog.shutdownNow() }
         super.onDestroy()
     }
 
     @SuppressLint("MissingPermission")
     private fun runEventLoop() {
         var backoffMs = 4_000L
+        var consecutiveConnectFailures = 0
         while (running.get() && !Thread.currentThread().isInterrupted) {
             val ntfy = SentryNtfyStore.get(applicationContext).current()
             val auth = if (ntfy.isConfigured) CarBtBridgeClient.computeAuthToken(ntfy.topic) else ""
@@ -96,11 +106,23 @@ class CarBtEventService : Service() {
             }
 
             var socket: BluetoothSocket? = null
+            var connected = false
             try {
                 val s = device.createRfcommSocketToServiceRecord(CarBtBridgeClient.EVENT_STREAM_UUID)
                 socket = s
                 activeSocket = s
-                s.connect()
+                val guard = connectWatchdog.schedule(
+                    { runCatching { s.close() } },
+                    CONNECT_TIMEOUT_MS,
+                    java.util.concurrent.TimeUnit.MILLISECONDS,
+                )
+                try {
+                    s.connect()
+                } finally {
+                    guard.cancel(false)
+                }
+                connected = true
+                consecutiveConnectFailures = 0
 
                 val handshake = buildJsonObject {
                     put("cmd", "event_stream")
@@ -121,6 +143,13 @@ class CarBtEventService : Service() {
                 }
             } catch (t: Throwable) {
                 if (!running.get() || Thread.currentThread().isInterrupted) break
+                if (!connected) {
+                    consecutiveConnectFailures++
+                    if (consecutiveConnectFailures >= MAX_CONSECUTIVE_CONNECT_FAILURES) {
+                        Logx.d("carbridge", "CarBtEventService: car event channel unreachable after $consecutiveConnectFailures attempts -> stopping")
+                        break
+                    }
+                }
                 Logx.d("carbridge", "CarBtEventService stream closed (${t.javaClass.simpleName}) -> retry in ${backoffMs}ms")
             } finally {
                 if (activeSocket === socket) activeSocket = null
@@ -138,7 +167,7 @@ class CarBtEventService : Service() {
             backoffMs = (backoffMs * 2L).coerceAtMost(30_000L)
         }
         running.set(false)
-        stopSelf()
+        stopSelf(latestStartId)
     }
 
     private fun buildSilentNotification(): Notification {
@@ -178,6 +207,8 @@ class CarBtEventService : Service() {
         private const val ACTION_STOP = "com.openzeekr.app.carbridge.EVENT_STOP"
         private const val CHANNEL_ID = "oz_car_bt_bridge_v1"
         private const val NOTIF_ID = 43_218
+        private const val CONNECT_TIMEOUT_MS = 10_000L
+        private const val MAX_CONSECUTIVE_CONNECT_FAILURES = 6
         private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
         internal fun parseEventLine(line: String): CarBtEvent? {

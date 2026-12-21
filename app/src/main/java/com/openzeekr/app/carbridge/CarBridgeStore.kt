@@ -281,6 +281,11 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
     fun current(): CarBridgeConfig = _state.value
     fun currentLiveStatus(): CarLiveStatus? = _liveStatus.value
 
+    fun reload() = synchronized(lock) {
+        _state.value = read()
+        _liveStatus.value = readPersistedLiveStatus()
+    }
+
     fun update(transform: (CarBridgeConfig) -> CarBridgeConfig): CarBridgeConfig = synchronized(lock) {
         val next = sanitize(transform(_state.value))
         write(next)

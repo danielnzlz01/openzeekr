@@ -225,15 +225,6 @@ class SentryNtfyStore private constructor(
     }
 
     @Synchronized
-    fun recordDownloadedBytes(bytes: Long, todayKey: String = LocalDate.now().toString()) {
-        if (bytes <= 0L) return
-        update { cur ->
-            val base = cur.effectiveTodayBytes(todayKey)
-            cur.copy(usageDayKey = todayKey, todayDownloadedBytes = base + bytes)
-        }
-    }
-
-    @Synchronized
     fun clearMuteOnBtReconnect() {
         val cur = _state.value
         if (cur.mutedUntilBack || cur.mutedUntilSec > 0L) {

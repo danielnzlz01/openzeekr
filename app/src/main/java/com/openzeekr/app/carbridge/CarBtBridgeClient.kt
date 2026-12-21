@@ -559,21 +559,6 @@ object CarBtBridgeClient {
         return sendCommand(context, topic, payload, readTimeoutMs = 8_000L)
     }
 
-    /** Local-first `cmd: "find_lights"` over Bluetooth RFCOMM. */
-    suspend fun sendFindLights(
-        context: Context,
-        topic: String,
-        reqId: String,
-        nowSec: Long = System.currentTimeMillis() / 1000L,
-    ): BtReply? {
-        val payload = buildJsonObject {
-            put("cmd", "find_lights")
-            put("reqId", reqId)
-            put("ts", nowSec)
-        }.toString()
-        return sendCommand(context, topic, payload, readTimeoutMs = 10_000L)
-    }
-
     /** Local-first `cmd: "secure_all"` over Bluetooth RFCOMM. */
     suspend fun sendSecureAll(
         context: Context,
@@ -726,28 +711,6 @@ object CarBtBridgeClient {
     ): BtReply? {
         val payload = buildClimateHandoffJson(tempC, mode, validUntilSec, reqId, nowSec, rapid)
         return sendCommand(context, topic, payload, readTimeoutMs = 8_000L)
-    }
-
-    internal fun buildHvacProbeJson(
-        reqId: String = SentryNtfyClient.newRequestId(),
-        nowSec: Long = System.currentTimeMillis() / 1000L,
-    ): String = buildJsonObject {
-        put("cmd", "hvac_probe")
-        put("reqId", reqId)
-        put("ts", nowSec)
-    }.toString()
-
-    /** Local-first `cmd: "hvac_probe"` returning live HVAC + ECARX `IHvac SEAT/VENT` readbacks over BT RFCOMM. */
-    suspend fun requestHvacProbe(
-        context: Context,
-        topic: String,
-        reqId: String = SentryNtfyClient.newRequestId(),
-        nowSec: Long = System.currentTimeMillis() / 1000L,
-    ): String? {
-        val payload = buildHvacProbeJson(reqId, nowSec)
-        val reply = sendCommand(context, topic, payload, readTimeoutMs = 8_000L) ?: return null
-        if (!reply.ok || reply.message.isBlank()) return null
-        return reply.message
     }
 
     internal fun buildCarActionJson(
@@ -1264,6 +1227,7 @@ object CarBtBridgeClient {
 
     internal fun parseParkPhotoReply(reply: BtReply): ParkSpotPhotoResult? {
         if (!reply.ok || reply.binary.isEmpty() || reply.binary.size > MAX_RESP_BIN_BYTES) return null
+        if (!com.openzeekr.app.ui.ParkingSpotMemoStore.isValidImageMagic(reply.binary)) return null
         val meta = runCatching { json.parseToJsonElement(reply.message).jsonObject }.getOrNull()
         val tsSec = (meta?.get("tsSec") as? JsonPrimitive)?.longOrNull ?: (System.currentTimeMillis() / 1000L)
         val lat = (meta?.get("lat") as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()

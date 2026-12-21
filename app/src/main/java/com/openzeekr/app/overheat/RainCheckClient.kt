@@ -46,24 +46,25 @@ object RainCheckClient {
             .build()
     }
 
-    fun checkWeather(lat: Double, lon: Double): WeatherVerdict {
-        if (!SolarCalculator.isValidCoordinate(lat, lon)) return WeatherVerdict.UNKNOWN
+    suspend fun checkWeather(lat: Double, lon: Double): WeatherVerdict =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (!SolarCalculator.isValidCoordinate(lat, lon)) return@withContext WeatherVerdict.UNKNOWN
 
-        for (attempt in 1..2) {
-            val v = fetchOpenMeteo(lat, lon)
-            if (v != WeatherVerdict.UNKNOWN) return v
-            if (attempt == 1) {
-                runCatching { Thread.sleep(RETRY_DELAY_MS) }
+            for (attempt in 1..2) {
+                val v = fetchOpenMeteo(lat, lon)
+                if (v != WeatherVerdict.UNKNOWN) return@withContext v
+                if (attempt == 1) {
+                    kotlinx.coroutines.delay(RETRY_DELAY_MS)
+                }
             }
-        }
 
-        val fallback = fetchMetNorway(lat, lon)
-        if (fallback != WeatherVerdict.UNKNOWN) {
-            Logx.d("overheat", "rain check fallback succeeded via MET Norway: $fallback")
-            return fallback
+            val fallback = fetchMetNorway(lat, lon)
+            if (fallback != WeatherVerdict.UNKNOWN) {
+                Logx.d("overheat", "rain check fallback succeeded via MET Norway: $fallback")
+                return@withContext fallback
+            }
+            WeatherVerdict.UNKNOWN
         }
-        return WeatherVerdict.UNKNOWN
-    }
 
     private fun fetchOpenMeteo(lat: Double, lon: Double): WeatherVerdict = runCatching {
         val url = "https://api.open-meteo.com/v1/forecast".toHttpUrlOrNull()!!

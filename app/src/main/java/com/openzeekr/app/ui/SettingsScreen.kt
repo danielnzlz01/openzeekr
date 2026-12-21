@@ -855,16 +855,21 @@ private fun LogViewer() {
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             com.openzeekr.app.carbridge.CarBtBridgeClient.resetFailureCooldown()
             val result = com.openzeekr.app.carbridge.CarBtBridgeClient.requestDiagnosticsJson(ctx, ntfyCfg.topic)
+            val savedFileResult = result?.let { writeCarDiagnosticsJsonFile(ctx, it.fileName, it.jsonBytes) }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                copyMsg = if (result != null) {
-                    saveAndShareCarDiagnosticsJson(ctx, result.fileName, result.jsonBytes)
-                } else {
-                    val detail = com.openzeekr.app.carbridge.CarBtBridgeClient.lastErrorDetail()
-                        .takeIf { it.isNotBlank() }
-                    if (detail != null) {
-                        "${ctx.getString(R.string.aa_diag_car_diag_bt_fail)} ($detail)"
-                    } else {
-                        ctx.getString(R.string.aa_diag_car_diag_bt_fail)
+                copyMsg = when {
+                    savedFileResult != null -> savedFileResult.fold(
+                        onSuccess = { shareCarDiagnosticsJsonFile(ctx, it) },
+                        onFailure = { ctx.getString(R.string.logshare_failed_reason, it.message ?: "") },
+                    )
+                    else -> {
+                        val detail = com.openzeekr.app.carbridge.CarBtBridgeClient.lastErrorDetail()
+                            .takeIf { it.isNotBlank() }
+                        if (detail != null) {
+                            "${ctx.getString(R.string.aa_diag_car_diag_bt_fail)} ($detail)"
+                        } else {
+                            ctx.getString(R.string.aa_diag_car_diag_bt_fail)
+                        }
                     }
                 }
                 fetchingCarDiag = false

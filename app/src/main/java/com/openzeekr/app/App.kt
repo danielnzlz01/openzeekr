@@ -64,9 +64,11 @@ class App : Application(), DepsHolder {
         deps.appScope.launch {
             deps.vehicleState.state.collect { status ->
                 if (status != null) {
-                    com.openzeekr.app.parkeddrain.ParkedDrainWorker.onLiveStatus(this@App, status)
-                    runCatching {
+                    val handledByObserver = runCatching {
                         com.openzeekr.app.parkgate.CloudRemoteParkObserver.onPassiveCloudStatus(this@App, deps, status)
+                    }.getOrDefault(false)
+                    if (!handledByObserver) {
+                        com.openzeekr.app.parkeddrain.ParkedDrainWorker.onLiveStatus(this@App, status)
                     }
                     val elec = status.additionalVehicleStatus?.electricVehicleStatus
                     com.openzeekr.app.aahacks.AaHacksBridge.syncCarParams(

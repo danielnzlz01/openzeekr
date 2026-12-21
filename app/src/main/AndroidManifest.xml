@@ -119,26 +119,10 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- Two-Stage Cabin Overheat Protection (reconnect cleanup on car Bluetooth connect). -->
-        <receiver
-            android:name=".overheat.CabinOverheatReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
-            </intent-filter>
-        </receiver>
+        <!-- Two-Stage Cabin Overheat Protection (reconnect cleanup is routed via BtAutoSentryReceiver). -->
         <receiver
             android:name=".overheat.CabinOverheatActionReceiver"
             android:exported="false" />
-
-        <!-- Passive Parked Drain Tracker (end snapshot on car Bluetooth reconnect; start baseline is owned by ParkGateWorker). -->
-        <receiver
-            android:name=".parkeddrain.ParkedDrainReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
-            </intent-filter>
-        </receiver>
 
         <!-- Answers the watch's request for the digital key (Wear Data Layer). -->
         <service
@@ -167,14 +151,7 @@
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="car_alerts" />
 
-        <!-- Sentry Camera Alerts (zeekr-shortcut-car -> ntfy bridge): reconnect cleanup + non-exported banner actions. -->
-        <receiver
-            android:name=".sentryntfy.SentryNtfyReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
-            </intent-filter>
-        </receiver>
+        <!-- Sentry Camera Alerts (zeekr-shortcut-car -> ntfy bridge): non-exported banner actions. -->
         <receiver
             android:name=".sentryntfy.SentryNtfyActionReceiver"
             android:exported="false" />
@@ -272,22 +249,8 @@
                 android:resource="@xml/all_in_one_lock_widget_info" />
         </receiver>
         <receiver
-            android:name=".parkgate.ParkGateReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
-            </intent-filter>
-        </receiver>
-        <receiver
             android:name=".parkgate.ParkGateActionReceiver"
             android:exported="false" />
-        <receiver
-            android:name=".smartclimate.SmartClimateBtReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
-            </intent-filter>
-        </receiver>
         <receiver
             android:name=".smartclimate.SmartClimateActionReceiver"
             android:exported="false" />
@@ -340,24 +303,22 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
-        <!-- Standalone Bluetooth-Disconnect Auto-Sentry / ParkGate trigger (works without Digital Key / BLE service). -->
+        <!-- Consolidated car Bluetooth ACL + adapter state receiver (routes to ParkGate, Sunshade, Overheat, Drain, Sentry ntfy, Smart Climate). -->
         <receiver
             android:name=".btautosentry.BtAutoSentryReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
                 <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+                <action android:name="android.bluetooth.adapter.action.STATE_CHANGED" />
             </intent-filter>
         </receiver>
 
-        <!-- Standalone Sunrise/Sunset Auto Sunshade (system broadcasts exported; internal alarms/actions non-exported). -->
+        <!-- Standalone Sunrise/Sunset Auto Sunshade boot & timezone scheduler (internal alarms/actions non-exported). -->
         <receiver
             android:name=".autosunshade.AutoSunshadeReceiver"
             android:exported="true">
             <intent-filter>
-                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
-                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
-                <action android:name="android.bluetooth.adapter.action.STATE_CHANGED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.intent.action.TIME_SET" />

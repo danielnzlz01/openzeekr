@@ -49,6 +49,10 @@ class BtAutoSentryStore internal constructor(private val prefs: SharedPreference
 
     fun current(): BtAutoSentryConfig = _state.value
 
+    fun reload() = synchronized(lock) {
+        _state.value = load()
+    }
+
     private fun load(): BtAutoSentryConfig = BtAutoSentryConfig(
         enabled = prefs.getBoolean(KEY_ENABLED, false),
         deviceMac = prefs.getString(KEY_DEVICE_MAC, "").orEmpty().trim(),

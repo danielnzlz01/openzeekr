@@ -47,7 +47,11 @@ class CarBridgeSyncWorker(
         return ForegroundInfo(NOTIF_ID_SYNC, notif)
     }
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runWork()
+    }
+
+    private suspend fun runWork(): Result {
         val ntfyCfg = SentryNtfyStore.get(applicationContext).current()
         if (!ntfyCfg.isConfigured) {
             return Result.success()

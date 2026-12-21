@@ -859,7 +859,7 @@ class RoadmapEnhancementsTest {
     }
 
     @Test
-    fun rapidClimateHandoffAndHvacProbeWireContractsWork() {
+    fun rapidClimateHandoffWireContractWorks() {
         val rapidCmd = com.openzeekr.app.carbridge.CarBtBridgeClient.buildClimateHandoffJson(
             tempC = 20.0,
             mode = "cool",
@@ -870,27 +870,6 @@ class RoadmapEnhancementsTest {
         )
         assertTrue(rapidCmd.contains("\"cmd\":\"climate_handoff\""))
         assertTrue(rapidCmd.contains("\"rapid\":true"))
-
-        val probeCmd = com.openzeekr.app.carbridge.CarBtBridgeClient.buildHvacProbeJson(
-            reqId = "hp_1",
-            nowSec = 1_765_000_000L,
-        )
-        assertTrue(probeCmd.contains("\"cmd\":\"hvac_probe\""))
-        assertTrue(probeCmd.contains("\"reqId\":\"hp_1\""))
-
-        val probeMsg = com.openzeekr.app.sentryntfy.SentryNtfyClient.RawNtfyMessage(
-            id = "m1",
-            timeSec = 1_765_000_005L,
-            title = "Car HVAC probe",
-            message = "Live HVAC: auto=0 fan=lvl=9",
-            tags = listOf("car", "hvac_probe", "ack", "req_hp_1", "ok"),
-            attachmentUrl = null,
-            attachmentBytes = null,
-        )
-        assertTrue(probeMsg.isHvacProbeReply)
-        assertTrue(probeMsg.isSilentControlReply)
-        assertTrue(probeMsg.isAckOk)
-        assertEquals("hp_1", probeMsg.requestIdTag)
     }
 }
 

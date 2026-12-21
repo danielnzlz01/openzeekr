@@ -40,9 +40,6 @@
     <string name="smart_climate_action_stop_now">Stop A/C now</string>
 
     <!-- Auto-Sentry & Sentry Widget -->
-    <string name="bt_sentry_waiting_signal_title">Auto-Sentry · Waiting for signal</string>
-    <string name="bt_sentry_waiting_signal_body">Check %1$d/%2$d couldn\'t reach %3$s (%4$s) — retrying automatically…</string>
-    <string name="bt_sentry_action_retry_arm">Retry arm</string>
     <string name="sentry_lock_widget_armed_stale">Armed?</string>
     <string name="sentry_lock_widget_off_stale">Off?</string>
     <string name="sentry_lock_widget_offline">Offline</string>

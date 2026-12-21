@@ -68,13 +68,10 @@
     <string name="auto_sunshade_manual_car_queued">%1$s · queued via car</string>
     <string name="auto_sunshade_cloudy_fetch_err_detail">Sky check failed (%1$s)</string>
     <string name="auto_sunshade_covered_checkbox">Covered parking (skip parked sunshade close)</string>
-    <string name="auto_sunshade_covered_summary_fmt">Covered: %1$s</string>
-    <string name="auto_sunshade_covered_summary_none">No zones marked Covered yet (tap a zone below or in Security → Trusted Areas).</string>
     <string name="auto_sunshade_reason_parked_sunny_breakout">sun broke out while parked</string>
     <string name="auto_sunshade_reason_mid_drive_cloudy">mid-drive · %1$s</string>
     <string name="auto_sunshade_reason_mid_drive_sunny">mid-drive · sun broke out (%1$s)</string>
     <string name="auto_sunshade_status_paused_manual">Paused mid-drive auto (manual shade adjustment · %1$s)</string>
-    <string name="auto_sunshade_offsets_synced">Sun angles synced to car (%1$s / %2$s)</string>
     <string name="auto_sunshade_exact_alarm_title">Exact sun-angle alarms disabled</string>
     <string name="auto_sunshade_exact_alarm_sub">Android Doze may shift morning/afternoon triggers by ~10 min. Allow exact alarms for on-the-minute actuation.</string>
     <string name="auto_sunshade_exact_alarm_btn">Allow</string>

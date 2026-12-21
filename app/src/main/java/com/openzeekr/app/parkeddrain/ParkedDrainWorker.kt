@@ -389,7 +389,7 @@ class ParkedDrainWorker(
 
             val zones = deps.config.current().sentryExclusionZones
             val zoneLabel = if (zones.isNotEmpty()) {
-                when (val v = BtAutoSentryLocation.evaluateZones(appCtx, status, zones)) {
+                when (val v = BtAutoSentryLocation.evaluateZones(appCtx, status, zones, allowPhoneFallback = false)) {
                     is BtAutoSentryLocation.ZoneVerdict.InsideZone -> v.zoneName
                     else -> ""
                 }

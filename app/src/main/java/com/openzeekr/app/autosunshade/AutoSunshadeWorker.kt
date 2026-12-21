@@ -62,7 +62,11 @@ class AutoSunshadeWorker(
         return ForegroundInfo(NOTIF_ID_PROGRESS, notif)
     }
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runWork()
+    }
+
+    private suspend fun runWork(): Result {
         val deps = (applicationContext as? DepsHolder)?.deps ?: return Result.failure()
         val store = AutoSunshadeStore.get(applicationContext)
         val trigger = runCatching {

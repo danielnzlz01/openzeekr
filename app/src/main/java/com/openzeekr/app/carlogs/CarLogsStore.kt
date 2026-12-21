@@ -321,6 +321,10 @@ class CarLogsStore private constructor(
 
     fun current(): CarLogsState = _state.value
 
+    fun reload() = synchronized(lock) {
+        _state.value = read()
+    }
+
     fun updateTariffs(transform: (TariffConfig) -> TariffConfig): CarLogsState = synchronized(lock) {
         val prev = _state.value
         val t = sanitizeTariffs(transform(prev.tariffs))

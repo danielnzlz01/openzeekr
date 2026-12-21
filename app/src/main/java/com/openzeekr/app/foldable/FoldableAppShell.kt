@@ -388,37 +388,6 @@ private fun CompanionSwitcherBar(
 }
 
 /**
- * Centers narrow single-column upstream screens (`Settings`, `Schedule`, `Key`, `Updates`,
- * `Android Auto`) at a comfortable readable max width when unfolded, while giving full width
- * to maps, dual-pane cockpit, and 2-column fork bento screens.
- */
-@Composable
-fun FoldableReadableContainer(
-    fullWidth: Boolean,
-    modifier: Modifier = Modifier,
-    content: @Composable (Modifier) -> Unit,
-) {
-    if (fullWidth) {
-        Box(modifier.fillMaxSize()) {
-            content(Modifier.fillMaxSize())
-        }
-    } else {
-        Box(
-            modifier.fillMaxSize(),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            Box(
-                Modifier
-                    .widthIn(max = FoldableMetrics.READABLE_MAX_WIDTH_DP.dp)
-                    .fillMaxSize(),
-            ) {
-                content(Modifier.fillMaxSize())
-            }
-        }
-    }
-}
-
-/**
  * Unfolded `62% / 38%` layout for single-column upstream utility tabs (`Schedule`, `Key`,
  * `Updates`, `Android Auto`, `Settings`): keeps upstream buttons & cards at their natural ~400 dp
  * phone design width on the left while displaying a live [FoldableCarGlancePane] sidebar on the

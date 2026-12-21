@@ -61,6 +61,11 @@ class CabinOverheatStore private constructor(private val prefs: SharedPreference
         update { it.copy(cyclesThisPark = 0, lastStageActivated = 0, manualGraceUntilMs = 0L) }
     }
 
+    @Synchronized
+    fun reload() {
+        _state.value = read()
+    }
+
     private fun read(): CabinOverheatConfig = sanitize(
         CabinOverheatConfig(
             enabled = prefs.getBoolean(K_ENABLED, false),

@@ -119,6 +119,25 @@ fun DevBridgeSection(
                 )
             }
 
+            // On-device non-destructive Audit Self-Test (logs [SELFTEST] lines into Upload Debug Bundle)
+            OutlinedButton(
+                onClick = {
+                    if (busyAction != null) return@OutlinedButton
+                    busyAction = "selftest"
+                    outputText = "Running on-device audit self-test..."
+                    scope.launch {
+                        val res = DevBridgeSelfTest.runAll(ctx, deps)
+                        busyAction = null
+                        outputText = res.formatSummary()
+                        onFeedback("Self-Test: ${res.passedCount} PASS, ${res.failedCount} FAIL, ${res.skippedCount} SKIP")
+                    }
+                },
+                enabled = busyAction == null,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (busyAction == "selftest") "Running Audit Self-Test..." else "Run Audit Self-Test (Logs to Bundle)")
+            }
+
             // 1-Tap Upload Debug Bundle
             OutlinedButton(
                 onClick = {

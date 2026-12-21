@@ -88,7 +88,9 @@ fun CabinOverheatSection(
         checking = true
         scope.launch {
             try {
-                val summary = CabinOverheatWorker.runCheck(ctx, deps, isManual = true)
+                val summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    CabinOverheatWorker.runCheck(ctx, deps, isManual = true)
+                }
                 if (summary.isNotBlank()) snackbar(summary)
             } finally {
                 checking = false
@@ -98,20 +100,20 @@ fun CabinOverheatSection(
     val daylightLabel = remember(
         sunshadeCfg.cachedLat,
         sunshadeCfg.cachedLon,
-        sunshadeCfg.sunriseOffsetMin,
-        sunshadeCfg.sunsetOffsetMin,
+        sunshadeCfg.amCloseElevDeg,
+        sunshadeCfg.pmOpenElevDeg,
         vehicleStatus?.basicVehicleStatus?.position,
     ) {
         val carCoords = BtAutoSentryLocation.extractTrustedCarCoords(vehicleStatus?.basicVehicleStatus?.position)
         val lat = carCoords?.first ?: sunshadeCfg.cachedLat ?: Double.NaN
         val lon = carCoords?.second ?: sunshadeCfg.cachedLon ?: Double.NaN
-        val today = SolarCalculator.computeDay(
+        val today = SolarCalculator.computeDayByElevation(
             date = LocalDate.now(),
             zone = ZoneId.systemDefault(),
             latDeg = lat,
             lonDeg = lon,
-            sunriseOffsetMin = sunshadeCfg.sunriseOffsetMin,
-            sunsetOffsetMin = sunshadeCfg.sunsetOffsetMin,
+            amCloseElevDeg = sunshadeCfg.amCloseElevDeg,
+            pmOpenElevDeg = sunshadeCfg.pmOpenElevDeg,
         )
         val fmt = DateTimeFormatter.ofPattern("HH:mm")
         ctx.getString(R.string.overheat_daylight_window, today.sunrise.format(fmt), today.sunset.format(fmt))

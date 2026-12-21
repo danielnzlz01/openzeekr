@@ -17,7 +17,6 @@
     <string name="car_bridge_sync_status_synced">✓ Confirmed on car at %1$s</string>
     <string name="car_bridge_sync_status_retry_failed">Last confirmed at %1$s · waiting for car (%2$s)</string>
     <string name="car_bridge_sync_status_pending">⏳ Pending sync — will catch up automatically on Bluetooth connect or car wake (%1$s)</string>
-    <string name="car_bridge_sync_status_pending_short">⏳ Pending sync — will catch up on BT / wake</string>
     <string name="car_bridge_sync_status_never">Not synced yet — tap Sync now while the car is awake</string>
     <string name="car_bridge_sync_waiting_car">car asleep or offline</string>
     <string name="car_bridge_sync_car_rejected">car rejected config</string>
@@ -34,30 +33,20 @@
 
     <!-- ===== Trackers Tab ===== -->
     <string name="trackers_charging_title">Charging Tracker</string>
-    <string name="trackers_charging_sub">AC/DC charging session history, energy added &amp; cost log</string>
 
     <!-- ===== Real-Time Cabin & Car Dashboard via ntfy ===== -->
-    <string name="live_dash_pill_live">● Live (Car)</string>
-    <string name="live_dash_pill_cloud">● Cloud</string>
     <string name="live_dash_pill_pinging">Pinging car…</string>
     <string name="live_dash_age_just_now">just now</string>
-    <string name="live_dash_age_sec">%1$ds ago</string>
-    <string name="live_dash_cabin_fmt">Cabin %1$s°C</string>
-    <string name="live_dash_out_fmt">Out %1$s°C</string>
-    <string name="live_dash_shade_fmt">Shade %1$d%%</string>
-    <string name="live_dash_batt_fmt">Batt %1$s°C</string>
     <string name="live_dash_sentry_armed">Sentry Armed</string>
     <string name="live_dash_sentry_alert">Sentry Alert</string>
     <string name="live_dash_sentry_alarm">SENTRY ALARM</string>
     <string name="live_dash_valet_active">Valet Active</string>
-    <string name="live_dash_open_prefix">Open: %1$s</string>
     <string name="live_dash_part_driver">Driver door</string>
     <string name="live_dash_part_passenger">Passenger door</string>
     <string name="live_dash_part_rl">Rear-L door</string>
     <string name="live_dash_part_rr">Rear-R door</string>
     <string name="live_dash_part_frunk">Frunk</string>
     <string name="live_dash_part_trunk">Trunk</string>
-    <string name="live_dash_offline_toast">Car did not reply (asleep or offline) — showing Cloud status</string>
 
     <!-- ===== Close & Secure All + Find My Car (Flash Lights) ===== -->
     <string name="car_action_secure_all_btn">Close &amp; Secure All</string>
@@ -82,9 +71,6 @@
     <string name="deter_on_alarm_sub">Fires locally on high-risk alarms (always escalates immediately after Tier 3)</string>
     <string name="deter_on_alert_title">Tier 3 · Sentry Alert (Motion / Proximity)</string>
     <string name="deter_on_alert_sub">Opt-in: fires on movement near the car (independent from Tier 4)</string>
-    <string name="deter_chime_title">Exterior warning chime</string>
-    <string name="deter_voice_title">Exterior spoken warning</string>
-    <string name="deter_lights_title">Flash hazard + rear fog lights</string>
     <string name="deter_sound_label">Exterior sound effect</string>
     <string name="deter_sound_none">None</string>
     <string name="deter_sound_chime">Chime</string>
@@ -98,10 +84,6 @@
     <string name="deter_cloud_light_flash">Flash lights</string>
     <string name="deter_cloud_light_flash_horn">Flash + horn</string>
     <string name="deter_cloud_light_hint">Triggered via Zeekr Cloud so real exterior lights work even when locked in Sentry mode; speaker &amp; voice run locally on the car.</string>
-    <string name="deter_light_position">Flash DRL &amp; position lamps (recommended)</string>
-    <string name="deter_light_hazard">Flash hazard lights</string>
-    <string name="deter_light_rear_fog">Flash rear fog lamp</string>
-    <string name="deter_light_high_beam">Flash high beams (experimental)</string>
     <string name="deter_test_tier_btn">Test on car</string>
     <string name="deter_test_sending">Testing deterrence on car…</string>
     <string name="deter_test_ok">✓ Deterrence test fired on car</string>
@@ -179,7 +161,6 @@
     <string name="telemetry_pill_live">● Live</string>
     <string name="telemetry_pill_cached">Saved</string>
     <string name="telemetry_pill_idle">Not fetched</string>
-    <string name="telemetry_last_updated_fmt">Last updated at %1$s (%2$s)</string>
     <string name="telemetry_age_min">%1$dm ago</string>
     <string name="telemetry_age_hr">%1$dh ago</string>
     <string name="telemetry_empty_hint">Tap Refresh Telemetry to fetch Zeekr Cloud and live Car sensors (via Bluetooth or ntfy).</string>
@@ -187,7 +168,6 @@
     <string name="telemetry_cooldown_toast">Please wait a few seconds between telemetry pings</string>
 
     <string name="telemetry_card_security">Security &amp; Access</string>
-    <string name="telemetry_card_doors">Doors, Trunk &amp; Frunk</string>
     <string name="telemetry_card_windows">Windows &amp; Sunshade</string>
     <string name="telemetry_card_climate">Climate &amp; Thermal</string>
     <string name="telemetry_card_powertrain">Powertrain &amp; Driving</string>
@@ -290,15 +270,11 @@
     <string name="rtd_keep_recirc_title">Keep Recirculation on A/C Off</string>
     <string name="rtd_keep_recirc_sub">Restores inner recirculation once when turning A/C off (smog protection). Manual outside-air switches are never blocked.</string>
     <string name="rtd_seat_vent_title">Auto Seat Ventilation</string>
-    <string name="rtd_seat_vent_sub">Cools driver &amp; occupied passenger seat once on entry when cabin is hot.</string>
     <string name="rtd_seat_vent_threshold">Start cooling above</string>
     <string name="rtd_seat_heat_title">Auto Seat Heating</string>
-    <string name="rtd_seat_heat_sub">Warms driver &amp; occupied passenger/rear seats once on entry when cabin is cold.</string>
     <string name="rtd_seat_heat_threshold">Start heating below</string>
     <string name="rtd_steer_heat_title">Auto Steering Wheel Heat</string>
-    <string name="rtd_steer_heat_sub">Warms steering wheel once on entry below the cold threshold.</string>
     <string name="rtd_driver_massage_title">Auto Seat Massage</string>
-    <string name="rtd_driver_massage_sub">Starts seat massage once per trip after your chosen driving delay.</string>
     <string name="rtd_massage_delay_label">Start after</string>
     <string name="rtd_massage_immediate">On start</string>
     <string name="rtd_massage_min_chip">%1$d min</string>
@@ -351,7 +327,6 @@
     <string name="usb_browser_refresh">Refresh list</string>
     <string name="usb_browser_loading">Loading USB photo list…</string>
     <string name="usb_browser_loading_videos">Loading USB videos over Bluetooth…</string>
-    <string name="usb_browser_empty">No photos found on car USB (or car is asleep).</string>
     <string name="usb_browser_car_offline">Car did not reply (asleep or offline).</string>
     <string name="usb_browser_no_usb">USB drive not mounted on head unit.</string>
     <string name="usb_browser_no_photos_connected">Connected via %1$s · 0 photos in DCIM/EVCam_Photo.</string>
@@ -417,8 +392,6 @@
     <string name="location_pill_valet">Valet</string>
     <string name="location_distance_m_fmt">%1$d m away</string>
     <string name="location_distance_km_fmt">%1$.1f km away</string>
-    <string name="location_map_unlock_cd">Unlock map to pan and zoom</string>
-    <string name="location_map_lock_cd">Lock map to car</string>
     <string name="location_map_recenter_cd">Recenter on car</string>
     <string name="location_map_style_cd">Switch map style</string>
     <string name="location_map_style_liberty">Street</string>
@@ -455,10 +428,8 @@
     <string name="location_weather_pill_fmt">%1$d°C · %2$s</string>
     <string name="location_map_fit_both_cd">Fit you and car on map</string>
     <string name="location_map_last_drive_btn">Last drive</string>
-    <string name="location_map_last_drive_loading">Loading route…</string>
     <string name="location_map_last_drive_empty">No recent cloud route available</string>
     <string name="location_btn_watch_spot">Valet Mode</string>
-    <string name="location_btn_stop_watch">End Valet</string>
     <string name="location_valet_sub_off">Off · tap to arm 300 m geofence &amp; car guard</string>
     <string name="location_valet_sub_on">Active · 300 m geofence &amp; car guard armed</string>
     <string name="location_watch_started_toast">Valet Mode armed (300 m geofence)</string>
@@ -502,7 +473,6 @@
     <string name="car_logs_pill_offline_ready">Offline-ready</string>
     <string name="car_logs_month_kwh">Month kWh</string>
     <string name="car_logs_month_cost">Month cost</string>
-    <string name="car_logs_month_sessions">Home / Public</string>
     <string name="car_logs_sync_btn">Sync Logs</string>
     <string name="car_logs_tariffs_btn">Tariffs</string>
     <string name="car_logs_csv_short">CSV</string>
@@ -530,7 +500,6 @@
     <string name="car_logs_trips_title">Trip &amp; Efficiency Log</string>
     <string name="car_logs_trips_sub">Offline car-recorded drives with distance, Wh/km efficiency, regen ratio, and Trusted Area routes.</string>
     <string name="car_logs_month_dist">Month km</string>
-    <string name="car_logs_month_eff">Avg efficiency</string>
     <string name="car_logs_month_regen">Avg regen</string>
     <string name="car_logs_trips_empty">No trips synced yet. Completed drives record locally on the head unit and sync automatically via Bluetooth or when you park.</string>
     <string name="car_logs_trip_from_fmt">From %1$s</string>

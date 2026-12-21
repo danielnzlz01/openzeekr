@@ -2,7 +2,17 @@ package com.openzeekr.app.backup
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.openzeekr.app.autosunshade.AutoSunshadeStore
+import com.openzeekr.app.btautosentry.BtAutoSentryStore
+import com.openzeekr.app.carbridge.CarBridgeStore
+import com.openzeekr.app.carlogs.CarLogsStore
+import com.openzeekr.app.foldable.FoldableUiStore
+import com.openzeekr.app.overheat.CabinOverheatStore
+import com.openzeekr.app.parkeddrain.ParkedDrainStore
+import com.openzeekr.app.parkgate.ValetModeStore
 import com.openzeekr.app.sentryntfy.SentryNtfyStore
+import com.openzeekr.app.smartclimate.SmartClimateStore
+import com.openzeekr.app.ui.UiCollapseStore
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -16,6 +26,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import java.io.File
 
 data class BackupRestoreResult(
     val ok: Boolean,
@@ -30,7 +41,7 @@ data class BackupRestoreResult(
  * `ntfy` bridge config.
  *
  * Security boundary: NEVER exports Zeekr account passwords, Zeekr cloud tokens, or Digital Key
- * private keys, and only restores into explicitly allowlisted SharedPreferences files.
+ * private keys, and only restores into explicitly allowlisted SharedPreferences & JSON data files.
  */
 object BackupSerializer {
 
@@ -49,7 +60,19 @@ object BackupSerializer {
         "openzeekr_parked_drain.prefs",
         "oz_car_logs",
         "foldable_ui_prefs",
+        "openzeekr_app_language.prefs",
+        "openzeekr_ui_collapse_v1",
+        "oz_car_map_style_v1",
+        "oz_frequent_place_labels_v1",
+        "oz_frequent_place_overrides_v1",
+        "oz_frequent_place_hidden_v1",
         "AA_SETTINGS",
+    )
+
+    /** Allowlisted JSON data files in `filesDir` (large trip & charging histories). */
+    val BACKUP_FILE_NAMES: List<String> = listOf(
+        "oz_trips_v2.json",
+        "oz_charges_v2.json",
     )
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -59,6 +82,7 @@ object BackupSerializer {
         prefMaps: Map<String, Map<String, Any?>>,
         ntfySection: JsonObject?,
         exportedAtMs: Long = System.currentTimeMillis(),
+        dataFiles: Map<String, String> = emptyMap(),
     ): String = buildJsonObject {
         put("formatVersion", FORMAT_VERSION)
         put("exportedAtMs", exportedAtMs)
@@ -78,6 +102,17 @@ object BackupSerializer {
                 }
             },
         )
+        if (dataFiles.isNotEmpty()) {
+            put(
+                "files",
+                buildJsonObject {
+                    for ((fileName, content) in dataFiles) {
+                        if (fileName !in BACKUP_FILE_NAMES) continue
+                        if (content.isNotBlank()) put(fileName, content)
+                    }
+                },
+            )
+        }
         if (ntfySection != null) {
             put("sentryNtfy", ntfySection)
         }
@@ -100,6 +135,7 @@ object BackupSerializer {
         val formatVersion: Int,
         val prefs: Map<String, Map<String, Any>>,
         val sentryNtfy: JsonObject?,
+        val files: Map<String, String> = emptyMap(),
     )
 
     /** Pure decoder/validator for unit tests & live restore. */
@@ -133,8 +169,19 @@ object BackupSerializer {
             }
             decodedPrefs[prefName] = entries
         }
+        val decodedFiles = LinkedHashMap<String, String>()
+        val filesObj = root["files"] as? JsonObject
+        if (filesObj != null) {
+            for ((fileName, el) in filesObj) {
+                if (fileName !in BACKUP_FILE_NAMES) continue
+                val content = (el as? JsonPrimitive)?.contentOrNull
+                if (!content.isNullOrBlank()) {
+                    decodedFiles[fileName] = content
+                }
+            }
+        }
         val ntfyObj = root["sentryNtfy"] as? JsonObject
-        return DecodedBackup(formatVersion = ver, prefs = decodedPrefs, sentryNtfy = ntfyObj)
+        return DecodedBackup(formatVersion = ver, prefs = decodedPrefs, sentryNtfy = ntfyObj, files = decodedFiles)
     }
 
     /** Exports all allowlisted OpenZeekr preferences, histories, and `ntfy` settings as JSON. */
@@ -148,6 +195,14 @@ object BackupSerializer {
                 prefMaps[name] = all
             }
         }
+        val dataFiles = LinkedHashMap<String, String>()
+        for (fileName in BACKUP_FILE_NAMES) {
+            val f = File(appCtx.filesDir, fileName)
+            if (f.exists() && f.isFile) {
+                val raw = runCatching { f.readText(Charsets.UTF_8) }.getOrNull()
+                if (!raw.isNullOrBlank()) dataFiles[fileName] = raw
+            }
+        }
         val ntfyCfg = SentryNtfyStore.get(appCtx).current()
         val ntfySection = buildJsonObject {
             put("enabled", ntfyCfg.enabled)
@@ -158,10 +213,10 @@ object BackupSerializer {
             put("saveToGallery", ntfyCfg.saveToGallery)
             put("autoPruneGalleryDays", ntfyCfg.autoPruneGalleryDays)
         }
-        return encodePayload(prefMaps, ntfySection)
+        return encodePayload(prefMaps, ntfySection, dataFiles = dataFiles)
     }
 
-    /** Restores a previously exported backup JSON into allowlisted stores + `SentryNtfyStore`. */
+    /** Restores a previously exported backup JSON into allowlisted stores + `SentryNtfyStore` and reloads live state. */
     fun importAll(context: Context, rawJson: String): BackupRestoreResult {
         val decoded = decodePayload(rawJson)
             ?: return BackupRestoreResult(ok = false, error = "Invalid or unsupported OpenZeekr backup file")
@@ -188,6 +243,26 @@ object BackupSerializer {
             sections++
         }
 
+        for ((fileName, content) in decoded.files) {
+            if (fileName !in BACKUP_FILE_NAMES) continue
+            val target = File(appCtx.filesDir, fileName)
+            val tmp = File(appCtx.filesDir, "$fileName.${System.nanoTime()}.tmp")
+            val ok = runCatching {
+                tmp.writeText(content, Charsets.UTF_8)
+                if (!tmp.renameTo(target)) {
+                    target.writeText(content, Charsets.UTF_8)
+                    tmp.delete()
+                }
+                true
+            }.getOrDefault(false)
+            if (ok) {
+                sections++
+                keys++
+            } else {
+                runCatching { tmp.delete() }
+            }
+        }
+
         decoded.sentryNtfy?.let { n ->
             SentryNtfyStore.get(appCtx).update { cur ->
                 cur.copy(
@@ -204,6 +279,22 @@ object BackupSerializer {
             keys += 7
         }
 
+        // Refresh in-memory StateFlow caches so restored settings & logs take effect immediately.
+        reloadSingletonStores(appCtx)
+
         return BackupRestoreResult(ok = true, restoredSections = sections, restoredKeys = keys)
+    }
+
+    private fun reloadSingletonStores(appCtx: Context) {
+        runCatching { BtAutoSentryStore.get(appCtx).reload() }
+        runCatching { AutoSunshadeStore.get(appCtx).reload() }
+        runCatching { SmartClimateStore.get(appCtx).reload() }
+        runCatching { CabinOverheatStore.get(appCtx).reload() }
+        runCatching { CarBridgeStore.get(appCtx).reload() }
+        runCatching { ValetModeStore.get(appCtx).reload() }
+        runCatching { ParkedDrainStore.get(appCtx).reload() }
+        runCatching { CarLogsStore.get(appCtx).reload() }
+        runCatching { FoldableUiStore.get(appCtx).reload() }
+        runCatching { UiCollapseStore.get(appCtx).reload() }
     }
 }

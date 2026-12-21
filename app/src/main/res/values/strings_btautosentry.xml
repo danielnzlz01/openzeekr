@@ -18,14 +18,9 @@
     <string name="bt_sentry_timeout_sub">Dynamic cadence: 15s (0–2m) · 30s (2–5m) · 1m (5–10m) · 2m (10–20m)</string>
     <string name="bt_sentry_zones_note">Uses your Trusted Areas above (checks car GPS first, then phone GPS). Syncing to the car via Automations → Sync now also enables 100% offline underground Auto-Sentry inside Zeekr Shortcut.</string>
     <string name="bt_sentry_no_zones_hint">Tip: add Home under Exclusion zones above so Sentry isn\'t armed in your driveway or garage.</string>
-    <string name="bt_sentry_notif_checking_title">Checking vehicle lock for Auto-Sentry…</string>
-    <string name="bt_sentry_notif_checking_body">Waiting for vehicle to lock after Bluetooth disconnect.</string>
     <string name="bt_sentry_notif_armed_title">Auto-Sentry armed</string>
     <string name="bt_sentry_notif_armed_body">Sentry mode enabled after disconnecting from %1$s.</string>
     <string name="bt_sentry_notif_sent_body">Sentry command sent after disconnecting from %1$s.</string>
-    <string name="bt_sentry_notif_skipped_unlocked">Auto-Sentry skipped: vehicle not locked</string>
-    <string name="bt_sentry_notif_skipped_unlocked_body">Vehicle was still unlocked %1$d min after disconnecting from %2$s.</string>
-    <string name="bt_sentry_notif_skipped_open_body">Vehicle was not locked (%1$s open) %2$d min after disconnecting from %3$s.</string>
     <string name="bt_sentry_notif_skipped_offline">Auto-Sentry skipped: vehicle unreachable</string>
     <string name="bt_sentry_notif_skipped_offline_body">Could not read vehicle status from cloud after disconnecting from %1$s.</string>
     <string name="bt_sentry_notif_skipped_no_loc_title">Auto-Sentry skipped: location unavailable</string>

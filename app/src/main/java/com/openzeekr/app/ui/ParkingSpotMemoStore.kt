@@ -36,7 +36,7 @@ data class ParkingSpotMemo(
     val photoVersion: Int = 0,
 ) {
     val hasNote: Boolean get() = note.isNotBlank()
-    val hasPhoto: Boolean get() = photoPath.isNotBlank() && File(photoPath).exists()
+    val hasPhoto: Boolean get() = photoPath.isNotBlank()
     val isEmpty: Boolean get() = !hasNote && !hasPhoto
 }
 
@@ -61,6 +61,7 @@ class ParkingSpotMemoStore private constructor(private val appCtx: Context) {
         persist(next)
     }
 
+    @Synchronized
     fun savePhotoBytes(
         jpegBytes: ByteArray,
         source: String,
@@ -68,14 +69,18 @@ class ParkingSpotMemoStore private constructor(private val appCtx: Context) {
         lng: Double?,
         capturedAtMs: Long = System.currentTimeMillis(),
     ): Boolean {
-        if (jpegBytes.isEmpty()) return false
+        if (!isValidImageMagic(jpegBytes)) return false
         return runCatching {
-            val tmp = File(appCtx.filesDir, "$PHOTO_FILENAME.tmp")
-            tmp.writeBytes(jpegBytes)
-            if (photoFile.exists()) photoFile.delete()
-            if (!tmp.renameTo(photoFile)) {
-                photoFile.writeBytes(jpegBytes)
-                tmp.delete()
+            val tmp = File(appCtx.filesDir, "$PHOTO_FILENAME.${System.nanoTime()}.tmp")
+            try {
+                tmp.writeBytes(jpegBytes)
+                if (photoFile.exists()) photoFile.delete()
+                if (!tmp.renameTo(photoFile)) {
+                    photoFile.writeBytes(jpegBytes)
+                    tmp.delete()
+                }
+            } finally {
+                if (tmp.exists()) runCatching { tmp.delete() }
             }
             val cur = _state.value
             val validCoords = lat != null && lng != null && FrequentPlacesEngine.isValidCoord(lat, lng)
@@ -100,6 +105,7 @@ class ParkingSpotMemoStore private constructor(private val appCtx: Context) {
         }.getOrDefault(false)
     }
 
+    @Synchronized
     fun clear() {
         runCatching { if (photoFile.exists()) photoFile.delete() }
         persist(ParkingSpotMemo())
@@ -122,18 +128,6 @@ class ParkingSpotMemoStore private constructor(private val appCtx: Context) {
             .filter { it.isNotBlank() && it != clean }
             .takeLast(11) + clean
         prefs.edit().putString(K_INGESTED_NTFY_IDS, list.joinToString(",")).apply()
-    }
-
-    /**
-     * Retained for API compatibility: park spot photos and notes stay saved on the phone until a
-     * newer park photo replaces them or the user taps Clear manually.
-     */
-    fun clearIfCarMoved(carLat: Double?, carLng: Double?, isDriving: Boolean, nowMs: Long = System.currentTimeMillis()) {
-        val cur = _state.value
-        if (cur.isEmpty) return
-        if (shouldAutoClearMemo(cur, carLat, carLng, isDriving, nowMs)) {
-            clear()
-        }
     }
 
     private fun read(): ParkingSpotMemo {
@@ -181,9 +175,6 @@ class ParkingSpotMemoStore private constructor(private val appCtx: Context) {
         private const val K_PHOTO_VER = "photo_ver"
         private const val K_INGESTED_NTFY_IDS = "ingested_ntfy_ids"
 
-        const val AUTO_CLEAR_GRACE_MS = 60_000L
-        const val AUTO_CLEAR_DIST_M = 150.0
-
         @Volatile
         private var instance: ParkingSpotMemoStore? = null
 
@@ -192,19 +183,18 @@ class ParkingSpotMemoStore private constructor(private val appCtx: Context) {
                 instance ?: ParkingSpotMemoStore(context.applicationContext).also { instance = it }
             }
 
-        /**
-         * Park spot memos/photos are never auto-deleted on tab switches, stale cloud state, or
-         * short parking-lot repositioning; they persist until a newer park photo replaces them or
-         * the user taps Clear manually.
-         */
-        @Suppress("UNUSED_PARAMETER")
-        internal fun shouldAutoClearMemo(
-            memo: ParkingSpotMemo,
-            carLat: Double?,
-            carLng: Double?,
-            isDriving: Boolean,
-            nowMs: Long,
-        ): Boolean = false
+        /** Verifies JPEG (`FF D8 FF`) or PNG (`89 50 4E 47`) magic header before persisting/rendering. */
+        internal fun isValidImageMagic(bytes: ByteArray): Boolean {
+            if (bytes.size < 4) return false
+            val isJpeg = (bytes[0].toInt() and 0xFF) == 0xFF &&
+                (bytes[1].toInt() and 0xFF) == 0xD8 &&
+                (bytes[2].toInt() and 0xFF) == 0xFF
+            val isPng = (bytes[0].toInt() and 0xFF) == 0x89 &&
+                (bytes[1].toInt() and 0xFF) == 0x50 &&
+                (bytes[2].toInt() and 0xFF) == 0x4E &&
+                (bytes[3].toInt() and 0xFF) == 0x47
+            return isJpeg || isPng
+        }
     }
 }
 
@@ -220,6 +210,7 @@ object CarWeatherClient {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private const val CACHE_TTL_MS = 10 * 60_000L
+    private const val MAX_CACHE_ENTRIES = 32
     private const val TIMEOUT_MS = 7_000
     private val cache = ConcurrentHashMap<String, Pair<Long, CarWeatherInfo>>()
 
@@ -253,8 +244,24 @@ object CarWeatherClient {
         }.getOrNull() ?: return null
 
         val parsed = parseOpenMeteoCurrent(body) ?: return null
+        pruneCacheLocked(now)
         cache[key] = now to parsed
         return parsed
+    }
+
+    private fun pruneCacheLocked(nowMs: Long) {
+        if (cache.size < MAX_CACHE_ENTRIES) return
+        val iter = cache.entries.iterator()
+        while (iter.hasNext()) {
+            val entry = iter.next()
+            if ((nowMs - entry.value.first) !in 0L..CACHE_TTL_MS) {
+                iter.remove()
+            }
+        }
+        if (cache.size >= MAX_CACHE_ENTRIES) {
+            val oldest = cache.entries.minByOrNull { it.value.first }?.key
+            if (oldest != null) cache.remove(oldest)
+        }
     }
 
     internal fun parseOpenMeteoCurrent(rawJson: String): CarWeatherInfo? {
@@ -383,10 +390,6 @@ class LiveDriveTrailStore private constructor(private val context: Context) {
 
     fun isLastDriveDismissedFor(parkKey: String): Boolean =
         userDismissedLastDriveParkKey == parkKey
-
-    fun bumpFitTrailToken() {
-        _fitTrailToken.value = _fitTrailToken.value + 1
-    }
 
     @Synchronized
     fun onVehicleSnapshot(

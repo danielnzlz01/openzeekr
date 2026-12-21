@@ -358,15 +358,27 @@ object CloudRemoteParkObserver {
             .enqueueUniqueWork(WORK_ACTIVE_DRIVE, ExistingWorkPolicy.REPLACE, req)
     }
 
-    /** Passive hook invoked whenever foreground `VehicleStatusHolder` receives a fresh Cloud status. */
-    suspend fun onPassiveCloudStatus(context: Context, deps: Deps, status: VehicleStatusBean) {
+    /** Passive hook invoked whenever foreground `VehicleStatusHolder` receives a fresh Cloud status. Returns true when handled. */
+    suspend fun onPassiveCloudStatus(context: Context, deps: Deps, status: VehicleStatusBean): Boolean {
         val appCtx = context.applicationContext
-        if (ValetModeStore.get(appCtx).current().isValetActive) return
-        if (!anyCloudFallbackFeatureEnabled(appCtx)) return
+        if (ValetModeStore.get(appCtx).current().isValetActive) return false
+        if (!anyCloudFallbackFeatureEnabled(appCtx)) return false
         processCloudStatus(appCtx, deps, status)
+        return true
     }
 
+    private val processMutex = kotlinx.coroutines.sync.Mutex()
+
     suspend fun processCloudStatus(context: Context, deps: Deps, status: VehicleStatusBean) {
+        processMutex.lock()
+        try {
+            processCloudStatusLocked(context, deps, status)
+        } finally {
+            processMutex.unlock()
+        }
+    }
+
+    private suspend fun processCloudStatusLocked(context: Context, deps: Deps, status: VehicleStatusBean) {
         val appCtx = context.applicationContext
         val btConnected = BtAutoSentryStore.get(appCtx).isTargetDeviceConnected(appCtx)
         val nowMs = System.currentTimeMillis()

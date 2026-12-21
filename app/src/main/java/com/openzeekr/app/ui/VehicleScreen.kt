@@ -1545,14 +1545,20 @@ private fun SectionLabel(text: String) =
 @Composable
 private fun Divider() = Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(1.dp).background(Brand.line))
 
-/** Load a car render from assets/ (gitignored). Null if absent → hero shows just the colour card. */
+/** Load a car render from assets/ (gitignored) off the Main thread. Null if absent → hero shows just the colour card. */
 @Composable
 internal fun rememberAssetBitmap(path: String): ImageBitmap? {
     val ctx = LocalContext.current
     val rev by com.openzeekr.app.updater.CarAssetPack.revision.collectAsState()
-    return remember(path, rev) {
-        runCatching { com.openzeekr.app.updater.CarAssetPack.open(ctx, path).use { BitmapFactory.decodeStream(it) }.asImageBitmap() }.getOrNull()
+    var bmp by remember(path, rev) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(path, rev) {
+        bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                com.openzeekr.app.updater.CarAssetPack.open(ctx, path).use { BitmapFactory.decodeStream(it) }?.asImageBitmap()
+            }.getOrNull()
+        }
     }
+    return bmp
 }
 
 internal fun fmt(f: Float) = if (f % 1f == 0f) f.toInt().toString() else "%.1f".format(f)

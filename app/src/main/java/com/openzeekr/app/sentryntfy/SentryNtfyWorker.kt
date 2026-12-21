@@ -108,8 +108,14 @@ class SentryNtfyWorker(
         if (messages.any { (nowSec - it.timeSec) in 0L..300L }) {
             com.openzeekr.app.carbridge.CarBridgeSyncWorker.flushIfPendingOnCarAwake(applicationContext)
         }
-        // Surface all unread car-side offline ValetGuard alerts prominently without polluting Sentry photo gallery
-        val valetAlerts = messages.filter { it.isValetAlert && it.id != cfg.lastCursorId }
+        // Surface all unread car-side offline ValetGuard alerts prominently without polluting Sentry photo gallery.
+        // On a fresh/blank cursor ("12h"), avoid replaying stale alerts unless Valet Mode is active and the alert is recent.
+        val valetActive = com.openzeekr.app.parkgate.ValetModeStore.get(applicationContext).current().isValetActive
+        val valetAlerts = messages.filter {
+            it.isValetAlert &&
+                it.id != cfg.lastCursorId &&
+                (cfg.lastCursorId.isNotBlank() || (valetActive && (nowSec - it.timeSec) in 0L..600L))
+        }
         for (alert in valetAlerts) {
             if (alert.title.contains("geofence", ignoreCase = true) ||
                 alert.message.contains("geofence", ignoreCase = true)

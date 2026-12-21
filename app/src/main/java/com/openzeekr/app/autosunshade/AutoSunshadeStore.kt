@@ -90,6 +90,11 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
     fun current(): AutoSunshadeConfig = _state.value
 
     @Synchronized
+    fun reload() {
+        _state.value = read()
+    }
+
+    @Synchronized
     fun update(transform: (AutoSunshadeConfig) -> AutoSunshadeConfig): AutoSunshadeConfig {
         val next = sanitize(transform(_state.value))
         write(next)

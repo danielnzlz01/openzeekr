@@ -59,6 +59,11 @@ class SmartClimateStore private constructor(appContext: Context) {
     fun current(): Config = _state.value
 
     @Synchronized
+    fun reload() {
+        _state.value = load()
+    }
+
+    @Synchronized
     fun update(transform: (Config) -> Config): Config {
         val raw = transform(_state.value)
         val next = raw.copy(

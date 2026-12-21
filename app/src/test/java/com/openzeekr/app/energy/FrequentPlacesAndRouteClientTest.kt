@@ -319,12 +319,13 @@ class FrequentPlacesAndRouteClientTest {
             lat = 19.4326,
             lng = -99.1332,
         )
-        // Park spot memo/photo is persisted across driving, tab switches, and lot repositioning
-        // until replaced by a newer park photo or manually cleared.
-        assertFalse(com.openzeekr.app.ui.ParkingSpotMemoStore.shouldAutoClearMemo(memo, 19.44, -99.13, true, t0 + 30_000L))
-        assertFalse(com.openzeekr.app.ui.ParkingSpotMemoStore.shouldAutoClearMemo(memo, 19.4326, -99.1332, true, t0 + 120_000L))
-        assertFalse(com.openzeekr.app.ui.ParkingSpotMemoStore.shouldAutoClearMemo(memo, 19.4328, -99.1332, false, t0 + 120_000L))
-        assertFalse(com.openzeekr.app.ui.ParkingSpotMemoStore.shouldAutoClearMemo(memo, 19.4360, -99.1332, false, t0 + 120_000L))
+        // Zero-I/O hasPhoto + JPEG/PNG magic-byte validation
+        assertFalse(memo.hasPhoto)
+        assertTrue(memo.copy(photoPath = "/tmp/spot.jpg").hasPhoto)
+        assertTrue(com.openzeekr.app.ui.ParkingSpotMemoStore.isValidImageMagic(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())))
+        assertTrue(com.openzeekr.app.ui.ParkingSpotMemoStore.isValidImageMagic(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D)))
+        assertFalse(com.openzeekr.app.ui.ParkingSpotMemoStore.isValidImageMagic("<html>not an image</html>".toByteArray()))
+        assertFalse(com.openzeekr.app.ui.ParkingSpotMemoStore.isValidImageMagic(byteArrayOf()))
 
         // Open-Meteo weather parsing
         val w = com.openzeekr.app.ui.CarWeatherClient.parseOpenMeteoCurrent(
@@ -361,7 +362,7 @@ class FrequentPlacesAndRouteClientTest {
                 title = "Park spot photo",
                 message = """{"tsSec":1733000100,"lat":19.4326,"lon":-99.1332,"bytes":4,"cached":true}""",
                 cfgVersion = 0L,
-                binary = byteArrayOf(1, 2, 3, 4),
+                binary = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()),
             ),
         )
         assertNotNull(parsed)

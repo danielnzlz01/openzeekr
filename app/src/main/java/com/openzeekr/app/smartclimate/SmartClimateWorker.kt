@@ -414,7 +414,9 @@ class SmartClimateWorker(
             return Result.success()
         }
 
-        when (val res = sendHardStopCommands()) {
+        val stopSeatHeat = inputData.getBoolean(KEY_STOP_SEAT_HEAT, true)
+        val stopSeatVent = inputData.getBoolean(KEY_STOP_SEAT_VENT, true)
+        when (val res = sendHardStopCommands(stopSeatHeat = stopSeatHeat, stopSeatVent = stopSeatVent)) {
             is CallResult.Ok -> {
                 if (isStopped || SmartClimateStore.get(applicationContext).current().activeMode != SmartClimateStore.Mode.OFF) {
                     return Result.success()
@@ -468,7 +470,7 @@ class SmartClimateWorker(
                         attemptNumber = nextAttemptNum,
                         maxRetries = maxRetries,
                     )
-                    scheduleStopRetry(nextAttemptNum, nextDelaySec, requestedAtMs)
+                    scheduleStopRetry(nextAttemptNum, nextDelaySec, requestedAtMs, stopSeatHeat, stopSeatVent)
                 } else {
                     Logx.w("smartclimate", "Hard-stop AC=false exhausted retries: ${res.message}")
                     AutomationStatusNotifier.postFailure(
@@ -488,11 +490,14 @@ class SmartClimateWorker(
     }
 
     /**
-     * Hard-stops A/C (`AC=false`), driver seat heating (`SH.11=false`), driver seat ventilation
-     * (`RCE_2` `rce.ventilation.front-left=0`), and cabin ventilation (`CABIN_OFF`). Returns the
-     * primary `AC=false` [CallResult] so offline failures are detected and retried reliably.
+     * Hard-stops A/C (`AC=false`), plus driver seat heating (`SH.11=false`) and/or driver seat
+     * ventilation (`RCE_2` `rce.ventilation.front-left=0`) only when active in the stopped session,
+     * followed by cabin ventilation (`CABIN_OFF`). Returns the primary `AC=false` [CallResult].
      */
-    private suspend fun sendHardStopCommands(): CallResult<*> {
+    private suspend fun sendHardStopCommands(
+        stopSeatHeat: Boolean = true,
+        stopSeatVent: Boolean = true,
+    ): CallResult<*> {
         val deps = (applicationContext as? DepsHolder)?.deps
             ?: return CallResult.Err("App not initialized")
         val secrets = deps.config.current()
@@ -511,22 +516,26 @@ class SmartClimateWorker(
         }
         if (acOff is CallResult.Err) return acOff
 
-        runCatching {
-            com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
-                deps.control,
-                Command.CLIMATE_ZAF,
-                listOf(ServiceParameter("SH.11", "false")),
-                minGapMs = 2_000L,
-            )
-        }.onFailure { if (it is CancellationException) throw it }
-        runCatching {
-            com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
-                deps.control,
-                Command.SEAT_COOL_RCE2,
-                listOf(ServiceParameter("rce.ventilation.front-left", "0")),
-                minGapMs = 2_000L,
-            )
-        }.onFailure { if (it is CancellationException) throw it }
+        if (stopSeatHeat) {
+            runCatching {
+                com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
+                    deps.control,
+                    Command.CLIMATE_ZAF,
+                    listOf(ServiceParameter("SH.11", "false")),
+                    minGapMs = 2_000L,
+                )
+            }.onFailure { if (it is CancellationException) throw it }
+        }
+        if (stopSeatVent) {
+            runCatching {
+                com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
+                    deps.control,
+                    Command.SEAT_COOL_RCE2,
+                    listOf(ServiceParameter("rce.ventilation.front-left", "0")),
+                    minGapMs = 2_000L,
+                )
+            }.onFailure { if (it is CancellationException) throw it }
+        }
         runCatching {
             com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
                 deps.control,
@@ -555,7 +564,13 @@ class SmartClimateWorker(
             .enqueueUniqueWork(WORK_IMMEDIATE, ExistingWorkPolicy.APPEND_OR_REPLACE, req)
     }
 
-    private fun scheduleStopRetry(nextAttempt: Int, delaySec: Int, requestedAtMs: Long) {
+    private fun scheduleStopRetry(
+        nextAttempt: Int,
+        delaySec: Int,
+        requestedAtMs: Long,
+        stopSeatHeat: Boolean,
+        stopSeatVent: Boolean,
+    ) {
         val req = OneTimeWorkRequestBuilder<SmartClimateWorker>()
             .setInitialDelay(delaySec.toLong(), TimeUnit.SECONDS)
             .setConstraints(NET_CONSTRAINTS)
@@ -564,6 +579,8 @@ class SmartClimateWorker(
                     KEY_ACTION to ACTION_STOP_REMOTE,
                     KEY_RETRY_ATTEMPT to nextAttempt,
                     KEY_STOP_REQUESTED_AT_MS to requestedAtMs,
+                    KEY_STOP_SEAT_HEAT to stopSeatHeat,
+                    KEY_STOP_SEAT_VENT to stopSeatVent,
                 ),
             )
             .build()
@@ -645,6 +662,8 @@ class SmartClimateWorker(
         private const val KEY_IS_INITIAL = "is_initial"
         private const val KEY_RETRY_ATTEMPT = "retry_attempt"
         private const val KEY_STOP_REQUESTED_AT_MS = "stop_requested_at_ms"
+        private const val KEY_STOP_SEAT_HEAT = "stop_seat_heat"
+        private const val KEY_STOP_SEAT_VENT = "stop_seat_vent"
         private const val ACTION_CYCLE = "cycle"
         private const val ACTION_STOP_REMOTE = "stop_remote"
         private const val RENEW_INTERVAL_MINUTES = 10L
@@ -658,7 +677,7 @@ class SmartClimateWorker(
         private val NET_CONSTRAINTS = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
-        private val uiRefreshScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private val uiRefreshScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         /** Toggles [mode] (if already running in [mode], hard-stops A/C + seat vent + fan; else starts [mode]). */
         fun toggleMode(context: Context, mode: SmartClimateStore.Mode) {
@@ -728,30 +747,34 @@ class SmartClimateWorker(
          * Called on car `ACTION_ACL_CONNECTED`. Always cancels any queued offline `WORK_STOP` (so
          * tapping Stop in an underground garage never shuts off A/C mid-drive once signal returns),
          * and cleanly finishes any active Hold Until In Car session without shutting off A/C.
+         * Returns the async BT/ntfy handoff [kotlinx.coroutines.Job] if launched so a BroadcastReceiver
+         * can keep the process awake via `goAsync()` until handoff completes.
          */
-        fun onCarBluetoothConnected(context: Context, reasonSummary: String) {
+        fun onCarBluetoothConnected(context: Context, reasonSummary: String): kotlinx.coroutines.Job? {
             val appCtx = context.applicationContext
             WorkManager.getInstance(appCtx).cancelUniqueWork(WORK_STOP)
             val cur = SmartClimateStore.get(appCtx).current()
-            if (cur.activeMode != SmartClimateStore.Mode.OFF) {
+            return if (cur.activeMode != SmartClimateStore.Mode.OFF) {
                 // Re-send handoff as you enter so even a car that was asleep when Smart Climate started
                 // latches your target temperature onto native ECARX HVAC for the entire drive!
-                pushClimateHandoffAsync(
+                val handoffJob = pushClimateHandoffAsync(
                     context = appCtx,
                     tempC = cur.targetTempC,
                     mode = cur.activeMode.name.lowercase(Locale.US),
                     validMinutes = 10L,
                 )
                 stopHold(context = appCtx, sendAcOff = false, reasonSummary = reasonSummary)
+                handoffJob
             } else {
                 dismissHoldNotification(appCtx)
+                null
             }
         }
 
         /**
          * Stops any active hold session.
          * - When [sendAcOff] is `true` (manual widget/tile/button stop), sends `CLIMATE_ZAF(AC=false)`
-         *   + seat cooling/heating off + `CABIN_OFF` with automatic offline retries.
+         *   + seat cooling/heating off (only if started by the session) + `CABIN_OFF` with automatic offline retries.
          * - When [sendAcOff] is `false` (`ACTION_ACL_CONNECTED` car entry), cancels phone renewals
          *   without shutting off the car's climate while the user sits down.
          */
@@ -762,6 +785,8 @@ class SmartClimateWorker(
             val store = SmartClimateStore.get(appCtx)
             val prev = store.current()
             if (prev.activeMode == SmartClimateStore.Mode.OFF && !sendAcOff) return
+            val stopSeatHeat = prev.activeMode == SmartClimateStore.Mode.HEAT || prev.activeMode == SmartClimateStore.Mode.OFF
+            val stopSeatVent = prev.seatVentSentInSession || prev.activeMode == SmartClimateStore.Mode.OFF
             store.update {
                 it.copy(
                     activeMode = SmartClimateStore.Mode.OFF,
@@ -789,6 +814,8 @@ class SmartClimateWorker(
                             KEY_ACTION to ACTION_STOP_REMOTE,
                             KEY_RETRY_ATTEMPT to 0,
                             KEY_STOP_REQUESTED_AT_MS to System.currentTimeMillis(),
+                            KEY_STOP_SEAT_HEAT to stopSeatHeat,
+                            KEY_STOP_SEAT_VENT to stopSeatVent,
                         ),
                     )
                     .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
@@ -804,17 +831,17 @@ class SmartClimateWorker(
             mode: String,
             validMinutes: Long,
             rapid: Boolean? = null,
-        ) {
+        ): kotlinx.coroutines.Job? {
             val appCtx = context.applicationContext
             if (!com.openzeekr.app.carbridge.CarBridgeStore.get(appCtx).current().preserveSmartClimateHandoff) {
-                return
+                return null
             }
             val ntfy = com.openzeekr.app.sentryntfy.SentryNtfyStore.get(appCtx).current()
-            if (!ntfy.isConfigured) return
+            if (!ntfy.isConfigured) return null
             val nowSec = System.currentTimeMillis() / 1000L
             val validUntil = if (validMinutes > 0L) nowSec + validMinutes * 60L else 0L
             val reqId = com.openzeekr.app.sentryntfy.SentryNtfyClient.newRequestId()
-            uiRefreshScope.launch {
+            return uiRefreshScope.launch {
                 val btReply = com.openzeekr.app.carbridge.CarBtBridgeClient.sendClimateHandoff(
                     context = appCtx,
                     topic = ntfy.topic,

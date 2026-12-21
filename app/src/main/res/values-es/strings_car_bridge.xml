@@ -17,7 +17,6 @@
     <string name="car_bridge_sync_status_synced">✓ Confirmado en el coche a las %1$s</string>
     <string name="car_bridge_sync_status_retry_failed">Última confirmación a las %1$s · esperando al coche (%2$s)</string>
     <string name="car_bridge_sync_status_pending">⏳ Pendiente — se sincronizará al conectar Bluetooth o despertar el coche (%1$s)</string>
-    <string name="car_bridge_sync_status_pending_short">⏳ Pendiente — se reintentará por BT / señal</string>
     <string name="car_bridge_sync_status_never">Sin sincronizar aún — toca Sincronizar cuando el coche esté despierto</string>
     <string name="car_bridge_sync_waiting_car">coche dormido o sin señal</string>
     <string name="car_bridge_sync_car_rejected">el coche rechazó los ajustes</string>
@@ -34,30 +33,20 @@
 
     <!-- ===== Pestaña Registros ===== -->
     <string name="trackers_charging_title">Registro de carga</string>
-    <string name="trackers_charging_sub">Historial de cargas AC/DC, energía añadida y costo</string>
 
     <!-- ===== Tablero en vivo por ntfy ===== -->
-    <string name="live_dash_pill_live">● En vivo (Coche)</string>
-    <string name="live_dash_pill_cloud">● Nube</string>
     <string name="live_dash_pill_pinging">Consultando coche…</string>
     <string name="live_dash_age_just_now">ahora</string>
-    <string name="live_dash_age_sec">hace %1$ds</string>
-    <string name="live_dash_cabin_fmt">Cabina %1$s°C</string>
-    <string name="live_dash_out_fmt">Ext %1$s°C</string>
-    <string name="live_dash_shade_fmt">Cortina %1$d%%</string>
-    <string name="live_dash_batt_fmt">Bat %1$s°C</string>
     <string name="live_dash_sentry_armed">Centinela activo</string>
     <string name="live_dash_sentry_alert">Alerta Centinela</string>
     <string name="live_dash_sentry_alarm">ALARMA CENTINELA</string>
     <string name="live_dash_valet_active">Valet activo</string>
-    <string name="live_dash_open_prefix">Abierto: %1$s</string>
     <string name="live_dash_part_driver">Puerta conductor</string>
     <string name="live_dash_part_passenger">Puerta copiloto</string>
     <string name="live_dash_part_rl">Trasera izq.</string>
     <string name="live_dash_part_rr">Trasera der.</string>
     <string name="live_dash_part_frunk">Cajuela delantera</string>
     <string name="live_dash_part_trunk">Cajuela</string>
-    <string name="live_dash_offline_toast">El coche no respondió (dormido o sin señal) — mostrando estado en la Nube</string>
 
     <!-- ===== Cerrar todo y asegurar + Buscar coche (Destello) ===== -->
     <string name="car_action_secure_all_btn">Cerrar todo y asegurar</string>
@@ -82,9 +71,6 @@
     <string name="deter_on_alarm_sub">Actúa localmente en alarmas graves (escala al instante tras Nivel 3)</string>
     <string name="deter_on_alert_title">Nivel 3 · Alerta Centinela (Movimiento / Proximidad)</string>
     <string name="deter_on_alert_sub">Opcional: actúa ante movimiento cercano (independiente del Nivel 4)</string>
-    <string name="deter_chime_title">Tono de advertencia exterior</string>
-    <string name="deter_voice_title">Mensaje de voz exterior</string>
-    <string name="deter_lights_title">Destellar intermitentes + niebla trasera</string>
     <string name="deter_sound_label">Sonido exterior</string>
     <string name="deter_sound_none">Ninguno</string>
     <string name="deter_sound_chime">Tono</string>
@@ -98,10 +84,6 @@
     <string name="deter_cloud_light_flash">Destellar luces</string>
     <string name="deter_cloud_light_flash_horn">Luces + claxon</string>
     <string name="deter_cloud_light_hint">Se envía por Zeekr Cloud para activar las luces reales aunque el coche esté cerrado en modo Centinela; el altavoz y voz corren localmente en el coche.</string>
-    <string name="deter_light_position">Destellar luces diurnas y de posición (recomendado)</string>
-    <string name="deter_light_hazard">Destellar intermitentes</string>
-    <string name="deter_light_rear_fog">Destellar luz antiniebla trasera</string>
-    <string name="deter_light_high_beam">Destellar luces altas (experimental)</string>
     <string name="deter_test_tier_btn">Probar en el coche</string>
     <string name="deter_test_sending">Probando disuasión en el coche…</string>
     <string name="deter_test_ok">✓ Prueba de disuasión ejecutada en el coche</string>
@@ -179,7 +161,6 @@
     <string name="telemetry_pill_live">● En vivo</string>
     <string name="telemetry_pill_cached">Guardado</string>
     <string name="telemetry_pill_idle">Sin consultar</string>
-    <string name="telemetry_last_updated_fmt">Última actualización a las %1$s (%2$s)</string>
     <string name="telemetry_age_min">hace %1$d min</string>
     <string name="telemetry_age_hr">hace %1$d h</string>
     <string name="telemetry_empty_hint">Toca Actualizar telemetría para consultar la Nube Zeekr y los sensores del coche (vía Bluetooth o ntfy).</string>
@@ -187,7 +168,6 @@
     <string name="telemetry_cooldown_toast">Espera unos segundos entre consultas de telemetría</string>
 
     <string name="telemetry_card_security">Seguridad y acceso</string>
-    <string name="telemetry_card_doors">Puertas y cajuelas</string>
     <string name="telemetry_card_windows">Ventanas y cortina solar</string>
     <string name="telemetry_card_climate">Clima y temperaturas</string>
     <string name="telemetry_card_powertrain">Tren motriz y conducción</string>
@@ -290,15 +270,11 @@
     <string name="rtd_keep_recirc_title">Mantener recirculación al apagar A/C</string>
     <string name="rtd_keep_recirc_sub">Restaura recirculación interna una vez al apagar el A/C (protección contra smog). Nunca bloquea cambios manuales a aire exterior.</string>
     <string name="rtd_seat_vent_title">Ventilación automática de asientos</string>
-    <string name="rtd_seat_vent_sub">Enfría asiento del conductor y copiloto (si está ocupado) una vez al subir cuando hace calor.</string>
     <string name="rtd_seat_vent_threshold">Activar arriba de</string>
     <string name="rtd_seat_heat_title">Calefacción automática de asientos</string>
-    <string name="rtd_seat_heat_sub">Calienta conductor y asientos ocupados una vez al subir cuando hace frío.</string>
     <string name="rtd_seat_heat_threshold">Activar debajo de</string>
     <string name="rtd_steer_heat_title">Calefacción automática de volante</string>
-    <string name="rtd_steer_heat_sub">Calienta el volante una vez al subir cuando la cabina está bajo el umbral frío.</string>
     <string name="rtd_driver_massage_title">Masaje automático de asientos</string>
-    <string name="rtd_driver_massage_sub">Inicia el masaje una vez por viaje tras el tiempo de conducción elegido.</string>
     <string name="rtd_massage_delay_label">Iniciar tras</string>
     <string name="rtd_massage_immediate">Al iniciar</string>
     <string name="rtd_massage_min_chip">%1$d min</string>
@@ -351,7 +327,6 @@
     <string name="usb_browser_refresh">Actualizar lista</string>
     <string name="usb_browser_loading">Cargando lista USB…</string>
     <string name="usb_browser_loading_videos">Cargando videos USB por Bluetooth…</string>
-    <string name="usb_browser_empty">No hay fotos en el USB (o el coche está dormido).</string>
     <string name="usb_browser_car_offline">El coche no respondió (dormido o sin conexión).</string>
     <string name="usb_browser_no_usb">Unidad USB no montada en la pantalla.</string>
     <string name="usb_browser_no_photos_connected">Conectado vía %1$s · 0 fotos en DCIM/EVCam_Photo.</string>
@@ -417,8 +392,6 @@
     <string name="location_pill_valet">Valet</string>
     <string name="location_distance_m_fmt">A %1$d m</string>
     <string name="location_distance_km_fmt">A %1$.1f km</string>
-    <string name="location_map_unlock_cd">Desbloquear mapa para mover y hacer zoom</string>
-    <string name="location_map_lock_cd">Bloquear mapa al coche</string>
     <string name="location_map_recenter_cd">Centrar en el coche</string>
     <string name="location_map_style_cd">Cambiar estilo de mapa</string>
     <string name="location_map_style_liberty">Calles</string>
@@ -455,10 +428,8 @@
     <string name="location_weather_pill_fmt">%1$d°C · %2$s</string>
     <string name="location_map_fit_both_cd">Ver tu posición y el coche en el mapa</string>
     <string name="location_map_last_drive_btn">Último viaje</string>
-    <string name="location_map_last_drive_loading">Cargando ruta…</string>
     <string name="location_map_last_drive_empty">No hay ruta reciente en la nube</string>
     <string name="location_btn_watch_spot">Modo Valet</string>
-    <string name="location_btn_stop_watch">Fin Valet</string>
     <string name="location_valet_sub_off">Desactivado · toca para activar geocerca de 300 m y alerta</string>
     <string name="location_valet_sub_on">Activo · geocerca de 300 m y guardia del coche activos</string>
     <string name="location_watch_started_toast">Modo Valet activado (geocerca 300 m)</string>
@@ -502,7 +473,6 @@
     <string name="car_logs_pill_offline_ready">Listo offline</string>
     <string name="car_logs_month_kwh">kWh del mes</string>
     <string name="car_logs_month_cost">Gasto del mes</string>
-    <string name="car_logs_month_sessions">Casa / Público</string>
     <string name="car_logs_sync_btn">Sincronizar</string>
     <string name="car_logs_tariffs_btn">Tarifas</string>
     <string name="car_logs_csv_short">CSV</string>
@@ -530,7 +500,6 @@
     <string name="car_logs_trips_title">Registro de viajes y eficiencia</string>
     <string name="car_logs_trips_sub">Recorridos guardados offline con distancia, eficiencia Wh/km, regeneración y rutas por zona.</string>
     <string name="car_logs_month_dist">km del mes</string>
-    <string name="car_logs_month_eff">Eficiencia prom.</string>
     <string name="car_logs_month_regen">Regen prom.</string>
     <string name="car_logs_trips_empty">Aún no hay viajes sincronizados. Los recorridos se guardan localmente en el coche y sincronizan por Bluetooth o al estacionar.</string>
     <string name="car_logs_trip_from_fmt">Desde %1$s</string>

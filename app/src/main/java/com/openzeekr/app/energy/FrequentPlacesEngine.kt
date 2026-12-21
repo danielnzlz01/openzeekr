@@ -166,11 +166,6 @@ object FrequentPlacesEngine {
         persistHiddenSpots(context, current)
     }
 
-    fun unhideSpot(context: Context, spotId: String) {
-        val current = loadHiddenSpots(context).filterNot { it.id == spotId }
-        persistHiddenSpots(context, current)
-    }
-
     fun restoreAllHiddenSpots(context: Context) {
         persistHiddenSpots(context, emptyList())
     }

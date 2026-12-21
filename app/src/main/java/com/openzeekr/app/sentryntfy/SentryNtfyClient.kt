@@ -288,38 +288,6 @@ object SentryNtfyClient {
         }
     }
 
-    /**
-     * Syncs Sunrise/Sunset minute offsets (`-120..+120`) to `zeekr-shortcut-car` via `<topic>-cmd`
-     * so the car's offline timer matches OpenZeekr's sliders automatically.
-     */
-    fun publishSunshadeOffsets(
-        serverUrl: String,
-        topic: String,
-        sunriseOffsetMin: Int,
-        sunsetOffsetMin: Int,
-        reqId: String = newRequestId(),
-        nowSec: Long = System.currentTimeMillis() / 1000L,
-    ): Result<Unit> = runCatching {
-        val base = SentryNtfyStore.normalizeServer(serverUrl)
-        val cmdTopic = commandTopic(topic)
-        require(base.isNotEmpty() && cmdTopic.isNotEmpty()) { "Invalid ntfy server or topic" }
-        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: error("Malformed command URL")
-        val payload = buildJsonObject {
-            put("cmd", "sunshade_cfg")
-            put("riseOffsetMin", sunriseOffsetMin.coerceIn(-120, 120))
-            put("setOffsetMin", sunsetOffsetMin.coerceIn(-120, 120))
-            put("reqId", reqId)
-            put("ts", nowSec)
-        }.toString()
-        val req = Request.Builder()
-            .url(url)
-            .post(payload.toRequestBody(jsonMediaType))
-            .build()
-        http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("Offset sync HTTP ${resp.code}")
-        }
-    }
-
     enum class SunshadeAckStatus {
         CONFIRMED,
         SKIPPED_MANUAL,
@@ -557,22 +525,6 @@ object SentryNtfyClient {
         return toSnapshotReplyOutcome(res)
     }
 
-    /** Streams `<topic>` for a manual snapshot / USB recovery reply matching [reqId] (1 HTTP GET). */
-    suspend fun awaitSnapshotReply(
-        serverUrl: String,
-        topic: String,
-        reqId: String,
-        targetEventId: String? = null,
-        minTimeSec: Long = 0L,
-        maxWaitMs: Long = 55_000L,
-        since: String = "1m",
-    ): RawNtfyMessage? = when (
-        val outcome = awaitSnapshotReplyOutcome(serverUrl, topic, reqId, targetEventId, minTimeSec, maxWaitMs, since)
-    ) {
-        is SnapshotReplyOutcome.Matched -> outcome.message
-        else -> null
-    }
-
     /** Streams `<topic>` for `zeekr-shortcut-car`'s `car,cfg,ack,req_<id>,ok|error` confirmation (1 HTTP GET). */
     suspend fun awaitCfgAck(
         serverUrl: String,
@@ -647,13 +599,6 @@ object SentryNtfyClient {
         LiveStatusReply(parsed, match.message)
     }
 
-    suspend fun requestLiveStatus(
-        serverUrl: String,
-        topic: String,
-        maxWaitMs: Long = 6_000L,
-    ): com.openzeekr.app.carbridge.CarLiveStatus? =
-        requestLiveStatusWithRaw(serverUrl, topic, maxWaitMs)?.status
-
     /** Sends `cmd: "diag_state"` over ntfy and awaits the compact JSON state probe reply. */
     suspend fun requestDiagState(
         serverUrl: String,
@@ -722,33 +667,6 @@ object SentryNtfyClient {
         }
     }
 
-    /** Requests a compact live HVAC + ECARX `IHvac SEAT/VENT` probe over `ntfy` (`cmd: "hvac_probe"`). */
-    suspend fun requestHvacProbe(
-        serverUrl: String,
-        topic: String,
-        maxWaitMs: Long = 12_000L,
-    ): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val base = SentryNtfyStore.normalizeServer(serverUrl)
-        val cmdTopic = commandTopic(topic)
-        if (base.isEmpty() || cmdTopic.isEmpty()) return@withContext null
-        val reqId = newRequestId()
-        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: return@withContext null
-        val payload = com.openzeekr.app.carbridge.CarBtBridgeClient.buildHvacProbeJson(
-            reqId = reqId,
-            nowSec = System.currentTimeMillis() / 1000L,
-        )
-        val pubOk = runCatching {
-            val req = Request.Builder().url(url).post(payload.toRequestBody(jsonMediaType)).build()
-            http.newCall(req).execute().use { it.isSuccessful }
-        }.getOrDefault(false)
-        if (!pubOk) return@withContext null
-        val reply = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "1m") {
-            it.isHvacProbeReply && it.requestIdTag == reqId
-        } ?: return@withContext null
-        if (!reply.isAckOk || reply.message.isBlank()) return@withContext null
-        reply.message
-    }
-
     /** Sends `cmd: "secure_all"` (close all windows, doors & trunk + central lock) to `<topic>-cmd`. */
     fun publishSecureAll(
         serverUrl: String,
@@ -781,40 +699,6 @@ object SentryNtfyClient {
     ): ActionAckResult? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val match = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "1m") {
             it.isSecureAck && it.requestIdTag == reqId
-        }
-        match?.let { ActionAckResult(ok = it.isAckOk, message = it.message) }
-    }
-
-    /** Sends `cmd: "find_lights"` (quiet flash hazard + welcome lights, no horn) to `<topic>-cmd`. */
-    fun publishFindLights(
-        serverUrl: String,
-        topic: String,
-        reqId: String = newRequestId(),
-        nowSec: Long = System.currentTimeMillis() / 1000L,
-    ): Result<Unit> = runCatching {
-        val base = SentryNtfyStore.normalizeServer(serverUrl)
-        val cmdTopic = commandTopic(topic)
-        require(base.isNotEmpty() && cmdTopic.isNotEmpty()) { "Invalid ntfy server or topic" }
-        val url = "$base/$cmdTopic".toHttpUrlOrNull() ?: error("Malformed command URL")
-        val payload = buildJsonObject {
-            put("cmd", "find_lights")
-            put("reqId", reqId)
-            put("ts", nowSec)
-        }.toString()
-        val req = Request.Builder().url(url).post(payload.toRequestBody(jsonMediaType)).build()
-        http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("find_lights HTTP ${resp.code}")
-        }
-    }
-
-    suspend fun awaitFindAck(
-        serverUrl: String,
-        topic: String,
-        reqId: String,
-        maxWaitMs: Long = 8_000L,
-    ): ActionAckResult? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val match = awaitReplyStreaming(serverUrl, topic, maxWaitMs = maxWaitMs, since = "1m") {
-            it.isFindAck && it.requestIdTag == reqId
         }
         match?.let { ActionAckResult(ok = it.isAckOk, message = it.message) }
     }

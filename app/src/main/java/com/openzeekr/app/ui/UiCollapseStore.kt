@@ -60,6 +60,10 @@ class UiCollapseStore private constructor(private val prefs: SharedPreferences) 
     fun isExpanded(key: String, defaultExpanded: Boolean): Boolean =
         resolveExpanded(_overrides.value, key, defaultExpanded)
 
+    fun reload() {
+        _overrides.value = loadAll()
+    }
+
     fun setExpanded(key: String, expanded: Boolean) {
         prefs.edit().putBoolean(key, expanded).apply()
         _overrides.value = _overrides.value + (key to expanded)

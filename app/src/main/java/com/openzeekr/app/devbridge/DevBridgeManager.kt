@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -55,15 +56,17 @@ object DevBridgeManager {
             .build()
     }
 
+    /** Returns a JSON number for finite doubles or strict RFC-8259 `JsonNull` for null/NaN/Infinity. */
+    internal fun finiteDoubleOrNull(value: Double?) =
+        if (value != null && value.isFinite()) JsonPrimitive(value) else JsonNull
+
     data class DryRunResult(
-        val summaryText: String,
         val jsonObject: JsonObject,
     )
 
     data class CarProbeResult(
         val transport: String,
         val rawJson: String?,
-        val summaryText: String,
     )
 
     data class UploadResult(
@@ -186,14 +189,7 @@ object DevBridgeManager {
             put("covered_zone_names", cfg.coveredZoneNames.joinToString(", "))
         }
 
-        val summary = buildString {
-            appendLine("Outcome: $predicted")
-            appendLine("Zone: $zoneLabel")
-            appendLine("Cloud GPS: present=${anyCar != null}, posCanBeTrusted=${pos?.posCanBeTrusted}")
-            appendLine("Flags: bt=$btConnected, remoteDrive=$hadRemoteDrive, nightTrip=$openedByNightTrip, lock=$lockStatus")
-            append("Solar: ${solar.desiredAction} (${solar.currentPeriodKey})")
-        }
-        DryRunResult(summaryText = summary, jsonObject = obj)
+        DryRunResult(jsonObject = obj)
     }
 
     /** Probes `zeekr-shortcut-car` for compact live `diag_state` JSON (BT first, ntfy fallback). */
@@ -201,46 +197,24 @@ object DevBridgeManager {
         val appCtx = context.applicationContext
         val ntfyCfg = SentryNtfyStore.get(appCtx).current()
         if (!SentryNtfyStore.isValidTopic(ntfyCfg.topic)) {
-            return@withContext CarProbeResult("none", null, "Configure ntfy topic in Sentry Alerts first.")
+            return@withContext CarProbeResult("none", null)
         }
 
         if (CarBtBridgeClient.isCarBtLinkActive(appCtx)) {
             CarBtBridgeClient.resetFailureCooldown()
             val btJson = CarBtBridgeClient.requestDiagState(appCtx, ntfyCfg.topic)
             if (!btJson.isNullOrBlank()) {
-                return@withContext CarProbeResult("bluetooth", btJson, formatDiagStateSummary("Bluetooth", btJson))
+                return@withContext CarProbeResult("bluetooth", btJson)
             }
         }
 
         val ntfyJson = SentryNtfyClient.requestDiagState(ntfyCfg.serverUrl, ntfyCfg.topic)
         if (!ntfyJson.isNullOrBlank()) {
-            return@withContext CarProbeResult("ntfy", ntfyJson, formatDiagStateSummary("ntfy", ntfyJson))
+            return@withContext CarProbeResult("ntfy", ntfyJson)
         }
 
-        val btErr = CarBtBridgeClient.lastErrorDetail().takeIf { it.isNotBlank() }
-        val msg = if (btErr != null) {
-            "Car unreachable (BT: $btErr; ntfy timed out — car may be asleep)."
-        } else {
-            "Car unreachable via BT or ntfy (car may be asleep or on older Zeekr Shortcut < v4.25.5.52)."
-        }
-        CarProbeResult("none", null, msg)
+        CarProbeResult("none", null)
     }
-
-    private fun formatDiagStateSummary(transport: String, rawJson: String): String = runCatching {
-        val obj = json.parseToJsonElement(rawJson).jsonObject
-        val ver = obj["app_version"]?.jsonPrimitive?.content ?: "?"
-        val screen = obj["screen"]?.jsonObject
-        val cam = obj["camera"]?.jsonObject
-        val mirror = obj["mirror"]?.jsonObject
-        val sentry = obj["sentry"]?.jsonObject
-        buildString {
-            appendLine("Via $transport • Zeekr Shortcut $ver")
-            appendLine("Screen: dark=${screen?.get("dark")}, parked=${screen?.get("parked")}, slept=${screen?.get("head_unit_slept")}")
-            appendLine("Camera: ${cam?.get("dark_state")?.jsonPrimitive?.content ?: cam?.get("recording")}")
-            appendLine("Mirror: running=${mirror?.get("running")}, saved=(${mirror?.get("saved_x")},${mirror?.get("saved_y")}), hasPos=${mirror?.get("has_saved_pos")}")
-            append("Sentry: ${sentry?.get("mode_token")?.jsonPrimitive?.content ?: "?"} (raw=${sentry?.get("mode_raw")})")
-        }
-    }.getOrElse { "Via $transport:\n${rawJson.take(400)}" }
 
     /**
      * Collects OpenZeekr state + dry-run sunrise verdict + scrubbed logs + live car `diag_state`
@@ -339,16 +313,16 @@ object DevBridgeManager {
                         put("update_time", status?.updateTime ?: 0L)
                         put("park_time_ms", status?.parkTimeMs ?: 0L)
                         put("pos_trusted", status?.basicVehicleStatus?.position?.posCanBeTrusted?.toString() ?: "null")
-                        put("pos_lat", status?.basicVehicleStatus?.position?.latitude ?: Double.NaN)
-                        put("pos_lng", status?.basicVehicleStatus?.position?.longitude ?: Double.NaN)
+                        put("pos_lat", finiteDoubleOrNull(status?.basicVehicleStatus?.position?.latitude))
+                        put("pos_lng", finiteDoubleOrNull(status?.basicVehicleStatus?.position?.longitude))
                         put("lock_status", status?.additionalVehicleStatus?.drivingSafetyStatus?.centralLockingStatus?.toString() ?: "null")
                         put("odometer", status?.additionalVehicleStatus?.maintenanceStatus?.odometer?.toString() ?: "null")
                         put("soc", status?.additionalVehicleStatus?.electricVehicleStatus?.chargeLevel?.toString() ?: "null")
                     })
                     put("car_bridge_live", buildJsonObject {
                         put("received_at_ms", liveCar?.receivedAtMs ?: 0L)
-                        put("lat", liveCar?.lat ?: Double.NaN)
-                        put("lon", liveCar?.lon ?: Double.NaN)
+                        put("lat", finiteDoubleOrNull(liveCar?.lat))
+                        put("lon", finiteDoubleOrNull(liveCar?.lon))
                         put("sentry", liveCar?.sentry ?: -1)
                         put("recording", liveCar?.recording == true)
                     })

@@ -181,7 +181,10 @@ class ParkedDrainStore private constructor(private val prefs: SharedPreferences)
         return next
     }
 
-    fun markSentryArmed() = recordSentryState(armed = true)
+    @Synchronized
+    fun reload() {
+        _state.value = read()
+    }
 
     /** Records an exact Sentry ON or OFF transition on the currently active parked session. */
     fun recordSentryState(armed: Boolean, nowMs: Long = System.currentTimeMillis()) {

@@ -134,6 +134,10 @@ class FoldableUiStore private constructor(private val prefs: SharedPreferences) 
 
     fun current(): FoldableUiConfig = _state.value
 
+    fun reload() {
+        _state.value = read()
+    }
+
     fun setEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(K_ENABLED, enabled).apply()
         _state.value = _state.value.copy(enabled = enabled)

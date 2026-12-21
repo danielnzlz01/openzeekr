@@ -217,12 +217,12 @@ class CabinOverheatWorker(
             val nowMs = System.currentTimeMillis()
             if (!isManual) {
                 val fastCoords = resolveSolarCoords(appContext, sunshadeStore, deps.vehicleState.state.value?.basicVehicleStatus?.position)
-                val solar = SolarCalculator.evaluate(
+                val solar = SolarCalculator.evaluateByElevation(
                     now = nowZoned,
                     latDeg = fastCoords?.first ?: Double.NaN,
                     lonDeg = fastCoords?.second ?: Double.NaN,
-                    sunriseOffsetMin = sunshadeCfg.sunriseOffsetMin,
-                    sunsetOffsetMin = sunshadeCfg.sunsetOffsetMin,
+                    amCloseElevDeg = sunshadeCfg.amCloseElevDeg,
+                    pmOpenElevDeg = sunshadeCfg.pmOpenElevDeg,
                 )
                 if (solar.desiredAction != SolarCalculator.SunshadeAction.CLOSE) {
                     if (cfg.lastStageActivated == 1) {
@@ -340,9 +340,15 @@ class CabinOverheatWorker(
                 cfg.manualGraceUntilMs
             }
 
-            // Evaluate Trusted Areas (fail-closed: ONLY InsideZone counts as safe for window venting!).
+            // Evaluate Trusted Areas (fail-closed: NEVER use phone GPS fallback for window venting,
+            // otherwise a missing car fix while the owner is at home could vent windows in a public lot!).
             val zoneVerdict = if (secrets.sentryExclusionZones.isNotEmpty()) {
-                BtAutoSentryLocation.evaluateZones(appContext, status, secrets.sentryExclusionZones)
+                BtAutoSentryLocation.evaluateZones(
+                    appContext,
+                    status,
+                    secrets.sentryExclusionZones,
+                    allowPhoneFallback = false,
+                )
             } else {
                 BtAutoSentryLocation.ZoneVerdict.OutsideZones("no-zones-configured")
             }

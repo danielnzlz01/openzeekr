@@ -196,16 +196,8 @@ class ValetModeStore private constructor(private val prefs: SharedPreferences) {
         session
     }
 
-    /** Latches a valid GPS anchor if the active Valet session didn't have one at handover. */
-    fun latchAnchorIfMissing(lat: Double?, lon: Double?): Boolean = synchronized(lock) {
-        if (lat == null || lon == null || !BtAutoSentryLocation.isValidLatLng(lat, lon)) return false
-        val cur = _state.value
-        val s = cur.activeSession ?: return false
-        if (s.anchorLat != null && s.anchorLon != null) return false
-        val next = sanitize(cur.copy(activeSession = s.copy(anchorLat = lat, anchorLon = lon)))
-        write(next)
-        _state.value = next
-        true
+    fun reload() = synchronized(lock) {
+        _state.value = read()
     }
 
     /** Records a remote geofence breach alert (or resets last alert distance once back inside radius). */
