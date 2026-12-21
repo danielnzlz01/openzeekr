@@ -335,6 +335,11 @@
             </intent-filter>
         </service>
 
+        <service
+            android:name=".carbridge.CarBtEventService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
         <!-- Standalone Bluetooth-Disconnect Auto-Sentry / ParkGate trigger (works without Digital Key / BLE service). -->
         <receiver
             android:name=".btautosentry.BtAutoSentryReceiver"

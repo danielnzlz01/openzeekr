@@ -36,9 +36,15 @@ object Logx {
      *  tester's log spans a real walk-away/pocket/return cycle. Shared as a file (see LogShare), which
      *  has no size cap; an encrypted 5000-line log is ~1 MB. */
     private const val MAX = 5000
+    private const val MAX_OPS = 250
 
     private val _lines = MutableStateFlow<List<String>>(emptyList())
     val lines: StateFlow<List<String>> = _lines.asStateFlow()
+
+    /** Lightweight secret-free operational ring buffer (BT bridge, park photos, automations, W/E)
+     *  retained for Dev Bridge debug bundles even when verbose HTTP/BLE logging is OFF. */
+    private val opsLock = Any()
+    private val opsRing = ArrayDeque<String>(MAX_OPS)
 
     private val clock = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
@@ -48,6 +54,11 @@ object Logx {
     /** Areas that belong to the BLE-logging category (gated by [bleOn]) - the DK/BLE session,
      *  proximity, and control dispatch ("ctl": BLE-first lock/unlock, so it reads next to prox/lock). */
     private val BLE_TAGS = setOf("ble", "carprox", "dk", "lock", "motion", "provision", "prox", "svc", "ctl")
+    /** Low-volume operational areas safe to keep in [opsRing] (never contain tokens, VINs, or keys). */
+    private val OPS_TAGS = setOf(
+        "carbridge", "carlogs", "sentryntfy", "autosunshade", "btautosentry",
+        "devbridge", "parkeddrain", "valet", "aahacks",
+    )
 
     /** HTTP-category gate, driven by the Settings "HTTP logging" switch; off by default until
      *  config is applied. When OFF, verbose [d] for HTTP areas is suppressed from BOTH logcat and
@@ -73,9 +84,15 @@ object Logx {
     /** Legacy alias for any missed caller - true when either category is on. */
     val isEnabled: Boolean get() = anyOn
 
+    /** Snapshot of the secret-free operational ring buffer for Dev Bridge bundles. */
+    fun opsLinesSnapshot(): List<String> = synchronized(opsLock) { opsRing.toList() }
+
     /** Verbose. Fully gated on the area's category - nothing (not even logcat) unless that
-     *  category is ON. An unknown/general area logs if EITHER category is on. */
+     *  category is ON (except [OPS_TAGS] which also record into the compact [opsRing]). */
     fun d(area: String, msg: String) {
+        if (area in OPS_TAGS) {
+            recordOps('D', area, msg)
+        }
         val on = when {
             area in HTTP_TAGS -> httpOn
             area in BLE_TAGS -> bleOn
@@ -84,22 +101,41 @@ object Logx {
         if (!on) return
         emit('D', area, msg); Log.d(TAG, "[$area] $msg")
     }
-    /** Warning - always to logcat (low-volume, no HTTP bodies); buffered only when a category is ON. */
-    fun w(area: String, msg: String) = emit('W', area, msg).also { Log.w(TAG, "[$area] $msg") }
-    /** Error - always to logcat; buffered only when a category is ON. */
+    /** Warning - always to logcat & [opsRing]; buffered in UI ring when a category is ON. */
+    fun w(area: String, msg: String) {
+        recordOps('W', area, msg)
+        emit('W', area, msg)
+        Log.w(TAG, "[$area] $msg")
+    }
+    /** Error - always to logcat & [opsRing]; buffered in UI ring when a category is ON. */
     fun e(area: String, msg: String, t: Throwable? = null) {
-        emit('E', area, msg + (t?.let { " :: ${it.javaClass.simpleName}: ${it.message}" } ?: ""))
+        val full = msg + (t?.let { " :: ${it.javaClass.simpleName}: ${it.message}" } ?: "")
+        recordOps('E', area, full)
+        emit('E', area, full)
         Log.e(TAG, "[$area] $msg", t)
     }
 
-    fun clear() { _lines.value = emptyList() }
+    fun clear() {
+        _lines.value = emptyList()
+        synchronized(opsLock) { opsRing.clear() }
+    }
 
     /** Full log as a single copy-pasteable string. */
     fun dump(): String = _lines.value.joinToString("\n")
 
+    private fun recordOps(level: Char, area: String, msg: String) {
+        val ts = synchronized(clock) { clock.format(Date()) }
+        val line = "$ts $level/$area  $msg"
+        synchronized(opsLock) {
+            while (opsRing.size >= MAX_OPS) opsRing.removeFirst()
+            opsRing.addLast(line)
+        }
+    }
+
     private fun emit(level: Char, area: String, msg: String) {
         if (!anyOn) return
-        val line = "${clock.format(Date())} $level/$area  $msg"
+        val ts = synchronized(clock) { clock.format(Date()) }
+        val line = "$ts $level/$area  $msg"
         val cur = _lines.value
         _lines.value = (if (cur.size >= MAX) cur.drop(cur.size - MAX + 1) else cur) + line
     }

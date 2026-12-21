@@ -400,10 +400,7 @@ internal fun rememberResolvedLocationContext(
         }
     }
 
-    // Auto-clear parking spot memo once the car starts driving away or moves > 150 m
-    LaunchedEffect(pos?.first, pos?.second, isDriving) {
-        memoStore.clearIfCarMoved(pos?.first, pos?.second, isDriving)
-    }
+    // Park spot memo/photo is persisted locally until replaced by a newer park photo or manual Clear.
 
     var loadingLastDrive by remember { mutableStateOf(false) }
     val fitTrailToken by trailStore.fitTrailToken.collectAsState()
@@ -599,16 +596,29 @@ internal fun rememberResolvedLocationContext(
                 fetching4Cam = true
                 snackbar(ctx.getString(R.string.location_memo_4cam_loading))
                 scope.launch {
-                    val res = withContext(Dispatchers.IO) {
-                        CarBtBridgeClient.resetFailureCooldown()
-                        CarBtBridgeClient.requestParkSpotPhoto(ctx, ntfyCfg.topic, force = true)
+                    val (res, source) = withContext(Dispatchers.IO) {
+                        val btActive = CarBtBridgeClient.isCarBtLinkActive(ctx)
+                        val btRes = if (btActive) {
+                            CarBtBridgeClient.resetFailureCooldown()
+                            CarBtBridgeClient.requestParkSpotPhoto(ctx, ntfyCfg.topic, force = false)
+                        } else null
+                        if (btRes != null) {
+                            btRes to "car_4cam_bt"
+                        } else {
+                            val ntfyRes = com.openzeekr.app.sentryntfy.SentryNtfyClient.requestParkSpotPhoto(
+                                serverUrl = ntfyCfg.serverUrl,
+                                topic = ntfyCfg.topic,
+                                force = false,
+                            )
+                            ntfyRes to "car_4cam_ntfy"
+                        }
                     }
                     fetching4Cam = false
                     if (res != null) {
                         val saved = withContext(Dispatchers.IO) {
                             memoStore.savePhotoBytes(
                                 jpegBytes = res.jpegBytes,
-                                source = "car_4cam_bt",
+                                source = source,
                                 lat = res.lat ?: pos?.first,
                                 lng = res.lon ?: pos?.second,
                                 capturedAtMs = if (res.capturedAtSec > 0L) res.capturedAtSec * 1000L else System.currentTimeMillis(),
@@ -616,7 +626,11 @@ internal fun rememberResolvedLocationContext(
                         }
                         snackbar(
                             ctx.getString(
-                                if (saved) R.string.location_memo_4cam_ok_bt else R.string.location_memo_4cam_err,
+                                when {
+                                    !saved -> R.string.location_memo_4cam_err
+                                    source == "car_4cam_bt" -> R.string.location_memo_4cam_ok_bt
+                                    else -> R.string.location_memo_4cam_ok_ntfy
+                                },
                             ),
                         )
                     } else {

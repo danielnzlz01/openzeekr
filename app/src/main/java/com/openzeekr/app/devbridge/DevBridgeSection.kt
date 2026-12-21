@@ -175,7 +175,12 @@ fun DevBridgeSection(
                                 appendLine("Uploaded: ${up.repoPath} (${up.sizeKb} KB)")
                                 appendLine("Car diag_state: ${if (up.includedCarState) "included" else "car unreachable"}")
                                 if (includeFullCarDiagBt) {
-                                    appendLine("Full Car JSON (BT): ${if (up.includedCarDiagJson) "included" else "skipped/offline"}")
+                                    val diagStatus = when {
+                                        up.includedCarDiagJson -> "included"
+                                        up.carDiagBtError.isNotBlank() -> "failed (${up.carDiagBtError})"
+                                        else -> "skipped/offline"
+                                    }
+                                    appendLine("Full Car JSON (BT): $diagStatus")
                                 }
                                 append("Tell Antigravity: \"check latest bundle\"")
                             }

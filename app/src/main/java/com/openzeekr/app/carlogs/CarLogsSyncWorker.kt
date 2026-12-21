@@ -43,8 +43,42 @@ class CarLogsSyncWorker(
         return when (mode) {
             MODE_BT_AUTO -> runBtAutoSync(attempt)
             MODE_BT_EXIT -> runBtExitSync()
+            MODE_BT_PARK_PHOTO -> runBtParkPhotoPull()
             else -> runPostDriveSync()
         }
+    }
+
+    private suspend fun runBtParkPhotoPull(): Result {
+        val ntfy = SentryNtfyStore.get(applicationContext).current()
+        if (!ntfy.isConfigured) return Result.success()
+        if (!CarBtBridgeClient.isCarBtLinkActive(applicationContext)) {
+            Logx.d("carlogs", "BT park photo pull skipped: Classic BT ACL not connected")
+            return Result.success()
+        }
+        CarBtBridgeClient.resetFailureCooldown()
+        val parkPhoto = runCatching {
+            CarBtBridgeClient.requestParkSpotPhoto(applicationContext, ntfy.topic, force = false)
+        }.getOrNull()
+        val saved = if (parkPhoto != null) {
+            val live = CarBridgeStore.get(applicationContext).currentLiveStatus()
+            com.openzeekr.app.ui.ParkingSpotMemoStore.get(applicationContext).savePhotoBytes(
+                jpegBytes = parkPhoto.jpegBytes,
+                source = "car_4cam_bt",
+                lat = parkPhoto.lat ?: live?.lat,
+                lng = parkPhoto.lon ?: live?.lon,
+                capturedAtMs = if (parkPhoto.capturedAtSec > 0L) parkPhoto.capturedAtSec * 1000L else System.currentTimeMillis(),
+            )
+        } else {
+            false
+        }
+        if (saved) {
+            runCatching { refreshBtTelemetryOnce(applicationContext, ntfy.topic) }
+        }
+        Logx.d(
+            "carlogs",
+            "BT park photo pull done: saved=$saved bytes=${parkPhoto?.jpegBytes?.size ?: 0}",
+        )
+        return Result.success()
     }
 
     private suspend fun runBtAutoSync(attempt: Int): Result {
@@ -78,12 +112,23 @@ class CarLogsSyncWorker(
         if (CarBridgeStore.get(applicationContext).current().syncRequested) {
             CarBridgeSyncWorker.syncNow(applicationContext, force = false)
         }
-        val parkPhoto = runCatching {
-            CarBtBridgeClient.requestParkSpotPhoto(applicationContext, ntfy.topic, force = false)
-        }.getOrNull()
-        val parkPhotoSaved = if (parkPhoto != null) {
+        val memoStore = com.openzeekr.app.ui.ParkingSpotMemoStore.get(applicationContext)
+        val existingMemo = memoStore.current()
+        val alreadyFreshBt = existingMemo.hasPhoto &&
+            existingMemo.photoSource == "car_4cam_bt" &&
+            (System.currentTimeMillis() - existingMemo.savedAtMs) in 0L..90_000L
+        val parkPhoto = if (alreadyFreshBt) {
+            null
+        } else {
+            runCatching {
+                CarBtBridgeClient.requestParkSpotPhoto(applicationContext, ntfy.topic, force = false)
+            }.getOrNull()
+        }
+        val parkPhotoSaved = if (alreadyFreshBt) {
+            true
+        } else if (parkPhoto != null) {
             val live = CarBridgeStore.get(applicationContext).currentLiveStatus()
-            com.openzeekr.app.ui.ParkingSpotMemoStore.get(applicationContext).savePhotoBytes(
+            memoStore.savePhotoBytes(
                 jpegBytes = parkPhoto.jpegBytes,
                 source = "car_4cam_bt",
                 lat = parkPhoto.lat ?: live?.lat,
@@ -168,23 +213,29 @@ class CarLogsSyncWorker(
     companion object {
         private const val WORK_BT_AUTO = "oz_car_logs_bt_autosync"
         private const val WORK_BT_EXIT = "oz_car_logs_bt_exit_sync"
+        private const val WORK_BT_PARK_PHOTO = "oz_car_logs_bt_park_photo"
         private const val WORK_POST_DRIVE = "oz_car_logs_post_drive"
         private const val KEY_MODE = "mode"
         private const val KEY_BT_ONLY = "bt_only"
         private const val KEY_ATTEMPT = "attempt"
         private const val MODE_BT_AUTO = "bt_auto"
         private const val MODE_BT_EXIT = "bt_exit"
+        private const val MODE_BT_PARK_PHOTO = "bt_park_photo"
         private const val MODE_POST_DRIVE = "post_drive"
         private const val BT_INITIAL_DELAY_SEC = 8L
         private const val BT_RETRY_DELAY_SEC = 35L
         private const val BT_EXIT_DELAY_SEC = 2L
         private const val BT_EXIT_DEBOUNCE_MS = 20_000L
+        private const val BT_PARK_PHOTO_DEBOUNCE_MS = 5_000L
         private const val POST_DRIVE_DELAY_SEC = 15L
         private const val POST_DRIVE_LIVE_PING_MS = 7_000L
         internal const val RECENT_PARK_SNAP_WINDOW_MS = 180_000L
 
         @Volatile
         private var lastBtExitEnqueuedAtMs: Long = 0L
+
+        @Volatile
+        private var lastBtParkPhotoEnqueuedAtMs: Long = 0L
 
         internal fun shouldScheduleBtRetry(btOnly: Boolean, attempt: Int, ok: Boolean): Boolean =
             btOnly && !ok && attempt == 0
@@ -215,6 +266,30 @@ class CarLogsSyncWorker(
                 .build()
             WorkManager.getInstance(appCtx)
                 .enqueueUniqueWork(WORK_BT_AUTO, ExistingWorkPolicy.REPLACE, req)
+        }
+
+        /**
+         * Immediate zero-delay BT pull triggered when the car signals `park_photo_ready` over
+         * AA/HUD or the Classic BT event channel right after `D -> P` capture finishes.
+         */
+        fun enqueueBtParkPhotoPull(context: Context) {
+            val appCtx = context.applicationContext
+            if (!SentryNtfyStore.get(appCtx).current().isConfigured) return
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastBtParkPhotoEnqueuedAtMs < BT_PARK_PHOTO_DEBOUNCE_MS) return
+            lastBtParkPhotoEnqueuedAtMs = nowMs
+            val req = OneTimeWorkRequestBuilder<CarLogsSyncWorker>()
+                .setInputData(
+                    androidx.work.workDataOf(
+                        KEY_MODE to MODE_BT_PARK_PHOTO,
+                        KEY_BT_ONLY to true,
+                        KEY_ATTEMPT to 0,
+                    ),
+                )
+                .build()
+            WorkManager.getInstance(appCtx)
+                .enqueueUniqueWork(WORK_BT_PARK_PHOTO, ExistingWorkPolicy.REPLACE, req)
+            Logx.d("carlogs", "Queued immediate BT HIGH park photo pull")
         }
 
         /**

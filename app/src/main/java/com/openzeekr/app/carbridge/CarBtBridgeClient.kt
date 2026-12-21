@@ -57,10 +57,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 object CarBtBridgeClient {
 
     val BRIDGE_UUID: UUID = UUID.fromString("9f4c2a10-7b3e-4d5a-9c81-3e2f1a0b5c7d")
+    val EVENT_STREAM_UUID: UUID = UUID.fromString("9f4c2a10-7b3e-4d5a-9c81-3e2f1a0b5c7e")
 
     const val MAX_JSON_BYTES = 64 * 1024
     const val MAX_REQ_BIN_BYTES = 512 * 1024
     const val MAX_RESP_BIN_BYTES = 4 * 1024 * 1024
+    const val PACED_CHUNK_BYTES = 4 * 1024
+    const val PACED_ACK_BYTE = 0x06
 
     private const val WRITE_CHUNK_BYTES = 16 * 1024
     private const val AUTH_SALT = "oz-bt-v1:"
@@ -133,8 +136,8 @@ object CarBtBridgeClient {
         return sb.toString()
     }
 
-    /** Injects `"auth"` into a command JSON object string without altering existing fields. */
-    internal fun injectAuth(commandJson: String, authToken: String): String? {
+    /** Injects `"auth"` (and optional `"paced": true` + `"pacedChunkBytes"`) into a command JSON object string. */
+    internal fun injectAuth(commandJson: String, authToken: String, paced: Boolean = false): String? {
         if (authToken.length != AUTH_HEX_LEN) return null
         val obj = runCatching { json.parseToJsonElement(commandJson).jsonObject }.getOrNull() ?: return null
         val merged = buildJsonObject {
@@ -142,6 +145,10 @@ object CarBtBridgeClient {
                 put(k, v)
             }
             put("auth", authToken)
+            if (paced) {
+                put("paced", true)
+                put("pacedChunkBytes", PACED_CHUNK_BYTES)
+            }
         }
         return merged.toString()
     }
@@ -172,21 +179,95 @@ object CarBtBridgeClient {
 
     internal fun readFrame(input: InputStream, maxBinaryBytes: Int = MAX_RESP_BIN_BYTES): Frame {
         val dis = DataInputStream(BufferedInputStream(input, WRITE_CHUNK_BYTES))
-        val jsonLen = dis.readInt()
+        val jsonLen = try {
+            dis.readInt()
+        } catch (e: IOException) {
+            throw IOException("at jsonLen: ${e.message ?: e.javaClass.simpleName}", e)
+        }
         if (jsonLen <= 0 || jsonLen > MAX_JSON_BYTES) {
             throw IOException("Invalid JSON reply length: $jsonLen")
         }
         val jsonBytes = ByteArray(jsonLen)
-        dis.readFully(jsonBytes)
-        val binLen = dis.readInt()
+        readExact(dis, jsonBytes, "jsonBody")
+        val binLen = try {
+            dis.readInt()
+        } catch (e: IOException) {
+            throw IOException("at binLen (json=$jsonLen): ${e.message ?: e.javaClass.simpleName}", e)
+        }
         if (binLen < 0 || binLen > maxBinaryBytes) {
             throw IOException("Invalid binary reply length: $binLen")
         }
         val binBytes = ByteArray(binLen)
         if (binLen > 0) {
-            dis.readFully(binBytes)
+            readExact(dis, binBytes, "binBody")
         }
         return Frame(String(jsonBytes, Charsets.UTF_8), binBytes)
+    }
+
+    /**
+     * In-socket paced binary frame reader paired with `CarBtBridgeServer.writeFramePaced`:
+     * reads the binary body in 8 KB slices and writes a 1-byte `0x06` ACK after each slice when
+     * `binLen > PACED_CHUNK_BYTES` so SA8295 RFCOMM buffers never stall while staying on 1 socket.
+     */
+    internal fun readFramePaced(
+        input: InputStream,
+        output: OutputStream,
+        maxBinaryBytes: Int = MAX_RESP_BIN_BYTES,
+    ): Frame {
+        val dis = DataInputStream(BufferedInputStream(input, PACED_CHUNK_BYTES))
+        val jsonLen = try {
+            dis.readInt()
+        } catch (e: IOException) {
+            throw IOException("at jsonLen: ${e.message ?: e.javaClass.simpleName}", e)
+        }
+        if (jsonLen <= 0 || jsonLen > MAX_JSON_BYTES) {
+            throw IOException("Invalid JSON reply length: $jsonLen")
+        }
+        val jsonBytes = ByteArray(jsonLen)
+        readExact(dis, jsonBytes, "jsonBody")
+        val binLen = try {
+            dis.readInt()
+        } catch (e: IOException) {
+            throw IOException("at binLen (json=$jsonLen): ${e.message ?: e.javaClass.simpleName}", e)
+        }
+        if (binLen < 0 || binLen > maxBinaryBytes) {
+            throw IOException("Invalid binary reply length: $binLen")
+        }
+        val binBytes = ByteArray(binLen)
+        if (binLen > 0) {
+            if (binLen <= PACED_CHUNK_BYTES) {
+                readExact(dis, binBytes, "binBody")
+            } else {
+                var pos = 0
+                while (pos < binLen) {
+                    val step = minOf(PACED_CHUNK_BYTES, binLen - pos)
+                    readExactRange(dis, binBytes, pos, step, "pacedBin")
+                    pos += step
+                    output.write(PACED_ACK_BYTE)
+                    output.flush()
+                }
+            }
+        }
+        return Frame(String(jsonBytes, Charsets.UTF_8), binBytes)
+    }
+
+    private fun readExact(input: InputStream, dest: ByteArray, stage: String) {
+        readExactRange(input, dest, 0, dest.size, stage)
+    }
+
+    private fun readExactRange(input: InputStream, dest: ByteArray, off: Int, len: Int, stage: String) {
+        var got = 0
+        while (got < len) {
+            val n = try {
+                input.read(dest, off + got, len - got)
+            } catch (e: IOException) {
+                throw IOException("at $stage ${off + got}/${dest.size}: ${e.message ?: e.javaClass.simpleName}", e)
+            }
+            if (n < 0) {
+                throw IOException("at $stage ${off + got}/${dest.size}: EOF")
+            }
+            got += n
+        }
     }
 
     /**
@@ -252,7 +333,7 @@ object CarBtBridgeClient {
     fun isCarBtLinkActive(context: Context): Boolean = findConnectedCarDevice(context) != null
 
     @SuppressLint("MissingPermission")
-    private fun findConnectedCarDevice(context: Context): BluetoothDevice? {
+    internal fun findConnectedCarDevice(context: Context): BluetoothDevice? {
         if (!BtAutoSentryStore.hasBluetoothConnectPermission(context)) return null
         val btStore = BtAutoSentryStore.get(context)
         val btCfg = btStore.current()
@@ -290,6 +371,7 @@ object CarBtBridgeClient {
         commandJson: String,
         binaryPayload: ByteArray = ByteArray(0),
         readTimeoutMs: Long = 12_000L,
+        paced: Boolean = false,
     ): BtReply? = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         if (lastConnectFailureAtMs > 0L && (now - lastConnectFailureAtMs) < CONNECT_FAILURE_COOLDOWN_MS) {
@@ -301,7 +383,7 @@ object CarBtBridgeClient {
             lastErrorSummary = "Invalid ntfy topic"
             return@withContext null
         }
-        val signedJson = injectAuth(commandJson, auth) ?: return@withContext null
+        val signedJson = injectAuth(commandJson, auth, paced = paced) ?: return@withContext null
         val device = findConnectedCarDevice(context)
         if (device == null) {
             lastErrorSummary = "Car Bluetooth not connected"
@@ -346,7 +428,11 @@ object CarBtBridgeClient {
                 closeTarget = { runCatching { s.close() } },
             ) {
                 writeFrame(s.outputStream, signedJson, binaryPayload)
-                readFrame(s.inputStream, MAX_RESP_BIN_BYTES)
+                if (paced) {
+                    readFramePaced(s.inputStream, s.outputStream, MAX_RESP_BIN_BYTES)
+                } else {
+                    readFrame(s.inputStream, MAX_RESP_BIN_BYTES)
+                }
             }
             if (replyFrame == null) {
                 runCatching { s.close() }
@@ -367,12 +453,21 @@ object CarBtBridgeClient {
             runCatching { socket?.close() }
             throw ce
         } catch (t: Throwable) {
+            val msg = t.message?.take(120)?.trim().orEmpty()
             if (connectPhase) {
                 lastConnectFailureAtMs = System.currentTimeMillis()
-                lastErrorSummary = "BT connect failed (${t.javaClass.simpleName})"
+                lastErrorSummary = if (msg.isNotEmpty()) {
+                    "BT connect failed (${t.javaClass.simpleName}: $msg)"
+                } else {
+                    "BT connect failed (${t.javaClass.simpleName})"
+                }
             } else {
                 // Do NOT trip the global connect cooldown on a mid-transfer read/EOF error
-                lastErrorSummary = "BT transfer interrupted (${t.javaClass.simpleName})"
+                lastErrorSummary = if (msg.isNotEmpty()) {
+                    "BT transfer interrupted ($msg)"
+                } else {
+                    "BT transfer interrupted (${t.javaClass.simpleName})"
+                }
             }
             Logx.d("carbridge", "BT RFCOMM error [$lastErrorSummary]")
             null
@@ -440,7 +535,7 @@ object CarBtBridgeClient {
             if (eventTimeSec != null && eventTimeSec > 0L) put("eventTimeSec", eventTimeSec)
             if (!eventId.isNullOrBlank()) put("eventId", eventId)
         }.toString()
-        return sendCommand(context, topic, payload, readTimeoutMs = 28_000L)
+        return sendCommand(context, topic, payload, readTimeoutMs = 28_000L, paced = true)
     }
 
     /** Local-first `cmd: "sunshade"` over Bluetooth RFCOMM. */
@@ -707,7 +802,7 @@ object CarBtBridgeClient {
     ): List<SentryNtfyClient.UsbPhotoEntry>? =
         requestUsbPhotoListDetailed(context, topic, limit, reqId, nowSec)?.files
 
-    /** Local-first `cmd: "usb_photo"` binary JPEG fetch over Bluetooth RFCOMM. */
+    /** Local-first `cmd: "usb_photo"` binary JPEG fetch over Bluetooth RFCOMM (with 1 fast retry). */
     suspend fun fetchUsbPhotoBytes(
         context: Context,
         topic: String,
@@ -717,17 +812,30 @@ object CarBtBridgeClient {
         reqId: String = SentryNtfyClient.newRequestId(),
         nowSec: Long = System.currentTimeMillis() / 1000L,
     ): ByteArray? {
-        val payload = buildJsonObject {
-            put("cmd", "usb_photo")
-            put("file", fileName.trim())
-            put("view", view.wire)
-            put("quality", quality.wire)
-            put("reqId", reqId)
-            put("ts", nowSec)
-        }.toString()
-        val reply = sendCommand(context, topic, payload, readTimeoutMs = 28_000L) ?: return null
-        if (!reply.ok || !isValidJpegOrPng(reply.binary)) return null
-        return reply.binary
+        for (attempt in 0..1) {
+            val attemptReqId = if (attempt == 0) reqId else SentryNtfyClient.newRequestId()
+            val payload = buildJsonObject {
+                put("cmd", "usb_photo")
+                put("file", fileName.trim())
+                put("view", view.wire)
+                put("quality", quality.wire)
+                put("reqId", attemptReqId)
+                put("ts", if (attempt == 0) nowSec else System.currentTimeMillis() / 1000L)
+            }.toString()
+            val timeoutMs = if (attempt == 0) 14_000L else 12_000L
+            val reply = sendCommand(context, topic, payload, readTimeoutMs = timeoutMs, paced = true)
+            if (reply != null && reply.ok && isValidJpegOrPng(reply.binary)) {
+                return reply.binary
+            }
+            // Only retry if the car BT ACL is still connected and we didn't fail at RFCOMM connect
+            if (attempt == 0 && lastConnectFailureAtMs == 0L && isCarBtLinkActive(context)) {
+                Logx.d("carbridge", "BT usb_photo attempt #1 interrupted ($lastErrorSummary) -> fast retry (car RAM cache)")
+                kotlinx.coroutines.delay(250L)
+                continue
+            }
+            return null
+        }
+        return null
     }
 
     /** Bluetooth-only `cmd: "usb_video_list"` listing recent MP4 clips from `DCIM/EVCam_Video`. */
@@ -769,7 +877,7 @@ object CarBtBridgeClient {
             put("reqId", reqId)
             put("ts", nowSec)
         }.toString()
-        val reply = sendCommand(context, topic, payload, readTimeoutMs = 26_000L) ?: return null
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 26_000L, paced = true) ?: return null
         if (!reply.ok || !isValidJpegOrPng(reply.binary)) return null
         return reply.binary
     }
@@ -828,7 +936,7 @@ object CarBtBridgeClient {
                         put("reqId", SentryNtfyClient.newRequestId())
                         put("ts", System.currentTimeMillis() / 1000L)
                     }.toString()
-                    val reply = sendCommand(context, topic, payload, readTimeoutMs = 20_000L) ?: return@withContext false
+                    val reply = sendCommand(context, topic, payload, readTimeoutMs = 24_000L, paced = true) ?: return@withContext false
                     if (!reply.ok || reply.binary.isEmpty()) return@withContext false
                     val meta = SentryNtfyClient.parseUsbVideoChunkJson(reply.message) ?: return@withContext false
                     if (meta.offset != offset) return@withContext false
@@ -949,14 +1057,75 @@ object CarBtBridgeClient {
         val jsonBytes: ByteArray,
     )
 
+    private const val DIAG_CHUNK_BYTES = 8 * 1024
+
     internal fun buildDiagJsonCommand(
         reqId: String = SentryNtfyClient.newRequestId(),
         nowSec: Long = System.currentTimeMillis() / 1000L,
+        offset: Int? = null,
+        chunkBytes: Int? = null,
+        reuseStaged: Boolean = false,
     ): String = buildJsonObject {
         put("cmd", "diag_json")
         put("reqId", reqId)
+        put("gzip", true)
+        if (offset != null && offset >= 0) put("offset", offset)
+        if (chunkBytes != null && chunkBytes > 0) put("chunkBytes", chunkBytes)
+        if (reuseStaged) put("reuseStaged", true)
         put("ts", nowSec)
     }.toString()
+
+    internal data class DiagChunkMeta(
+        val fileName: String,
+        val totalBytes: Int,
+        val offset: Int,
+        val chunkLen: Int,
+        val gzip: Boolean,
+    )
+
+    internal fun parseDiagChunkMeta(reply: BtReply): DiagChunkMeta? {
+        if (!reply.ok || !reply.tags.split(',').any { it.trim().equals("chunk", ignoreCase = true) }) {
+            return null
+        }
+        val obj = runCatching { json.parseToJsonElement(reply.message).jsonObject }.getOrNull() ?: return null
+        val totalBytes = (obj["totalBytes"] as? JsonPrimitive)?.longOrNull?.toInt() ?: return null
+        val offset = (obj["offset"] as? JsonPrimitive)?.longOrNull?.toInt() ?: return null
+        val chunkLen = (obj["chunkLen"] as? JsonPrimitive)?.longOrNull?.toInt() ?: reply.binary.size
+        val fileName = (obj["fileName"] as? JsonPrimitive)?.contentOrNull.orEmpty().ifBlank { reply.title }
+        val gzip = (obj["gzip"] as? JsonPrimitive)?.booleanOrNull ?: false
+        if (totalBytes <= 0 || totalBytes > MAX_RESP_BIN_BYTES || offset < 0 || chunkLen < 0) return null
+        return DiagChunkMeta(
+            fileName = fileName,
+            totalBytes = totalBytes,
+            offset = offset,
+            chunkLen = chunkLen,
+            gzip = gzip,
+        )
+    }
+
+    internal fun gunzipIfNeeded(
+        bytes: ByteArray,
+        maxDecompressedBytes: Int = 8 * 1024 * 1024,
+    ): ByteArray? {
+        if (bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()) {
+            return runCatching {
+                val out = java.io.ByteArrayOutputStream(minOf(maxDecompressedBytes, bytes.size * 6))
+                java.util.zip.GZIPInputStream(java.io.ByteArrayInputStream(bytes)).use { gis ->
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = gis.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxDecompressedBytes) return null
+                        out.write(buf, 0, n)
+                    }
+                }
+                out.toByteArray()
+            }.getOrNull()
+        }
+        return bytes
+    }
 
     internal fun sanitizeDiagFileName(raw: String, fallbackStamp: String): String {
         val base = raw.trim().substringAfterLast('/').substringAfterLast('\\')
@@ -974,7 +1143,9 @@ object CarBtBridgeClient {
             .format(java.util.Date()),
     ): CarDiagnosticsResult? {
         if (!reply.ok || reply.binary.isEmpty() || reply.binary.size > MAX_RESP_BIN_BYTES) return null
-        val preview = String(reply.binary, 0, minOf(reply.binary.size, 64), Charsets.UTF_8).trimStart()
+        val decodedBytes = gunzipIfNeeded(reply.binary) ?: return null
+        if (decodedBytes.isEmpty()) return null
+        val preview = String(decodedBytes, 0, minOf(decodedBytes.size, 64), Charsets.UTF_8).trimStart()
         if (!preview.startsWith("{")) return null
         val candidateName = when {
             reply.title.trim().endsWith(".json", ignoreCase = true) -> reply.title
@@ -982,12 +1153,13 @@ object CarBtBridgeClient {
             else -> reply.title.ifBlank { reply.message }
         }
         val name = sanitizeDiagFileName(candidateName, fallbackStamp)
-        return CarDiagnosticsResult(fileName = name, jsonBytes = reply.binary)
+        return CarDiagnosticsResult(fileName = name, jsonBytes = decodedBytes)
     }
 
     /**
      * Fetches the full English diagnostics `.json` from `zeekr-shortcut-car` over encrypted Classic
-     * Bluetooth RFCOMM only (never uploaded to `ntfy`).
+     * Bluetooth RFCOMM only (never uploaded to `ntfy`), using single-socket 4 KB paced streaming
+     * with 1 automatic fast retry reusing the car's staged gzipped buffer.
      */
     suspend fun requestDiagnosticsJson(
         context: Context,
@@ -995,9 +1167,80 @@ object CarBtBridgeClient {
         reqId: String = SentryNtfyClient.newRequestId(),
         nowSec: Long = System.currentTimeMillis() / 1000L,
     ): CarDiagnosticsResult? {
-        val payload = buildDiagJsonCommand(reqId, nowSec)
-        val reply = sendCommand(context, topic, payload, readTimeoutMs = 35_000L) ?: return null
-        return parseDiagJsonReply(reply)
+        var firstReply: BtReply? = null
+        for (attempt in 0..1) {
+            val payload = buildDiagJsonCommand(
+                reqId = if (attempt == 0) "${reqId}_p0" else "${reqId}_p1",
+                nowSec = if (attempt == 0) nowSec else System.currentTimeMillis() / 1000L,
+                reuseStaged = attempt > 0,
+            )
+            val reply = sendCommand(context, topic, payload, readTimeoutMs = 30_000L, paced = true)
+            if (reply != null && reply.ok && reply.binary.isNotEmpty()) {
+                firstReply = reply
+                break
+            }
+            if (attempt == 0 && lastConnectFailureAtMs == 0L && isCarBtLinkActive(context)) {
+                Logx.d("carbridge", "BT diag_json attempt #1 interrupted ($lastErrorSummary) -> fast retry (reusing staged gzip)")
+                kotlinx.coroutines.delay(250L)
+                continue
+            }
+            return null
+        }
+        val reply = firstReply ?: return null
+        val firstMeta = parseDiagChunkMeta(reply)
+        if (firstMeta == null) {
+            val parsed = parseDiagJsonReply(reply)
+            if (parsed == null && reply.ok && lastErrorSummary.isBlank()) {
+                lastErrorSummary = "Invalid/corrupt diagnostics payload (${reply.binary.size} B)"
+            }
+            return parsed
+        }
+
+        // Legacy chunked fallback path if car returned chunked metadata
+        val totalBytes = firstMeta.totalBytes
+        val out = java.io.ByteArrayOutputStream(totalBytes)
+        if (reply.binary.isNotEmpty()) {
+            out.write(reply.binary)
+        }
+        var offset = out.size()
+        var chunkIdx = 1
+        while (offset < totalBytes && chunkIdx <= 512) {
+            currentCoroutineContext().ensureActive()
+            var chunkReply: BtReply? = null
+            for (attempt in 0..1) {
+                val cmd = buildDiagJsonCommand(
+                    reqId = "${reqId}_c${chunkIdx}_a$attempt",
+                    nowSec = System.currentTimeMillis() / 1000L,
+                    offset = offset,
+                    chunkBytes = DIAG_CHUNK_BYTES,
+                )
+                val r = sendCommand(context, topic, cmd, readTimeoutMs = 15_000L, paced = true)
+                if (r != null && r.ok && r.binary.isNotEmpty()) {
+                    chunkReply = r
+                    break
+                }
+            }
+            val got = chunkReply ?: return null
+            out.write(got.binary)
+            offset = out.size()
+            chunkIdx++
+        }
+
+        val assembled = out.toByteArray()
+        if (assembled.size < totalBytes) {
+            lastErrorSummary = "Incomplete diagnostics transfer (${assembled.size}/$totalBytes B)"
+            return null
+        }
+        val syntheticReply = reply.copy(
+            title = firstMeta.fileName,
+            message = firstMeta.fileName,
+            binary = assembled,
+        )
+        val parsed = parseDiagJsonReply(syntheticReply)
+        if (parsed == null && lastErrorSummary.isBlank()) {
+            lastErrorSummary = "Failed to decode assembled diagnostics (${assembled.size} B)"
+        }
+        return parsed
     }
 
     data class ParkSpotPhotoResult(
@@ -1047,7 +1290,7 @@ object CarBtBridgeClient {
         nowSec: Long = System.currentTimeMillis() / 1000L,
     ): ParkSpotPhotoResult? {
         val payload = buildParkPhotoCommand(reqId, force, nowSec)
-        val reply = sendCommand(context, topic, payload, readTimeoutMs = 28_000L) ?: return null
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 30_000L, paced = true) ?: return null
         return parseParkPhotoReply(reply)
     }
 }

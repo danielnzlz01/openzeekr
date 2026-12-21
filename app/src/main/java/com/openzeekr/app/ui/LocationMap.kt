@@ -893,10 +893,15 @@ internal fun ParkingSpotMemoDrawer(
     var noteDraft by remember(memo.note) { mutableStateOf(memo.note) }
     var expandPhoto by remember { mutableStateOf(false) }
 
-    val photoBitmap = remember(memo.photoPath, memo.photoVersion) {
-        if (memo.hasPhoto) {
-            runCatching { BitmapFactory.decodeFile(memo.photoPath)?.asImageBitmap() }.getOrNull()
-        } else null
+    var photoBitmap by remember(memo.photoPath, memo.photoVersion) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(memo.photoPath, memo.photoVersion) {
+        photoBitmap = if (memo.hasPhoto) {
+            withContext(Dispatchers.Default) {
+                decodeDownsampledImageBitmap(memo.photoPath, maxDimPx = 1024)
+            }
+        } else {
+            null
+        }
     }
 
     val summary = when {
@@ -912,7 +917,7 @@ internal fun ParkingSpotMemoDrawer(
         defaultExpanded = !memo.isEmpty,
         summaryColor = if (!memo.isEmpty) Brand.accent else Brand.muted,
     ) {
-        if (photoBitmap != null) {
+        if (memo.hasPhoto) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -920,15 +925,19 @@ internal fun ParkingSpotMemoDrawer(
                     .clip(RoundedCornerShape(14.dp))
                     .background(Brand.surface2)
                     .clickable { expandPhoto = true },
+                contentAlignment = Alignment.Center,
             ) {
-                Image(
-                    bitmap = photoBitmap,
-                    contentDescription = stringResource(R.string.location_memo_title),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize(),
-                )
+                if (photoBitmap != null) {
+                    Image(
+                        bitmap = photoBitmap!!,
+                        contentDescription = stringResource(R.string.location_memo_title),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
                 val srcLabel = when (memo.photoSource) {
                     "car_4cam_bt" -> stringResource(R.string.location_memo_photo_src_bt)
+                    "car_4cam_ntfy" -> stringResource(R.string.location_memo_photo_src_ntfy)
                     "phone_camera" -> stringResource(R.string.location_memo_photo_src_phone)
                     else -> stringResource(R.string.location_memo_tap_expand)
                 }
@@ -944,6 +953,10 @@ internal fun ParkingSpotMemoDrawer(
                 }
             }
         }
+
+        val fetchParkBtnLabel = stringResource(
+            if (memo.hasPhoto) R.string.location_memo_btn_4cam_refresh else R.string.location_memo_btn_4cam,
+        )
 
         if (Brand.isStudio) {
             StudioTextField(
@@ -972,7 +985,7 @@ internal fun ParkingSpotMemoDrawer(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StudioButton(
-                    text = stringResource(R.string.location_memo_btn_4cam),
+                    text = fetchParkBtnLabel,
                     modifier = Modifier.weight(1f),
                     style = StudioButtonStyle.Tonal,
                     icon = Icons.Filled.PhotoCamera,
@@ -1000,7 +1013,7 @@ internal fun ParkingSpotMemoDrawer(
                 GhostButton(stringResource(R.string.car_logs_save_btn), Modifier.weight(1f), tint = Brand.accent, enabled = noteDraft.isNotBlank()) {
                     onSaveNote(noteDraft)
                 }
-                GhostButton(stringResource(R.string.location_memo_btn_4cam), Modifier.weight(1f), enabled = !fetching4Cam) {
+                GhostButton(fetchParkBtnLabel, Modifier.weight(1f), enabled = !fetching4Cam) {
                     onFetch4CamPhoto()
                 }
                 GhostButton(stringResource(R.string.location_memo_btn_phone_cam), Modifier.weight(1f)) {
@@ -1016,26 +1029,12 @@ internal fun ParkingSpotMemoDrawer(
         }
     }
 
-    if (expandPhoto && photoBitmap != null) {
-        AlertDialog(
-            onDismissRequest = { expandPhoto = false },
-            title = { Text(memo.note.ifBlank { stringResource(R.string.location_memo_title) }) },
-            text = {
-                Image(
-                    bitmap = photoBitmap,
-                    contentDescription = stringResource(R.string.location_memo_title),
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp)
-                        .clip(RoundedCornerShape(12.dp)),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { expandPhoto = false }) {
-                    Text(stringResource(R.string.usb_browser_close))
-                }
-            },
+    if (expandPhoto && memo.hasPhoto) {
+        ParkSpotPhotoViewerDialog(
+            memo = memo,
+            refreshing = fetching4Cam,
+            onDismiss = { expandPhoto = false },
+            onRefresh = onFetch4CamPhoto,
         )
     }
 }

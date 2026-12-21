@@ -72,6 +72,7 @@ object DevBridgeManager {
         val sizeKb: Int,
         val includedCarState: Boolean,
         val includedCarDiagJson: Boolean,
+        val carDiagBtError: String = "",
     )
 
     private val SECRET_PATTERNS = listOf(
@@ -262,11 +263,20 @@ object DevBridgeManager {
 
             val ntfyCfg = SentryNtfyStore.get(appCtx).current()
             var fullCarDiagRaw: String? = null
-            if (includeFullCarDiagBt && SentryNtfyStore.isValidTopic(ntfyCfg.topic) && CarBtBridgeClient.isCarBtLinkActive(appCtx)) {
-                CarBtBridgeClient.resetFailureCooldown()
-                val res = CarBtBridgeClient.requestDiagnosticsJson(appCtx, ntfyCfg.topic)
-                if (res != null && res.jsonBytes.isNotEmpty()) {
-                    fullCarDiagRaw = String(res.jsonBytes, Charsets.UTF_8)
+            var carDiagBtError = ""
+            if (includeFullCarDiagBt) {
+                if (!SentryNtfyStore.isValidTopic(ntfyCfg.topic)) {
+                    carDiagBtError = "ntfy topic not configured"
+                } else if (!CarBtBridgeClient.isCarBtLinkActive(appCtx)) {
+                    carDiagBtError = "Car Bluetooth not connected"
+                } else {
+                    CarBtBridgeClient.resetFailureCooldown()
+                    val res = CarBtBridgeClient.requestDiagnosticsJson(appCtx, ntfyCfg.topic)
+                    if (res != null && res.jsonBytes.isNotEmpty()) {
+                        fullCarDiagRaw = String(res.jsonBytes, Charsets.UTF_8)
+                    } else {
+                        carDiagBtError = CarBtBridgeClient.lastErrorDetail().ifBlank { "transfer failed" }
+                    }
                 }
             }
 
@@ -278,7 +288,8 @@ object DevBridgeManager {
             val liveCar = carBridge.currentLiveStatus()
             val secrets = deps.config.current()
             val status = deps.vehicleState.state.value
-            val scrubbedLogs = scrubSensitiveLines(Logx.lines.value, maxLines = 250)
+            val rawLogs = Logx.lines.value.ifEmpty { Logx.opsLinesSnapshot() }
+            val scrubbedLogs = scrubSensitiveLines(rawLogs, maxLines = 250)
 
             val bundleObj = buildJsonObject {
                 put("schema_version", 1)
@@ -351,6 +362,11 @@ object DevBridgeManager {
                     val parsed = runCatching { json.parseToJsonElement(fullCarDiagRaw) }.getOrNull()
                     if (parsed != null) put("car_full_diagnostics", parsed) else put("car_full_diagnostics_raw", fullCarDiagRaw)
                 }
+                val scrubbedAaLogs = scrubSensitiveLines(
+                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.snapshot(),
+                    maxLines = 40,
+                )
+                put("aa_diag_logs_tail", JsonArray(scrubbedAaLogs.map { JsonPrimitive(it) }))
                 put("openzeekr_logs_tail", JsonArray(scrubbedLogs.map { JsonPrimitive(it) }))
             }
 
@@ -393,6 +409,7 @@ object DevBridgeManager {
                 sizeKb = kb,
                 includedCarState = carProbe.rawJson != null,
                 includedCarDiagJson = fullCarDiagRaw != null,
+                carDiagBtError = carDiagBtError,
             )
         }
     }

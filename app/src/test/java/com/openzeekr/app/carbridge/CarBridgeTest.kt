@@ -926,6 +926,7 @@ class CarBridgeTest {
         val obj = Json.parseToJsonElement(cmdJson).jsonObject
         assertEquals("diag_json", obj["cmd"]!!.jsonPrimitive.content)
         assertEquals("dg_9", obj["reqId"]!!.jsonPrimitive.content)
+        assertEquals(true, obj["gzip"]!!.jsonPrimitive.boolean)
         assertEquals(1_750_000_000L, obj["ts"]!!.jsonPrimitive.long)
 
         val payloadBytes = """{"schema_version":3,"text_report":"# Zeekr Diagnostics"}""".toByteArray(Charsets.UTF_8)
@@ -942,6 +943,38 @@ class CarBridgeTest {
         assertNotNull(parsed)
         assertEquals("zeekr_diagnostics_20261216_120000.json", parsed!!.fileName)
         assertEquals(payloadBytes.size, parsed.jsonBytes.size)
+
+        // Gzipped reply decompresses transparently back to full UTF-8 JSON
+        val gzOut = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(gzOut).use { it.write(payloadBytes) }
+        val gzReply = okReply.copy(tags = "car,diag_json,ack,req_dg_9,ok,gzip", binary = gzOut.toByteArray())
+        val parsedGz = CarBtBridgeClient.parseDiagJsonReply(gzReply, fallbackStamp = "20261216_000000")
+        assertNotNull(parsedGz)
+        assertEquals(String(payloadBytes, Charsets.UTF_8), String(parsedGz!!.jsonBytes, Charsets.UTF_8))
+
+        // Chunked diag_json command + chunk metadata parsing
+        val chunkCmd = CarBtBridgeClient.buildDiagJsonCommand(
+            reqId = "dg_c0",
+            nowSec = 1_750_000_000L,
+            offset = 8192,
+            chunkBytes = 8192,
+        )
+        val chunkObj = Json.parseToJsonElement(chunkCmd).jsonObject
+        assertEquals(8192L, chunkObj["offset"]!!.jsonPrimitive.long)
+        assertEquals(8192L, chunkObj["chunkBytes"]!!.jsonPrimitive.long)
+
+        val chunkReply = okReply.copy(
+            tags = "car,diag_json,ack,req_dg_c0,ok,gzip,chunk",
+            message = """{"fileName":"zeekr_diagnostics_20261220.json","totalBytes":65536,"offset":8192,"chunkLen":8192,"gzip":true}""",
+            binary = ByteArray(16),
+        )
+        val meta = CarBtBridgeClient.parseDiagChunkMeta(chunkReply)
+        assertNotNull(meta)
+        assertEquals("zeekr_diagnostics_20261220.json", meta!!.fileName)
+        assertEquals(65536, meta.totalBytes)
+        assertEquals(8192, meta.offset)
+        assertTrue(meta.gzip)
+        assertNull(CarBtBridgeClient.parseDiagChunkMeta(okReply))
 
         // Path traversal or non-json filename falls back safely
         val weirdName = okReply.copy(title = "../../etc/passwd", message = "nope")
