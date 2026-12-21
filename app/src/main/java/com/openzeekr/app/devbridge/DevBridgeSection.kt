@@ -54,7 +54,7 @@ fun DevBridgeSection(
 
     var busyAction by remember { mutableStateOf<String?>(null) }
     var outputText by remember { mutableStateOf("") }
-    var includeFullCarDiagBt by remember { mutableStateOf(false) }
+    var includeFullCarDiagBt by remember { mutableStateOf(true) }
     var showTokenEditor by remember { mutableStateOf(false) }
     var tokenDraft by remember(cfg.githubToken) { mutableStateOf(cfg.githubToken) }
     var repoDraft by remember(cfg.targetRepo) { mutableStateOf(cfg.targetRepo) }
@@ -62,7 +62,7 @@ fun DevBridgeSection(
     val summary = when {
         cfg.lastUploadPath.isNotBlank() -> cfg.lastUploadSummary
         cfg.hasToken -> "Ready (${cfg.targetRepo})"
-        else -> "Dev updater, probes & GitHub logs"
+        else -> "Dev updater & GitHub debug logs"
     }
 
     val content: @Composable () -> Unit = {
@@ -74,7 +74,7 @@ fun DevBridgeSection(
             summaryColor = if (cfg.hasToken) Brand.accent else Brand.muted,
         ) {
             Text(
-                text = "Install rolling dev builds, run dry-run checks, probe car state, or upload a scrubbed debug bundle directly to your private GitHub repo.",
+                text = "Install rolling dev builds or upload a scrubbed debug bundle (phone state, logs, car state & full car diagnostics) directly to your private GitHub repo.",
                 color = Brand.muted,
                 fontSize = 12.sp,
             )
@@ -103,44 +103,7 @@ fun DevBridgeSection(
                 Text(if (busyAction == "dev_update") "Checking Dev Build..." else "Install Latest Dev Build (OpenZeekr)")
             }
 
-            // Dry-Run Sunrise + Live Car Probe row
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        if (busyAction != null) return@OutlinedButton
-                        busyAction = "dry_run"
-                        outputText = "Running dry-run Sunrise check..."
-                        scope.launch {
-                            val res = DevBridgeManager.runDryRunSunriseCheck(ctx, deps)
-                            busyAction = null
-                            outputText = res.summaryText
-                        }
-                    },
-                    enabled = busyAction == null,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(if (busyAction == "dry_run") "Running..." else "Dry-Run Sunrise", maxLines = 1)
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        if (busyAction != null) return@OutlinedButton
-                        busyAction = "probe"
-                        outputText = "Probing car state (BT -> ntfy)..."
-                        scope.launch {
-                            val res = DevBridgeManager.probeCarDiagState(ctx)
-                            busyAction = null
-                            outputText = res.summaryText
-                        }
-                    },
-                    enabled = busyAction == null,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(if (busyAction == "probe") "Probing..." else "Probe Car State", maxLines = 1)
-                }
-            }
-
-            // Optional full car diagnostics JSON via BT checkbox
+            // Optional full car diagnostics JSON via BT checkbox (default ON)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
