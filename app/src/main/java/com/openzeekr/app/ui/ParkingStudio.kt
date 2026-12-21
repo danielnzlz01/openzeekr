@@ -462,7 +462,7 @@ private fun LocationCard(
                 )
             }
 
-            // Row 2: Utility row — Find Car, Watch Spot (Valet Geofence), Share
+            // Row 2: Utility row — Find Car, Share
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StudioButton(
                     stringResource(R.string.location_btn_find_car),
@@ -474,14 +474,6 @@ private fun LocationCard(
                     onClick = onFindCar,
                 )
                 StudioButton(
-                    stringResource(if (s.valetActive) R.string.location_btn_stop_watch else R.string.location_btn_watch_spot),
-                    Modifier.weight(1f),
-                    style = if (s.valetActive) StudioButtonStyle.Danger else StudioButtonStyle.Tonal,
-                    icon = Icons.Filled.Shield,
-                    enabled = known || s.valetActive,
-                    onClick = onToggleWatchSpot,
-                )
-                StudioButton(
                     stringResource(R.string.location_btn_share),
                     Modifier.weight(1f),
                     style = StudioButtonStyle.Outline,
@@ -490,6 +482,22 @@ private fun LocationCard(
                     onClick = onShareLocation,
                 )
             }
+
+            // Valet Mode quick toggle (arms/disarms full Valet Mode + 300 m spot geofence)
+            StudioSwitchRow(
+                title = stringResource(R.string.location_btn_watch_spot),
+                subtitle = stringResource(
+                    if (s.valetActive) R.string.location_valet_sub_on else R.string.location_valet_sub_off,
+                ),
+                icon = Icons.Filled.Shield,
+                checked = s.valetActive,
+                enabled = known || s.valetActive,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (s.valetActive) Brand.accent.copy(alpha = 0.10f) else Brand.surface2)
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                onCheckedChange = { onToggleWatchSpot() },
+            )
 
             // Row 3: Save Zone (when outside Trusted Areas) + Estimate drive from here
             if (s.canSaveAsTrustedArea || onOpenRangeEstimator != null) {

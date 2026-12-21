@@ -3,7 +3,7 @@
     <!-- ===== Nuevas pestañas (Automatizaciones y Registros) ===== -->
     <string name="nav_tab_automations">Automat.</string>
     <string name="nav_tab_trackers">Registros</string>
-    <string name="automations_subtitle">Automatizaciones sincronizadas con el coche, clima y valet</string>
+    <string name="automations_subtitle">Automatizaciones sincronizadas con el coche, clima y cortinilla</string>
     <string name="trackers_subtitle">Consumo estacionado, viajes e historial de carga</string>
 
     <!-- ===== Sincronización confirmada con el coche ===== -->
@@ -457,10 +457,12 @@
     <string name="location_map_last_drive_btn">Último viaje</string>
     <string name="location_map_last_drive_loading">Cargando ruta…</string>
     <string name="location_map_last_drive_empty">No hay ruta reciente en la nube</string>
-    <string name="location_btn_watch_spot">Vigilar lugar</string>
-    <string name="location_btn_stop_watch">Detener vigilancia</string>
-    <string name="location_watch_started_toast">Geocerca Valet activada (300 m)</string>
-    <string name="location_watch_stopped_toast">Vigilancia detenida</string>
+    <string name="location_btn_watch_spot">Modo Valet</string>
+    <string name="location_btn_stop_watch">Fin Valet</string>
+    <string name="location_valet_sub_off">Desactivado · toca para activar geocerca de 300 m y alerta</string>
+    <string name="location_valet_sub_on">Activo · geocerca de 300 m y guardia del coche activos</string>
+    <string name="location_watch_started_toast">Modo Valet activado (geocerca 300 m)</string>
+    <string name="location_watch_stopped_toast">Modo Valet detenido</string>
     <string name="location_memo_title">Nota de estacionamiento</string>
     <string name="location_memo_summary_empty">Guarda nivel/columna o foto 360° de 4 cámaras</string>
     <string name="location_memo_summary_photo_only">Guardada en el teléfono · toca para ampliar o guardar</string>

@@ -3,7 +3,7 @@
     <!-- ===== New Tabs (Automations & Trackers) ===== -->
     <string name="nav_tab_automations">Automations</string>
     <string name="nav_tab_trackers">Trackers</string>
-    <string name="automations_subtitle">Car-synced automations, climate &amp; valet routines</string>
+    <string name="automations_subtitle">Car-synced automations, climate &amp; sunshade routines</string>
     <string name="trackers_subtitle">Battery drain, trips &amp; charging insights</string>
 
     <!-- ===== Car Bridge Confirmed Settings Sync ===== -->
@@ -457,10 +457,12 @@
     <string name="location_map_last_drive_btn">Last drive</string>
     <string name="location_map_last_drive_loading">Loading route…</string>
     <string name="location_map_last_drive_empty">No recent cloud route available</string>
-    <string name="location_btn_watch_spot">Watch Spot</string>
-    <string name="location_btn_stop_watch">Stop Watch</string>
-    <string name="location_watch_started_toast">Valet / spot geofence armed (300 m)</string>
-    <string name="location_watch_stopped_toast">Spot watch stopped</string>
+    <string name="location_btn_watch_spot">Valet Mode</string>
+    <string name="location_btn_stop_watch">End Valet</string>
+    <string name="location_valet_sub_off">Off · tap to arm 300 m geofence &amp; car guard</string>
+    <string name="location_valet_sub_on">Active · 300 m geofence &amp; car guard armed</string>
+    <string name="location_watch_started_toast">Valet Mode armed (300 m geofence)</string>
+    <string name="location_watch_stopped_toast">Valet Mode stopped</string>
     <string name="location_memo_title">Parking spot memo</string>
     <string name="location_memo_summary_empty">Save level/pillar note or 4-cam surround photo</string>
     <string name="location_memo_summary_photo_only">Saved on phone · tap photo to zoom &amp; save</string>

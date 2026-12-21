@@ -45,7 +45,6 @@ import com.openzeekr.app.carbridge.CarBridgeConfig
 import com.openzeekr.app.carbridge.CarBridgeStore
 import com.openzeekr.app.carbridge.CarBridgeSyncWorker
 import com.openzeekr.app.overheat.CabinOverheatSection
-import com.openzeekr.app.parkgate.ValetModeSection
 import com.openzeekr.app.sentryntfy.SentryNtfyStore
 import com.openzeekr.app.ui.theme.Brand
 import java.text.SimpleDateFormat
@@ -58,7 +57,6 @@ import java.util.Locale
  *  - Smart Ready-to-Drive (default Comfort drive mode + persistent Smart Heat/Cool HVAC handoff)
  *  - Auto Sunshade (Sunrise / Sunset + Cloudy daylight)
  *  - Safe-Zone Cabin Overheat Protection
- *  - Manual Valet Mode & ParkGate guard
  */
 @Composable
 fun AutomationsScreen(
@@ -69,8 +67,6 @@ fun AutomationsScreen(
 ) {
     val gridSpacing = if (Brand.isStudio) 12.dp else 16.dp
     val balancedCards: @Composable () -> Unit = {
-        // Independent masonry columns matched by combined height (~1030 dp left vs ~1050 dp right)
-        // so expanding Cabin Overheat or Auto Sunshade never creates a blank gap in the other column.
         com.openzeekr.app.foldable.AdaptiveTwoColumns(
             left = listOf(
                 { SmartReadyToDriveSection(snackbar = snackbar) },
@@ -78,7 +74,6 @@ fun AutomationsScreen(
             ),
             right = listOf(
                 { CabinOverheatSection(deps, snackbar) },
-                { ValetModeSection(deps, snackbar) },
             ),
             spacing = gridSpacing,
         )

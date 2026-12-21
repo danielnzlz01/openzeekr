@@ -189,6 +189,7 @@ fun SecurityScreen(
         ) {
             SentryAutoArmSection(deps)
             com.openzeekr.app.btautosentry.BtAutoSentrySection(deps)
+            com.openzeekr.app.parkgate.ValetModeSection(deps, snackbar)
             if (includeCameraAndDeterrence) {
                 com.openzeekr.app.sentryntfy.SentryNtfySection(deps, snackbar)
                 com.openzeekr.app.carbridge.SentryDeterrenceSection(snackbar)
@@ -205,6 +206,7 @@ fun SecurityScreen(
             // toggle rather than in Settings - it's a security control.
             SentryAutoArmSection(deps)
             com.openzeekr.app.btautosentry.BtAutoSentrySection(deps)
+            com.openzeekr.app.parkgate.ValetModeSection(deps, snackbar)
             if (includeCameraAndDeterrence) {
                 com.openzeekr.app.sentryntfy.SentryNtfySection(deps, snackbar)
                 com.openzeekr.app.carbridge.SentryDeterrenceSection(snackbar)
