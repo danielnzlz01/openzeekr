@@ -114,6 +114,36 @@ object SentryGalleryExporter {
         context: Context,
         maxAgeDays: Int,
         nowMs: Long = System.currentTimeMillis(),
+    ): Int = pruneDcimFolderOlderThanDays(context, "Sentry", maxAgeDays, nowMs)
+
+    /**
+     * Runs [pruneParkingOlderThanDays] at most once per 24 hours according to the unified
+     * [SentryNtfyConfig.autoPruneGalleryDays] setting (default 30 days; 0 = disabled).
+     */
+    fun pruneParkingIfDue(context: Context, nowMs: Long = System.currentTimeMillis()): Int {
+        val appCtx = context.applicationContext
+        val days = SentryNtfyStore.get(appCtx).current().autoPruneGalleryDays
+        if (days <= 0) return 0
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastMs = prefs.getLong(K_LAST_PARK_PRUNE_MS, 0L)
+        if (lastMs > 0L && (nowMs - lastMs) in 0 until PRUNE_INTERVAL_MS) return 0
+        prefs.edit().putLong(K_LAST_PARK_PRUNE_MS, nowMs).apply()
+        return pruneParkingOlderThanDays(appCtx, days, nowMs)
+    }
+
+    /** Deletes expired parking spot photos inside `DCIM/ZeekrParking` older than [maxAgeDays]. */
+    @Synchronized
+    fun pruneParkingOlderThanDays(
+        context: Context,
+        maxAgeDays: Int,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Int = pruneDcimFolderOlderThanDays(context, "ZeekrParking", maxAgeDays, nowMs)
+
+    private fun pruneDcimFolderOlderThanDays(
+        context: Context,
+        dcimSubfolder: String,
+        maxAgeDays: Int,
+        nowMs: Long,
     ): Int {
         if (maxAgeDays <= 0) return 0
         val cutoffMs = computePruneCutoffMs(nowMs, maxAgeDays)
@@ -129,7 +159,7 @@ object SentryGalleryExporter {
                     MediaStore.Images.Media.DATE_TAKEN,
                 )
                 val selection = "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?"
-                val args = arrayOf("${Environment.DIRECTORY_DCIM}/Sentry%")
+                val args = arrayOf("${Environment.DIRECTORY_DCIM}/$dcimSubfolder%")
                 val toDelete = mutableListOf<Long>()
                 resolver.query(
                     MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
@@ -163,7 +193,7 @@ object SentryGalleryExporter {
                 }
             } else {
                 @Suppress("DEPRECATION")
-                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), "Sentry")
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM), dcimSubfolder)
                 if (dir.isDirectory) {
                     dir.listFiles()?.forEach { f ->
                         if (f.isFile && f.lastModified() in 1 until cutoffMs && runCatching { f.delete() }.getOrDefault(false)) {
@@ -173,10 +203,10 @@ object SentryGalleryExporter {
                 }
             }
             if (deleted > 0) {
-                Logx.d("sentryntfy", "pruned $deleted expired DCIM/Sentry photo(s) older than ${maxAgeDays}d")
+                Logx.d("sentryntfy", "pruned $deleted expired DCIM/$dcimSubfolder photo(s) older than ${maxAgeDays}d")
             }
         }.onFailure { err ->
-            Logx.w("sentryntfy", "DCIM/Sentry auto-prune failed: ${err.message}")
+            Logx.w("sentryntfy", "DCIM/$dcimSubfolder auto-prune failed: ${err.message}")
         }
         return deleted
     }
@@ -185,6 +215,7 @@ object SentryGalleryExporter {
         nowMs - maxAgeDays.coerceAtLeast(1) * 24L * 3600L * 1000L
 
     private const val K_LAST_PRUNE_MS = "last_prune_ms"
+    private const val K_LAST_PARK_PRUNE_MS = "last_park_prune_ms"
     private const val PRUNE_INTERVAL_MS = 24L * 3600L * 1000L
 
     /** Explicitly saves a user-selected USB/Sentry JPEG into `DCIM/Sentry` regardless of auto-export toggle. */
@@ -219,8 +250,54 @@ object SentryGalleryExporter {
     }
 
     /**
+     * Auto-saves a received parking spot photo into `DCIM/ZeekrParking` if [SentryNtfyConfig.saveToGallery]
+     * is enabled (deduplicated by [dedupKey]) and triggers periodic pruning using the same
+     * [SentryNtfyConfig.autoPruneGalleryDays] setting (default 30 days).
+     */
+    @Synchronized
+    fun exportParkingPhotoIfEnabled(
+        context: Context,
+        sourceFile: File,
+        savedAtMs: Long,
+        dedupKey: String,
+    ): Boolean {
+        val appCtx = context.applicationContext
+        if (!SentryNtfyStore.get(appCtx).current().saveToGallery) return false
+        if (!sourceFile.exists() || sourceFile.length() <= 0L) return false
+
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val orderedRaw = prefs.getString(K_EXPORTED_ORDERED, null)
+        val existingOrdered = if (orderedRaw != null) {
+            orderedRaw.lineSequence().filter { it.isNotBlank() }.toMutableList()
+        } else {
+            prefs.getStringSet(K_EXPORTED_KEYS, emptySet()).orEmpty().toMutableList()
+        }
+        val cleanKey = "park:$dedupKey"
+        if (cleanKey in existingOrdered) {
+            pruneParkingIfDue(appCtx)
+            return false
+        }
+
+        val saved = exportParkingPhoto(appCtx, sourceFile, savedAtMs)
+        if (saved) {
+            existingOrdered.add(cleanKey)
+            val trimmed = if (existingOrdered.size > MAX_TRACKED_KEYS) {
+                existingOrdered.takeLast(MAX_TRACKED_KEYS)
+            } else {
+                existingOrdered
+            }
+            prefs.edit()
+                .putString(K_EXPORTED_ORDERED, trimmed.joinToString("\n"))
+                .remove(K_EXPORTED_KEYS)
+                .apply()
+            Logx.d("sentryntfy", "auto-exported park photo to DCIM/ZeekrParking")
+            pruneParkingIfDue(appCtx)
+        }
+        return saved
+    }
+
+    /**
      * Saves a parking spot photo into `DCIM/ZeekrParking` (creating the directory if needed).
-     * Kept separate from `DCIM/Sentry` so Sentry's auto-prune never deletes saved parking photos.
      */
     @Synchronized
     fun exportParkingPhoto(context: Context, sourceFile: File, savedAtMs: Long): Boolean {

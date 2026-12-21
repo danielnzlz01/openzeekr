@@ -1,7 +1,6 @@
 package com.openzeekr.app.ui
 
 import android.graphics.BitmapFactory
-import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,6 +27,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,9 +56,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.openzeekr.app.R
 import com.openzeekr.app.sentryntfy.SentryGalleryExporter
+import com.openzeekr.app.sentryntfy.SentryNtfyStore
 import com.openzeekr.app.sentryntfy.SentryPhotoZoomMath
 import com.openzeekr.app.ui.theme.Brand
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -76,7 +78,9 @@ private data class DecodedParkPhoto(
 /**
  * Full-screen interactive viewer for the locally stored Parking Spot Photo (matching
  * [com.openzeekr.app.sentryntfy.SentryPhotoViewerDialog]: pinch-to-zoom, clamped pan,
- * double-tap zoom toggle, Reset Zoom, Save to `DCIM/ZeekrParking`, Share, and Refresh).
+ * double-tap zoom toggle, Reset Zoom, Share, Refresh, and unified `DCIM/ZeekrParking` auto-save
+ * status — falling back to an in-dialog manual Save button with visible overlay confirmation pill
+ * only if the user disabled gallery auto-save).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -88,11 +92,21 @@ internal fun ParkSpotPhotoViewerDialog(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val sentryCfg by remember(ctx) { SentryNtfyStore.get(ctx).state }.collectAsState()
+    val autoSaveEnabled = sentryCfg.saveToGallery
+    val autoPruneDays = sentryCfg.autoPruneGalleryDays
 
     var decoded by remember(memo.photoPath, memo.photoVersion) { mutableStateOf<DecodedParkPhoto?>(null) }
     var loadingBitmap by remember(memo.photoPath, memo.photoVersion) { mutableStateOf(memo.hasPhoto) }
     var savingGallery by remember { mutableStateOf(false) }
-    var savedBanner by remember(memo.photoPath, memo.photoVersion) { mutableStateOf<String?>(null) }
+    var overlayPill by remember(memo.photoPath, memo.photoVersion) { mutableStateOf<Pair<String, Boolean>?>(null) }
+
+    LaunchedEffect(overlayPill) {
+        if (overlayPill != null) {
+            delay(2_600L)
+            overlayPill = null
+        }
+    }
 
     LaunchedEffect(memo.photoPath, memo.photoVersion) {
         if (!memo.hasPhoto) {
@@ -271,7 +285,28 @@ internal fun ParkSpotPhotoViewerDialog(
                 }
             }
 
-            // Bottom overlay bar: metadata + Save to Gallery / Share / Refresh / Reset Zoom
+            // In-dialog floating confirmation pill (renders above the photo inside this Dialog window,
+            // never hidden behind the dialog like Android 11+ system Toasts).
+            overlayPill?.let { (pillText, isOk) ->
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 74.dp, start = 20.dp, end = 20.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(if (isOk) Brand.accent.copy(alpha = 0.92f) else Brand.crit.copy(alpha = 0.92f))
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = pillText,
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+
+            // Bottom overlay bar: metadata + auto-save status + Share / Refresh / Reset Zoom
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -290,11 +325,16 @@ internal fun ParkSpotPhotoViewerDialog(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (!savedBanner.isNullOrBlank()) {
+                if (autoSaveEnabled) {
+                    val autoLabel = if (autoPruneDays > 0) {
+                        stringResource(R.string.location_memo_viewer_autosaved_prune_fmt, autoPruneDays)
+                    } else {
+                        stringResource(R.string.location_memo_viewer_autosaved)
+                    }
                     Text(
-                        text = savedBanner!!,
+                        text = "✓ $autoLabel",
                         color = Brand.accent,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Medium,
                     )
                 }
@@ -302,31 +342,33 @@ internal fun ParkSpotPhotoViewerDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    ParkViewerActionChip(
-                        label = stringResource(R.string.location_memo_viewer_save_btn),
-                        bg = Brand.accent.copy(alpha = 0.28f),
-                        fg = Color.White,
-                        enabled = !savingGallery && memo.hasPhoto,
-                        onClick = {
-                            savingGallery = true
-                            scope.launch {
-                                val ok = withContext(Dispatchers.IO) {
-                                    SentryGalleryExporter.exportParkingPhoto(
-                                        ctx,
-                                        File(memo.photoPath),
-                                        memo.savedAtMs,
+                    // Manual Save to Gallery button is only needed when unified auto-save is OFF
+                    if (!autoSaveEnabled) {
+                        ParkViewerActionChip(
+                            label = stringResource(R.string.location_memo_viewer_save_btn),
+                            bg = Brand.accent.copy(alpha = 0.28f),
+                            fg = Color.White,
+                            enabled = !savingGallery && memo.hasPhoto,
+                            onClick = {
+                                savingGallery = true
+                                scope.launch {
+                                    val ok = withContext(Dispatchers.IO) {
+                                        SentryGalleryExporter.exportParkingPhoto(
+                                            ctx,
+                                            File(memo.photoPath),
+                                            memo.savedAtMs,
+                                        )
+                                    }
+                                    savingGallery = false
+                                    val msg = ctx.getString(
+                                        if (ok) R.string.location_memo_viewer_saved_ok
+                                        else R.string.location_memo_viewer_saved_err,
                                     )
+                                    overlayPill = msg to ok
                                 }
-                                savingGallery = false
-                                val msg = ctx.getString(
-                                    if (ok) R.string.location_memo_viewer_saved_ok
-                                    else R.string.location_memo_viewer_saved_err,
-                                )
-                                savedBanner = msg
-                                Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                    )
+                            },
+                        )
+                    }
                     ParkViewerActionChip(
                         label = stringResource(R.string.location_memo_viewer_share_btn),
                         bg = Color.White.copy(alpha = 0.18f),

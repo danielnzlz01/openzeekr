@@ -1064,12 +1064,14 @@ object CarBtBridgeClient {
         nowSec: Long = System.currentTimeMillis() / 1000L,
         offset: Int? = null,
         chunkBytes: Int? = null,
+        reuseStaged: Boolean = false,
     ): String = buildJsonObject {
         put("cmd", "diag_json")
         put("reqId", reqId)
         put("gzip", true)
         if (offset != null && offset >= 0) put("offset", offset)
         if (chunkBytes != null && chunkBytes > 0) put("chunkBytes", chunkBytes)
+        if (reuseStaged) put("reuseStaged", true)
         put("ts", nowSec)
     }.toString()
 
@@ -1156,8 +1158,8 @@ object CarBtBridgeClient {
 
     /**
      * Fetches the full English diagnostics `.json` from `zeekr-shortcut-car` over encrypted Classic
-     * Bluetooth RFCOMM only (never uploaded to `ntfy`), using small 8 KB gzipped chunks so SA8295
-     * RFCOMM buffers never overflow. Automatically handles single-shot replies from older car builds.
+     * Bluetooth RFCOMM only (never uploaded to `ntfy`), using single-socket 4 KB paced streaming
+     * with 1 automatic fast retry reusing the car's staged gzipped buffer.
      */
     suspend fun requestDiagnosticsJson(
         context: Context,
@@ -1165,26 +1167,40 @@ object CarBtBridgeClient {
         reqId: String = SentryNtfyClient.newRequestId(),
         nowSec: Long = System.currentTimeMillis() / 1000L,
     ): CarDiagnosticsResult? {
-        val firstPayload = buildDiagJsonCommand(
-            reqId = "${reqId}_c0",
-            nowSec = nowSec,
-            offset = 0,
-            chunkBytes = DIAG_CHUNK_BYTES,
-        )
-        val firstReply = sendCommand(context, topic, firstPayload, readTimeoutMs = 35_000L) ?: return null
-        val firstMeta = parseDiagChunkMeta(firstReply)
+        var firstReply: BtReply? = null
+        for (attempt in 0..1) {
+            val payload = buildDiagJsonCommand(
+                reqId = if (attempt == 0) "${reqId}_p0" else "${reqId}_p1",
+                nowSec = if (attempt == 0) nowSec else System.currentTimeMillis() / 1000L,
+                reuseStaged = attempt > 0,
+            )
+            val reply = sendCommand(context, topic, payload, readTimeoutMs = 30_000L, paced = true)
+            if (reply != null && reply.ok && reply.binary.isNotEmpty()) {
+                firstReply = reply
+                break
+            }
+            if (attempt == 0 && lastConnectFailureAtMs == 0L && isCarBtLinkActive(context)) {
+                Logx.d("carbridge", "BT diag_json attempt #1 interrupted ($lastErrorSummary) -> fast retry (reusing staged gzip)")
+                kotlinx.coroutines.delay(250L)
+                continue
+            }
+            return null
+        }
+        val reply = firstReply ?: return null
+        val firstMeta = parseDiagChunkMeta(reply)
         if (firstMeta == null) {
-            val parsed = parseDiagJsonReply(firstReply)
-            if (parsed == null && firstReply.ok && lastErrorSummary.isBlank()) {
-                lastErrorSummary = "Invalid/corrupt diagnostics payload (${firstReply.binary.size} B)"
+            val parsed = parseDiagJsonReply(reply)
+            if (parsed == null && reply.ok && lastErrorSummary.isBlank()) {
+                lastErrorSummary = "Invalid/corrupt diagnostics payload (${reply.binary.size} B)"
             }
             return parsed
         }
 
+        // Legacy chunked fallback path if car returned chunked metadata
         val totalBytes = firstMeta.totalBytes
         val out = java.io.ByteArrayOutputStream(totalBytes)
-        if (firstReply.binary.isNotEmpty()) {
-            out.write(firstReply.binary)
+        if (reply.binary.isNotEmpty()) {
+            out.write(reply.binary)
         }
         var offset = out.size()
         var chunkIdx = 1
@@ -1198,7 +1214,7 @@ object CarBtBridgeClient {
                     offset = offset,
                     chunkBytes = DIAG_CHUNK_BYTES,
                 )
-                val r = sendCommand(context, topic, cmd, readTimeoutMs = 15_000L)
+                val r = sendCommand(context, topic, cmd, readTimeoutMs = 15_000L, paced = true)
                 if (r != null && r.ok && r.binary.isNotEmpty()) {
                     chunkReply = r
                     break
@@ -1215,7 +1231,7 @@ object CarBtBridgeClient {
             lastErrorSummary = "Incomplete diagnostics transfer (${assembled.size}/$totalBytes B)"
             return null
         }
-        val syntheticReply = firstReply.copy(
+        val syntheticReply = reply.copy(
             title = firstMeta.fileName,
             message = firstMeta.fileName,
             binary = assembled,

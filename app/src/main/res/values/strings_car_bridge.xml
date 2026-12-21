@@ -481,6 +481,8 @@
     <string name="location_memo_viewer_save_btn">Save to Gallery</string>
     <string name="location_memo_viewer_saved_ok">Saved to DCIM/ZeekrParking</string>
     <string name="location_memo_viewer_saved_err">Could not save to gallery</string>
+    <string name="location_memo_viewer_autosaved">Auto-saved to DCIM/ZeekrParking</string>
+    <string name="location_memo_viewer_autosaved_prune_fmt">Auto-saved to DCIM/ZeekrParking · auto-deletes after %1$dd</string>
     <string name="location_memo_viewer_share_btn">Share</string>
     <string name="location_memo_viewer_share_title">Share parking spot photo</string>
     <string name="location_memo_viewer_refresh_btn">Refresh</string>

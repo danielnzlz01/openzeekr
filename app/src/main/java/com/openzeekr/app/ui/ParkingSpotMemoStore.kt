@@ -88,6 +88,14 @@ class ParkingSpotMemoStore private constructor(private val appCtx: Context) {
                 photoVersion = cur.photoVersion + 1,
             )
             persist(next)
+            runCatching {
+                com.openzeekr.app.sentryntfy.SentryGalleryExporter.exportParkingPhotoIfEnabled(
+                    context = appCtx,
+                    sourceFile = photoFile,
+                    savedAtMs = capturedAtMs,
+                    dedupKey = "${source}:${capturedAtMs}:${jpegBytes.size}",
+                )
+            }
             true
         }.getOrDefault(false)
     }

@@ -94,4 +94,24 @@ class CarBtPacedAndParkPhotoTest {
         assertEquals(-99.1405, meta.lon!!, 0.0001)
         assertTrue(meta.cached)
     }
+
+    @Test
+    fun diagJsonCommandSupportsReuseStagedRetryFlagAndLogxOpsCapturesBtEvents() {
+        val fresh = CarBtBridgeClient.buildDiagJsonCommand(reqId = "d0", nowSec = 100L, reuseStaged = false)
+        val retry = CarBtBridgeClient.buildDiagJsonCommand(reqId = "d1", nowSec = 101L, reuseStaged = true)
+        assertFalse(fresh.contains("\"reuseStaged\""))
+        assertTrue(retry.contains("\"reuseStaged\":true"))
+        assertFalse(fresh.contains("\"offset\""))
+
+        // Even with HTTP & BLE verbose logging OFF, operational carbridge/carlogs lines are retained for Dev Bridge
+        com.openzeekr.app.util.Logx.clear()
+        com.openzeekr.app.util.Logx.setHttp(false)
+        com.openzeekr.app.util.Logx.setBle(false)
+        com.openzeekr.app.util.Logx.d("http", "secret-http-body-should-not-buffer")
+        com.openzeekr.app.util.Logx.d("carbridge", "BT diag_json paced ok")
+        val ops = com.openzeekr.app.util.Logx.opsLinesSnapshot()
+        assertTrue(ops.any { it.contains("BT diag_json paced ok") })
+        assertFalse(ops.any { it.contains("secret-http-body-should-not-buffer") })
+        com.openzeekr.app.util.Logx.clear()
+    }
 }

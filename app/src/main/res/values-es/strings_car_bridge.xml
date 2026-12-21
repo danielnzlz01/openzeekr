@@ -481,6 +481,8 @@
     <string name="location_memo_viewer_save_btn">Guardar en galería</string>
     <string name="location_memo_viewer_saved_ok">Guardada en DCIM/ZeekrParking</string>
     <string name="location_memo_viewer_saved_err">No se pudo guardar en galería</string>
+    <string name="location_memo_viewer_autosaved">Guardada automáticamente en DCIM/ZeekrParking</string>
+    <string name="location_memo_viewer_autosaved_prune_fmt">Auto-guardada en DCIM/ZeekrParking · se borra en %1$dd</string>
     <string name="location_memo_viewer_share_btn">Compartir</string>
     <string name="location_memo_viewer_share_title">Compartir foto de estacionamiento</string>
     <string name="location_memo_viewer_refresh_btn">Actualizar</string>

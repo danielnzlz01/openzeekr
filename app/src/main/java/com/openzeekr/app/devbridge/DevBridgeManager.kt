@@ -288,7 +288,8 @@ object DevBridgeManager {
             val liveCar = carBridge.currentLiveStatus()
             val secrets = deps.config.current()
             val status = deps.vehicleState.state.value
-            val scrubbedLogs = scrubSensitiveLines(Logx.lines.value, maxLines = 250)
+            val rawLogs = Logx.lines.value.ifEmpty { Logx.opsLinesSnapshot() }
+            val scrubbedLogs = scrubSensitiveLines(rawLogs, maxLines = 250)
 
             val bundleObj = buildJsonObject {
                 put("schema_version", 1)
