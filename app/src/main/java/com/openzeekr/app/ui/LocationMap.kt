@@ -1283,13 +1283,38 @@ fun CarLocationSection(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GhostButton(stringResource(R.string.location_btn_find_car), Modifier.weight(1f), enabled = !locState.findingCar, tint = Brand.energy, onClick = locState.onFindCar)
-                GhostButton(
-                    stringResource(if (locState.valetActive) R.string.location_btn_stop_watch else R.string.location_btn_watch_spot),
-                    Modifier.weight(1f),
-                    tint = if (locState.valetActive) Brand.crit else Brand.good,
-                    onClick = locState.onToggleWatchSpot,
-                )
                 GhostButton(stringResource(R.string.location_btn_share), Modifier.weight(1f), onClick = locState.onShareLocation)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (locState.valetActive) Brand.accent.copy(alpha = 0.12f) else Brand.surface2)
+                    .clickable { locState.onToggleWatchSpot() }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        stringResource(R.string.location_btn_watch_spot),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Brand.text,
+                    )
+                    Text(
+                        stringResource(
+                            if (locState.valetActive) R.string.location_valet_sub_on else R.string.location_valet_sub_off,
+                        ),
+                        fontSize = 11.5.sp,
+                        color = if (locState.valetActive) Brand.accent else Brand.muted,
+                    )
+                }
+                androidx.compose.material3.Switch(
+                    checked = locState.valetActive,
+                    onCheckedChange = { locState.onToggleWatchSpot() },
+                    colors = brandSwitchColors(Brand.accent),
+                )
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (locState.canSaveAsTrustedArea) {
