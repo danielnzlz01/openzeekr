@@ -114,4 +114,38 @@ class CarBtPacedAndParkPhotoTest {
         assertFalse(ops.any { it.contains("secret-http-body-should-not-buffer") })
         com.openzeekr.app.util.Logx.clear()
     }
+
+    @Test
+    fun diagStateAndGenericCarAcksAreSilentControlReplies() {
+        val diagState = SentryNtfyClient.RawNtfyMessage(
+            id = "ds1",
+            timeSec = 1797805552L,
+            title = "Car diag state",
+            message = """{"ts":1797805552,"app_version":"4.25.5.53-alpha"}""",
+            tags = listOf("car", "diag_state", "ack", "req_r1", "ok"),
+            attachmentUrl = null,
+            attachmentBytes = 0L,
+        )
+        assertTrue(diagState.isDiagStateReply)
+        assertTrue(diagState.isSilentControlReply)
+
+        val diagJson = diagState.copy(id = "dj1", tags = listOf("car", "diag_json", "ack", "req_r2", "ok"))
+        assertTrue(diagJson.isDiagJsonReply)
+        assertTrue(diagJson.isSilentControlReply)
+
+        val futureAck = diagState.copy(id = "fa1", tags = listOf("car", "future_probe", "ack", "ok"))
+        assertTrue(futureAck.isGenericCarAck)
+        assertTrue(futureAck.isSilentControlReply)
+
+        val realSentry = SentryNtfyClient.RawNtfyMessage(
+            id = "s1",
+            timeSec = 1797805600L,
+            title = "Sentry alert",
+            message = "Motion detected near car",
+            tags = listOf("car", "sentry", "alert"),
+            attachmentUrl = "https://ntfy.sh/file/s1.jpg",
+            attachmentBytes = 120_000L,
+        )
+        assertFalse(realSentry.isSilentControlReply)
+    }
 }

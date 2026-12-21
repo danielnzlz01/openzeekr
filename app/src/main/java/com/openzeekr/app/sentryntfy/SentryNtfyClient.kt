@@ -135,14 +135,32 @@ object SentryNtfyClient {
             get() = tags.any { it.equals("park_photo", ignoreCase = true) } &&
                 tags.any { it.equals("car", ignoreCase = true) }
 
+        val isDiagStateReply: Boolean
+            get() = tags.any { it.equals("diag_state", ignoreCase = true) } &&
+                tags.any { it.equals("car", ignoreCase = true) }
+
+        val isDiagJsonReply: Boolean
+            get() = tags.any { it.equals("diag_json", ignoreCase = true) } &&
+                tags.any { it.equals("car", ignoreCase = true) }
+
+        val isUsbVideoReply: Boolean
+            get() = tags.any { it.equals("usb", ignoreCase = true) } &&
+                tags.any { it.startsWith("video_", ignoreCase = true) }
+
+        val isGenericCarAck: Boolean
+            get() = tags.any { it.equals("car", ignoreCase = true) } &&
+                tags.any { it.equals("ack", ignoreCase = true) } &&
+                !tags.any { it.equals("sentry", ignoreCase = true) || it.equals("alarm", ignoreCase = true) }
+
         val isParkSnap: Boolean
             get() = tags.any { it.equals("park_snap", ignoreCase = true) }
 
-        /** Control/telemetry replies that should never pollute the Sentry camera alert list. */
+        /** Control/telemetry/diagnostic replies that should never pollute the Sentry camera alert list. */
         val isSilentControlReply: Boolean
             get() = isSunshadeAck || isCfgAck || isStatusReply || isSecureAck || isFindAck ||
-                isWarnAck || isActionAck || isUsbListReply || isUsbPhotoReply || isLogsSyncReply ||
-                isHvacProbeReply || isParkPhotoReply
+                isWarnAck || isActionAck || isUsbListReply || isUsbPhotoReply || isUsbVideoReply ||
+                isLogsSyncReply || isHvacProbeReply || isParkPhotoReply ||
+                isDiagStateReply || isDiagJsonReply || isGenericCarAck
 
         val isAckOk: Boolean
             get() = tags.any { it.equals("ok", ignoreCase = true) }

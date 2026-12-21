@@ -22,7 +22,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,9 +33,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openzeekr.app.R
-import com.openzeekr.app.carbridge.CarBtBridgeClient
-import com.openzeekr.app.sentryntfy.SentryNtfyClient
-import com.openzeekr.app.sentryntfy.SentryNtfyStore
 import com.openzeekr.app.ui.CockpitCard
 import com.openzeekr.app.ui.GhostButton
 import com.openzeekr.app.ui.SectionHeader
@@ -49,26 +45,20 @@ import com.openzeekr.app.ui.theme.Brand
 import io.aawireless.wirelessaamanipulator.helpers.GearheadSettings
 import io.aawireless.wirelessaamanipulator.status.AaDiagLog
 import io.aawireless.wirelessaamanipulator.status.AppStatus
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 /**
- * Dual-theme (Studio & Classic) live Android Auto & Car Diagnostic Log card.
+ * Dual-theme (Studio & Classic) live Android Auto Diagnostic Log card.
  * Displays timestamped BT ACL/RFCOMM, car Wi-Fi, TCP projection, Gearhead DHU 5277 / 6288,
- * Car TLS, SDR, Windshield AR-HUD, and 1-tap Car HVAC (`IHvac SEAT/VENT`) probe logs with
- * Copy, Share, and Clear actions.
+ * Car TLS, SDR, and Windshield AR-HUD logs with Copy, Share, and Clear actions.
  */
 @Composable
 fun AaDiagLogSection(
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     var lines by remember { mutableStateOf(AaDiagLog.snapshot()) }
     var expanded by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
-    var probingHvac by remember { mutableStateOf(false) }
-    var fetchingCarDiag by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         val listener = AaDiagLog.Listener {
@@ -109,82 +99,6 @@ fun AaDiagLogSection(
         }
         runCatching {
             ctx.startActivity(Intent.createChooser(intent, ctx.getString(R.string.aa_diag_share_btn)))
-        }
-    }
-
-    fun fetchCarHvacProbe() {
-        if (probingHvac) return
-        val ntfyCfg = SentryNtfyStore.get(ctx).current()
-        if (!SentryNtfyStore.isValidTopic(ntfyCfg.topic)) {
-            feedback = ctx.getString(R.string.aa_diag_car_hvac_no_topic)
-            return
-        }
-        probingHvac = true
-        feedback = ctx.getString(R.string.aa_diag_car_hvac_loading)
-        scope.launch(Dispatchers.IO) {
-            CarBtBridgeClient.resetFailureCooldown()
-            var transport = "BT"
-            var result = CarBtBridgeClient.requestHvacProbe(ctx, ntfyCfg.topic)
-            if (result.isNullOrBlank()) {
-                transport = "ntfy"
-                result = SentryNtfyClient.requestHvacProbe(
-                    serverUrl = ntfyCfg.serverUrl,
-                    topic = ntfyCfg.topic,
-                )
-            }
-            if (!result.isNullOrBlank()) {
-                AaDiagLog.log("CarHVAC", "=== Car HVAC Probe ($transport) ===")
-                result.lineSequence().forEach { line ->
-                    val trimmed = line.trim()
-                    if (trimmed.isNotEmpty()) {
-                        AaDiagLog.log("CarHVAC", trimmed)
-                    }
-                }
-                expanded = true
-                feedback = ctx.getString(R.string.aa_diag_car_hvac_ok_fmt, transport)
-            } else {
-                feedback = ctx.getString(R.string.aa_diag_car_hvac_fail)
-            }
-            probingHvac = false
-        }
-    }
-
-    fun fetchCarDiagnosticsJsonBt() {
-        if (fetchingCarDiag) return
-        val ntfyCfg = SentryNtfyStore.get(ctx).current()
-        if (!SentryNtfyStore.isValidTopic(ntfyCfg.topic)) {
-            feedback = ctx.getString(R.string.aa_diag_car_hvac_no_topic)
-            return
-        }
-        if (!CarBtBridgeClient.isCarBtLinkActive(ctx)) {
-            feedback = ctx.getString(R.string.aa_diag_car_diag_bt_disconnected)
-            return
-        }
-        fetchingCarDiag = true
-        feedback = ctx.getString(R.string.aa_diag_car_diag_bt_loading)
-        scope.launch(Dispatchers.IO) {
-            CarBtBridgeClient.resetFailureCooldown()
-            val result = CarBtBridgeClient.requestDiagnosticsJson(ctx, ntfyCfg.topic)
-            kotlinx.coroutines.withContext(Dispatchers.Main) {
-                if (result != null) {
-                    val kb = (result.jsonBytes.size / 1024).coerceAtLeast(1)
-                    AaDiagLog.log("CarDiag", "Fetched ${result.fileName} ($kb KB) over BT RFCOMM")
-                    feedback = com.openzeekr.app.ui.saveAndShareCarDiagnosticsJson(
-                        ctx,
-                        result.fileName,
-                        result.jsonBytes,
-                    )
-                } else {
-                    val detail = CarBtBridgeClient.lastErrorDetail().takeIf { it.isNotBlank() }
-                    AaDiagLog.log("CarDiag", "BT diagnostics fetch failed: ${detail ?: "unknown"}")
-                    feedback = if (detail != null) {
-                        "${ctx.getString(R.string.aa_diag_car_diag_bt_fail)} ($detail)"
-                    } else {
-                        ctx.getString(R.string.aa_diag_car_diag_bt_fail)
-                    }
-                }
-                fetchingCarDiag = false
-            }
         }
     }
 
@@ -231,46 +145,6 @@ fun AaDiagLogSection(
                     fontSize = 10.5.sp,
                     lineHeight = 14.sp,
                     color = Brand.text,
-                )
-            }
-
-            if (Brand.isStudio) {
-                StudioButton(
-                    text = stringResource(
-                        if (probingHvac) R.string.aa_diag_car_hvac_loading else R.string.aa_diag_car_hvac_btn,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                    style = StudioButtonStyle.Tonal,
-                    enabled = !probingHvac,
-                    onClick = ::fetchCarHvacProbe,
-                )
-                StudioButton(
-                    text = stringResource(
-                        if (fetchingCarDiag) R.string.aa_diag_car_diag_bt_loading else R.string.aa_diag_car_diag_bt_btn,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                    style = StudioButtonStyle.Tonal,
-                    enabled = !fetchingCarDiag,
-                    onClick = ::fetchCarDiagnosticsJsonBt,
-                )
-            } else {
-                GhostButton(
-                    text = stringResource(
-                        if (probingHvac) R.string.aa_diag_car_hvac_loading else R.string.aa_diag_car_hvac_btn,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                    tint = Brand.accent,
-                    enabled = !probingHvac,
-                    onClick = ::fetchCarHvacProbe,
-                )
-                GhostButton(
-                    text = stringResource(
-                        if (fetchingCarDiag) R.string.aa_diag_car_diag_bt_loading else R.string.aa_diag_car_diag_bt_btn,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                    tint = Brand.accent,
-                    enabled = !fetchingCarDiag,
-                    onClick = ::fetchCarDiagnosticsJsonBt,
                 )
             }
 
