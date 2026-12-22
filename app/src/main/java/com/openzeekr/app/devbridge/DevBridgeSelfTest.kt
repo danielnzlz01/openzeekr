@@ -87,6 +87,36 @@ object DevBridgeSelfTest {
         return false
     }
 
+    @Volatile
+    private var lastRun: Pair<Long, SuiteResult>? = null
+
+    /** Returns the most recent on-device self-test results as a JSON object for Debug Bundle upload. */
+    fun lastResultJson(): JsonObject? {
+        val (ranAtMs, suite) = lastRun ?: return null
+        return buildJsonObject {
+            put("ran_at_ms", ranAtMs)
+            put("duration_ms", suite.durationMs)
+            put("pass", suite.passedCount)
+            put("fail", suite.failedCount)
+            put("warn", suite.warnedCount)
+            put("skip", suite.skippedCount)
+            put(
+                "checks",
+                kotlinx.serialization.json.buildJsonArray {
+                    for (c in suite.checks) {
+                        add(
+                            buildJsonObject {
+                                put("id", c.id)
+                                put("status", c.status.name)
+                                put("detail", c.detail)
+                            },
+                        )
+                    }
+                },
+            )
+        }
+    }
+
     suspend fun runAll(context: Context, deps: Deps): SuiteResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val startedMs = System.currentTimeMillis()
@@ -101,10 +131,11 @@ object DevBridgeSelfTest {
 
         val elapsed = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
         val suite = SuiteResult(checks = results, durationMs = elapsed)
+        lastRun = System.currentTimeMillis() to suite
 
-        Logx.d("selftest", "[SELFTEST] SUMMARY pass=${suite.passedCount} fail=${suite.failedCount} warn=${suite.warnedCount} skip=${suite.skippedCount} ms=$elapsed")
+        Logx.d("devbridge", "[SELFTEST] SUMMARY pass=${suite.passedCount} fail=${suite.failedCount} warn=${suite.warnedCount} skip=${suite.skippedCount} ms=$elapsed")
         for (c in results) {
-            Logx.d("selftest", "[SELFTEST] ${c.status} ${c.id}: ${c.detail}")
+            Logx.d("devbridge", "[SELFTEST] ${c.status} ${c.id}: ${c.detail}")
         }
         suite
     }

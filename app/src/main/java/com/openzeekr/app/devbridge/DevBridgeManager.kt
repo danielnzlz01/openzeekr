@@ -336,6 +336,7 @@ object DevBridgeManager {
                     val parsed = runCatching { json.parseToJsonElement(fullCarDiagRaw) }.getOrNull()
                     if (parsed != null) put("car_full_diagnostics", parsed) else put("car_full_diagnostics_raw", fullCarDiagRaw)
                 }
+                DevBridgeSelfTest.lastResultJson()?.let { put("last_self_test", it) }
                 val scrubbedAaLogs = scrubSensitiveLines(
                     io.aawireless.wirelessaamanipulator.status.AaDiagLog.snapshot(),
                     maxLines = 40,
