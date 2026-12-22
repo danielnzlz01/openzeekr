@@ -187,6 +187,8 @@ data class CarBridgeConfig(
 
     // Smart Ready-to-Drive & Cabin Comfort
     val defaultComfortOnConnect: Boolean = false,
+    /** `"off"` | `"comfort"` | `"standard"` | `"sport"` — applied once per drive unless overridden by Valet Mode. */
+    val defaultDriveMode: String = if (defaultComfortOnConnect) "comfort" else "off",
     val preserveSmartClimateHandoff: Boolean = true,
     val keepRecircOnAcOff: Boolean = false,
     val autoSeatVentEnabled: Boolean = false,
@@ -771,6 +773,11 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 syncRequested = prefs.getBoolean(K_SYNC_REQUESTED, false),
                 valetSyncPending = prefs.getBoolean(K_VALET_SYNC_PENDING, false),
                 defaultComfortOnConnect = prefs.getBoolean(K_COMFORT_DEFAULT, false),
+                defaultDriveMode = if (prefs.contains(K_DEFAULT_DRIVE_MODE)) {
+                    sanitizeDriveMode(prefs.getString(K_DEFAULT_DRIVE_MODE, "off"))
+                } else {
+                    if (prefs.getBoolean(K_COMFORT_DEFAULT, false)) "comfort" else "off"
+                },
                 preserveSmartClimateHandoff = prefs.getBoolean(K_CLIMATE_HANDOFF, true),
                 keepRecircOnAcOff = prefs.getBoolean(K_KEEP_RECIRC_AC_OFF, false),
                 autoSeatVentEnabled = prefs.getBoolean(K_AUTO_SEAT_VENT, false),
@@ -823,7 +830,8 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             putLong(K_OUTDATED_SINCE_MS, c.outdatedSinceMs)
             putBoolean(K_SYNC_REQUESTED, c.syncRequested)
             putBoolean(K_VALET_SYNC_PENDING, c.valetSyncPending)
-            putBoolean(K_COMFORT_DEFAULT, c.defaultComfortOnConnect)
+            putBoolean(K_COMFORT_DEFAULT, c.defaultDriveMode == "comfort")
+            putString(K_DEFAULT_DRIVE_MODE, c.defaultDriveMode)
             putBoolean(K_CLIMATE_HANDOFF, c.preserveSmartClimateHandoff)
             putBoolean(K_KEEP_RECIRC_AC_OFF, c.keepRecircOnAcOff)
             putBoolean(K_AUTO_SEAT_VENT, c.autoSeatVentEnabled)
@@ -934,6 +942,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         const val HINT_SENTRY_TRUSTED_SKIP = "trusted_skip"
         const val OFFLINE_SENTRY_HINT_MAX_AGE_MS = 15 * 60_000L
         private const val K_COMFORT_DEFAULT = "rtd_comfort_default"
+        private const val K_DEFAULT_DRIVE_MODE = "rtd_default_drive_mode"
         private const val K_CLIMATE_HANDOFF = "rtd_climate_handoff"
         private const val K_KEEP_RECIRC_AC_OFF = "rtd_keep_recirc_ac_off"
         private const val K_AUTO_SEAT_VENT = "rtd_auto_seat_vent"
@@ -1040,12 +1049,25 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             return if (next != 0) next else (currentMask and allowedBits)
         }
 
+        fun sanitizeDriveMode(raw: String?): String = when (raw?.trim()?.lowercase(java.util.Locale.ROOT)) {
+            "comfort" -> "comfort"
+            "standard" -> "standard"
+            "sport" -> "sport"
+            else -> "off"
+        }
+
         fun sanitize(c: CarBridgeConfig): CarBridgeConfig {
             val t3 = sanitizeTierProfile(c.tier3Deter)
             val t4 = sanitizeTierProfile(c.tier4Deter)
+            val cleanDriveMode = sanitizeDriveMode(
+                if (c.defaultDriveMode.isNotBlank()) c.defaultDriveMode
+                else if (c.defaultComfortOnConnect) "comfort" else "off",
+            )
             return c.copy(
                 localCfgVersion = c.localCfgVersion.coerceAtLeast(0L),
                 syncedCfgVersion = c.syncedCfgVersion.coerceAtLeast(0L),
+                defaultDriveMode = cleanDriveMode,
+                defaultComfortOnConnect = cleanDriveMode == "comfort",
                 autoSeatVentMinC = c.autoSeatVentMinC.coerceIn(18, 35),
                 autoSeatVentSeats = sanitizeSeatMask(c.autoSeatVentSeats, SEAT_DRIVER or SEAT_PASSENGER, DEFAULT_SEAT_VENT_SEATS),
                 autoSeatVentLevel = c.autoSeatVentLevel.coerceIn(0, 3),
@@ -1095,7 +1117,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 com.openzeekr.app.autosunshade.SolarCalculator.MAX_ELEV_DEG,
             )
             val sunRaw = "sun:$sunshadeEnabled:${sunriseOffsetMin.coerceIn(-120, 120)}:${sunsetOffsetMin.coerceIn(-120, 120)}:$amDeg:$pmDeg:$sunshadeSkipCoveredZones"
-            val rtdRaw = "rtd:${s.defaultComfortOnConnect}:${s.preserveSmartClimateHandoff}" +
+            val rtdRaw = "rtd:${s.defaultDriveMode}:${s.preserveSmartClimateHandoff}" +
                 ":${s.keepRecircOnAcOff}" +
                 ":${s.autoSeatVentEnabled}:${s.autoSeatVentMinC}:${s.autoSeatVentSeats}:${s.autoSeatVentLevel}" +
                 ":${s.autoSeatHeatEnabled}:${s.autoSeatHeatMaxC}:${s.autoSeatHeatSeats}:${s.autoSeatHeatLevel}" +
@@ -1253,7 +1275,8 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 }
             }
             putJsonObject("readyToDrive") {
-                put("defaultComfortOnConnect", s.defaultComfortOnConnect)
+                put("defaultComfortOnConnect", s.defaultDriveMode == "comfort")
+                put("defaultDriveMode", s.defaultDriveMode)
                 put("preserveSmartClimateHandoff", s.preserveSmartClimateHandoff)
                 put("keepRecircOnAcOff", s.keepRecircOnAcOff)
                 put("autoSeatVentEnabled", s.autoSeatVentEnabled)

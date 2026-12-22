@@ -660,6 +660,127 @@ fun WindshieldHudSection(
                     }
                 }
             }
+
+            if (aaEnhancementEnabled) {
+                var radxaDiag by remember { mutableStateOf(WindshieldHudStreamer.getDiagnostics()) }
+                var testingHudLink by remember { mutableStateOf(false) }
+                var probeStatus by remember { mutableStateOf<String?>(null) }
+                var probeOk by remember { mutableStateOf<Boolean?>(null) }
+
+                LaunchedEffect(enabled, aaEnhancementEnabled) {
+                    while (true) {
+                        radxaDiag = WindshieldHudStreamer.getDiagnostics()
+                        delay(2000L)
+                    }
+                }
+
+                val targetText = if (radxaDiag.targetHost.isNotBlank()) {
+                    "${radxaDiag.targetHost}:${radxaDiag.port}"
+                } else {
+                    stringResource(R.string.whud_radxa_no_host)
+                }
+                val diagSummary = if (radxaDiag.statusCode == WindshieldHudStreamer.STATUS_STREAMING) {
+                    "${radxaDiag.liveFps} fps · ${radxaDiag.liveBitrateKbps} kbps"
+                } else {
+                    targetText
+                }
+
+                com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                    storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_AA_WHUD_RADXA,
+                    title = stringResource(R.string.whud_radxa_drawer_title),
+                    summary = diagSummary,
+                    defaultExpanded = false,
+                    summaryColor = if (radxaDiag.statusCode == WindshieldHudStreamer.STATUS_STREAMING) Brand.good else Brand.muted,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = stringResource(
+                                R.string.whud_radxa_target_fmt,
+                                targetText,
+                                if (hasToken) stringResource(R.string.whud_radxa_token_ok)
+                                else stringResource(R.string.whud_radxa_token_missing),
+                            ),
+                            fontSize = 11.5.sp,
+                            color = Brand.text,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.whud_radxa_stream_stats_fmt,
+                                radxaDiag.statusSource.ifBlank { "—" },
+                                radxaDiag.liveFps,
+                                radxaDiag.liveBitrateKbps,
+                                radxaDiag.droppedFrames,
+                            ),
+                            fontSize = 11.5.sp,
+                            color = Brand.muted,
+                        )
+                        if (radxaDiag.lastCarStatus.isNotBlank()) {
+                            Text(
+                                text = stringResource(R.string.whud_radxa_car_status_fmt, radxaDiag.lastCarStatus),
+                                fontSize = 11.sp,
+                                color = Brand.muted,
+                            )
+                        }
+                        if (!probeStatus.isNullOrBlank()) {
+                            Text(
+                                text = probeStatus!!,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (probeOk == true) Brand.good else Brand.energy,
+                            )
+                        }
+                        val testShape = RoundedCornerShape(10.dp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(testShape)
+                                .background(Brand.tint(Brand.accent))
+                                .border(1.dp, Brand.accent, testShape)
+                                .clickable(enabled = !testingHudLink) {
+                                    testingHudLink = true
+                                    probeStatus = null
+                                    probeOk = null
+                                    scope.launch(Dispatchers.IO) {
+                                        AaHacksBridge.syncWindshieldAuthToken(ctx)
+                                        val token = WindshieldHudConfig.getAuthToken(ctx)
+                                        val res = WindshieldHudStreamer.probeHudLink(ctx, token)
+                                        val msg = if (res.ok) {
+                                            ctx.getString(
+                                                R.string.whud_radxa_probe_ok_fmt,
+                                                res.host,
+                                                res.rttMs,
+                                                res.carReply,
+                                            )
+                                        } else {
+                                            ctx.getString(
+                                                R.string.whud_radxa_probe_fail_fmt,
+                                                res.error.ifBlank { "unreachable" },
+                                            )
+                                        }
+                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                            testingHudLink = false
+                                            probeOk = res.ok
+                                            probeStatus = msg
+                                            radxaDiag = WindshieldHudStreamer.getDiagnostics()
+                                        }
+                                    }
+                                }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (testingHudLink) R.string.whud_radxa_testing_btn
+                                    else R.string.whud_radxa_test_btn,
+                                ),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Brand.accent,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 

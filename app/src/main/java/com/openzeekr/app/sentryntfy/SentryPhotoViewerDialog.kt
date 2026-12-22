@@ -101,6 +101,9 @@ fun SentryPhotoViewerDialog(
     onEnhance: () -> Unit,
     onOpenWarn: () -> Unit,
     onFlashHorn: () -> Unit,
+    onOpenEventVideo: (() -> Unit)? = null,
+    findingEventVideo: Boolean = false,
+    eventVideoNotice: String? = null,
 ) {
     var bmp by remember(event.id, event.localFileName) { mutableStateOf<ImageBitmap?>(null) }
     var loadingBitmap by remember(event.id, event.localFileName) { mutableStateOf(event.localFileName != null) }
@@ -333,6 +336,14 @@ fun SentryPhotoViewerDialog(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                if (!eventVideoNotice.isNullOrBlank()) {
+                    Text(
+                        text = eventVideoNotice,
+                        color = Brand.energy,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -359,6 +370,17 @@ fun SentryPhotoViewerDialog(
                         fg = Color.White,
                         onClick = onFlashHorn,
                     )
+                    if (onOpenEventVideo != null && ntfyConfigured && !event.isManualSnapshot) {
+                        ViewerActionChip(
+                            label = stringResource(
+                                if (findingEventVideo) R.string.sentry_event_video_finding_btn
+                                else R.string.sentry_event_video_btn,
+                            ),
+                            bg = Brand.good.copy(alpha = 0.28f),
+                            fg = Color.White,
+                            onClick = { if (!findingEventVideo) onOpenEventVideo() },
+                        )
+                    }
                     if (scale > 1.05f) {
                         ViewerActionChip(
                             label = stringResource(R.string.sentry_ntfy_viewer_reset_btn),

@@ -84,6 +84,7 @@ private enum class UsbMediaTab { PHOTOS, VIDEOS }
 fun UsbPhotoBrowserSheet(
     serverUrl: String,
     topic: String,
+    initialVideoMatch: CarBtBridgeClient.UsbEventVideoMatch? = null,
     onDismiss: () -> Unit,
     snackbar: (String) -> Unit,
 ) {
@@ -91,8 +92,12 @@ fun UsbPhotoBrowserSheet(
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var activeTab by remember { mutableStateOf(UsbMediaTab.PHOTOS) }
+    var activeTab by remember {
+        mutableStateOf(if (initialVideoMatch != null) UsbMediaTab.VIDEOS else UsbMediaTab.PHOTOS)
+    }
     var btAvailable by remember { mutableStateOf(CarBtBridgeClient.isCarBtLinkActive(ctx)) }
+    var activeVideoSource by remember { mutableStateOf(initialVideoMatch?.source.orEmpty()) }
+    var activeVideoSiblings by remember { mutableStateOf(initialVideoMatch?.siblings.orEmpty()) }
 
     // Photos state
     var loadingPhotos by remember { mutableStateOf(false) }
@@ -257,9 +262,17 @@ fun UsbPhotoBrowserSheet(
         }
     }
 
-    fun openVideo(entry: SentryNtfyClient.UsbVideoEntry) {
+    fun openVideo(
+        entry: SentryNtfyClient.UsbVideoEntry,
+        initialSec: Float = 0f,
+        source: String = "",
+        siblings: List<CarBtBridgeClient.UsbEventVideoSibling> = emptyList(),
+    ) {
+        val clampedSec = initialSec.coerceIn(0f, entry.durationSec.coerceAtLeast(1).toFloat())
         activeVideo = entry
-        videoScrubSec = 0f
+        activeVideoSource = source
+        activeVideoSiblings = siblings
+        videoScrubSec = clampedSec
         videoView = SnapshotView.ALL
         videoThumbBytes = null
         videoThumbBmp = null
@@ -267,7 +280,7 @@ fun UsbPhotoBrowserSheet(
         downloadLabel = null
         downloadedBytes = 0L
         downloadTotalBytes = 0L
-        fetchVideoFrame(entry, 0f, SnapshotView.ALL)
+        fetchVideoFrame(entry, clampedSec, SnapshotView.ALL)
     }
 
     fun startVideoDownload(entry: SentryNtfyClient.UsbVideoEntry, fullVideo: Boolean) {
@@ -321,8 +334,9 @@ fun UsbPhotoBrowserSheet(
                     }
                 }
                 if (ok && tmpFile.exists() && tmpFile.length() > 0L) {
+                    val baseName = entry.name.removePrefix("usb:").substringAfterLast('/')
                     val suffix = if (fullVideo) "" else "_${trimDurSec}s_${videoScrubSec.roundToInt()}s"
-                    val outName = entry.name.removeSuffix(".mp4") + suffix + ".mp4"
+                    val outName = baseName.removeSuffix(".mp4").removeSuffix(".ts") + suffix + ".mp4"
                     val uri = withContext(Dispatchers.IO) {
                         SentryGalleryExporter.exportVideo(ctx, tmpFile, outName, entry.tsSec)
                     }
@@ -347,7 +361,26 @@ fun UsbPhotoBrowserSheet(
     }
 
     LaunchedEffect(Unit) {
-        loadPhotos()
+        if (initialVideoMatch != null) {
+            loadVideos()
+            if (initialVideoMatch.found) {
+                val entry = SentryNtfyClient.UsbVideoEntry(
+                    name = initialVideoMatch.name,
+                    tsSec = initialVideoMatch.tsSec,
+                    bytes = initialVideoMatch.bytes,
+                    durationSec = initialVideoMatch.durationSec.coerceAtLeast(1),
+                    locked = initialVideoMatch.locked,
+                )
+                openVideo(
+                    entry = entry,
+                    initialSec = (initialVideoMatch.suggestedPosMs / 1000f),
+                    source = initialVideoMatch.source,
+                    siblings = initialVideoMatch.siblings,
+                )
+            }
+        } else {
+            loadPhotos()
+        }
     }
 
     androidx.compose.runtime.DisposableEffect(Unit) {
@@ -844,23 +877,81 @@ fun UsbPhotoBrowserSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val displayTitle = vid.name.removePrefix("usb:").substringAfterLast('/')
                         Text(
-                            text = vid.name,
+                            text = displayTitle,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Brand.text,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val sourceLabel = when (activeVideoSource) {
+                            "factory_sentry" -> stringResource(R.string.sentry_event_video_source_factory)
+                            "evcam" -> stringResource(R.string.sentry_event_video_source_evcam)
+                            else -> null
+                        }
+                        val metaLine = buildList {
+                            sourceLabel?.let { add(it) }
+                            add(formatDuration(vid.durationSec))
+                            add(String.format(Locale.US, "%.1f MB", vid.bytes / (1024.0 * 1024.0)))
+                        }.joinToString(" · ")
                         Text(
-                            text = "${formatDuration(vid.durationSec)} · ${String.format(Locale.US, "%.1f MB", vid.bytes / (1024.0 * 1024.0))}",
+                            text = metaLine,
                             fontSize = 11.sp,
-                            color = Brand.muted,
+                            color = if (activeVideoSource == "factory_sentry") Brand.good else Brand.muted,
                         )
                     }
                     if (loadingThumb) {
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Brand.accent)
+                    }
+                }
+
+                if (activeVideoSiblings.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val allClips = remember(vid.name, activeVideoSiblings) {
+                            val currentDisp = vid.name.removePrefix("usb:").substringAfterLast('/')
+                            val current = CarBtBridgeClient.UsbEventVideoSibling(vid.name, currentDisp, vid.bytes)
+                            (listOf(current) + activeVideoSiblings).distinctBy { it.name }
+                        }
+                        allClips.forEach { sib ->
+                            val selected = sib.name == vid.name
+                            val chipShape = RoundedCornerShape(8.dp)
+                            Box(
+                                modifier = Modifier
+                                    .clip(chipShape)
+                                    .background(if (selected) Brand.tint(Brand.accent) else Brand.surface2)
+                                    .border(
+                                        width = if (selected) 1.dp else 0.7.dp,
+                                        color = if (selected) Brand.accent else Brand.cardBorder,
+                                        shape = chipShape,
+                                    )
+                                    .clickable {
+                                        if (!selected) {
+                                            openVideo(
+                                                entry = vid.copy(name = sib.name, bytes = sib.bytes),
+                                                initialSec = videoScrubSec,
+                                                source = activeVideoSource,
+                                                siblings = allClips.filterNot { it.name == sib.name },
+                                            )
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = sib.displayName.removeSuffix(".mp4").takeLast(18),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) Brand.accent else Brand.muted,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                     }
                 }
 

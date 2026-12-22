@@ -122,6 +122,7 @@ class UiCollapseStore private constructor(private val prefs: SharedPreferences) 
         const val KEY_AA_SETUP_CARD = "aa_setup_card"
         const val KEY_AA_WHUD_GEOM = "aa_whud_geom"
         const val KEY_AA_WHUD_VISUAL = "aa_whud_visual"
+        const val KEY_AA_WHUD_RADXA = "aa_whud_radxa"
         const val KEY_AA_DIAG_LOG = "aa_diag_log"
         const val KEY_CLIMATE_HOLD_CFG = "climate_hold_cfg"
         const val KEY_SETTINGS_CAR_ASSETS = "settings_car_assets"

@@ -680,4 +680,37 @@
     <string name="location_parked_unlocked_since_fmt">Parked &amp; unlocked since %1$s</string>
     <string name="location_parked_since_fmt">Parked since %1$s</string>
     <string name="location_origin_maps_btn">Maps</string>
+
+    <!-- Event Video (Factory Zeekr Sentry + EVCam fallback) -->
+    <string name="sentry_event_video_btn">Event Video</string>
+    <string name="sentry_event_video_finding_btn">Finding video…</string>
+    <string name="sentry_event_video_bt_required">Connect to car Bluetooth to pull this event video.</string>
+    <string name="sentry_event_video_bt_failed">Could not reach car over Bluetooth to look up video.</string>
+    <string name="sentry_event_video_not_found_toast">No matching clip found for this timestamp — showing car USB videos.</string>
+    <string name="sentry_event_video_source_factory">Factory Sentry</string>
+    <string name="sentry_event_video_source_evcam">EVCam Fallback</string>
+
+    <!-- Smart Ready-to-Drive Default Drive Mode Selector -->
+    <string name="rtd_drive_mode_title">Default Drive Mode on Start</string>
+    <string name="rtd_drive_mode_sub">Applied once per drive (Valet Mode always enforces Comfort). Never overrides manual mid-drive switches.</string>
+    <string name="rtd_drive_mode_off">Off</string>
+    <string name="rtd_drive_mode_comfort">Comfort</string>
+    <string name="rtd_drive_mode_standard">Standard</string>
+    <string name="rtd_drive_mode_sport">Sport</string>
+
+    <!-- Guest Drive Trip Tag -->
+    <string name="car_logs_guest_pill">Guest</string>
+
+    <!-- Radxa / AA HUD Link Diagnostics -->
+    <string name="whud_radxa_drawer_title">Radxa / HUD Link Diagnostics</string>
+    <string name="whud_radxa_no_host">Waiting for AA Wi-Fi</string>
+    <string name="whud_radxa_target_fmt">Target: %1$s · Token: %2$s</string>
+    <string name="whud_radxa_token_ok">Synced</string>
+    <string name="whud_radxa_token_missing">Not paired</string>
+    <string name="whud_radxa_stream_stats_fmt">Source: %1$s · %2$d fps · %3$d kbps · Dropped: %4$d</string>
+    <string name="whud_radxa_car_status_fmt">Car HUD reply: %1$s</string>
+    <string name="whud_radxa_probe_ok_fmt">HUD link OK (%1$s · %2$d ms · %3$s)</string>
+    <string name="whud_radxa_probe_fail_fmt">HUD probe failed: %1$s</string>
+    <string name="whud_radxa_test_btn">Test HUD Link</string>
+    <string name="whud_radxa_testing_btn">Testing HUD Link…</string>
 </resources>

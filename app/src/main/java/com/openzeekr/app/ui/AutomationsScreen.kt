@@ -620,11 +620,16 @@ internal fun SmartReadyToDriveSection(
                 stringResource(R.string.rtd_title),
                 stringResource(R.string.rtd_sub),
             )
-            StudioSwitchRow(
-                title = stringResource(R.string.rtd_comfort_title),
-                checked = bridge.defaultComfortOnConnect,
-                subtitle = stringResource(R.string.rtd_comfort_sub),
-                onCheckedChange = { on -> updateLocal { it.copy(defaultComfortOnConnect = on) } },
+            DefaultDriveModeSelector(
+                selectedMode = bridge.defaultDriveMode,
+                onSelect = { mode ->
+                    updateLocal {
+                        it.copy(
+                            defaultDriveMode = mode,
+                            defaultComfortOnConnect = mode == "comfort",
+                        )
+                    }
+                },
             )
             StudioDivider()
             StudioSwitchRow(
@@ -661,11 +666,16 @@ internal fun SmartReadyToDriveSection(
         Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             SectionHeader(stringResource(R.string.rtd_title))
             CockpitCard {
-                ClassicToggle(
-                    title = stringResource(R.string.rtd_comfort_title),
-                    subtitle = stringResource(R.string.rtd_comfort_sub),
-                    checked = bridge.defaultComfortOnConnect,
-                    onChange = { on -> updateLocal { it.copy(defaultComfortOnConnect = on) } },
+                DefaultDriveModeSelector(
+                    selectedMode = bridge.defaultDriveMode,
+                    onSelect = { mode ->
+                        updateLocal {
+                            it.copy(
+                                defaultDriveMode = mode,
+                                defaultComfortOnConnect = mode == "comfort",
+                            )
+                        }
+                    },
                 )
                 ClassicToggle(
                     title = stringResource(R.string.rtd_climate_handoff_title),
@@ -680,6 +690,70 @@ internal fun SmartReadyToDriveSection(
                     onChange = { on -> updateLocal { it.copy(keepRecircOnAcOff = on) } },
                 )
                 SmartSeatRulesContent()
+            }
+        }
+    }
+}
+
+@Composable
+private fun DefaultDriveModeSelector(
+    selectedMode: String,
+    onSelect: (String) -> Unit,
+) {
+    val active = com.openzeekr.app.carbridge.CarBridgeStore.sanitizeDriveMode(selectedMode)
+    val options = listOf(
+        "off" to stringResource(R.string.rtd_drive_mode_off),
+        "comfort" to stringResource(R.string.rtd_drive_mode_comfort),
+        "standard" to stringResource(R.string.rtd_drive_mode_standard),
+        "sport" to stringResource(R.string.rtd_drive_mode_sport),
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = stringResource(R.string.rtd_drive_mode_title),
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Brand.text,
+        )
+        Text(
+            text = stringResource(R.string.rtd_drive_mode_sub),
+            fontSize = 11.5.sp,
+            color = Brand.muted,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            options.forEach { (wire, label) ->
+                val isSelected = active == wire
+                val shape = RoundedCornerShape(10.dp)
+                val accentTint = when (wire) {
+                    "sport" -> Brand.energy
+                    "comfort" -> Brand.good
+                    "standard" -> Brand.accent
+                    else -> Brand.muted
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(shape)
+                        .background(if (isSelected) Brand.tint(accentTint) else Brand.surface2)
+                        .border(
+                            width = if (isSelected) 1.2.dp else 0.7.dp,
+                            color = if (isSelected) accentTint else Brand.cardBorder,
+                            shape = shape,
+                        )
+                        .clickable { onSelect(wire) }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) accentTint else Brand.text,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
