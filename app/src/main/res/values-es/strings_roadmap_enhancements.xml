@@ -105,6 +105,8 @@
     <string name="whud_zoom_label">Zoom del mapa</string>
     <string name="whud_widescreen_title">Mapa panorámico 3.0:1 (1280×424)</string>
     <string name="whud_widescreen_sub">Ajusta borde a borde en Display 3 (1440×480) al 100% de zoom preservando el DPI nativo (al reconectar AA).</string>
+    <string name="whud_profile_bt_hud">HUD BT (Radxa)</string>
+    <string name="whud_profile_mirror_hud">HUD Espejo</string>
     <string name="whud_preset_full_hud">HUD visible (1:1)</string>
     <string name="whud_preset_top_strip">Superior compacto (1:1)</string>
     <string name="whud_crop_focus_label">Desplazamiento vertical (flecha del auto)</string>

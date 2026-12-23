@@ -44,6 +44,11 @@ public final class WindshieldHudConfig {
     public static final String KEY_POS_Y_SIGNED_V2 = "aa_whud_pos_y_signed_v2";
     /** Derived 32-hex SHA-256 auth token (never stores raw ntfy topic). */
     public static final String KEY_AUTH_TOKEN = "aa_whud_auth_token";
+    public static final String KEY_ACTIVE_PROFILE = "aa_whud_active_profile";
+
+    /** Independent HUD geometry/visual preset profiles matching zeekr-shortcut-car HudNavConfig. */
+    public static final String PROFILE_BT_HUD = "bt_hud";
+    public static final String PROFILE_MIRROR_HUD = "mirror_hud";
 
     public static final int DEFAULT_POS_X_PCT = 50;
     public static final int DEFAULT_POS_Y_PCT = -23;
@@ -582,6 +587,166 @@ public final class WindshieldHudConfig {
                 false,
                 false
         );
+    }
+
+    /** Immutable snapshot of geometry & visual sliders for an independent HUD mode profile. */
+    public static final class ProfileValues {
+        public final int posXPct;
+        public final int posYPct;
+        public final int widthPct;
+        public final int heightPct;
+        public final int mapZoomPct;
+        public final int cropFocusYPct;
+        public final int mainPanXPct;
+        public final int opacityPct;
+        public final int nightBrightnessPct;
+        public final int blackCrush;
+        public final int brightnessBoostDayPct;
+        public final int brightnessBoostNightPct;
+        public final int edgeFadePct;
+
+        public ProfileValues(
+                int posXPct,
+                int posYPct,
+                int widthPct,
+                int heightPct,
+                int mapZoomPct,
+                int cropFocusYPct,
+                int mainPanXPct,
+                int opacityPct,
+                int nightBrightnessPct,
+                int blackCrush,
+                int brightnessBoostDayPct,
+                int brightnessBoostNightPct,
+                int edgeFadePct
+        ) {
+            this.posXPct = clampPosXPct(posXPct);
+            this.posYPct = clampPosYPct(posYPct);
+            this.widthPct = clampWidthPct(widthPct);
+            this.heightPct = clampHeightPct(heightPct);
+            this.mapZoomPct = Math.max(60, Math.min(220, mapZoomPct));
+            this.cropFocusYPct = Math.max(0, Math.min(100, cropFocusYPct));
+            this.mainPanXPct = clampMainPanXPct(mainPanXPct);
+            this.opacityPct = Math.max(30, Math.min(100, opacityPct));
+            this.nightBrightnessPct = Math.max(20, Math.min(100, nightBrightnessPct));
+            this.blackCrush = Math.max(0, Math.min(100, blackCrush));
+            this.brightnessBoostDayPct = clampBrightnessBoostPct(brightnessBoostDayPct);
+            this.brightnessBoostNightPct = clampBrightnessBoostPct(brightnessBoostNightPct);
+            this.edgeFadePct = Math.max(0, Math.min(30, edgeFadePct));
+        }
+    }
+
+    public static String normalizeProfile(String profile) {
+        return PROFILE_MIRROR_HUD.equalsIgnoreCase(profile) ? PROFILE_MIRROR_HUD : PROFILE_BT_HUD;
+    }
+
+    public static String getActiveProfile(Context ctx) {
+        return normalizeProfile(prefs(ctx).getString(KEY_ACTIVE_PROFILE, PROFILE_BT_HUD));
+    }
+
+    public static void setActiveProfile(Context ctx, String profile) {
+        prefs(ctx).edit().putString(KEY_ACTIVE_PROFILE, normalizeProfile(profile)).apply();
+    }
+
+    /** Returns the tuned Zeekr 7X factory baseline for BT HUD (Radxa) or Mirror HUD. */
+    public static ProfileValues defaultsForProfile(String profile) {
+        if (PROFILE_MIRROR_HUD.equalsIgnoreCase(profile)) {
+            return new ProfileValues(
+                    50, -23, 91, 70, 97, 100, 50,
+                    100, 100, 19, 100, 158, 0
+            );
+        }
+        return new ProfileValues(
+                50, -27, 100, 100, 100, 72, 50,
+                100, 100, 38, 100, 109, 0
+        );
+    }
+
+    private static String pKey(String profile, String baseKey) {
+        return baseKey + "__" + normalizeProfile(profile);
+    }
+
+    public static ProfileValues loadProfile(Context ctx, String profile) {
+        String p = normalizeProfile(profile);
+        ProfileValues d = defaultsForProfile(p);
+        SharedPreferences sp = prefs(ctx);
+        return new ProfileValues(
+                sp.getInt(pKey(p, KEY_POS_X_PCT), d.posXPct),
+                sp.getInt(pKey(p, KEY_POS_Y_PCT), d.posYPct),
+                sp.getInt(pKey(p, KEY_WIDTH_PCT), d.widthPct),
+                sp.getInt(pKey(p, KEY_HEIGHT_PCT), d.heightPct),
+                sp.getInt(pKey(p, KEY_MAP_ZOOM_PCT), d.mapZoomPct),
+                sp.getInt(pKey(p, KEY_CROP_FOCUS_Y_PCT), d.cropFocusYPct),
+                sp.getInt(pKey(p, KEY_MAIN_PAN_X_PCT), d.mainPanXPct),
+                sp.getInt(pKey(p, KEY_OPACITY_PCT), d.opacityPct),
+                sp.getInt(pKey(p, KEY_NIGHT_PCT), d.nightBrightnessPct),
+                sp.getInt(pKey(p, KEY_BLACK_CRUSH), d.blackCrush),
+                sp.getInt(pKey(p, KEY_BRIGHTNESS_BOOST_DAY_PCT), d.brightnessBoostDayPct),
+                sp.getInt(pKey(p, KEY_BRIGHTNESS_BOOST_NIGHT_PCT), d.brightnessBoostNightPct),
+                sp.getInt(pKey(p, KEY_EDGE_FADE_PCT), d.edgeFadePct)
+        );
+    }
+
+    public static void saveProfile(Context ctx, String profile, ProfileValues v) {
+        if (v == null) return;
+        String p = normalizeProfile(profile);
+        prefs(ctx).edit()
+                .putInt(pKey(p, KEY_POS_X_PCT), v.posXPct)
+                .putInt(pKey(p, KEY_POS_Y_PCT), v.posYPct)
+                .putInt(pKey(p, KEY_WIDTH_PCT), v.widthPct)
+                .putInt(pKey(p, KEY_HEIGHT_PCT), v.heightPct)
+                .putInt(pKey(p, KEY_MAP_ZOOM_PCT), v.mapZoomPct)
+                .putInt(pKey(p, KEY_CROP_FOCUS_Y_PCT), v.cropFocusYPct)
+                .putInt(pKey(p, KEY_MAIN_PAN_X_PCT), v.mainPanXPct)
+                .putInt(pKey(p, KEY_OPACITY_PCT), v.opacityPct)
+                .putInt(pKey(p, KEY_NIGHT_PCT), v.nightBrightnessPct)
+                .putInt(pKey(p, KEY_BLACK_CRUSH), v.blackCrush)
+                .putInt(pKey(p, KEY_BRIGHTNESS_BOOST_DAY_PCT), v.brightnessBoostDayPct)
+                .putInt(pKey(p, KEY_BRIGHTNESS_BOOST_NIGHT_PCT), v.brightnessBoostNightPct)
+                .putInt(pKey(p, KEY_EDGE_FADE_PCT), v.edgeFadePct)
+                .apply();
+    }
+
+    public static ProfileValues resetProfileDefaults(Context ctx, String profile) {
+        ProfileValues d = defaultsForProfile(profile);
+        saveProfile(ctx, profile, d);
+        return d;
+    }
+
+    /** Builds a profile-tagged {@code hud_cfg} JSON payload routed independently on zeekr-shortcut-car. */
+    public static String toConfigJsonForProfile(Context ctx, String profile) {
+        String p = normalizeProfile(profile);
+        ProfileValues v = loadProfile(ctx, p);
+        String base = buildConfigJson(
+                isEnabled(ctx),
+                getCropPreset(ctx),
+                getPosition(ctx),
+                getSize(ctx),
+                getVertical(ctx),
+                v.posXPct,
+                v.posYPct,
+                v.widthPct,
+                v.heightPct,
+                v.mapZoomPct,
+                v.cropFocusYPct,
+                v.mainPanXPct,
+                v.opacityPct,
+                v.nightBrightnessPct,
+                v.blackCrush,
+                v.brightnessBoostDayPct,
+                v.brightnessBoostNightPct,
+                v.edgeFadePct,
+                false,
+                false,
+                false,
+                false,
+                false
+        );
+        // Inject "profile":"bt_hud"|"mirror_hud" cleanly before the closing brace
+        if (base.endsWith("}")) {
+            return base.substring(0, base.length() - 1) + ",\"profile\":\"" + p + "\"}";
+        }
+        return base;
     }
 
     static String escapeJson(String s) {
