@@ -207,23 +207,14 @@ fun WindshieldHudSection(
             if (Brand.isStudio && aaEnhancementEnabled) StudioDivider()
 
             val posYStr = "${if (posYPct > 0) "+" else ""}$posYPct%"
-            val geomSummary = if (aaEnhancementEnabled) {
-                stringResource(
-                    R.string.whud_geom_drawer_summary_fmt,
-                    posXPct,
-                    posYStr,
-                    widthPct,
-                    heightPct,
-                    mapZoomPct,
-                )
-            } else {
-                stringResource(
-                    R.string.whud_mirror_geom_summary_fmt,
-                    posXPct,
-                    posYStr,
-                    heightPct,
-                )
-            }
+            val geomSummary = stringResource(
+                R.string.whud_geom_drawer_summary_fmt,
+                posXPct,
+                posYStr,
+                widthPct,
+                heightPct,
+                mapZoomPct,
+            )
             com.openzeekr.app.ui.PersistentCollapsibleDrawer(
                 storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_AA_WHUD_GEOM,
                 title = stringResource(R.string.whud_geom_drawer_title),
@@ -240,64 +231,64 @@ fun WindshieldHudSection(
                             prefs.edit().putBoolean(WindshieldHudConfig.KEY_WIDESCREEN_CLUSTER, on).apply()
                         },
                     )
-
-                    // Quick 1-tap Display 3 visible-glass 1:1 geometry presets (AA mode only)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        val visibleActive = posXPct == 50 && posYPct == 0 && widthPct == 100 &&
-                            heightPct == 100 && mapZoomPct == 100 && cropFocusYPct == 72
-                        val compactActive = posXPct == 50 && posYPct == -30 && widthPct == 100 &&
-                            heightPct == 70 && mapZoomPct == 100 && cropFocusYPct == 72
-                        WhudPresetChip(
-                            label = stringResource(R.string.whud_preset_full_hud),
-                            selected = visibleActive,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                posXPct = 50
-                                posYPct = 0
-                                widthPct = 100
-                                heightPct = 100
-                                mapZoomPct = 100
-                                cropFocusYPct = 72
-                                applyAndPushImmediate {
-                                    putInt(WindshieldHudConfig.KEY_POS_X_PCT, 50)
-                                    putInt(WindshieldHudConfig.KEY_POS_Y_PCT, 0)
-                                    putBoolean(WindshieldHudConfig.KEY_POS_Y_SIGNED_V2, true)
-                                    putInt(WindshieldHudConfig.KEY_WIDTH_PCT, 100)
-                                    putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, 100)
-                                    putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, 100)
-                                    putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, 72)
-                                }
-                            },
-                        )
-                        WhudPresetChip(
-                            label = stringResource(R.string.whud_preset_top_strip),
-                            selected = compactActive,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                posXPct = 50
-                                posYPct = -30
-                                widthPct = 100
-                                heightPct = 70
-                                mapZoomPct = 100
-                                cropFocusYPct = 72
-                                applyAndPushImmediate {
-                                    putInt(WindshieldHudConfig.KEY_POS_X_PCT, 50)
-                                    putInt(WindshieldHudConfig.KEY_POS_Y_PCT, -30)
-                                    putBoolean(WindshieldHudConfig.KEY_POS_Y_SIGNED_V2, true)
-                                    putInt(WindshieldHudConfig.KEY_WIDTH_PCT, 100)
-                                    putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, 70)
-                                    putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, 100)
-                                    putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, 72)
-                                }
-                            },
-                        )
-                    }
                 }
 
-                // Position (X/Y) & non-cropping HUD display size (works identically in Mirror & AA modes)
+                // Quick 1-tap Display 3 visible-glass 1:1 geometry presets (applies to Radxa HUD & AA HUD)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val visibleActive = posXPct == 50 && posYPct == 0 && widthPct == 100 &&
+                        heightPct == 100 && mapZoomPct == 100 && cropFocusYPct == 72
+                    val compactActive = posXPct == 50 && posYPct == -30 && widthPct == 100 &&
+                        heightPct == 70 && mapZoomPct == 100 && cropFocusYPct == 72
+                    WhudPresetChip(
+                        label = stringResource(R.string.whud_preset_full_hud),
+                        selected = visibleActive,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            posXPct = 50
+                            posYPct = 0
+                            widthPct = 100
+                            heightPct = 100
+                            mapZoomPct = 100
+                            cropFocusYPct = 72
+                            applyAndPushImmediate {
+                                putInt(WindshieldHudConfig.KEY_POS_X_PCT, 50)
+                                putInt(WindshieldHudConfig.KEY_POS_Y_PCT, 0)
+                                putBoolean(WindshieldHudConfig.KEY_POS_Y_SIGNED_V2, true)
+                                putInt(WindshieldHudConfig.KEY_WIDTH_PCT, 100)
+                                putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, 100)
+                                putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, 100)
+                                putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, 72)
+                            }
+                        },
+                    )
+                    WhudPresetChip(
+                        label = stringResource(R.string.whud_preset_top_strip),
+                        selected = compactActive,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            posXPct = 50
+                            posYPct = -30
+                            widthPct = 100
+                            heightPct = 70
+                            mapZoomPct = 100
+                            cropFocusYPct = 72
+                            applyAndPushImmediate {
+                                putInt(WindshieldHudConfig.KEY_POS_X_PCT, 50)
+                                putInt(WindshieldHudConfig.KEY_POS_Y_PCT, -30)
+                                putBoolean(WindshieldHudConfig.KEY_POS_Y_SIGNED_V2, true)
+                                putInt(WindshieldHudConfig.KEY_WIDTH_PCT, 100)
+                                putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, 70)
+                                putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, 100)
+                                putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, 72)
+                            }
+                        },
+                    )
+                }
+
+                // Position (X/Y), HUD size, zoom & vertical focus (works over BT for Radxa HUD, Mirror & AA)
                 WhudSliderRow(
                     label = stringResource(R.string.whud_pos_x_label),
                     value = posXPct,
@@ -334,27 +325,23 @@ fun WindshieldHudSection(
                         }
                     },
                 )
-                if (aaEnhancementEnabled) {
-                    WhudSliderRow(
-                        label = stringResource(R.string.whud_width_label),
-                        value = widthPct,
-                        range = 20..100,
-                        valueText = "$widthPct%",
-                        onValueChange = { v ->
-                            if (v != widthPct) {
-                                widthPct = v
-                                applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_WIDTH_PCT, v) }
-                            }
-                        },
-                        onValueChangeFinished = {
-                            applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_WIDTH_PCT, widthPct) }
-                        },
-                    )
-                }
                 WhudSliderRow(
-                    label = stringResource(
-                        if (aaEnhancementEnabled) R.string.whud_height_label else R.string.whud_mirror_size_label,
-                    ),
+                    label = stringResource(R.string.whud_width_label),
+                    value = widthPct,
+                    range = 20..100,
+                    valueText = "$widthPct%",
+                    onValueChange = { v ->
+                        if (v != widthPct) {
+                            widthPct = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_WIDTH_PCT, v) }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_WIDTH_PCT, widthPct) }
+                    },
+                )
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_height_label),
                     value = heightPct,
                     range = 30..100,
                     valueText = "$heightPct%",
@@ -368,37 +355,37 @@ fun WindshieldHudSection(
                         applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, heightPct) }
                     },
                 )
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_zoom_label),
+                    value = mapZoomPct,
+                    range = 60..220,
+                    valueText = "$mapZoomPct%",
+                    onValueChange = { v ->
+                        if (v != mapZoomPct) {
+                            mapZoomPct = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, v) }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, mapZoomPct) }
+                    },
+                )
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_crop_focus_label),
+                    value = cropFocusYPct,
+                    range = 0..100,
+                    valueText = "$cropFocusYPct%",
+                    onValueChange = { v ->
+                        if (v != cropFocusYPct) {
+                            cropFocusYPct = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, v) }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, cropFocusYPct) }
+                    },
+                )
                 if (aaEnhancementEnabled) {
-                    WhudSliderRow(
-                        label = stringResource(R.string.whud_zoom_label),
-                        value = mapZoomPct,
-                        range = 60..220,
-                        valueText = "$mapZoomPct%",
-                        onValueChange = { v ->
-                            if (v != mapZoomPct) {
-                                mapZoomPct = v
-                                applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, v) }
-                            }
-                        },
-                        onValueChangeFinished = {
-                            applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, mapZoomPct) }
-                        },
-                    )
-                    WhudSliderRow(
-                        label = stringResource(R.string.whud_crop_focus_label),
-                        value = cropFocusYPct,
-                        range = 0..100,
-                        valueText = "$cropFocusYPct%",
-                        onValueChange = { v ->
-                            if (v != cropFocusYPct) {
-                                cropFocusYPct = v
-                                applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, v) }
-                            }
-                        },
-                        onValueChangeFinished = {
-                            applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, cropFocusYPct) }
-                        },
-                    )
                     WhudSliderRow(
                         label = stringResource(R.string.whud_main_pan_x_label),
                         value = mainPanXPct,
