@@ -10,6 +10,7 @@ import com.openzeekr.app.btautosentry.BtAutoSentryLocation
 import com.openzeekr.app.btautosentry.BtAutoSentryStore
 import com.openzeekr.app.carbridge.CarBridgeStore
 import com.openzeekr.app.carbridge.CarBtBridgeClient
+import com.openzeekr.app.hud.RadxaBridgeClient
 import com.openzeekr.app.parkgate.CloudRemoteParkObserver
 import com.openzeekr.app.parkgate.ValetModeStore
 import com.openzeekr.app.sentryntfy.SentryNtfyClient
@@ -31,6 +32,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 import java.text.SimpleDateFormat
 import java.time.ZonedDateTime
 import java.util.Date
@@ -39,12 +41,17 @@ import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 /**
- * Fast Dev Bridge engine connecting OpenZeekr + Zeekr Shortcut + private GitHub `zeekr-debug-logs`:
+ * Fast Dev Bridge engine connecting OpenZeekr + Zeekr Shortcut + Radxa Zero 3W + private GitHub
+ * `zeekr-debug-logs`:
  *  - Dry-run Sunrise / Covered Trusted Area evaluator (zero Cloud commands sent).
  *  - Live compact `diag_state` car probe (Bluetooth first, `ntfy` fallback).
- *  - 1-tap PII/token-scrubbed Debug Bundle upload directly to GitHub Contents API.
+ *  - Offline-first Debug Bundle queue: saves bundles locally on the phone before uploading,
+ *    flushes any un-uploaded phone bundles first on subsequent taps, and auto-deletes local copies
+ *    once confirmed on GitHub.
  */
 object DevBridgeManager {
+
+    private const val PENDING_DIR_NAME = "dev_bridge_pending_bundles"
 
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
     private val mediaJson = "application/json; charset=utf-8".toMediaType()
@@ -76,12 +83,21 @@ object DevBridgeManager {
         val includedCarState: Boolean,
         val includedCarDiagJson: Boolean,
         val carDiagBtError: String = "",
+        val includedRadxaStatus: Boolean = false,
+        val includedRadxaLogs: Boolean = false,
+        val radxaSummary: String = "",
+        val flushedPendingQueue: Boolean = false,
+        val uploadedCount: Int = 1,
+        val alreadyOnGithubCount: Int = 0,
+        val savedLocallyOnly: Boolean = false,
+        val pendingRemaining: Int = 0,
+        val uploadError: String = "",
     )
 
     private val SECRET_PATTERNS = listOf(
         Regex("(?i)(bearer\\s+)[A-Za-z0-9._\\-+/=]+"),
         Regex("(?i)(ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,})"),
-        Regex("(?i)(\"?(?:access_?token|refresh_?token|id_?token|password|passwd|secret|authorization|cookie)\"?\\s*[:=]\\s*\"?)[^\"\\s,;\\}]+"),
+        Regex("(?i)(\"?(?:access_?token|refresh_?token|id_?token|password|passwd|secret|authorization|cookie|x-radxa-key|radxa_key)\"?\\s*[:=]\\s*\"?)[^\"\\s,;\\}]+"),
     )
 
     /** Redacts bearer tokens, GitHub PATs, and auth fields from log lines before upload. */
@@ -101,6 +117,38 @@ object DevBridgeManager {
             timeZone = TimeZone.getTimeZone("UTC")
         }
         return "bundles/${fmt.format(Date(nowMs))}_bundle.json"
+    }
+
+    internal fun repoPathForLocalFile(fileName: String): String =
+        if (fileName.startsWith("bundles/")) fileName else "bundles/$fileName"
+
+    internal fun pendingBundleDir(context: Context): File =
+        File(context.applicationContext.filesDir, PENDING_DIR_NAME).apply { mkdirs() }
+
+    /** Lists locally saved pending bundles sorted oldest-first. */
+    fun listPendingBundles(context: Context): List<File> =
+        listPendingBundlesInDir(pendingBundleDir(context))
+
+    internal fun listPendingBundlesInDir(dir: File): List<File> =
+        dir.listFiles { f -> f.isFile && f.name.endsWith("_bundle.json") && f.length() > 0L }
+            ?.sortedBy { it.name }
+            ?: emptyList()
+
+    /** Number of debug bundles currently waiting on the phone to be uploaded to GitHub. */
+    fun pendingBundleCount(context: Context): Int = listPendingBundles(context).size
+
+    internal fun saveBundleLocallyInDir(dir: File, repoPath: String, bytes: ByteArray): File {
+        dir.mkdirs()
+        val baseName = repoPath.substringAfterLast('/')
+        val tmp = File(dir, "$baseName.tmp")
+        val target = File(dir, baseName)
+        tmp.writeBytes(bytes)
+        if (target.exists()) target.delete()
+        if (!tmp.renameTo(target)) {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+        }
+        return target
     }
 
     internal fun buildGithubPutBody(message: String, contentBase64: String): String =
@@ -216,9 +264,81 @@ object DevBridgeManager {
         CarProbeResult("none", null)
     }
 
+    private fun isBundlePresentOnGithub(
+        targetRepo: String,
+        githubToken: String,
+        repoPath: String,
+    ): Boolean {
+        val req = Request.Builder()
+            .url("https://api.github.com/repos/$targetRepo/contents/$repoPath")
+            .get()
+            .header("Accept", "application/vnd.github+json")
+            .header("Authorization", "Bearer $githubToken")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "OpenZeekr-DevBridge")
+            .build()
+        return client.newCall(req).execute().use { resp ->
+            when (resp.code) {
+                200 -> true
+                404 -> false
+                else -> {
+                    val body = resp.body?.string().orEmpty()
+                    val errMsg = runCatching {
+                        json.parseToJsonElement(body).jsonObject["message"]?.jsonPrimitive?.content
+                    }.getOrNull()
+                    error("GitHub check HTTP ${resp.code}${if (!errMsg.isNullOrBlank()) ": $errMsg" else ""}")
+                }
+            }
+        }
+    }
+
+    private fun putBundleToGithub(
+        targetRepo: String,
+        githubToken: String,
+        repoPath: String,
+        bundleBytes: ByteArray,
+    ): Pair<String, Boolean> {
+        val contentB64 = Base64.encodeToString(bundleBytes, Base64.NO_WRAP)
+        val commitMsg = "debug: upload $repoPath (${(bundleBytes.size + 1023) / 1024} KB)"
+        val apiUrl = "https://api.github.com/repos/$targetRepo/contents/$repoPath"
+        val reqBody = buildGithubPutBody(commitMsg, contentB64).toRequestBody(mediaJson)
+
+        val req = Request.Builder()
+            .url(apiUrl)
+            .put(reqBody)
+            .header("Accept", "application/vnd.github+json")
+            .header("Authorization", "Bearer $githubToken")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("User-Agent", "OpenZeekr-DevBridge")
+            .build()
+
+        return client.newCall(req).execute().use { resp ->
+            val respText = resp.body?.string().orEmpty()
+            val fallbackUrl = "https://github.com/$targetRepo/blob/main/$repoPath"
+            if (resp.code == 422 && respText.contains("sha", ignoreCase = true)) {
+                return@use fallbackUrl to true
+            }
+            if (!resp.isSuccessful) {
+                val errMsg = runCatching {
+                    json.parseToJsonElement(respText).jsonObject["message"]?.jsonPrimitive?.content
+                }.getOrNull()
+                error("GitHub HTTP ${resp.code}${if (!errMsg.isNullOrBlank()) ": $errMsg" else ""}")
+            }
+            val htmlUrl = runCatching {
+                json.parseToJsonElement(respText).jsonObject["content"]?.jsonObject?.get("html_url")?.jsonPrimitive?.content
+            }.getOrNull() ?: fallbackUrl
+            htmlUrl to false
+        }
+    }
+
     /**
-     * Collects OpenZeekr state + dry-run sunrise verdict + scrubbed logs + live car `diag_state`
-     * (plus optional full car Diagnostics JSON via BT) and uploads to `danielnzlz01/zeekr-debug-logs`.
+     * Offline-safe Debug Bundle upload flow:
+     * 1. If there are saved bundles on the phone waiting to be uploaded, checks each against GitHub,
+     *    uploads any missing ones, auto-deletes synced phone files, and completes the operation.
+     * 2. If the phone queue is empty, collects a fresh bundle (OpenZeekr state + dry-run sunrise +
+     *    car `diag_state` + optional full car diagnostics via BT + Radxa Wi-Fi status & logs),
+     *    saves it locally on the phone FIRST, and then uploads it to GitHub (auto-deleting the
+     *    local copy on success, or leaving it queued on phone if offline/poor signal).
      */
     suspend fun uploadDebugBundle(
         context: Context,
@@ -231,9 +351,116 @@ object DevBridgeManager {
             val bridgeCfg = bridgeStore.current()
             require(bridgeCfg.hasToken) { "Set your GitHub fine-grained token for ${bridgeCfg.targetRepo} first." }
 
+            val pendingDir = pendingBundleDir(appCtx)
+            val pendingFiles = listPendingBundlesInDir(pendingDir)
+
+            // Branch A: Pending bundles saved on phone -> flush any not yet present on GitHub and stop.
+            if (pendingFiles.isNotEmpty()) {
+                var uploadedCount = 0
+                var alreadyCount = 0
+                var totalUploadedBytes = 0L
+                var lastRepoPath = repoPathForLocalFile(pendingFiles.last().name)
+                var lastUrl = "https://github.com/${bridgeCfg.targetRepo}/blob/main/$lastRepoPath"
+
+                for (file in pendingFiles) {
+                    val repoPath = repoPathForLocalFile(file.name)
+                    val stepResult = runCatching {
+                        val exists = isBundlePresentOnGithub(bridgeCfg.targetRepo, bridgeCfg.githubToken, repoPath)
+                        if (exists) {
+                            file.delete()
+                            alreadyCount++
+                            lastRepoPath = repoPath
+                            lastUrl = "https://github.com/${bridgeCfg.targetRepo}/blob/main/$repoPath"
+                        } else {
+                            val bytes = file.readBytes()
+                            val (url, alreadyExisted) = putBundleToGithub(
+                                targetRepo = bridgeCfg.targetRepo,
+                                githubToken = bridgeCfg.githubToken,
+                                repoPath = repoPath,
+                                bundleBytes = bytes,
+                            )
+                            file.delete()
+                            if (alreadyExisted) {
+                                alreadyCount++
+                            } else {
+                                uploadedCount++
+                                totalUploadedBytes += bytes.size
+                            }
+                            lastRepoPath = repoPath
+                            lastUrl = url
+                        }
+                    }
+                    if (stepResult.isFailure) {
+                        val errMsg = stepResult.exceptionOrNull()?.message ?: "network error"
+                        val remaining = listPendingBundlesInDir(pendingDir).size
+                        Logx.w(
+                            "devbridge",
+                            "Pending bundle queue paused ($uploadedCount uploaded, $remaining saved on phone): $errMsg",
+                        )
+                        val kb = ((totalUploadedBytes + 1023L) / 1024L).toInt().coerceAtLeast(0)
+                        return@runCatching UploadResult(
+                            repoPath = lastRepoPath,
+                            htmlUrl = lastUrl,
+                            sizeKb = kb,
+                            includedCarState = false,
+                            includedCarDiagJson = false,
+                            flushedPendingQueue = true,
+                            uploadedCount = uploadedCount,
+                            alreadyOnGithubCount = alreadyCount,
+                            savedLocallyOnly = true,
+                            pendingRemaining = remaining,
+                            uploadError = errMsg,
+                        )
+                    }
+                }
+
+                val kb = ((totalUploadedBytes + 1023L) / 1024L).toInt().coerceAtLeast(0)
+                val summary = if (uploadedCount > 0) {
+                    "Uploaded $uploadedCount saved bundle(s) ($kb KB)"
+                } else {
+                    "Cleared $alreadyCount already-uploaded bundle(s) from phone"
+                }
+                bridgeStore.recordUpload(lastRepoPath, summary, System.currentTimeMillis())
+                Logx.d("devbridge", summary)
+                return@runCatching UploadResult(
+                    repoPath = lastRepoPath,
+                    htmlUrl = lastUrl,
+                    sizeKb = kb,
+                    includedCarState = false,
+                    includedCarDiagJson = false,
+                    flushedPendingQueue = true,
+                    uploadedCount = uploadedCount,
+                    alreadyOnGithubCount = alreadyCount,
+                    savedLocallyOnly = false,
+                    pendingRemaining = 0,
+                )
+            }
+
+            // Branch B: No pending bundles on phone -> collect fresh bundle, save locally FIRST, then upload.
             val nowMs = System.currentTimeMillis()
             val dryRun = runDryRunSunriseCheck(appCtx, deps)
             val carProbe = probeCarDiagState(appCtx)
+
+            // Fast non-blocking Radxa Wi-Fi capture over 10.0.0.1:8765 (0 BT airtime used)
+            val radxaStatus = RadxaBridgeClient.fetchStatus(appCtx, timeoutMs = 2_000L).getOrNull()
+            val radxaLogsRaw = if (radxaStatus != null) {
+                RadxaBridgeClient.fetchLogs(appCtx, timeoutMs = 2_500L).getOrNull()
+            } else {
+                null
+            }
+            val radxaLogLines = radxaLogsRaw
+                ?.lineSequence()
+                ?.map { it.trimEnd() }
+                ?.filter { it.isNotEmpty() }
+                ?.toList()
+                ?.let { scrubSensitiveLines(it, maxLines = 400) }
+                ?: emptyList()
+            val radxaSummary = if (radxaStatus != null) {
+                val tempStr = radxaStatus.cpuTempC?.let { String.format(Locale.US, "%.1f°C", it) } ?: "—"
+                "included (v${radxaStatus.version}, CPU $tempStr, ${radxaLogLines.size} log lines)"
+            } else {
+                "offline"
+            }
 
             val ntfyCfg = SentryNtfyStore.get(appCtx).current()
             var fullCarDiagRaw: String? = null
@@ -266,7 +493,7 @@ object DevBridgeManager {
             val scrubbedLogs = scrubSensitiveLines(rawLogs, maxLines = 250)
 
             val bundleObj = buildJsonObject {
-                put("schema_version", 1)
+                put("schema_version", 2)
                 put("generated_at_ms", nowMs)
                 put("meta", buildJsonObject {
                     put("openzeekr_version", pkgInfo?.versionName ?: "?")
@@ -327,6 +554,27 @@ object DevBridgeManager {
                         put("recording", liveCar?.recording == true)
                     })
                 })
+                if (radxaStatus != null) {
+                    put("radxa_status", buildJsonObject {
+                        put("version", radxaStatus.version)
+                        put("git_sha", radxaStatus.gitSha)
+                        put("binary_sha256", radxaStatus.binarySha256)
+                        put("uptime_sec", radxaStatus.uptimeSec)
+                        put("cpu_temp_c", finiteDoubleOrNull(radxaStatus.cpuTempC))
+                        put("bt_connected", radxaStatus.btConnected)
+                        put("stream_active", radxaStatus.streamActive)
+                        put("mode", radxaStatus.mode)
+                        put("bitrate_kbps", radxaStatus.bitrateKbps)
+                        put("fps", finiteDoubleOrNull(radxaStatus.fps))
+                        put("kbps", radxaStatus.kbps)
+                        put("drops", radxaStatus.drops)
+                        put("jpeg_quality", radxaStatus.jpegQuality)
+                        put("last_ota_status", radxaStatus.lastOtaStatus)
+                    })
+                }
+                if (radxaLogLines.isNotEmpty()) {
+                    put("radxa_log_tail", JsonArray(radxaLogLines.map { JsonPrimitive(it) }))
+                }
                 put("car_diag_state_transport", carProbe.transport)
                 carProbe.rawJson?.let { raw ->
                     val parsed = runCatching { json.parseToJsonElement(raw) }.getOrNull()
@@ -342,34 +590,49 @@ object DevBridgeManager {
 
             val bundleBytes = json.encodeToString(JsonObject.serializer(), bundleObj).toByteArray(Charsets.UTF_8)
             val repoPath = buildBundleRepoPath(nowMs)
-            val contentB64 = Base64.encodeToString(bundleBytes, Base64.NO_WRAP)
-            val commitMsg = "debug: upload $repoPath (${bundleBytes.size / 1024} KB)"
-            val apiUrl = "https://api.github.com/repos/${bridgeCfg.targetRepo}/contents/$repoPath"
-            val reqBody = buildGithubPutBody(commitMsg, contentB64).toRequestBody(mediaJson)
+            val kb = ((bundleBytes.size + 1023) / 1024).coerceAtLeast(1)
 
-            val req = Request.Builder()
-                .url(apiUrl)
-                .put(reqBody)
-                .header("Accept", "application/vnd.github+json")
-                .header("Authorization", "Bearer ${bridgeCfg.githubToken}")
-                .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("User-Agent", "OpenZeekr-DevBridge")
-                .build()
+            // Persist to phone FIRST so poor garage cellular signal never loses a collected bundle.
+            val localFile = saveBundleLocallyInDir(pendingDir, repoPath, bundleBytes)
+            Logx.d("devbridge", "Saved debug bundle locally: ${localFile.name} ($kb KB)")
 
-            val htmlUrl = client.newCall(req).execute().use { resp ->
-                val respText = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    val errMsg = runCatching {
-                        json.parseToJsonElement(respText).jsonObject["message"]?.jsonPrimitive?.content
-                    }.getOrNull()
-                    error("GitHub HTTP ${resp.code}${if (!errMsg.isNullOrBlank()) ": $errMsg" else ""}")
-                }
-                runCatching {
-                    json.parseToJsonElement(respText).jsonObject["content"]?.jsonObject?.get("html_url")?.jsonPrimitive?.content
-                }.getOrNull() ?: "https://github.com/${bridgeCfg.targetRepo}/blob/main/$repoPath"
+            val uploadAttempt = runCatching {
+                putBundleToGithub(
+                    targetRepo = bridgeCfg.targetRepo,
+                    githubToken = bridgeCfg.githubToken,
+                    repoPath = repoPath,
+                    bundleBytes = bundleBytes,
+                )
             }
 
-            val kb = ((bundleBytes.size + 1023) / 1024).coerceAtLeast(1)
+            if (uploadAttempt.isFailure) {
+                val errMsg = uploadAttempt.exceptionOrNull()?.message ?: "network unreachable"
+                val remaining = listPendingBundlesInDir(pendingDir).size
+                Logx.w(
+                    "devbridge",
+                    "Bundle saved to phone (${localFile.name}, $kb KB) but wasn't uploaded ($errMsg) — will upload next time Upload is pressed",
+                )
+                return@runCatching UploadResult(
+                    repoPath = repoPath,
+                    htmlUrl = "",
+                    sizeKb = kb,
+                    includedCarState = carProbe.rawJson != null,
+                    includedCarDiagJson = fullCarDiagRaw != null,
+                    carDiagBtError = carDiagBtError,
+                    includedRadxaStatus = radxaStatus != null,
+                    includedRadxaLogs = radxaLogLines.isNotEmpty(),
+                    radxaSummary = radxaSummary,
+                    flushedPendingQueue = false,
+                    uploadedCount = 0,
+                    savedLocallyOnly = true,
+                    pendingRemaining = remaining,
+                    uploadError = errMsg,
+                )
+            }
+
+            // Confirmed on GitHub -> auto-delete local copy from phone.
+            localFile.delete()
+            val (htmlUrl, _) = uploadAttempt.getOrThrow()
             val summary = "Uploaded $repoPath ($kb KB)"
             bridgeStore.recordUpload(repoPath, summary, nowMs)
             Logx.d("devbridge", summary)
@@ -380,6 +643,13 @@ object DevBridgeManager {
                 includedCarState = carProbe.rawJson != null,
                 includedCarDiagJson = fullCarDiagRaw != null,
                 carDiagBtError = carDiagBtError,
+                includedRadxaStatus = radxaStatus != null,
+                includedRadxaLogs = radxaLogLines.isNotEmpty(),
+                radxaSummary = radxaSummary,
+                flushedPendingQueue = false,
+                uploadedCount = 1,
+                savedLocallyOnly = false,
+                pendingRemaining = 0,
             )
         }
     }

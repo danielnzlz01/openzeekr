@@ -39,4 +39,30 @@ class DevBridgeManagerTest {
         assertTrue(body.contains("\"message\":\"debug: test\""))
         assertTrue(body.contains("\"content\":\"eyJ0ZXN0IjoxfQ==\""))
     }
+
+    @Test
+    fun offlinePendingBundleQueueSavesOrdersAndMapsRepoPath() {
+        val dir = java.nio.file.Files.createTempDirectory("devbridge-queue-test").toFile()
+        try {
+            val f2 = DevBridgeManager.saveBundleLocallyInDir(
+                dir,
+                "bundles/20261224_120002_bundle.json",
+                "{\"n\":2}".toByteArray(),
+            )
+            val f1 = DevBridgeManager.saveBundleLocallyInDir(
+                dir,
+                "bundles/20261224_120001_bundle.json",
+                "{\"n\":1}".toByteArray(),
+            )
+            val list = DevBridgeManager.listPendingBundlesInDir(dir)
+            assertEquals(2, list.size)
+            assertEquals(f1.name, list[0].name)
+            assertEquals(f2.name, list[1].name)
+            assertEquals("bundles/20261224_120001_bundle.json", DevBridgeManager.repoPathForLocalFile(list[0].name))
+
+            assertTrue(DevBridgeManager.scrubSensitiveLine("X-Radxa-Key: oz-radxa-hud-v3").contains("<REDACTED>"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

@@ -712,4 +712,15 @@
     <string name="whud_radxa_codec_h264">H.264 (Smooth)</string>
     <string name="whud_radxa_bitrate_label">BT bitrate cap</string>
     <string name="whud_radxa_bitrate_fmt">%1$d kbps (%2$d%% of BT link)</string>
+    <string name="whud_radxa_device_title">Radxa Zero 3W (Wi-Fi Bridge)</string>
+    <string name="whud_radxa_online">Online · 10.0.0.1</string>
+    <string name="whud_radxa_offline">Offline</string>
+    <string name="whud_radxa_refresh">Refresh</string>
+    <string name="whud_radxa_saved_none">Saved on phone: none</string>
+    <string name="whud_radxa_saved_fmt">Saved on phone: %1$s (%2$s · %3$s)</string>
+    <string name="whud_radxa_btn_download">Download Radxa Update to Phone</string>
+    <string name="whud_radxa_btn_downloading">Downloading Radxa Update…</string>
+    <string name="whud_radxa_btn_transfer">Transfer Update to Radxa</string>
+    <string name="whud_radxa_btn_transferring">Transferring to Radxa…</string>
+    <string name="whud_radxa_offline_hint">Connect to aa-proxy Wi-Fi in the car to view live CPU temp, stats, or transfer a saved update.</string>
 </resources>

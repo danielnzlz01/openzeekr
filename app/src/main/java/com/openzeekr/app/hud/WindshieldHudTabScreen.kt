@@ -74,6 +74,7 @@ fun WindshieldHudTabScreen(modifier: Modifier = Modifier) {
         StudioPage(modifier) {
             StudioPageHeader(stringResource(R.string.whud_tab_heading))
             WindshieldHudCard()
+            RadxaHealthAndOtaCard()
         }
     } else {
         Column(
@@ -90,6 +91,7 @@ fun WindshieldHudTabScreen(modifier: Modifier = Modifier) {
                 color = MaterialTheme.colorScheme.onSurface,
             )
             WindshieldHudCard()
+            RadxaHealthAndOtaCard()
             Spacer(Modifier.height(8.dp))
         }
     }

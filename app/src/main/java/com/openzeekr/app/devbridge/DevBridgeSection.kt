@@ -55,11 +55,13 @@ fun DevBridgeSection(
     var busyAction by remember { mutableStateOf<String?>(null) }
     var outputText by remember { mutableStateOf("") }
     var includeFullCarDiagBt by remember { mutableStateOf(true) }
+    var pendingCount by remember { mutableStateOf(DevBridgeManager.pendingBundleCount(ctx)) }
     var showTokenEditor by remember { mutableStateOf(false) }
     var tokenDraft by remember(cfg.githubToken) { mutableStateOf(cfg.githubToken) }
     var repoDraft by remember(cfg.targetRepo) { mutableStateOf(cfg.targetRepo) }
 
     val summary = when {
+        pendingCount > 0 -> "$pendingCount bundle(s) saved on phone (tap Upload)"
         cfg.lastUploadPath.isNotBlank() -> cfg.lastUploadSummary
         cfg.hasToken -> "Ready (${cfg.targetRepo})"
         else -> "Dev updater & GitHub debug logs"
@@ -71,10 +73,10 @@ fun DevBridgeSection(
             title = "Dev Bridge (Fast Debug)",
             summary = summary,
             defaultExpanded = false,
-            summaryColor = if (cfg.hasToken) Brand.accent else Brand.muted,
+            summaryColor = if (pendingCount > 0) Brand.energy else if (cfg.hasToken) Brand.accent else Brand.muted,
         ) {
             Text(
-                text = "Install rolling dev builds or upload a scrubbed debug bundle (phone state, logs, car state & full car diagnostics) directly to your private GitHub repo.",
+                text = "Install rolling dev builds or save & upload scrubbed debug bundles (phone state, logs, car diagnostics & Radxa Wi-Fi logs) to GitHub. Offline bundles stay queued on phone until uploaded.",
                 color = Brand.muted,
                 fontSize = 12.sp,
             )
@@ -138,7 +140,7 @@ fun DevBridgeSection(
                 Text(if (busyAction == "selftest") "Running Audit Self-Test..." else "Run Audit Self-Test (Logs to Bundle)")
             }
 
-            // 1-Tap Upload Debug Bundle
+            // 1-Tap Offline-Safe Upload Debug Bundle (flushes phone queue first, else captures -> saves -> uploads)
             OutlinedButton(
                 onClick = {
                     if (busyAction != null) return@OutlinedButton
@@ -148,25 +150,68 @@ fun DevBridgeSection(
                         return@OutlinedButton
                     }
                     busyAction = "upload"
-                    outputText = "Building & uploading scrubbed debug bundle to ${cfg.targetRepo}..."
+                    val curPending = DevBridgeManager.pendingBundleCount(ctx)
+                    pendingCount = curPending
+                    outputText = if (curPending > 0) {
+                        "Checking & uploading $curPending saved bundle(s) from phone to ${cfg.targetRepo}..."
+                    } else {
+                        "Collecting, saving & uploading debug bundle to ${cfg.targetRepo}..."
+                    }
                     scope.launch {
                         val res = DevBridgeManager.uploadDebugBundle(ctx, deps, includeFullCarDiagBt)
                         busyAction = null
+                        pendingCount = DevBridgeManager.pendingBundleCount(ctx)
                         res.onSuccess { up ->
                             outputText = buildString {
-                                appendLine("Uploaded: ${up.repoPath} (${up.sizeKb} KB)")
-                                appendLine("Car diag_state: ${if (up.includedCarState) "included" else "car unreachable"}")
-                                if (includeFullCarDiagBt) {
-                                    val diagStatus = when {
-                                        up.includedCarDiagJson -> "included"
-                                        up.carDiagBtError.isNotBlank() -> "failed (${up.carDiagBtError})"
-                                        else -> "skipped/offline"
+                                if (up.flushedPendingQueue) {
+                                    if (up.savedLocallyOnly) {
+                                        appendLine("Pending queue partially uploaded (${up.uploadedCount} sent, ${up.pendingRemaining} still saved on phone).")
+                                        appendLine("Upload error: ${up.uploadError}")
+                                        append("Tap Upload again once you have signal.")
+                                    } else {
+                                        appendLine("Uploaded ${up.uploadedCount} queued bundle(s) from phone (${up.sizeKb} KB total) & cleared local copy.")
+                                        if (up.alreadyOnGithubCount > 0) {
+                                            appendLine("Skipped ${up.alreadyOnGithubCount} already on GitHub (deleted local copy).")
+                                        }
+                                        appendLine("Latest: ${up.repoPath}")
+                                        append("Tell Antigravity: \"check latest bundle\"")
                                     }
-                                    appendLine("Full Car JSON (BT): $diagStatus")
+                                } else if (up.savedLocallyOnly) {
+                                    appendLine("Saved to phone: ${up.repoPath} (${up.sizeKb} KB) — NOT uploaded yet.")
+                                    appendLine("Reason: ${up.uploadError}")
+                                    appendLine("Car diag_state: ${if (up.includedCarState) "included" else "car unreachable"}")
+                                    if (includeFullCarDiagBt) {
+                                        val diagStatus = when {
+                                            up.includedCarDiagJson -> "included"
+                                            up.carDiagBtError.isNotBlank() -> "failed (${up.carDiagBtError})"
+                                            else -> "skipped/offline"
+                                        }
+                                        appendLine("Full Car JSON (BT): $diagStatus")
+                                    }
+                                    appendLine("Radxa Wi-Fi (10.0.0.1): ${up.radxaSummary.ifBlank { "offline" }}")
+                                    append("Tap Upload again when you have internet signal to push it to GitHub.")
+                                } else {
+                                    appendLine("Uploaded: ${up.repoPath} (${up.sizeKb} KB)")
+                                    appendLine("Car diag_state: ${if (up.includedCarState) "included" else "car unreachable"}")
+                                    if (includeFullCarDiagBt) {
+                                        val diagStatus = when {
+                                            up.includedCarDiagJson -> "included"
+                                            up.carDiagBtError.isNotBlank() -> "failed (${up.carDiagBtError})"
+                                            else -> "skipped/offline"
+                                        }
+                                        appendLine("Full Car JSON (BT): $diagStatus")
+                                    }
+                                    appendLine("Radxa Wi-Fi (10.0.0.1): ${up.radxaSummary.ifBlank { "offline" }}")
+                                    append("Tell Antigravity: \"check latest bundle\"")
                                 }
-                                append("Tell Antigravity: \"check latest bundle\"")
                             }
-                            onFeedback("Uploaded ${up.repoPath} (${up.sizeKb} KB)")
+                            onFeedback(
+                                when {
+                                    up.savedLocallyOnly -> "Saved on phone (${up.pendingRemaining} pending upload)"
+                                    up.flushedPendingQueue -> "Uploaded ${up.uploadedCount} saved bundle(s) to GitHub"
+                                    else -> "Uploaded ${up.repoPath} (${up.sizeKb} KB)"
+                                },
+                            )
                         }.onFailure { err ->
                             outputText = "Upload failed: ${err.message}"
                             onFeedback(outputText)
@@ -177,8 +222,11 @@ fun DevBridgeSection(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    if (busyAction == "upload") "Uploading Debug Bundle..."
-                    else "Upload Debug Bundle to GitHub",
+                    when {
+                        busyAction == "upload" -> "Uploading Debug Bundle..."
+                        pendingCount > 0 -> "Upload Saved Bundles to GitHub ($pendingCount pending)"
+                        else -> "Upload Debug Bundle to GitHub"
+                    },
                 )
             }
 
