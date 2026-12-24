@@ -441,12 +441,25 @@ object DevBridgeManager {
             val dryRun = runDryRunSunriseCheck(appCtx, deps)
             val carProbe = probeCarDiagState(appCtx)
 
-            // Fast non-blocking Radxa Wi-Fi capture over 10.0.0.1:8765 (0 BT airtime used)
-            val radxaStatus = RadxaBridgeClient.fetchStatus(appCtx, timeoutMs = 2_000L).getOrNull()
-            val radxaLogsRaw = if (radxaStatus != null) {
+            // Fast non-blocking Radxa Wi-Fi capture over 10.0.0.1:8765 (0 BT airtime used),
+            // falling back automatically to any Radxa logs snapshot saved on the phone earlier.
+            val liveRadxaStatus = RadxaBridgeClient.fetchStatus(appCtx, timeoutMs = 2_000L).getOrNull()
+            val liveRadxaLogs = if (liveRadxaStatus != null) {
                 RadxaBridgeClient.fetchLogs(appCtx, timeoutMs = 2_500L).getOrNull()
             } else {
                 null
+            }
+            val savedRadxaSnap = if (liveRadxaStatus == null) {
+                RadxaBridgeClient.loadSavedLogsSnapshot(appCtx)
+            } else {
+                null
+            }
+            val radxaStatus = liveRadxaStatus ?: savedRadxaSnap?.status
+            val radxaLogsRaw = liveRadxaLogs ?: savedRadxaSnap?.rawLogs
+            val radxaSource = when {
+                liveRadxaStatus != null -> "live_wifi"
+                savedRadxaSnap != null -> "saved_on_phone"
+                else -> "offline"
             }
             val radxaLogLines = radxaLogsRaw
                 ?.lineSequence()
@@ -457,7 +470,8 @@ object DevBridgeManager {
                 ?: emptyList()
             val radxaSummary = if (radxaStatus != null) {
                 val tempStr = radxaStatus.cpuTempC?.let { String.format(Locale.US, "%.1f°C", it) } ?: "—"
-                "included (v${radxaStatus.version}, CPU $tempStr, ${radxaLogLines.size} log lines)"
+                val srcLabel = if (radxaSource == "saved_on_phone") "saved on phone" else "live Wi-Fi"
+                "included via $srcLabel (v${radxaStatus.version}, CPU $tempStr, ${radxaLogLines.size} log lines)"
             } else {
                 "offline"
             }
@@ -554,6 +568,10 @@ object DevBridgeManager {
                         put("recording", liveCar?.recording == true)
                     })
                 })
+                put("radxa_source", radxaSource)
+                if (savedRadxaSnap != null) {
+                    put("radxa_captured_at_ms", savedRadxaSnap.capturedAtMs)
+                }
                 if (radxaStatus != null) {
                     put("radxa_status", buildJsonObject {
                         put("version", radxaStatus.version)
@@ -594,6 +612,9 @@ object DevBridgeManager {
 
             // Persist to phone FIRST so poor garage cellular signal never loses a collected bundle.
             val localFile = saveBundleLocallyInDir(pendingDir, repoPath, bundleBytes)
+            if (savedRadxaSnap != null) {
+                RadxaBridgeClient.deleteSavedLogsSnapshot(appCtx)
+            }
             Logx.d("devbridge", "Saved debug bundle locally: ${localFile.name} ($kb KB)")
 
             val uploadAttempt = runCatching {

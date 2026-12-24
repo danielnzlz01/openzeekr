@@ -360,19 +360,16 @@ object RadxaOtaManager {
                 error("Saved Radxa binary failed local integrity check and was cleared. Please download again.")
             }
 
-            // If internet is available, verify our saved binary still matches the latest release.
-            onStatus("Checking if saved update matches latest release...")
-            val remoteCheck = fetchLatestReleaseAsset(context, timeoutSec = 4L).getOrNull()
-            if (remoteCheck?.sha256 != null && remoteCheck.sha256 != saved.sha256) {
+            // Offline-first: do NOT hit GitHub here (aa-proxy Wi-Fi has no internet). The binary was
+            // already SHA-256 & ELF verified when downloaded via Button 1.
+            onStatus("Connecting to Radxa at 10.0.0.1:8765...")
+            val beforeStatus = RadxaBridgeClient.fetchStatus(context, timeoutMs = 3_500L).getOrElse { err ->
+                val detail = err.message?.take(120) ?: err.javaClass.simpleName
                 error(
-                    "Saved update (${saved.shortSha}) is older than latest GitHub build " +
-                        "(${remoteCheck.sha256.take(8)}). Tap Download Radxa Update first.",
+                    "Radxa unreachable at 10.0.0.1:8765 ($detail). " +
+                        "Verify phone is on aa-proxy Wi-Fi and radxa-bt-hud v3 is installed on Radxa. " +
+                        "Saved update kept on phone.",
                 )
-            }
-
-            onStatus("Checking Radxa at 10.0.0.1...")
-            val beforeStatus = RadxaBridgeClient.fetchStatus(context).getOrElse {
-                error("Radxa unreachable at 10.0.0.1 (connect to aa-proxy Wi-Fi). Saved update kept on phone.")
             }
 
             if (beforeStatus.binarySha256.equals(saved.sha256, ignoreCase = true)) {

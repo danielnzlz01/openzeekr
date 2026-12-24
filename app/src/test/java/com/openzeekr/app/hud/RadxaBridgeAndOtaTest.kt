@@ -80,4 +80,40 @@ class RadxaBridgeAndOtaTest {
             tmp.delete()
         }
     }
+
+    @Test
+    fun savedLogsSnapshotRoundTripsCleanly() {
+        val tmp = File.createTempFile("radxa-logs-snap", ".json")
+        try {
+            val st = RadxaBridgeClient.RadxaStatus(
+                version = "3.0.0",
+                gitSha = "563add5",
+                binarySha256 = "a".repeat(64),
+                uptimeSec = 321L,
+                cpuTempC = 51.2,
+                btConnected = true,
+                streamActive = true,
+                mode = "jpeg",
+                bitrateKbps = 450,
+                fps = 4.2,
+                kbps = 390,
+                drops = 0,
+                jpegQuality = 72,
+                lastOtaStatus = "ok:aaaa",
+            )
+            val snap = RadxaBridgeClient.SavedRadxaLogs(
+                capturedAtMs = 1_766_600_000_000L,
+                status = st,
+                rawLogs = "12:00:01 radxa-bt-hud v3.0.0 starting\n12:00:02 BT connected\n",
+            )
+            RadxaBridgeClient.saveLogsSnapshotToFile(tmp, snap)
+            val loaded = RadxaBridgeClient.loadLogsSnapshotFromFile(tmp)!!
+            assertEquals(snap.capturedAtMs, loaded.capturedAtMs)
+            assertEquals("3.0.0", loaded.status.version)
+            assertEquals(51.2, loaded.status.cpuTempC!!, 0.01)
+            assertEquals(2, loaded.lineCount)
+        } finally {
+            tmp.delete()
+        }
+    }
 }

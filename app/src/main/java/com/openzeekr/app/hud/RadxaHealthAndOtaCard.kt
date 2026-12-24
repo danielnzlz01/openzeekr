@@ -48,18 +48,28 @@ internal fun RadxaHealthAndOtaCard(modifier: Modifier = Modifier) {
 
     var status by remember { mutableStateOf<RadxaBridgeClient.RadxaStatus?>(null) }
     var savedUpdate by remember { mutableStateOf(RadxaOtaManager.getSavedUpdate(ctx)) }
+    var savedLogs by remember { mutableStateOf(RadxaBridgeClient.loadSavedLogsSnapshot(ctx)) }
     var busyAction by remember { mutableStateOf<String?>(null) }
     var outputMessage by remember { mutableStateOf("") }
 
-    fun refreshStatus() {
+    fun refreshStatus(showFailure: Boolean = false) {
         scope.launch {
             savedUpdate = RadxaOtaManager.getSavedUpdate(ctx)
-            status = RadxaBridgeClient.fetchStatus(ctx).getOrNull()
+            savedLogs = RadxaBridgeClient.loadSavedLogsSnapshot(ctx)
+            val res = RadxaBridgeClient.fetchStatus(ctx)
+            status = res.getOrNull()
+            if (showFailure) {
+                res.onSuccess { st ->
+                    outputMessage = "Connected to Radxa v${st.version} (${st.gitSha}) at 10.0.0.1:8765."
+                }.onFailure { err ->
+                    outputMessage = "Radxa check failed: ${err.message ?: err.javaClass.simpleName}"
+                }
+            }
         }
     }
 
     LaunchedEffect(Unit) {
-        refreshStatus()
+        refreshStatus(showFailure = false)
     }
 
     val online = status != null
@@ -154,6 +164,16 @@ internal fun RadxaHealthAndOtaCard(modifier: Modifier = Modifier) {
             color = if (saved != null) Brand.accent else Brand.muted,
         )
 
+        val logsSnap = savedLogs
+        if (logsSnap != null) {
+            Text(
+                text = stringResource(R.string.whud_radxa_logs_saved_fmt, logsSnap.lineCount),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = Brand.good,
+            )
+        }
+
         if (Brand.isStudio) StudioDivider()
 
         // Button 1: Download latest Radxa update to phone (for offline garage transfer later)
@@ -188,12 +208,12 @@ internal fun RadxaHealthAndOtaCard(modifier: Modifier = Modifier) {
             )
         }
 
-        // Button 2: Transfer saved update to Radxa over 5 GHz Wi-Fi & auto-delete phone copy
+        // Button 2: Transfer saved update to Radxa over 5 GHz Wi-Fi (100% offline-safe) & auto-delete
         OutlinedButton(
             onClick = {
                 if (busyAction != null) return@OutlinedButton
                 busyAction = "transfer"
-                outputMessage = "Preparing transfer to Radxa…"
+                outputMessage = "Preparing offline transfer to Radxa…"
                 scope.launch {
                     val res = RadxaOtaManager.transferSavedToRadxa(ctx) { step ->
                         outputMessage = step
@@ -217,11 +237,38 @@ internal fun RadxaHealthAndOtaCard(modifier: Modifier = Modifier) {
             )
         }
 
+        // Button 3: Pull Radxa logs & status to phone (auto-attached to next Debug Bundle upload)
+        OutlinedButton(
+            onClick = {
+                if (busyAction != null) return@OutlinedButton
+                busyAction = "pull_logs"
+                outputMessage = "Pulling status & logs from Radxa (10.0.0.1:8765)…"
+                scope.launch {
+                    val res = RadxaBridgeClient.pullAndSaveLogsToPhone(ctx)
+                    busyAction = null
+                    savedLogs = RadxaBridgeClient.loadSavedLogsSnapshot(ctx)
+                    res.onSuccess { snap ->
+                        status = snap.status
+                        outputMessage = "Saved Radxa logs (${snap.lineCount} lines, v${snap.status.version}) to phone — will attach automatically on next Upload Debug Bundle."
+                    }.onFailure { err ->
+                        outputMessage = "Pull logs failed: ${err.message}"
+                    }
+                }
+            },
+            enabled = busyAction == null,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                if (busyAction == "pull_logs") stringResource(R.string.whud_radxa_btn_pulling_logs)
+                else stringResource(R.string.whud_radxa_btn_pull_logs),
+            )
+        }
+
         // Quick manual refresh button for live temp/stats
         OutlinedButton(
             onClick = {
                 if (busyAction != null) return@OutlinedButton
-                refreshStatus()
+                refreshStatus(showFailure = true)
             },
             enabled = busyAction == null,
             modifier = Modifier.fillMaxWidth(),

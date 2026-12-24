@@ -722,5 +722,8 @@
     <string name="whud_radxa_btn_downloading">Descargando actualización…</string>
     <string name="whud_radxa_btn_transfer">Transferir actualización a Radxa</string>
     <string name="whud_radxa_btn_transferring">Transfiriendo a Radxa…</string>
-    <string name="whud_radxa_offline_hint">Conéctate al Wi-Fi aa-proxy en el coche para ver temperatura de CPU, estado o transferir una actualización guardada.</string>
+    <string name="whud_radxa_btn_pull_logs">Guardar logs de Radxa en el teléfono</string>
+    <string name="whud_radxa_btn_pulling_logs">Guardando logs de Radxa…</string>
+    <string name="whud_radxa_logs_saved_fmt">Logs de Radxa listos para el próximo Debug Bundle (%1$d líneas)</string>
+    <string name="whud_radxa_offline_hint">Conéctate al Wi-Fi aa-proxy en el coche para ver temperatura de CPU, estado, guardar logs o transferir una actualización.</string>
 </resources>
