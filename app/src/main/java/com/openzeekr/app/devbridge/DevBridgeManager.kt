@@ -605,6 +605,17 @@ object DevBridgeManager {
                     if (parsed != null) put("car_full_diagnostics", parsed) else put("car_full_diagnostics_raw", fullCarDiagRaw)
                 }
                 DevBridgeSelfTest.lastResultJson()?.let { put("last_self_test", it) }
+                val jarvisMicGranted = androidx.core.content.ContextCompat.checkSelfPermission(
+                    appCtx,
+                    android.Manifest.permission.RECORD_AUDIO,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                put(
+                    "jarvis_voice",
+                    com.openzeekr.app.voice.JarvisDebugTrace.toBundleJson(
+                        com.openzeekr.app.voice.VoiceAssistantStore.get(appCtx).current(),
+                        jarvisMicGranted,
+                    ),
+                )
                 put("openzeekr_logs_tail", JsonArray(scrubbedLogs.map { JsonPrimitive(it) }))
             }
 

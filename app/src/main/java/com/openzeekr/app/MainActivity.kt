@@ -18,6 +18,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.openzeekr.app.voice.JarvisDebugTrace.recordActivityIntent(this, "onCreate", intent)
         com.openzeekr.app.sentryntfy.SentryDeepLink.handleIntent(intent)
         com.openzeekr.app.energy.TripEstimateDeepLink.handleIntent(intent)
         enableEdgeToEdge()
@@ -48,6 +49,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        com.openzeekr.app.voice.JarvisDebugTrace.recordActivityIntent(this, "onNewIntent", intent)
         com.openzeekr.app.sentryntfy.SentryDeepLink.handleIntent(intent)
         com.openzeekr.app.energy.TripEstimateDeepLink.handleIntent(intent)
     }

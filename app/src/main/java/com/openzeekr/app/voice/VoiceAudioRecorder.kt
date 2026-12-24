@@ -87,6 +87,8 @@ class VoiceAudioRecorder {
         val wavBytes: ByteArray,
         val durationMs: Long,
         val speechDetected: Boolean,
+        val noiseFloorRms: Int = 0,
+        val peakRms: Int = 0,
     )
 
     private val stopRequested = AtomicBoolean(false)
@@ -119,6 +121,7 @@ class VoiceAudioRecorder {
             var lastSpeechAtMs = startedMs
             var inSpeechBurst = false
             var noiseFloor = 220.0
+            var peakRms = 0.0
             var calSum = 0.0
             var calCount = 0
 
@@ -142,6 +145,7 @@ class VoiceAudioRecorder {
                     val nowMs = System.currentTimeMillis()
                     val elapsed = nowMs - startedMs
                     val rms = computeRms(chunk, read)
+                    if (rms > peakRms) peakRms = rms
                     val level = (rms / 4500.0).toFloat().coerceIn(0f, 1f)
                     onAmplitude(level)
 
@@ -183,6 +187,8 @@ class VoiceAudioRecorder {
                 wavBytes = encodePcm16ToWav(pcmBytes),
                 durationMs = durationMs,
                 speechDetected = speechDetected || userSubmitted,
+                noiseFloorRms = noiseFloor.toInt(),
+                peakRms = peakRms.toInt(),
             )
         }
     }

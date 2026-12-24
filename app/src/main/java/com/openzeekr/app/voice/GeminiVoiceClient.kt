@@ -208,12 +208,6 @@ object GeminiVoiceClient {
                     ),
                     required = listOf("destination"),
                 ))
-                add(fnDecl(
-                    name = "get_vehicle_summary",
-                    desc = "Read live summary for battery/range, monthly charging costs, tires, Sentry events, saved places, parked location, or full status.",
-                    props = mapOf("topic" to ("STRING" to "range, costs, tires, sentry, parking, places, or status")),
-                    required = listOf("topic"),
-                ))
             })
         })
     }
@@ -328,36 +322,49 @@ object GeminiVoiceClient {
         }
     }
 
-    /** Sends executed tool outcomes back to Gemini for a concise, natural spoken confirmation. */
+    /** Sends executed tool outcomes + original user audio/text back to Gemini for a natural reply in the user's spoken language. */
     suspend fun summarizeToolOutcomes(
         apiKey: String,
         modelName: String,
         vehicleContextJson: String,
-        originalModelContent: JsonObject?,
         outcomes: List<ToolOutcome>,
-        preferSpanish: Boolean,
+        audioWavBytes: ByteArray? = null,
+        textPrompt: String? = null,
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val outcomeSummary = outcomes.joinToString("; ") {
                 "${it.name}: ${if (it.ok) "OK" else "FAILED"} (${it.detail})"
             }
+            val userParts = buildJsonArray {
+                if (audioWavBytes != null && audioWavBytes.isNotEmpty()) {
+                    add(buildJsonObject {
+                        put("text", "Original user voice request (reply in the EXACT SAME language spoken in this audio):")
+                    })
+                    add(buildJsonObject {
+                        put("inlineData", buildJsonObject {
+                            put("mimeType", "audio/wav")
+                            put("data", Base64.encodeToString(audioWavBytes, Base64.NO_WRAP))
+                        })
+                    })
+                } else if (!textPrompt.isNullOrBlank()) {
+                    add(buildJsonObject {
+                        put("text", "Original user request (reply in the EXACT SAME language): $textPrompt")
+                    })
+                }
+                add(buildJsonObject {
+                    put(
+                        "text",
+                        "live_vehicle_context:\n$vehicleContextJson\n" +
+                            "Tool execution results: $outcomeSummary\n" +
+                            "Answer the user's request above in 1-2 short natural spoken sentences in the SAME language the user used (Mexican Spanish if they spoke Spanish, English if English). No markdown.",
+                    )
+                })
+            }
             val contents = buildJsonArray {
                 add(buildJsonObject {
                     put("role", "user")
-                    put("parts", buildJsonArray {
-                        add(buildJsonObject {
-                            put(
-                                "text",
-                                "live_vehicle_context:\n$vehicleContextJson\n" +
-                                    "Tool execution results: $outcomeSummary\n" +
-                                    "Give a 1-sentence natural spoken confirmation in ${if (preferSpanish) "Spanish" else "English"} (no markdown).",
-                            )
-                        })
-                    })
+                    put("parts", userParts)
                 })
-                if (originalModelContent != null) {
-                    // Included only if needed; single-turn summary above is faster & avoids thought-signature edge cases.
-                }
             }
             val bodyObj = buildJsonObject {
                 put("systemInstruction", buildJsonObject {

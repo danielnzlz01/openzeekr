@@ -98,6 +98,10 @@ class VoiceTriggerActivity : ComponentActivity() {
     private var amplitude by mutableFloatStateOf(0f)
     private var pendingConfirmCalls by mutableStateOf<List<GeminiVoiceClient.ToolCall>>(emptyList())
     private var preferSpanish by mutableStateOf(Locale.getDefault().language.startsWith("es"))
+    private var activeAudioWavBytes: ByteArray? = null
+    private var activeTextPrompt: String? = null
+    private var activeRec: VoiceAudioRecorder.RecordingResult? = null
+    private var activeTurn1Text: String = ""
 
     private val micPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -113,6 +117,7 @@ class VoiceTriggerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        JarvisDebugTrace.recordActivityIntent(this, "onCreate", intent)
         enableLockScreenWake()
         deps = (application as App).deps
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -133,6 +138,7 @@ class VoiceTriggerActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        JarvisDebugTrace.recordActivityIntent(this, "onNewIntent", intent)
         beginVoiceSession()
     }
 
@@ -248,6 +254,16 @@ class VoiceTriggerActivity : ComponentActivity() {
 
             val rec = recRes.getOrElse { err ->
                 releaseAudioFocus()
+                recordTrace(
+                    cfg = VoiceAssistantStore.get(this@VoiceTriggerActivity).current(),
+                    rec = null,
+                    textPrompt = null,
+                    turn1Text = "",
+                    toolCalls = emptyList(),
+                    outcomes = emptyList(),
+                    finalReply = "",
+                    error = "mic: ${err.message ?: "failed"}",
+                )
                 phase = Phase.ERROR
                 statusTitle = "Microphone error"
                 detailText = err.message ?: "Failed to record audio"
@@ -255,12 +271,25 @@ class VoiceTriggerActivity : ComponentActivity() {
             }
             if (!rec.speechDetected) {
                 releaseAudioFocus()
+                recordTrace(
+                    cfg = VoiceAssistantStore.get(this@VoiceTriggerActivity).current(),
+                    rec = rec,
+                    textPrompt = null,
+                    turn1Text = "",
+                    toolCalls = emptyList(),
+                    outcomes = emptyList(),
+                    finalReply = "",
+                    error = "no_speech_detected",
+                )
                 phase = Phase.ERROR
                 statusTitle = if (preferSpanish) "No escuché nada" else "Didn't catch anything"
                 detailText = if (preferSpanish) "Toca Reintentar o escribe abajo." else "Tap Retry or type a command below."
                 return@launch
             }
 
+            activeRec = rec
+            activeAudioWavBytes = rec.wavBytes
+            activeTextPrompt = null
             runGeminiTurn(audioWavBytes = rec.wavBytes, textPrompt = null)
         }
     }
@@ -272,6 +301,9 @@ class VoiceTriggerActivity : ComponentActivity() {
         activeJob?.cancel()
         activeJob = lifecycleScope.launch {
             preferSpanish = looksSpanish(clean)
+            activeRec = null
+            activeAudioWavBytes = null
+            activeTextPrompt = clean
             runGeminiTurn(audioWavBytes = null, textPrompt = clean)
         }
     }
@@ -281,6 +313,7 @@ class VoiceTriggerActivity : ComponentActivity() {
         phase = Phase.THINKING
         statusTitle = if (preferSpanish) "Procesando…" else "Thinking…"
         detailText = textPrompt.orEmpty()
+        activeTurn1Text = ""
 
         val vehicleCtxJson = VoiceToolExecutor.buildVehicleContextJson(this, deps)
         val turn = GeminiVoiceClient.sendUserTurn(
@@ -292,12 +325,23 @@ class VoiceTriggerActivity : ComponentActivity() {
         ).getOrElse { err ->
             Logx.w("jarvis", "Gemini request failed: ${err.message}")
             releaseAudioFocus()
+            recordTrace(
+                cfg = cfg,
+                rec = activeRec,
+                textPrompt = textPrompt,
+                turn1Text = "",
+                toolCalls = emptyList(),
+                outcomes = emptyList(),
+                finalReply = "",
+                error = err.message ?: "Gemini request failed",
+            )
             phase = Phase.ERROR
             statusTitle = "Jarvis error"
             detailText = err.message ?: "Gemini request failed"
             return
         }
 
+        activeTurn1Text = turn.text
         if (turn.text.isNotBlank()) {
             preferSpanish = looksSpanish(turn.text)
         }
@@ -306,6 +350,17 @@ class VoiceTriggerActivity : ComponentActivity() {
             val reply = turn.text.ifBlank {
                 if (preferSpanish) "Listo." else "Done."
             }
+            preferSpanish = looksSpanish(reply)
+            recordTrace(
+                cfg = cfg,
+                rec = activeRec,
+                textPrompt = textPrompt,
+                turn1Text = turn.text,
+                toolCalls = emptyList(),
+                outcomes = emptyList(),
+                finalReply = reply,
+                error = "",
+            )
             finishWithReply(reply, cfg.speakReplies)
             return
         }
@@ -324,6 +379,16 @@ class VoiceTriggerActivity : ComponentActivity() {
         when (val plan = VoiceToolExecutor.evaluateAndExecute(this, deps, calls, confirmed = confirmed)) {
             is VoiceToolExecutor.ExecutionPlan.Blocked -> {
                 val msg = if (preferSpanish) plan.reasonEs else plan.reasonEn
+                recordTrace(
+                    cfg = cfg,
+                    rec = activeRec,
+                    textPrompt = activeTextPrompt,
+                    turn1Text = activeTurn1Text,
+                    toolCalls = calls,
+                    outcomes = emptyList(),
+                    finalReply = msg,
+                    error = "blocked_by_safety_policy",
+                )
                 finishWithReply(msg, cfg.speakReplies)
             }
             is VoiceToolExecutor.ExecutionPlan.NeedsConfirmation -> {
@@ -381,17 +446,75 @@ class VoiceTriggerActivity : ComponentActivity() {
                     apiKey = cfg.geminiApiKey,
                     modelName = cfg.modelName,
                     vehicleContextJson = vehicleCtxJson,
-                    originalModelContent = null,
                     outcomes = plan.outcomes,
-                    preferSpanish = preferSpanish,
+                    audioWavBytes = activeAudioWavBytes,
+                    textPrompt = activeTextPrompt,
                 ).getOrNull()?.takeIf { it.isNotBlank() }
                     ?: plan.outcomes.joinToString(". ") { "${it.name}: ${it.detail}" }
+                preferSpanish = looksSpanish(spoken)
+                recordTrace(
+                    cfg = cfg,
+                    rec = activeRec,
+                    textPrompt = activeTextPrompt,
+                    turn1Text = activeTurn1Text,
+                    toolCalls = calls,
+                    outcomes = plan.outcomes,
+                    finalReply = spoken,
+                    error = "",
+                )
                 finishWithReply(spoken, cfg.speakReplies)
             }
         }
     }
 
+    private fun recordTrace(
+        cfg: VoiceAssistantConfig,
+        rec: VoiceAudioRecorder.RecordingResult?,
+        textPrompt: String?,
+        turn1Text: String,
+        toolCalls: List<GeminiVoiceClient.ToolCall>,
+        outcomes: List<GeminiVoiceClient.ToolOutcome>,
+        finalReply: String,
+        error: String,
+    ) {
+        runCatching {
+            val logsState = com.openzeekr.app.carlogs.CarLogsStore.get(applicationContext).current()
+            val monthly = logsState.monthlySummary()
+            val placesCount = com.openzeekr.app.energy.FrequentPlacesEngine.analyze(
+                trips = logsState.trips,
+                trustedZones = deps.config.current().sentryExclusionZones,
+                batteryCapacityKwh = logsState.tariffs.batteryCapacityKwh,
+                customLabels = com.openzeekr.app.energy.FrequentPlacesEngine.loadCustomLabels(applicationContext),
+                spotOverrides = com.openzeekr.app.energy.FrequentPlacesEngine.loadSpotOverrides(applicationContext),
+                hiddenSpots = com.openzeekr.app.energy.FrequentPlacesEngine.loadHiddenSpots(applicationContext),
+            ).first.count { it.label.isNotBlank() }
+
+            JarvisDebugTrace.recordTurn(
+                JarvisDebugTrace.TurnRecord(
+                    tsMs = System.currentTimeMillis(),
+                    model = cfg.modelName,
+                    inputType = if (rec != null) "audio" else "text",
+                    audioMs = rec?.durationMs ?: 0L,
+                    audioBytes = rec?.wavBytes?.size ?: 0,
+                    speechDetected = rec?.speechDetected ?: !textPrompt.isNullOrBlank(),
+                    noiseFloorRms = rec?.noiseFloorRms ?: 0,
+                    peakRms = rec?.peakRms ?: 0,
+                    savedPlacesCount = placesCount,
+                    monthChargeKwh = String.format(Locale.US, "%.1f", monthly.totalChargedKwh),
+                    monthChargeCost = logsState.tariffs.formatMoney(monthly.totalChargeCost),
+                    turn1Text = turn1Text.take(240),
+                    toolCalls = toolCalls.map { "${it.name}(${it.args})" },
+                    toolOutcomes = outcomes.map { "${it.name}:${if (it.ok) "ok" else "err"}:${it.detail.take(140)}" },
+                    finalReply = finalReply.take(300),
+                    spokenSpanish = preferSpanish,
+                    error = error.take(240),
+                ),
+            )
+        }
+    }
+
     private suspend fun finishWithReply(reply: String, speak: Boolean) {
+        preferSpanish = looksSpanish(reply)
         phase = Phase.SPEAKING
         statusTitle = "Jarvis"
         detailText = reply
@@ -437,8 +560,13 @@ class VoiceTriggerActivity : ComponentActivity() {
     private fun looksSpanish(text: String): Boolean {
         val l = text.lowercase(Locale.ROOT)
         return l.contains('á') || l.contains('é') || l.contains('í') || l.contains('ó') ||
-            l.contains('ú') || l.contains('ñ') || l.contains('¿') ||
-            listOf("cajuela", "cortinilla", "coche", "listo", "cerrad", "abiert", "grados", "batería", "carga", "sí").any { l.contains(it) }
+            l.contains('ú') || l.contains('ñ') || l.contains('¿') || l.contains('¡') ||
+            listOf(
+                "cajuela", "cortinilla", "coche", "listo", "cerrad", "abiert", "grados",
+                "batería", "bateria", "carga", "gastado", "este mes", "pesos", "alcanz",
+                "llegar", "tienes", "kilómetros", "kilometros", "centinela", "estacion",
+                "llantas", "asiento", "espejos", "clima", "sí",
+            ).any { l.contains(it) }
     }
 
     @Composable
