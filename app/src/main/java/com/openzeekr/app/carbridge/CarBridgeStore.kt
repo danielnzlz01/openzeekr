@@ -71,6 +71,7 @@ data class CarLiveStatus(
     val btBridge: String? = null,
     val transport: String? = null,
     val autoSentryManualOff: Boolean = false,
+    val rainOpenedToday: Boolean = false,
 ) {
     fun isFresh(nowMs: Long = System.currentTimeMillis(), maxAgeMs: Long = FRESH_WINDOW_MS): Boolean =
         receivedAtMs > 0L && (nowMs - receivedAtMs) in 0L..maxAgeMs
@@ -1419,6 +1420,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 circ = obj.intOf("circ"),
                 btBridge = obj.strOf("btBridge"),
                 autoSentryManualOff = obj.boolOf("autoSentryManualOff") ?: false,
+                rainOpenedToday = obj.boolOf("rainOpenedToday") ?: false,
             )
         }
 

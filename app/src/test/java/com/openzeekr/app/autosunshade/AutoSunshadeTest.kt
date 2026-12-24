@@ -565,13 +565,13 @@ class AutoSunshadeTest {
                 nowMs = t0 + 21 * 60_000L, lastMidDriveActMs = t0, manualOverride = false,
             ),
         )
-        // 5. If car opened offline via rain sensor (shadeCurrentlyOpenHint=true) and sun breaks out -> CloseForSun!
+        // 5. If car opened offline via rain sensor (rainOpenedToday=true) and sun breaks out -> CloseForSun!
         assertEquals(
             MidDriveWeatherDecision.CloseForSun(strongDirectBeam),
             AutoSunshadeStore.resolveMidDriveWeatherCheck(
                 cfg = baseCfg, currentPeriodKey = todayKey, interiorTempC = 23.0, sky = strongDirectBeam,
                 nowMs = t0 + 30 * 60_000L, lastMidDriveActMs = 0L, manualOverride = false,
-                shadeCurrentlyOpenHint = true,
+                rainOpenedToday = true, liveShadeOpen = true,
             ),
         )
         // 6. Manual override pauses both open and close for the rest of the drive
@@ -582,6 +582,110 @@ class AutoSunshadeTest {
                 nowMs = t0 + 30 * 60_000L, lastMidDriveActMs = 0L, manualOverride = true,
             ),
         )
+    }
+
+    @Test fun coveredGarageTestingDepartureTrunkStopAndManualOpenScenarios() {
+        val todayKey = "2026-12-23:SUNRISE"
+        val lastNightKey = "2026-12-22:SUNSET"
+        val clearSun = CloudySkyClient.SkySnapshot(cloudCoverPct = 2, weatherCode = 0, directRadiationWm2 = 620.0)
+        val overcast = CloudySkyClient.SkySnapshot(cloudCoverPct = 94, weatherCode = 3, directRadiationWm2 = 35.0)
+        val t0 = 20_000_000L
+
+        val afterCoveredSunriseSkip = AutoSunshadeConfig(
+            enabled = true,
+            managedInCarByShortcut = true,
+            cloudyDayOpenEnabled = true,
+            cloudyMinCoverPct = 85,
+            skipTrustedAreas = true,
+            coveredZoneNames = setOf("Casa Suiza"),
+            nightTripOpenedKey = lastNightKey,
+            lastCompletedPeriodKey = lastNightKey,
+            parkedSkippedSunriseKey = todayKey,
+        )
+
+        // Scenario 1: Parked inside Casa Suiza (covered=true) testing AA in P at 0 km/h ->
+        // weather decision wants CloseForSun (because sunrise skipped), but covered-zone guard DEFERS!
+        assertEquals(
+            MidDriveWeatherDecision.CloseForSun(clearSun),
+            AutoSunshadeStore.resolveMidDriveWeatherCheck(
+                cfg = afterCoveredSunriseSkip, currentPeriodKey = todayKey, interiorTempC = 22.0, sky = clearSun,
+                nowMs = t0, lastMidDriveActMs = 0L, manualOverride = false,
+                rainOpenedToday = false, liveShadeOpen = true,
+            ),
+        )
+        assertTrue(
+            AutoSunshadeStore.shouldDeferMidDriveCloseInCoveredZone(
+                skipTrustedAreas = true, insideCoveredZone = true,
+                liveSpeedKmh = 0, liveGear = "P", triggeredByDeparture = false,
+            ),
+        )
+        // Crawling 5 km/h inside garage to reposition car -> still defers!
+        assertTrue(
+            AutoSunshadeStore.shouldDeferMidDriveCloseInCoveredZone(
+                skipTrustedAreas = true, insideCoveredZone = true,
+                liveSpeedKmh = 5, liveGear = "D", triggeredByDeparture = false,
+            ),
+        )
+
+        // Scenario 2: Sunny morning departure from Casa Suiza -> drive_departed OR speed >= 15 km/h closes IMMEDIATELY!
+        assertFalse(
+            AutoSunshadeStore.shouldDeferMidDriveCloseInCoveredZone(
+                skipTrustedAreas = true, insideCoveredZone = true,
+                liveSpeedKmh = 22, liveGear = "D", triggeredByDeparture = false,
+            ),
+        )
+        // Even if slowed at a stop sign/tope right after drive_departed fired (still in D) -> closes!
+        assertFalse(
+            AutoSunshadeStore.shouldDeferMidDriveCloseInCoveredZone(
+                skipTrustedAreas = true, insideCoveredZone = true,
+                liveSpeedKmh = 4, liveGear = "D", triggeredByDeparture = true,
+            ),
+        )
+
+        // Scenario 3: Cloudy morning departure from Casa Suiza with shade already open from last night ->
+        // emits OpenForClouds so OpenZeekr syncs cloudy state to car (0 motor wear) & prevents car's 336m close!
+        assertEquals(
+            MidDriveWeatherDecision.OpenForClouds(overcast),
+            AutoSunshadeStore.resolveMidDriveWeatherCheck(
+                cfg = afterCoveredSunriseSkip, currentPeriodKey = todayKey, interiorTempC = 22.0, sky = overcast,
+                nowMs = t0, lastMidDriveActMs = 0L, manualOverride = false,
+                rainOpenedToday = false, liveShadeOpen = true,
+            ),
+        )
+
+        // Scenario 5: Trunk stop in P (0 km/h) on a sunny street OUTSIDE covered zones -> NEVER defers!
+        assertFalse(
+            AutoSunshadeStore.shouldDeferMidDriveCloseInCoveredZone(
+                skipTrustedAreas = true, insideCoveredZone = false,
+                liveSpeedKmh = 0, liveGear = "P", triggeredByDeparture = false,
+            ),
+        )
+
+        // Scenario 6: Driver manually opens sunshade on a sunny afternoon (after sunrise already closed)
+        // and starts a second trip -> no automated provenance, so liveShadeOpen=true does NOT falsely close!
+        val afterSunriseClosed = afterCoveredSunriseSkip.copy(
+            lastCompletedPeriodKey = todayKey,
+            parkedSkippedSunriseKey = "",
+            openedForCloudsPeriodKey = "",
+        )
+        assertEquals(
+            MidDriveWeatherDecision.NoChange,
+            AutoSunshadeStore.resolveMidDriveWeatherCheck(
+                cfg = afterSunriseClosed, currentPeriodKey = todayKey, interiorTempC = 24.0, sky = clearSun,
+                nowMs = t0, lastMidDriveActMs = 0L, manualOverride = false,
+                rainOpenedToday = false, liveShadeOpen = true,
+            ),
+        )
+
+        // CarBridgeStore parses rainOpenedToday cleanly (true when present, false when omitted)
+        val parsedRain = com.openzeekr.app.carbridge.CarBridgeStore.parseLiveStatusJson(
+            """{"ts":1796150000,"shadeStep":26,"rainOpenedToday":true}""",
+        )
+        assertTrue(parsedRain?.rainOpenedToday == true)
+        val parsedNoRain = com.openzeekr.app.carbridge.CarBridgeStore.parseLiveStatusJson(
+            """{"ts":1796150000,"shadeStep":26}""",
+        )
+        assertFalse(parsedNoRain?.rainOpenedToday == true)
     }
 
     @Test fun solarElevationAnglesAndOptionBLowFluxHazeWorkWorldwide() {
