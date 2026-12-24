@@ -117,7 +117,7 @@ private enum class Tab(@StringRes val labelRes: Int, val icon: ImageVector) {
     SCHEDULE(R.string.nav_tab_schedule, Icons.Filled.CalendarMonth),
     KEY(R.string.nav_tab_key, Icons.Filled.VpnKey),
     UPDATES(R.string.nav_tab_updates, Icons.Filled.SystemUpdate),
-    ANDROID_AUTO(R.string.nav_tab_android_auto, Icons.Filled.Cast),
+    ANDROID_AUTO(R.string.nav_tab_ar_hud, Icons.Filled.Cast),
     SETTINGS(R.string.nav_tab_settings, Icons.Filled.Settings),
     // Sentry footage/live-view stays hidden (sentinel-monitoring-service is CN-only /
     // unrouted on EU). SentryScreen is kept in the tree for when a workaround is found.
@@ -557,7 +557,7 @@ fun AppRoot(deps: Deps) {
                     )
                 }
                 Tab.UPDATES -> OtaScreen(deps, tabMod)
-                Tab.ANDROID_AUTO -> AndroidAutoScreen(deps, tabMod)
+                Tab.ANDROID_AUTO -> com.openzeekr.app.hud.WindshieldHudTabScreen(tabMod)
                 Tab.SETTINGS -> SettingsScreen(deps, tabMod)
             }
         }
@@ -569,7 +569,7 @@ fun AppRoot(deps: Deps) {
                     items = tabs.map { t ->
                         val railLabel = when (t) {
                             Tab.AUTOMATIONS -> stringResource(R.string.foldable_rail_automations_short)
-                            Tab.ANDROID_AUTO -> stringResource(R.string.foldable_rail_aa_short)
+                            Tab.ANDROID_AUTO -> stringResource(R.string.nav_tab_ar_hud)
                             else -> stringResource(t.labelRes)
                         }
                         com.openzeekr.app.foldable.FoldableNavItem(

@@ -21,7 +21,6 @@ import com.openzeekr.app.net.model.RunningStatusVo
 import com.openzeekr.app.net.model.VehicleStatusBean
 import com.openzeekr.app.sentryntfy.SentryNtfyClient
 import com.openzeekr.app.sentryntfy.SentryNtfyWorker
-import io.aawireless.wirelessaamanipulator.connectors.CarHandshakeClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -252,48 +251,6 @@ class TelemetryMergerTest {
         assertTrue(CarLogsSyncWorker.isRecentParkSnap(true, nowMs - 100_000L, nowMs))
         assertFalse(CarLogsSyncWorker.isRecentParkSnap(true, nowMs - 200_000L, nowMs))
         assertFalse(CarLogsSyncWorker.isRecentParkSnap(false, nowMs - 10_000L, nowMs))
-    }
-
-    @Test
-    fun carHandshakeProjectionWaitGateParksWhileActiveWakesOnDropAndExitsOnStop() {
-        val gate = CarHandshakeClient.ProjectionWaitGate()
-        gate.markActive()
-        assertTrue(gate.isActive)
-
-        val started = CountDownLatch(1)
-        val finished = CountDownLatch(1)
-        val reconnectResult = AtomicBoolean(false)
-
-        val worker = Thread {
-            started.countDown()
-            reconnectResult.set(gate.awaitDropOrStop())
-            finished.countDown()
-        }
-        worker.start()
-        assertTrue(started.await(2, TimeUnit.SECONDS))
-        assertFalse("Gate should remain parked while projection is active", finished.await(120, TimeUnit.MILLISECONDS))
-
-        // Mid-drive projection drop -> wakes immediately with true (reconnect RFCOMM)
-        gate.onDropped()
-        assertTrue(finished.await(2, TimeUnit.SECONDS))
-        assertTrue(reconnectResult.get())
-        assertFalse(gate.isActive)
-
-        // Second session active -> permanent stop wakes with false (exit thread)
-        gate.markActive()
-        val started2 = CountDownLatch(1)
-        val finished2 = CountDownLatch(1)
-        val reconnectResult2 = AtomicBoolean(true)
-        val worker2 = Thread {
-            started2.countDown()
-            reconnectResult2.set(gate.awaitDropOrStop())
-            finished2.countDown()
-        }
-        worker2.start()
-        assertTrue(started2.await(2, TimeUnit.SECONDS))
-        gate.requestStop()
-        assertTrue(finished2.await(2, TimeUnit.SECONDS))
-        assertFalse(reconnectResult2.get())
     }
 
     @Test

@@ -60,7 +60,6 @@ class App : Application(), DepsHolder {
         com.openzeekr.app.autosunshade.AutoSunshadeScheduler.syncSchedule(this)
         com.openzeekr.app.backup.BackupWorker.syncSchedule(this)
         com.openzeekr.app.parkgate.CloudRemoteParkObserver.syncSchedule(this)
-        com.openzeekr.app.aahacks.AaHacksBridge.init(this)
         deps.appScope.launch {
             deps.vehicleState.state.collect { status ->
                 if (status != null) {
@@ -70,12 +69,6 @@ class App : Application(), DepsHolder {
                     if (!handledByObserver) {
                         com.openzeekr.app.parkeddrain.ParkedDrainWorker.onLiveStatus(this@App, status)
                     }
-                    val elec = status.additionalVehicleStatus?.electricVehicleStatus
-                    com.openzeekr.app.aahacks.AaHacksBridge.syncCarParams(
-                        this@App,
-                        cloudSocPct = elec?.chargeLevel?.trim()?.toDoubleOrNull()?.toInt(),
-                        cloudRangeKm = elec?.distanceToEmptyOnBatteryOnly?.trim()?.toDoubleOrNull()?.toInt(),
-                    )
                 }
             }
         }

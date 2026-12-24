@@ -61,7 +61,6 @@ import com.openzeekr.app.ui.StudioPill
 import com.openzeekr.app.ui.StudioTextField
 import com.openzeekr.app.ui.UiCollapseStore
 import com.openzeekr.app.ui.theme.Brand
-import io.aawireless.wirelessaamanipulator.hud.AaNavHudStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -132,17 +131,6 @@ fun RangePredictorSection(
             hiddenSpots = hiddenSpots,
         )
     }
-
-    // Periodic tick while composed to refresh live Waze/AA nav status if driving
-    var wazeTick by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(5_000L)
-            wazeTick++
-        }
-    }
-    val wazeActive = remember(wazeTick) { AaNavHudStore.isNavActiveFresh() }
-    val wazeArrSoc = remember(wazeTick) { AaNavHudStore.currentArrivalSocPct() }
 
     // Interactive what-if controls (default to learned usual settings)
     var simMode by remember(model.usualSettings.driveMode) { mutableStateOf(model.usualSettings.driveMode) }
@@ -302,48 +290,7 @@ fun RangePredictorSection(
     }
 
     val body: @Composable () -> Unit = {
-        // 1) Live Waze / AA Navigation Banner (only shown while navigating in car!)
-        if (wazeActive && wazeArrSoc != null) {
-            val destLabel = AaNavHudStore.getDestinationName().ifBlank {
-                String.format(Locale.US, "%.1f km", AaNavHudStore.getRemainingMeters() / 1000.0)
-            }
-            val etaStr = AaNavHudStore.getEtaDisplay().ifBlank { "—" }
-            val effWh = AaNavHudStore.getLastEffectiveWhPerKm()
-            val trafficStr = AaNavHudStore.getLastTrafficLabel().ifBlank { "Live" }
-            val bannerColor = if (wazeArrSoc <= 15) Brand.crit else Brand.good
-            val bShape = RoundedCornerShape(12.dp)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(bShape)
-                    .background(bannerColor.copy(alpha = 0.12f))
-                    .border(0.9.dp, bannerColor.copy(alpha = 0.4f), bShape)
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.range_pred_live_waze_title),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = bannerColor,
-                )
-                Text(
-                    text = stringResource(
-                        R.string.range_pred_live_waze_fmt,
-                        destLabel,
-                        etaStr,
-                        wazeArrSoc,
-                        effWh,
-                        trafficStr,
-                    ),
-                    fontSize = 12.sp,
-                    color = Brand.text,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-        }
-
-        // 2) Realistic Remaining Range Strip vs Car Guess-O-Meter
+        // 1) Realistic Remaining Range Strip vs Car Guess-O-Meter
         Row(
             Modifier
                 .fillMaxWidth()

@@ -20,12 +20,6 @@ public class AASimulator extends Thread{
 
     protected EnergyModelTranslator translator;
     protected boolean ready=false;
-    /** Exact exception/EOF summary recorded right before onSimulatorEnded(). */
-    protected volatile String lastEndReason = "";
-
-    public String getLastEndReason() {
-        return lastEndReason != null ? lastEndReason : "";
-    }
 
 
     private final ExecutorService outThread = Executors.newSingleThreadExecutor();
@@ -105,15 +99,6 @@ public class AASimulator extends Thread{
      * Safe from any thread, idempotent, and still closes the socket if the link never got
      * as far as TLS (nothing to say ByeBye over). Blocks for at most ~waitMs + 1 s.
      */
-    /**
-     * Subclasses talking to Gearhead 18.3's single-connection DHU server (127.0.0.1:5277)
-     * return {@code true} so every close sends TCP RST ({@code SO_LINGER(true, 0)}), kicking
-     * Gearhead's loopback accept-loop free even after a clean ByeBye ACK (where FIN still wedges).
-     */
-    protected boolean alwaysAbortiveClose() {
-        return false;
-    }
-
     public void byeByeAndClose(io.aawireless.wirelessaamanipulator.proto.ByeByeReason reason, long waitMs) {
         synchronized (byeLock) {
             if (closing) return;
@@ -122,7 +107,6 @@ public class AASimulator extends Thread{
         final String name = getName();
         final NioSSL ssl = linkSsl;
         final InOutStream stream = inoutstream;
-        final boolean forceRst = alwaysAbortiveClose();
         if (ssl != null && stream != null && !sessionLive) {
             Log.d("AASimulator", name + ": session not live yet (peer hasn't spoken encrypted) -> plain close");
         }
@@ -147,30 +131,15 @@ public class AASimulator extends Thread{
                     long left;
                     while (!byeByeAcked && (left = end - System.currentTimeMillis()) > 0) byeLock.wait(left);
                 }
-                if (byeByeAcked && forceRst) {
-                    // Brief pause so Gearhead finishes reading/processing our ByeBye before RST.
-                    try { Thread.sleep(50); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
-                }
-                String closeMode = (forceRst || !byeByeAcked) ? "RST close" : "clean close";
-                Log.d("AASimulator", name + (byeByeAcked ? ": <- ByeByeResponse, " : ": no ByeByeResponse within " + waitMs + "ms, ") + closeMode);
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log(
-                        name,
-                        (byeByeAcked ? "ByeBye ACKed -> " : "ByeBye timed out (" + waitMs + "ms) -> ") + closeMode);
+                Log.d("AASimulator", name + (byeByeAcked ? ": <- ByeByeResponse, closing"
+                        : ": no ByeByeResponse within " + waitMs + "ms, closing anyway"));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } catch (Exception e) {
                 Log.w("AASimulator", name + ": ByeBye send failed (" + e + "), closing anyway");
             }
         }
-        try {
-            if (stream != null) {
-                if (forceRst || (sessionLive && !byeByeAcked)) {
-                    stream.closeAbortive();
-                } else {
-                    stream.close();
-                }
-            }
-        } catch (Exception ignored) {}
+        try { if (stream != null) stream.close(); } catch (Exception ignored) {}
         outThread.shutdownNow();
         interrupt();
     }

@@ -159,19 +159,36 @@ object DevBridgeSelfTest {
     }.getOrElse { CheckResult("GUEST_DRIVE_GPS_GUARD", Status.FAIL, it.message ?: it.javaClass.simpleName) }
 
     private fun checkRadxaHudAndDriveMode(appCtx: Context): CheckResult = runCatching {
-        val hasToken = com.openzeekr.app.aahacks.AaHacksBridge.syncWindshieldAuthToken(appCtx)
-        val diag = io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.getDiagnostics()
+        val topic = SentryNtfyStore.get(appCtx).current().topic
+        val hasTopic = SentryNtfyStore.isValidTopic(topic)
+        val codec = com.openzeekr.app.hud.WindshieldHudConfig.getRadxaCodec(appCtx)
+        val kbps = com.openzeekr.app.hud.WindshieldHudConfig.getRadxaBitrateKbps(appCtx)
+        val hudJson = com.openzeekr.app.hud.WindshieldHudConfig.toConfigJsonForProfile(
+            appCtx,
+            com.openzeekr.app.hud.WindshieldHudConfig.PROFILE_BT_HUD,
+        )
+        val hudSanitized = hudJson.contains("\"radxaCodec\":\"$codec\"") &&
+            hudJson.contains("\"radxaBitrateKbps\":$kbps") &&
+            com.openzeekr.app.hud.WindshieldHudConfig.snapRadxaBitrateKbps(999) ==
+            com.openzeekr.app.hud.WindshieldHudConfig.RADXA_BITRATE_MAX_KBPS
         val mode = com.openzeekr.app.carbridge.CarBridgeStore.get(appCtx).current().defaultDriveMode
         val modeSanitized = com.openzeekr.app.carbridge.CarBridgeStore.sanitizeDriveMode("sport") == "sport" &&
             com.openzeekr.app.carbridge.CarBridgeStore.sanitizeDriveMode("comfort") == "comfort"
-        val hostStr = diag.targetHost.ifBlank { "none" }
         when {
-            !modeSanitized -> CheckResult("RADXA_HUD_DIAGNOSTICS", Status.FAIL, "driveMode sanitizer failed")
-            !hasToken -> CheckResult("RADXA_HUD_DIAGNOSTICS", Status.WARN, "token=missing, hud=${diag.statusCode}, driveMode=$mode")
+            !modeSanitized || !hudSanitized -> CheckResult(
+                "RADXA_HUD_DIAGNOSTICS",
+                Status.FAIL,
+                "hudSanitized=$hudSanitized, driveModeSanitized=$modeSanitized",
+            )
+            !hasTopic -> CheckResult(
+                "RADXA_HUD_DIAGNOSTICS",
+                Status.WARN,
+                "ntfy=unpaired, radxa=$codec/${kbps}k, driveMode=$mode",
+            )
             else -> CheckResult(
                 "RADXA_HUD_DIAGNOSTICS",
                 Status.PASS,
-                "token=ok, hud=${diag.statusCode}, host=$hostStr:${diag.port}, fps=${diag.liveFps}, driveMode=$mode",
+                "ntfy=ok, radxa=$codec/${kbps}k, driveMode=$mode",
             )
         }
     }.getOrElse { CheckResult("RADXA_HUD_DIAGNOSTICS", Status.FAIL, it.message ?: it.javaClass.simpleName) }

@@ -20,9 +20,11 @@
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.READ_BASIC_PHONE_STATE" />
+    <!-- SYSTEM_ALERT_WINDOW removed (#92): strict banking apps (esp. Brazil) flag/block sideloaded APKs
+         that declare it. The connectedDevice foreground service satisfies Android's WifiNetworkSpecifier
+         importance<=125 check without an overlay, and the WPP id=1 is gated on Wi-Fi being enabled, so
+         the lock-screen Wi-Fi overlay is no longer needed. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <!-- Wake + show the Wi-Fi enabler activity over the lock screen when the BT
          handshake happens while the phone is locked and backgrounded. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -62,13 +64,14 @@
             android:launchMode="singleInstance"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
-        <!-- connectedDevice Foreground Service so Android 16 (Samsung One UI) grants
-             IMPORTANCE_FOREGROUND_SERVICE for WifiNetworkSpecifier when connecting while the
-             phone is locked in a pocket and ProximityService is not active. -->
+        <!-- connectedDevice foreground service (#92): while AA is connecting/connected this must be a
+             foreground service so com.openzeekr.app has importance<=125, which Samsung's
+             WifiNetworkSpecifier requires even when the BLE Digital Key (ProximityService) is NOT running.
+             The FOREGROUND_SERVICE / FOREGROUND_SERVICE_CONNECTED_DEVICE perms come from :core via merge. -->
         <service
             android:name="io.aawireless.wirelessaamanipulator.services.MainTaskService"
-            android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice"
+            android:exported="false" />
     </application>
 
 </manifest>

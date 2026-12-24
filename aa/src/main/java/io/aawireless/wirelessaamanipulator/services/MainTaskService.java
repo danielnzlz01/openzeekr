@@ -73,8 +73,6 @@ public class MainTaskService extends Service implements ServiceThreadPair {
     private volatile io.aawireless.wirelessaamanipulator.hud.waze.WazePoller wazePoller;
     private volatile io.aawireless.wirelessaamanipulator.hud.HudState hudState;
     private volatile io.aawireless.wirelessaamanipulator.hud.ClusterVideoSession clusterVideoSession;
-    private volatile io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer windshieldHudStreamer;
-    private volatile String carIp;
 
 
     private static final String TAG="MainTaskService";
@@ -122,61 +120,18 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         installCrashFileLogger();
     }
 
-    private static final String FGS_CHANNEL_ID = "openzeekr_aa_bridge";
-    private static final int FGS_NOTIF_ID = 43_210;
-    private volatile boolean inForeground = false;
-
-    private void promoteToForeground(String text) {
-        try {
-            android.app.NotificationManager nm = getSystemService(android.app.NotificationManager.class);
-            if (nm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                if (nm.getNotificationChannel(FGS_CHANNEL_ID) == null) {
-                    android.app.NotificationChannel ch = new android.app.NotificationChannel(
-                            FGS_CHANNEL_ID,
-                            "Android Auto Bridge",
-                            android.app.NotificationManager.IMPORTANCE_LOW);
-                    ch.setShowBadge(false);
-                    ch.setSound(null, null);
-                    ch.enableVibration(false);
-                    nm.createNotificationChannel(ch);
-                }
-            }
-            android.app.Notification notif = new androidx.core.app.NotificationCompat.Builder(this, FGS_CHANNEL_ID)
-                    .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-                    .setContentTitle("OpenZeekr · Android Auto")
-                    .setContentText(text != null ? text : "Connecting to car…")
-                    .setOngoing(true)
-                    .setSilent(true)
-                    .setPriority(androidx.core.app.NotificationCompat.PRIORITY_LOW)
-                    .setCategory(androidx.core.app.NotificationCompat.CATEGORY_SERVICE)
-                    .build();
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(FGS_NOTIF_ID, notif,
-                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
-            } else {
-                startForeground(FGS_NOTIF_ID, notif);
-            }
-            inForeground = true;
-        } catch (Throwable t) {
-            Log.w(TAG, "promoteToForeground failed: " + t.getMessage());
-            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("FGS", "startForeground failed: " + t.getMessage());
-        }
-    }
-
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        // Must call startForeground immediately when started via startForegroundService() from
-        // BluetoothReceiver so Android 16 elevates our process to IMPORTANCE_FOREGROUND_SERVICE
-        // (125) and permits WifiNetworkSpecifier while the phone is locked in a pocket.
-        promoteToForeground("Connecting to car…");
+        // connectedDevice FOREGROUND service (#92): promote to foreground IMMEDIATELY so com.openzeekr.app
+        // has importance<=125, which Samsung's WifiNetworkSpecifier requires even when the BLE Digital Key
+        // service (ProximityService in :core) is NOT running. We are started via startForegroundService
+        // (BluetoothReceiver / AA tab), so startForeground MUST be called right away or the OS kills us.
+        startForegroundNow();
         Log.d(TAG,"onStartCommand: "+intent);
         // START_NOT_STICKY: do NOT let the system re-deliver a null intent and auto-restart us in
         // the background. BluetoothReceiver restarts us on the next ACL_CONNECTED, and the Android
         // Auto tab can start us manually.
-        if (intent == null) {
-            stopSelf();
-            return START_NOT_STICKY;
-        }
+        if (intent == null) { stopSelf(); return START_NOT_STICKY; }   // stopSelf drops the FGS notification
 
         targetAddress = intent.getStringExtra(BluetoothReceiver.EXTRA_DEVICE_ADDRESS);
 
@@ -236,23 +191,13 @@ public class MainTaskService extends Service implements ServiceThreadPair {
                         @Override
                         public void onWifiCredentials(String ssid, String key) {
                             Log.d(TAG, "WiFi creds: " + ssid);
-                            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("WiFi", "Creds received: ssid=" + ssid);
-                            updateNotification("WiFi creds received: " + ssid);
+                            updateNotification("WiFi creds received: " + ssid+", pass: "+key);
                             running=true;
                             updateLocation();
 
-                            // AA > 17.3 (Head Unit Server on 127.0.0.1:5277): DEFER startCarSide()
-                            // until onTcpConnected() opens the real car projection socket. Connecting
-                            // to 5277 early in onWifiCredentials completes local TLS and parks idle
-                            // while waiting for the car AP + :9998, tripping Gearhead's handshake
-                            // timeout and wedging DeveloperHeadUnitNetworkService in CLOSE_WAIT.
-                            if (io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.needsHeadUnitServer(MainTaskService.this)) {
-                                Log.d(TAG, "AA >17.3 DHU mode -> deferring 5277 connect until car TCP is live");
-                                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "AA >17.3 -> deferring 5277 until CarTCP TLS ready");
-                                return;
-                            }
-
-                            // Legacy <= 17.3 (6288 broadcast): launch car side + broadcast once.
+                            // Launch the car side + tell gearhead to connect EXACTLY once.
+                            // The car may re-send WifiInfoResponse (id=3); a second
+                            // CarSimulator would fight the first for port 6288.
                             if (carLaunched) {
                                 Log.d(TAG, "Car side already launched - ignoring duplicate creds");
                                 return;
@@ -265,7 +210,6 @@ public class MainTaskService extends Service implements ServiceThreadPair {
                         public void onWifiConnected(Network network) {
                             wifiNetwork = network;
                             Log.d(TAG, "WiFi connected. network=" + network);
-                            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("WiFi", "Connected to car Wi-Fi: " + network);
                             updateNotification("WiFi connected");
 
 
@@ -277,21 +221,16 @@ public class MainTaskService extends Service implements ServiceThreadPair {
                             // its stuck pump hits EOF and its accept-loop frees (the FIN/RST cascades
                             // through gearhead's shared socketpair fd). Capture the field locally to
                             // avoid a race with teardown; closeGearheadLink() is idempotent + safe.
-                            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("WiFi", "Car Wi-Fi lost -> closing Gearhead link");
-                            io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer hud = windshieldHudStreamer;
-                            if (hud != null) hud.onCarWifiLost();
                             AASimulator c = car;
                             if (c instanceof CarSimulator) {
                                 Log.w(TAG, "Car WiFi lost -> proactively closing the gearhead 5277 link");
                                 ((CarSimulator) c).closeGearheadLink();
                             }
-                            notifyProjectionEnded(isTargetAclConnected());
                         }
 
                         @Override
                         public void onDeviceEndpoint(String ip, int port) {
                             Log.d(TAG, "Device endpoint: " + ip + ":" + port);
-                            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("BT", "Device endpoint: " + ip + ":" + port);
                             updateNotification("Device endpoint: " + ip + ":" + port);
 
 
@@ -302,7 +241,6 @@ public class MainTaskService extends Service implements ServiceThreadPair {
                         @Override
                         public void onBootstrapComplete() {
                             Log.d(TAG, "Bootstrap complete!");
-                            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("AA", "Bootstrap complete");
                             updateNotification("Connected (bootstrap complete)");
                             // Start your real comms here, using tcpSocket + wifiNetwork
                             // startProjection(tcpSocket, wifiNetwork);
@@ -311,7 +249,6 @@ public class MainTaskService extends Service implements ServiceThreadPair {
                         @Override
                         public void onError(Throwable t) {
                             Log.e(TAG, "Handshake error", t);
-                            io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("BT", "Handshake error", t);
                             updateNotification("Error: " + t.getMessage());
                             stopSelf();
                         }
@@ -361,17 +298,12 @@ public class MainTaskService extends Service implements ServiceThreadPair {
     @Override
     public void onSimulatorEnded(AASimulator which) {
         if (shuttingDown) return;
-        String sideLabel = (which == car) ? "AA-5277" : "Car-TCP";
-        String reason = (which != null) ? which.getLastEndReason() : "";
-        String detail = reason.isEmpty() ? sideLabel : (sideLabel + ": " + reason);
-        Log.w(TAG, (which == car ? "Android Auto (head unit server)" : "car") + " link ended (" + detail + ")");
-        io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("AA", "Link ended -> " + detail);
+        Log.w(TAG, (which == car ? "Android Auto (head unit server)" : "car") + " link ended");
 
         // If the car's classic Bluetooth is genuinely gone, there is nothing to wait for: fall back
         // to the full teardown + stopSelf (the BluetoothReceiver restarts us on a real reconnect).
         if (!isTargetAclConnected()) {
             Log.w(TAG, "car Bluetooth (ACL) gone -> full teardown of the projection session");
-            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("AA", "BT ACL gone -> full teardown");
             stopHud();
             stopSelf();
             return;
@@ -391,34 +323,13 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         }
         Log.w(TAG, "-> tearing down projection layer only; staying alive with RFCOMM open, "
                 + "waiting for the car to re-start Android Auto");
-        AppStatus.setConnectionStage("projection dropped (" + detail + ") - waiting for car");
+        AppStatus.setConnectionStage("projection dropped - waiting for the car to re-start Android Auto");
         teardownProjectionLayer();
     }
 
     /** @return true if the car (targetDevice) is still ACL-connected over classic Bluetooth. */
     private boolean isTargetAclConnected() {
         return targetAddress != null && BluetoothReceiver.isAclConnected(targetAddress);
-    }
-
-    /** Optional host-app callback invoked when AA projection drops/ends (e.g. for fast BT exit sync). */
-    public interface ProjectionEndedListener {
-        void onProjectionEnded(boolean btAclStillConnected);
-    }
-
-    private static volatile ProjectionEndedListener projectionEndedListener;
-
-    public static void setProjectionEndedListener(ProjectionEndedListener listener) {
-        projectionEndedListener = listener;
-    }
-
-    private static void notifyProjectionEnded(boolean btAclStillConnected) {
-        ProjectionEndedListener listener = projectionEndedListener;
-        if (listener != null) {
-            try {
-                listener.onProjectionEnded(btAclStillConnected);
-            } catch (Throwable ignored) {
-            }
-        }
     }
 
     /**
@@ -467,12 +378,7 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         // -> startCarSide), and let a re-sent WifiStartRequest (id=1) open a fresh projection socket.
         carLaunched = false;
         CarHandshakeClient hs = handshakeThread;
-        if (hs != null) {
-            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("AA",
-                    "Projection layer torn down -> waking RFCOMM handshake client for reconnect");
-            hs.onProjectionDropped();
-        }
-        notifyProjectionEnded(isTargetAclConnected());
+        if (hs != null) hs.onProjectionDropped();
 
         Log.d(TAG, "Projection layer torn down; RFCOMM / handshake client kept alive and idle");
     }
@@ -480,9 +386,6 @@ public class MainTaskService extends Service implements ServiceThreadPair {
     @Override
     public void onDestroy() {
         Log.d(TAG,"Service OnDestroy got called");
-        if (isTargetAclConnected()) {
-            notifyProjectionEnded(true);
-        }
         shuttingDown = true;
         carLaunched=false;
         // Reset the idle-waiting guard so the next session starts clean.
@@ -546,17 +449,6 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         catch (Exception e){}
         handshakeThread = null;
 
-        if (inForeground) {
-            inForeground = false;
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    stopForeground(STOP_FOREGROUND_REMOVE);
-                } else {
-                    stopForeground(true);
-                }
-            } catch (Throwable ignored) {}
-        }
-
         super.onDestroy();
         // NO Process.killProcess / System.exit: MainTaskService shares the app process with
         // ProximityService (the digital-key / proximity keep-alive foreground service). Killing the
@@ -570,27 +462,49 @@ public class MainTaskService extends Service implements ServiceThreadPair {
 
 
     /**
-     * Report handshake / connection progress to both the in-app status bus (AppStatus) and the
-     * silent connectedDevice foreground notification. Safe to call from callbacks on any thread.
+     * Report handshake / connection progress. With no foreground notification of our own, this
+     * just posts to the in-app status bus; the Android Auto tab (AppStatus listener) surfaces it
+     * as the "Connection" line. Safe to call from callbacks on any thread.
      */
     private void updateNotification(String text) {
         io.aawireless.wirelessaamanipulator.status.AppStatus.setConnectionStage(text);
-        if (inForeground) {
-            try {
-                android.app.NotificationManager nm = getSystemService(android.app.NotificationManager.class);
-                if (nm != null) {
-                    android.app.Notification notif = new androidx.core.app.NotificationCompat.Builder(this, FGS_CHANNEL_ID)
-                            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-                            .setContentTitle("OpenZeekr · Android Auto")
-                            .setContentText(text != null ? text : "Connected")
-                            .setOngoing(true)
-                            .setSilent(true)
-                            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_LOW)
-                            .setCategory(androidx.core.app.NotificationCompat.CATEGORY_SERVICE)
-                            .build();
-                    nm.notify(FGS_NOTIF_ID, notif);
-                }
-            } catch (Throwable ignored) {}
+    }
+
+    private static final String FGS_CHANNEL_ID = "aa_link";
+    private static final int FGS_NOTIF_ID = 0x0A1A;
+
+    /**
+     * Promote to a connectedDevice foreground service (#92). This is what gives com.openzeekr.app
+     * importance<=125 so Samsung's WifiNetworkSpecifier accepts the car-AP join even when the BLE Digital
+     * Key service isn't running and the screen is off. Safe to call repeatedly. Never crashes the service.
+     */
+    private void startForegroundNow() {
+        try {
+            android.app.NotificationManager nm = getSystemService(android.app.NotificationManager.class);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null
+                    && nm.getNotificationChannel(FGS_CHANNEL_ID) == null) {
+                android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                        FGS_CHANNEL_ID, "Android Auto link", android.app.NotificationManager.IMPORTANCE_LOW);
+                ch.setShowBadge(false);
+                nm.createNotificationChannel(ch);
+            }
+            android.app.Notification.Builder b = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                    ? new android.app.Notification.Builder(this, FGS_CHANNEL_ID)
+                    : new android.app.Notification.Builder(this);
+            android.app.Notification n = b
+                    .setContentTitle("OpenZeekr - Android Auto")
+                    .setContentText("Linking to the car's head unit")
+                    .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                    .setOngoing(true)
+                    .build();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(FGS_NOTIF_ID, n,
+                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+            } else {
+                startForeground(FGS_NOTIF_ID, n);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "startForeground(connectedDevice) failed", e);
         }
     }
 
@@ -670,9 +584,6 @@ public class MainTaskService extends Service implements ServiceThreadPair {
     private float temp=20f;
     @Override
     public void onTcpConnected(Socket socket) {
-        if (socket != null && socket.getInetAddress() != null) {
-            carIp = socket.getInetAddress().getHostAddress();
-        }
         // New car session: forget the previous car's cluster/sensor ids before anything
         // (cluster supervisor, translator) can act on them. Re-learned from this car's SDR.
         io.aawireless.wirelessaamanipulator.hud.ClusterInfo.reset();
@@ -681,20 +592,19 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         // A fresh projection socket is up -> we are no longer idle-waiting.
         projectionDown.set(false);
 
-        boolean needCarSide = (car == null);
-        if (needCarSide) {
-            Log.d(TAG, "onTcpConnected with no car side -> building fresh car+phone simulator pair");
+        // If the car side is currently torn down (a car-driven re-start where the re-handshake did
+        // NOT come through onWifiCredentials, e.g. the car re-sent only WifiStartRequest / id=1),
+        // rebuild it here so we have a whole fresh linked pair. On a normal cold start the car side
+        // was already built in the creds callback (id=3), so car != null and we only add the phone.
+        if (car == null) {
+            Log.d(TAG, "onTcpConnected with no car side -> rebuilding a fresh car+phone simulator pair");
             this.t = new EnergyModelTranslator(this); // fresh shared link object for the new pair
+            startCarSide();                           // fresh CarSimulator (reconnects gearhead 5277 / binds 6288)
         }
 
         PhoneSimulator phoneSim = new PhoneSimulator(MainTaskService.this, socket, t);
         phone = phoneSim;
-        phoneSim.start(); // Start CarTCP Hello + TLS immediately so isPhoneready() flips in ~40ms
-
-        if (needCarSide) {
-            carLaunched = true;
-            if (!startCarSide()) carLaunched = false;
-        }
+        phoneSim.start(); // AASimulator no longer self-starts; start AFTER inoutstream is set
         startHud();
         //Temporary run a task every 20 seocnd.
         Log.d(TAG,"Dummy battery state is: "+getContext().getSharedPreferences("AA_SETTINGS", MODE_PRIVATE).getBoolean("dummy_battery",false));
@@ -747,13 +657,11 @@ public class MainTaskService extends Service implements ServiceThreadPair {
             // CRITICAL: only broadcast to gearhead once port 6288 is bound. Otherwise gearhead's
             // connect() races our bind()/accept() and is refused, so projection never fires up.
             Log.d(TAG, "CarSimulator bound on 6288 -> broadcasting AA start");
-            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Bound 127.0.0.1:6288 -> broadcasting AA start");
             AAStarter.startself(MainTaskService.this);
             nudgeGearheadUntilConnected(carSim);
             return true;
         } else {
             Log.e(TAG, "CarSimulator failed to bind 6288 in time - not broadcasting");
-            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Failed to bind 127.0.0.1:6288 in time");
             updateNotification("Failed to open projection port 6288");
             return false;
         }
@@ -779,13 +687,11 @@ public class MainTaskService extends Service implements ServiceThreadPair {
                     return;
                 }
                 Log.w(TAG, "gearhead not connected to 6288 yet - re-broadcasting AA start (retry " + attempt + ")");
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Re-nudging AA start attempt " + attempt);
                 AAStarter.startself(MainTaskService.this);
             }
             if (!carSim.hasAccepted()) {
                 Log.e(TAG, "gearhead never connected to 6288 after retries - "
                         + "is native Wireless Android Auto ON, or is AA busy in another session?");
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Gearhead never connected to 6288 after 4 retries");
                 updateNotification("Android Auto didn't start - check it isn't already projecting / native wireless is off");
             }
         }, "aa-gearhead-nudge");
@@ -793,47 +699,69 @@ public class MainTaskService extends Service implements ServiceThreadPair {
         t.start();
     }
 
-    /** Start the Windshield AR-HUD streamer once (idempotent); keep cluster video owned by Gearhead. */
+    /** Start the Waze poller + cluster injector once (idempotent). */
     private synchronized void startHud() {
-        // Always leave svc#21 owned by Gearhead so Waze streams its clean UI-free 800x480 cluster
-        // map directly to our Windshield AR-HUD streamer (no cluster hijack, no Waze/GATSO polling).
-        io.aawireless.wirelessaamanipulator.hud.HudConfig.ownCluster = false;
+        android.content.SharedPreferences prefs = getSharedPreferences("AA_SETTINGS", MODE_PRIVATE);
 
-        // Always attach the Windshield AR-HUD streamer while AA is live; it stays idle with zero
-        // traffic when disabled and starts streaming immediately if toggled ON mid-drive.
-        if (windshieldHudStreamer == null && carIp != null && !carIp.isEmpty()) {
-            windshieldHudStreamer = new io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer(
-                    this, this, carIp, null);
-            windshieldHudStreamer.start();
+        // "Replace maps with traffic info" - only hijack the cluster video when enabled.
+        boolean replaceMaps = prefs.getBoolean("replace_maps", true);
+        io.aawireless.wirelessaamanipulator.hud.HudConfig.ownCluster = replaceMaps;
+        if (!replaceMaps) {
+            Log.d(TAG, "Replace-maps disabled - cluster HUD off (native maps left intact)");
+            return;
         }
+
+        // Waze API key comes from settings; fall back to the build-time key if present.
+        String key = prefs.getString("waze_api_key", "");
+        if (key == null || key.trim().isEmpty()) {
+            key = io.aawireless.wirelessaamanipulator.BuildConfig.WAZE_API_KEY;
+        }
+        // Fixed speed cameras (GatsoUpdater / OSM feeds) do NOT need a Waze key, so keep the cluster
+        // HUD running in cameras-only mode when no Waze key is configured - only the live police layer
+        // needs Waze. (Previously we returned early here, which also left GATSO cameras unrendered.)
+        String trimmedKey = (key != null) ? key.trim() : "";
+        if (!trimmedKey.isEmpty()) {
+            long pollMs = prefs.getInt("waze_interval_sec", 300) * 1000L;
+            if (wazePoller == null) {
+                wazePoller = new io.aawireless.wirelessaamanipulator.hud.waze.WazePoller(this, trimmedKey, pollMs);
+                wazePoller.start();
+            }
+        } else {
+            Log.i(TAG, "No Waze API key set - starting cluster HUD in speed-cameras-only mode");
+        }
+        if (hudState == null) {
+            hudState = new io.aawireless.wirelessaamanipulator.hud.HudState(this, wazePoller);
+            hudState.start();
+        }
+        if (clusterVideoSession == null) {
+            clusterVideoSession = new io.aawireless.wirelessaamanipulator.hud.ClusterVideoSession(this, hudState);
+            // The GATSO network update runs ONLY once video is streaming, off the video
+            // path (over cellular), so it can never interfere with projection bring-up.
+            clusterVideoSession.setOnStreaming(() ->
+                    io.aawireless.wirelessaamanipulator.hud.GatsoUpdater.update(getApplicationContext()));
+            clusterVideoSession.start();
+        }
+        // Cached cameras load immediately (fast, local file - no network).
+        Thread gatsoCache = new Thread(() ->
+                io.aawireless.wirelessaamanipulator.hud.GatsoUpdater.loadCacheIfPresent(getApplicationContext()),
+                "gatso-cache");
+        gatsoCache.setPriority(Thread.MIN_PRIORITY);
+        gatsoCache.setDaemon(true);
+        gatsoCache.start();
+        Log.d(TAG, "Police HUD started");
     }
 
     private synchronized void stopHud() {
-        try { if (windshieldHudStreamer != null) windshieldHudStreamer.stop(); } catch (Exception ignored) {}
         try { if (clusterVideoSession != null) clusterVideoSession.stop(); } catch (Exception ignored) {}
         try { if (hudState != null) hudState.stop(); } catch (Exception ignored) {}
         try { if (wazePoller != null) wazePoller.stop(); } catch (Exception ignored) {}
-        windshieldHudStreamer = null;
         clusterVideoSession = null;
         hudState = null;
         wazePoller = null;
     }
 
     @Override
-    public void onPhoneVideoMessage(AAMessage msg) {
-        io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer s = windshieldHudStreamer;
-        if (s != null) {
-            s.onPhoneMessage(msg);
-        }
-    }
-
-    @Override
     public boolean onCarClusterMessage(AAMessage msg) {
-        EnergyModelTranslator tr = this.t;
-        if (tr != null && !io.aawireless.wirelessaamanipulator.hud.HudConfig.ownCluster) {
-            tr.observeCarClusterControl(msg);
-        }
-
         io.aawireless.wirelessaamanipulator.hud.ClusterVideoSession s = clusterVideoSession;
         if (s == null) return false;
 

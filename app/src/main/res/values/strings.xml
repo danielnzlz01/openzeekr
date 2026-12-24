@@ -881,10 +881,10 @@
     <!-- Android Auto tab (AndroidAutoScreen) -->
     <string name="aa_heading">Android Auto Enhancement</string>
     <string name="aa_enable_feature">Enable Android Auto Enhancement</string>
-    <string name="aa_enable_feature_desc">Enables EV routing, Windshield AR-HUD Waze map, passenger typing unlock, and wireless reconnect. Off by default.</string>
+    <string name="aa_enable_feature_desc">Turn on EV routing and Waze police alerts in the car. Off by default.</string>
     <string name="aa_cert_error_desc">OpenZeekr could not read the certificate it needs from Android Auto. Make sure Android Auto is installed and up to date, then re-extract.</string>
     <string name="aa_what_header">What it does</string>
-    <string name="aa_what_ev_routing">Adds live EV battery &amp; consumption telemetry to Google Maps and Waze via Android Auto.</string>
+    <string name="aa_what_ev_routing">Adds EV routing to Google Maps.</string>
     <string name="aa_what_police_alerts">Shows police alerts from Waze on the dashboard, replacing the secondary map.</string>
     <string name="aa_setup_header">Setup</string>
     <string name="aa_setup_step1">Enable developer settings inside Android Auto: open its settings, tap \'Version\' 10 times, then confirm.</string>

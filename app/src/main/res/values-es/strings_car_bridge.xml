@@ -703,16 +703,13 @@
     <!-- Guest Drive Trip Tag -->
     <string name="car_logs_guest_pill">Invitado</string>
 
-    <!-- Radxa / AA HUD Link Diagnostics -->
-    <string name="whud_radxa_drawer_title">Diagnóstico enlace Radxa / HUD</string>
-    <string name="whud_radxa_no_host">Esperando Wi-Fi AA</string>
-    <string name="whud_radxa_target_fmt">Destino: %1$s · Token: %2$s</string>
-    <string name="whud_radxa_token_ok">Sincronizado</string>
-    <string name="whud_radxa_token_missing">Sin vincular</string>
-    <string name="whud_radxa_stream_stats_fmt">Fuente: %1$s · %2$d fps · %3$d kbps · Perdidos: %4$d</string>
-    <string name="whud_radxa_car_status_fmt">Respuesta HUD: %1$s</string>
-    <string name="whud_radxa_probe_ok_fmt">Enlace HUD OK (%1$s · %2$d ms · %3$s)</string>
-    <string name="whud_radxa_probe_fail_fmt">Prueba HUD falló: %1$s</string>
-    <string name="whud_radxa_test_btn">Probar enlace HUD</string>
-    <string name="whud_radxa_testing_btn">Probando enlace HUD…</string>
+    <!-- AR-HUD Tab & Radxa Stream Controls -->
+    <string name="nav_tab_ar_hud">AR-HUD</string>
+    <string name="whud_tab_heading">AR-HUD</string>
+    <string name="whud_status_mirror_hud">Mirror HUD</string>
+    <string name="whud_radxa_stream_title">Transmisión BT Radxa</string>
+    <string name="whud_radxa_codec_jpeg">JPEG (Nítido)</string>
+    <string name="whud_radxa_codec_h264">H.264 (Fluido)</string>
+    <string name="whud_radxa_bitrate_label">Límite de bitrate BT</string>
+    <string name="whud_radxa_bitrate_fmt">%1$d kbps (%2$d%% del enlace BT)</string>
 </resources>

@@ -3,7 +3,6 @@ package com.openzeekr.app.energy
 import com.openzeekr.app.carlogs.CarLogsStore
 import com.openzeekr.app.carlogs.TripLogEntry
 import com.openzeekr.app.config.GeoZone
-import io.aawireless.wirelessaamanipulator.hud.AaNavHudStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -166,18 +165,6 @@ class PersonalEnergyModelTest {
         val (gain, loss) = RouteEnergyClient.computeElevationClimbAndDescent(listOf(2240.0, 2241.5, 2280.0, 2260.0, 2310.0), deadbandM = 4.0)
         assertEquals(90.0, gain, 0.1) // +40 + +50
         assertEquals(20.0, loss, 0.1)
-    }
-
-    @Test
-    fun aaNavHudStoreContextFallbackAdjustsForHeavyTrafficAndSportMode() {
-        val normal = AaNavHudStore.estimateArrivalSocPctContext(70, 20_000, 1800L, "comfort", 100.0, 200, 350)
-        val traffic = AaNavHudStore.estimateArrivalSocPctContext(70, 20_000, 5400L, "comfort", 100.0, 200, 350) // 13.3 km/h heavy traffic
-        val sport = AaNavHudStore.estimateArrivalSocPctContext(70, 20_000, 1800L, "sport", 100.0, 200, 350)
-        assertNotNull(normal)
-        assertNotNull(traffic)
-        assertNotNull(sport)
-        assertTrue("Heavy traffic arrival SoC ($traffic) should be lower than normal ($normal)", traffic!! < normal!!)
-        assertTrue("Sport mode arrival SoC ($sport) should be lower than comfort ($normal)", sport!! < normal)
     }
 
     @Test

@@ -100,69 +100,11 @@ public class CarHandshakeClient extends Thread {
     private volatile boolean aclConnected = false; // best-effort BT link indicator
 
     /**
-     * Thread-safe wait/wake gate for parking {@link CarHandshakeClient} while TCP projection is
-     * active and waking it immediately on a mid-drive projection drop or service shutdown.
-     */
-    public static final class ProjectionWaitGate {
-        private final Object lock = new Object();
-        private boolean active = false;
-        private boolean stopped = false;
-
-        public void markActive() {
-            synchronized (lock) {
-                active = true;
-            }
-        }
-
-        public boolean isActive() {
-            synchronized (lock) {
-                return active;
-            }
-        }
-
-        /** Clears active state and wakes any parked thread so it can reconnect RFCOMM. */
-        public void onDropped() {
-            synchronized (lock) {
-                active = false;
-                lock.notifyAll();
-            }
-        }
-
-        /** Marks permanently stopped and wakes any parked thread so it exits immediately. */
-        public void requestStop() {
-            synchronized (lock) {
-                stopped = true;
-                active = false;
-                lock.notifyAll();
-            }
-        }
-
-        /**
-         * Blocks quietly (zero CPU, zero BT traffic) while {@code active && !stopped}.
-         * @return {@code true} if woken for reconnect ({@code !stopped}), {@code false} if stopped or interrupted.
-         */
-        public boolean awaitDropOrStop() {
-            synchronized (lock) {
-                while (active && !stopped) {
-                    try {
-                        lock.wait();
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        return false;
-                    }
-                }
-                return !stopped;
-            }
-        }
-    }
-
-    /**
      * True once the projection TCP socket is up. From that point the RFCOMM link is
      * expendable: the car normally closes it and projection continues over TCP, so
-     * we park quietly until projection drops or the service stops.
+     * we must NOT try to reconnect BT (that caused a reconnect/handshake loop).
      */
     private volatile boolean projectionActive = false;
-    private final ProjectionWaitGate projectionGate = new ProjectionWaitGate();
 
     /**
      * Consecutive RFCOMM connect() failures. When native Wireless Android Auto is
@@ -235,12 +177,18 @@ public class CarHandshakeClient extends Thread {
         return device.getAddress().equals(other.getAddress());
     }
 
-    private final java.util.concurrent.atomic.AtomicBoolean wifiPromptedThisSession =
-            new java.util.concurrent.atomic.AtomicBoolean(false);
-
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     @Override
     public void run() {
+
+        // The BT handshake exists to hand off to the car's Wi-Fi hotspot, so Wi-Fi must
+        // be on. Turn it on now if the user has it off (silent pre-Q; prompts on 10+).
+        try {
+            io.aawireless.wirelessaamanipulator.helpers.wifi.WifiEnabler.ensureEnabled(mContext);
+        } catch (Exception e) {
+            Log.w(TAG, "WifiEnabler.ensureEnabled failed", e);
+        }
+
         long backoff = BACKOFF_START_MS;
 
         while (!stop) {
@@ -296,23 +244,12 @@ public class CarHandshakeClient extends Thread {
                 }
 
                 // The car tears the RFCOMM link down once projection has moved to TCP -
-                // and projection keeps running fine without it. Park quietly (zero CPU, zero BT
-                // traffic) instead of exiting the thread permanently so a mid-drive projection
-                // drop wakes this loop and re-opens RFCOMM for a clean car-driven reconnect.
+                // and projection keeps running fine without it. Reconnecting here would
+                // re-run the whole handshake for nothing and hammer the car in a loop
+                // (previously the reader-error path fell straight through with NO delay).
                 if (projectionActive) {
-                    Log.d(TAG, "RFCOMM closed while projection is live over TCP -> parking quietly until drop or stop");
-                    boolean shouldReconnect = projectionGate.awaitDropOrStop();
-                    if (!shouldReconnect || stop) {
-                        Log.d(TAG, "Handshake client stopping after parked projection wait");
-                        return;
-                    }
-                    Log.w(TAG, "Projection dropped mid-session -> waking RFCOMM handshake loop for reconnect");
-                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("BT",
-                            "Projection dropped mid-session -> waking RFCOMM for reconnect");
-                    backoff = BACKOFF_START_MS;
-                    infoRequested = false;
-                    consecutiveConnectFailures = 0;
-                    continue;
+                    Log.d(TAG, "RFCOMM closed but projection is live over TCP -> not reconnecting");
+                    return;
                 }
                 if (stop) return;
                 Log.d(TAG, "RFCOMM lost before projection was up; retrying in " + backoff + "ms");
@@ -332,7 +269,6 @@ public class CarHandshakeClient extends Thread {
                     }
                 }
                 Log.e(TAG, "RFCOMM/connect failed (retry in " + backoff + "ms)", e);
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("BT", "RFCOMM failed (retry " + backoff + "ms)", e);
             }
 
             // Exponential backoff between attempts (BACKOFF_START_MS -> BACKOFF_MAX_MS).
@@ -380,7 +316,6 @@ public class CarHandshakeClient extends Thread {
     /** Call this from outside to stop the thread permanently. */
     public void requestStop() {
         stop = true;
-        projectionGate.requestStop();
         interrupt();
         stopAndCloseCurrentSocket();
         releaseWifi();
@@ -443,20 +378,18 @@ public class CarHandshakeClient extends Thread {
     // ---- Projection drop (car-driven re-start; handshake client stays alive) ----
 
     /**
-     * Called when the projection session drops but we stay alive waiting for the car. Clears
-     * {@code projectionActive}, resets per-session handshake state, and wakes {@link #projectionGate}
-     * so if the car already closed RFCOMM, the loop reconnects RFCOMM cleanly and waits for the car
-     * to re-drive a fresh projection session.
+     * Called when the projection session drops but we stay alive waiting for the car. We do NOT
+     * re-open projection ourselves (the car drives the session). This only clears projectionActive
+     * so that, if the car re-drives a session over the still-open RFCOMM, a re-sent WifiStartRequest
+     * (id=1) opens a fresh projection socket instead of being ignored as "already open". The RFCOMM
+     * link, the reader thread, and the cached WiFi handle are left untouched.
      */
     public void onProjectionDropped() {
         synchronized (tcpLock) {
             projectionActive = false;
         }
-        infoRequested = false;
-        consecutiveConnectFailures = 0;
-        projectionGate.onDropped();
-        Log.d(TAG, "onProjectionDropped: projectionActive cleared & RFCOMM waiter woken; "
-                + "ready for the car to re-drive a session");
+        Log.d(TAG, "onProjectionDropped: projectionActive cleared; RFCOMM/handshake kept alive, "
+                + "waiting for the car to re-drive a session");
     }
 
 
@@ -649,10 +582,6 @@ public class CarHandshakeClient extends Thread {
                         } catch (IOException e) {
                             Log.e(TAG, "TCP connect failed on WifiStartRequest", e);
                         }
-                    } else if (wifiNetwork == null && lastSsid != null && !lastSsid.isEmpty()) {
-                        Log.d(TAG, "WifiStartRequest arrived without active car Wi-Fi -> retrying join");
-                        io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("WiFi", "Retrying car Wi-Fi join on endpoint tick");
-                        startWifiJoinAsync();
                     }
                     return;
                 }
@@ -803,16 +732,6 @@ public class CarHandshakeClient extends Thread {
         final String key  = lastKey;
         if (ssid == null || ssid.isEmpty()) return;
 
-        // Only prompt if Wi-Fi is actually OFF after RFCOMM delivered real car AP creds,
-        // rate-limited to once per BT session (never repeatedly on endpoint retry ticks!).
-        if (!io.aawireless.wirelessaamanipulator.helpers.wifi.WifiEnabler.isWifiEnabled(mContext)) {
-            if (wifiPromptedThisSession.compareAndSet(false, true)) {
-                io.aawireless.wirelessaamanipulator.helpers.wifi.WifiEnabler.promptUserToEnableWifi(mContext);
-            }
-            return;
-        }
-        io.aawireless.wirelessaamanipulator.helpers.wifi.WifiEnabler.dismissPrompt(mContext);
-
         try {
             WifiConnector connector = new WifiConnector();
             // Drop the cached Network the moment the car's AP goes away. Without
@@ -843,7 +762,6 @@ public class CarHandshakeClient extends Thread {
                 return;
             }
             wifiNetwork = joined;
-            io.aawireless.wirelessaamanipulator.helpers.wifi.WifiEnabler.dismissPrompt(mContext);
 
             Log.d(TAG, "Connected to WiFi. network=" + wifiNetwork);
 
@@ -865,7 +783,6 @@ public class CarHandshakeClient extends Thread {
             }
         } catch (Throwable t) {
             Log.e(TAG, "WiFi connect attempt failed", t);
-            io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("WiFi", "Join failed", t);
             // Release the failed request's callback so the next attempt starts clean.
             releaseWifi();
         }
@@ -1074,8 +991,6 @@ public class CarHandshakeClient extends Thread {
             if (s != null) break;
             Log.w(TAG, "openTcpOverWifi process-bind connect attempt " + attempt + "/" + maxAttempts
                     + " failed: " + (lastErr != null ? lastErr.getMessage() : "?"));
-            io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("TCP",
-                    "Connect " + ip + ":" + port + " attempt " + attempt + "/" + maxAttempts + " failed", lastErr);
             if (attempt < maxAttempts) {
                 try { Thread.sleep(300L * attempt); }
                 catch (InterruptedException ie) {
@@ -1095,9 +1010,7 @@ public class CarHandshakeClient extends Thread {
         // From here on, the car closing RFCOMM is expected and must not trigger a
         // BT reconnect - projection lives on this TCP socket now.
         projectionActive = true;
-        projectionGate.markActive();
         Log.d(TAG, "TCP projection established -> stopped BT keepalive, RFCOMM now expendable");
-        io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("TCP", "Car projection TCP open -> " + ip + ":" + port);
 
         service.onTcpConnected(s);
         return s;

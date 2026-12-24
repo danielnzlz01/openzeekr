@@ -28,21 +28,11 @@ public final class EnergyModelTranslator {
     public static int sensorIdx;
     private boolean hasFuelSensor;
 
-    private final Context context;
-    private final io.aawireless.wirelessaamanipulator.helpers.interfaces.ServiceThreadPair service;
-    private volatile boolean clusterFocusProjected = false;
-    private volatile boolean clusterKickScheduled = false;
-    private volatile boolean navStatusSentToCar = false;
-    private volatile String lastNavStatusLogged = "";
-    private volatile String lastClusterFocusLogged = "";
-    private volatile int sessionGen = 0;
-
     public EnergyModelTranslator(Context context) {
         this.context = context;
-        this.service = (context instanceof io.aawireless.wirelessaamanipulator.helpers.interfaces.ServiceThreadPair)
-                ? (io.aawireless.wirelessaamanipulator.helpers.interfaces.ServiceThreadPair) context
-                : null;
     }
+
+    private Context context;
 
     // We only translate responses if we previously converted an EnergyModel request into Fuel
 
@@ -53,23 +43,6 @@ public final class EnergyModelTranslator {
             if (isServiceDiscoveryResponse(in)) {
                 return patchServiceDiscoveryResponse(in,context);
                 //return in;
-            }
-
-            // 1b) Observe Waze/Maps navigation channel (ch=9) for live destination/ETA/Arrival SoC
-            // AND optionally keep NavigationStatus = ACTIVE so Zeekr's instrument cluster keeps
-            // showing the Waze mini-map even when no route is set.
-            int navCh = io.aawireless.wirelessaamanipulator.hud.ClusterInfo.getNavServiceId();
-            if (navCh > 0 && (in.getChannel() & 0xFF) == (navCh & 0xFF)) {
-                observeNavigationMessage(in);
-                return maybeKeepClusterNavActive(in);
-            }
-
-            // 1c) Non-spammy diagnostic logging of Gearhead->Car cluster video control frames.
-            int clusterCh = io.aawireless.wirelessaamanipulator.hud.ClusterInfo.getVideoClusterServiceId();
-            if (clusterCh > 0 && (in.getChannel() & 0xFF) == (clusterCh & 0xFF)
-                    && !io.aawireless.wirelessaamanipulator.hud.HudConfig.ownCluster) {
-                observePhoneClusterControl(in);
-                return in;
             }
 
             // Nothing to do until we know the sensor channel
@@ -111,250 +84,6 @@ public final class EnergyModelTranslator {
         }
     }
 
-    /**
-     * Pure helper: when {@code keepClusterActive} is true and Gearhead sends
-     * {@code NavigationStatus(INACTIVE/UNAVAILABLE)}, rewrites the outgoing protobuf payload to
-     * {@code NavigationStatus(ACTIVE)} so Zeekr's instrument cluster keeps showing Waze even with
-     * no active route. Returns {@code null} when no rewrite is needed.
-     */
-    public static byte[] rewriteInactiveNavStatusToActive(byte[] rawNavStatus, boolean keepClusterActive) {
-        if (!keepClusterActive || rawNavStatus == null || rawNavStatus.length == 0) return null;
-        try {
-            NavigationStatus st = NavigationStatus.parseFrom(rawNavStatus);
-            NavigationStatus.NavigationStatusEnum e = st.getStatus();
-            if (e == NavigationStatus.NavigationStatusEnum.INACTIVE
-                    || e == NavigationStatus.NavigationStatusEnum.UNAVAILABLE) {
-                return st.toBuilder()
-                        .setStatus(NavigationStatus.NavigationStatusEnum.ACTIVE)
-                        .build()
-                        .toByteArray();
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
-    }
-
-    private AAMessage maybeKeepClusterNavActive(AAMessage in) {
-        if (in.getMessageID() != NavigationStatusMessageId.INSTRUMENT_CLUSTER_NAVIGATION_STATUS_VALUE) {
-            return in;
-        }
-        navStatusSentToCar = true;
-        boolean alwaysCluster = context != null
-                && !io.aawireless.wirelessaamanipulator.hud.HudConfig.ownCluster
-                && io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.isAlwaysClusterMapEnabled(context);
-        try {
-            NavigationStatus st = NavigationStatus.parseFrom(in.getData());
-            String stName = st.getStatus().name();
-            if (!stName.equals(lastNavStatusLogged)) {
-                lastNavStatusLogged = stName;
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Nav",
-                        "phone->car NavigationStatus=" + stName + (alwaysCluster ? " (alwaysCluster=on)" : ""));
-            }
-            byte[] rewritten = rewriteInactiveNavStatusToActive(in.getData(), alwaysCluster);
-            if (rewritten != null) {
-                in.setData(rewritten);
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Cluster",
-                        "Rewrote NavStatus " + stName + " -> ACTIVE for no-route cluster mini-map");
-            }
-        } catch (Throwable ignored) {
-        }
-        return in;
-    }
-
-    private void observePhoneClusterControl(AAMessage in) {
-        int id = in.getMessageID();
-        try {
-            if (id == MediaMessageId.MEDIA_MESSAGE_VIDEO_FOCUS_REQUEST_VALUE) {
-                VideoFocusRequestNotification req = VideoFocusRequestNotification.parseFrom(in.getData());
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Cluster",
-                        "phone->car VideoFocusReq mode=" + req.getMode());
-            } else if (id == MediaMessageId.MEDIA_MESSAGE_START_VALUE) {
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Cluster",
-                        "phone->car MediaStart ch=" + (in.getChannel() & 0xFF));
-            } else if (id == MediaMessageId.MEDIA_MESSAGE_STOP_VALUE) {
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Cluster",
-                        "phone->car MediaStop ch=" + (in.getChannel() & 0xFF));
-            }
-        } catch (Throwable ignored) {
-        }
-    }
-
-    /**
-     * Passive observer of Car->Phone cluster (svc#21) and nav (svc#9) control messages when
-     * Gearhead owns the cluster. Logs focus transitions and, if "Always show Waze on cluster"
-     * is enabled and the car hasn't granted VIDEO_FOCUS_PROJECTED shortly after Config, sends
-     * NavigationStatus(ACTIVE) + VideoFocusRequest(PROJECTED) so Waze renders even with no route.
-     */
-    public void observeCarClusterControl(AAMessage in) {
-        if (in == null) return;
-        int ch = in.getChannel() & 0xFF;
-        int id = in.getMessageID();
-        int clusterCh = io.aawireless.wirelessaamanipulator.hud.ClusterInfo.getVideoClusterServiceId();
-        int navCh = io.aawireless.wirelessaamanipulator.hud.ClusterInfo.getNavServiceId();
-
-        if (navCh > 0 && ch == (navCh & 0xFF)
-                && id == ControlMessageType.MESSAGE_CHANNEL_OPEN_RESPONSE_VALUE) {
-            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Nav", "car->phone ch=" + navCh + " opened");
-            return;
-        }
-
-        if (clusterCh <= 0 || ch != (clusterCh & 0xFF)) return;
-        try {
-            if (id == MediaMessageId.MEDIA_MESSAGE_CONFIG_VALUE) {
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Cluster",
-                        "car->phone Config ch=" + clusterCh);
-                scheduleClusterFocusKickIfNeeded(clusterCh, navCh);
-            } else if (id == MediaMessageId.MEDIA_MESSAGE_VIDEO_FOCUS_NOTIFICATION_VALUE) {
-                VideoFocusNotification f = VideoFocusNotification.parseFrom(in.getData());
-                boolean projected = f.getFocus() == VideoFocusMode.VIDEO_FOCUS_PROJECTED;
-                clusterFocusProjected = projected;
-                String tag = f.getFocus().name() + "/" + f.getUnsolicited();
-                if (!tag.equals(lastClusterFocusLogged)) {
-                    lastClusterFocusLogged = tag;
-                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Cluster",
-                            "car->phone VideoFocus=" + f.getFocus().name() + " unsolicited=" + f.getUnsolicited());
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private void scheduleClusterFocusKickIfNeeded(final int clusterCh, final int navCh) {
-        if (clusterKickScheduled || service == null || context == null) return;
-        if (!io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.isAlwaysClusterMapEnabled(context)) {
-            return;
-        }
-        clusterKickScheduled = true;
-        final int gen = sessionGen;
-        Thread t = new Thread(() -> {
-            try {
-                Thread.sleep(1_800L);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
-            }
-            if (gen != sessionGen || clusterFocusProjected || !service.isPhoneready()) {
-                return;
-            }
-            try {
-                if (navCh > 0 && !navStatusSentToCar) {
-                    byte[] activeNav = NavigationStatus.newBuilder()
-                            .setStatus(NavigationStatus.NavigationStatusEnum.ACTIVE)
-                            .build()
-                            .toByteArray();
-                    service.sendToCarFragmented(
-                            navCh,
-                            NavigationStatusMessageId.INSTRUMENT_CLUSTER_NAVIGATION_STATUS_VALUE,
-                            activeNav,
-                            false);
-                }
-                byte[] focusReq = VideoFocusRequestNotification.newBuilder()
-                        .setMode(VideoFocusMode.VIDEO_FOCUS_PROJECTED)
-                        .build()
-                        .toByteArray();
-                service.sendToCarFragmented(
-                        clusterCh,
-                        MediaMessageId.MEDIA_MESSAGE_VIDEO_FOCUS_REQUEST_VALUE,
-                        focusReq,
-                        false);
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Cluster",
-                        "Sent ACTIVE nav + VideoFocusReq(PROJECTED) for no-route cluster map");
-            } catch (Throwable ignored) {
-            }
-        }, "aa-cluster-focus-kick");
-        t.setDaemon(true);
-        t.start();
-    }
-
-    private volatile boolean loggedFirstNavProgress = false;
-
-    /** D1/D6: Read-only tap on NavigationStatusService frames (Waze / Maps) for Arrival SoC % & ETA. */
-    private void observeNavigationMessage(AAMessage in) {
-        boolean needNav = io.aawireless.wirelessaamanipulator.hud.AaHacksConfig.isWazeArrivalSocEnabled(context)
-                || io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.isEnabled(context);
-        if (!needNav) {
-            io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.setNavActive(false);
-            return;
-        }
-        try {
-            int msgId = in.getMessageID();
-            if (msgId == NavigationStatusMessageId.INSTRUMENT_CLUSTER_NAVIGATION_STATUS_VALUE) {
-                NavigationStatus st = NavigationStatus.parseFrom(in.getData());
-                boolean active = st.getStatus() == NavigationStatus.NavigationStatusEnum.ACTIVE
-                        || st.getStatus() == NavigationStatus.NavigationStatusEnum.REROUTING;
-                io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.setNavActive(active);
-                io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.onNavigationActiveChanged(active);
-                if (!active) loggedFirstNavProgress = false;
-            } else if (msgId == NavigationStatusMessageId.INSTRUMENT_CLUSTER_NAVIGATION_CURRENT_POSITION_VALUE) {
-                NavigationCurrentPosition pos = NavigationCurrentPosition.parseFrom(in.getData());
-                if (pos.getDestinationDistancesCount() > 0) {
-                    NavigationDestinationDistance dd = pos.getDestinationDistances(0);
-                    int rawM = dd.hasDistance() && dd.getDistance().hasMeters() ? dd.getDistance().getMeters() : -1;
-                    String dispVal = dd.hasDistance() && dd.getDistance().hasDisplayValue() ? dd.getDistance().getDisplayValue() : "";
-                    int dispUnit = dd.hasDistance() && dd.getDistance().hasDisplayUnits()
-                            ? dd.getDistance().getDisplayUnits().getNumber() : 0;
-                    int meters = io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.parseDistanceMeters(
-                            rawM, dispVal, dispUnit);
-                    long tta = dd.hasTimeToArrivalSeconds() ? dd.getTimeToArrivalSeconds() : -1L;
-                    String eta = dd.hasEstimatedTimeAtArrival() ? dd.getEstimatedTimeAtArrival().trim() : "";
-                    if (eta.isEmpty() && tta > 0L) {
-                        eta = io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.formatEtaFromTtaSeconds(
-                                tta, System.currentTimeMillis());
-                    }
-                    io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateDestinationProgress(meters, tta, eta);
-                    if (meters >= 0) {
-                        io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.onNavigationActiveChanged(true);
-                    }
-                    if (!loggedFirstNavProgress) {
-                        loggedFirstNavProgress = true;
-                        Integer arr = io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.currentArrivalSocPct();
-                        io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("Nav",
-                                "ch=" + (in.getChannel() & 0xFF) + " rem=" + meters + "m (raw=" + rawM
-                                        + " disp='" + dispVal + "' u=" + dispUnit + ") tta=" + tta
-                                        + "s eta='" + eta + "' soc=" + io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.getVehicleSocPct()
-                                        + "% arr=" + (arr != null ? arr + "%" : "null"));
-                    }
-                }
-                if (pos.hasStepDistance() && pos.getStepDistance().hasDistance()) {
-                    NavigationDistance sd = pos.getStepDistance().getDistance();
-                    int stepM = io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.parseDistanceMeters(
-                            sd.hasMeters() ? sd.getMeters() : -1,
-                            sd.hasDisplayValue() ? sd.getDisplayValue() : "",
-                            sd.hasDisplayUnits() ? sd.getDisplayUnits().getNumber() : 0);
-                    io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateNextTurn(
-                            pos.hasCurrentRoad() ? pos.getCurrentRoad().getName() : null,
-                            stepM);
-                }
-            } else if (msgId == NavigationStatusMessageId.INSTRUMENT_CLUSTER_NAVIGATION_STATE_VALUE) {
-                NavigationState state = NavigationState.parseFrom(in.getData());
-                if (state.getDestinationsCount() > 0) {
-                    NavigationDestination dest = state.getDestinations(0);
-                    if (dest.hasAddress() && !dest.getAddress().trim().isEmpty()) {
-                        io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateDestinationName(dest.getAddress());
-                    }
-                }
-                if (state.getStepsCount() > 0) {
-                    NavigationStep step = state.getSteps(0);
-                    if (step.hasRoad() && step.getRoad().hasName()) {
-                        io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateNextTurn(step.getRoad().getName(), -1);
-                    }
-                }
-            } else if (msgId == NavigationStatusMessageId.INSTRUMENT_CLUSTER_NAVIGATION_TURN_EVENT_VALUE) {
-                NavigationNextTurnEvent ev = NavigationNextTurnEvent.parseFrom(in.getData());
-                if (ev.hasRoad()) {
-                    io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateNextTurn(ev.getRoad(), -1);
-                }
-            } else if (msgId == NavigationStatusMessageId.INSTRUMENT_CLUSTER_NAVIGATION_DISTANCE_EVENT_VALUE) {
-                NavigationNextTurnDistanceEvent d = NavigationNextTurnDistanceEvent.parseFrom(in.getData());
-                if (d.hasDistanceMeters()) {
-                    io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateNextTurn(null, d.getDistanceMeters());
-                }
-            }
-        } catch (Throwable ignored) {
-            // Never disrupt AA navigation forwarding.
-        }
-    }
-
     // ----------------------------
     // ServiceDiscoveryResponse patch
     // ----------------------------
@@ -372,20 +101,7 @@ public final class EnergyModelTranslator {
         // (static state survives across connections in the same process) BEFORE we
         // decide what to strip / which channel is the sensor channel.
         sensorChannel = null;
-        sessionGen++;
-        clusterFocusProjected = false;
-        clusterKickScheduled = false;
-        navStatusSentToCar = false;
-        lastNavStatusLogged = "";
-        lastClusterFocusLogged = "";
-        loggedFirstNavProgress = false;
         io.aawireless.wirelessaamanipulator.hud.ClusterInfo.reset();
-        io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.resetSession();
-        io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateVehicleTelemetry(
-                null,
-                null,
-                io.aawireless.wirelessaamanipulator.hud.AaHacksConfig.getBatteryKwh(context),
-                io.aawireless.wirelessaamanipulator.hud.AaHacksConfig.getWhPerKm(context));
 
         // Learn the car's instrument-cluster + display capabilities. This decides
         // whether the police-HUD compass can be pushed as a bitmap (IMAGE) or needs
@@ -395,13 +111,6 @@ public final class EnergyModelTranslator {
         } catch (Throwable t) {
             Log.w("EnergyModelTranslator", "captureClusterInfo failed (non-fatal)", t);
         }
-
-        // D3: Apply optional main-display DPI override (like AAWireless DPI scaling).
-        applyDpiOverride(sdrB, context);
-
-        // Windshield AR-HUD: lower svc#21 cluster DPI so Waze renders more side streets (wider FOV),
-        // and optionally enable experimental 1280x480 panoramic stream (VIDEO_1280x720 + height_margin=240).
-        applyClusterHudOverrides(sdrB, context);
 
         sensorIdx = -1;
 
@@ -540,17 +249,6 @@ public final class EnergyModelTranslator {
                         .append(" displayId=").append(sink.getDisplayId())
                         .append(" videoConfigs=").append(sink.getVideoConfigsCount());
 
-                boolean isMainDisplay = !sink.hasDisplayType() || sink.getDisplayType() == DisplayType.DISPLAY_TYPE_MAIN;
-                if (isMainDisplay && sink.getVideoConfigsCount() > 0) {
-                    int nMain = sink.getVideoConfigsCount();
-                    int[][] mainCfgs = new int[nMain][];
-                    for (int c = 0; c < nMain; c++) {
-                        mainCfgs[c] = resolutionToWh(sink.getVideoConfigs(c).getCodecResolution());
-                    }
-                    io.aawireless.wirelessaamanipulator.hud.ClusterInfo.setVideoMain(
-                            svc.getId(), mainCfgs[0][0], mainCfgs[0][1], mainCfgs);
-                }
-
                 boolean isClusterOrHud = sink.getDisplayType() == DisplayType.DISPLAY_TYPE_CLUSTER
                         || sink.getDisplayType() == DisplayType.DISPLAY_TYPE_AUXILIARY;
                 // Prefer DISPLAY_TYPE_CLUSTER when both exist, but accept DISPLAY_TYPE_AUXILIARY when the
@@ -638,10 +336,6 @@ public final class EnergyModelTranslator {
         io.aawireless.wirelessaamanipulator.hud.ClusterInfo.setVideoDisplays(video.toString());
         Log.d("EnergyModelTranslator", "cluster openTriggerChannelId=" + trigger + "; "
                 + io.aawireless.wirelessaamanipulator.hud.ClusterInfo.summary());
-        io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("SDR",
-                "mainCh=" + io.aawireless.wirelessaamanipulator.hud.ClusterInfo.getVideoMainServiceId()
-                        + " clusterCh=" + sinkId + " | "
-                        + io.aawireless.wirelessaamanipulator.hud.ClusterInfo.summary());
     }
 
     /** Parse a VideoCodecResolutionType like VIDEO_800x480 into {width,height}. */
@@ -679,148 +373,19 @@ public final class EnergyModelTranslator {
         return msg;
     }
 
-    /** D3: Override VideoConfiguration.density (and real_density) on the main head-unit display. */
-    private void applyDpiOverride(ServiceDiscoveryResponse.Builder sdrB, Context ctx) {
-        int dpi = io.aawireless.wirelessaamanipulator.hud.AaHacksConfig.getDpiOverride(ctx);
-        if (dpi <= 0) return;
-        int patched = 0;
-        for (int i = 0; i < sdrB.getServicesCount(); i++) {
-            Service svc = sdrB.getServices(i);
-            if (!svc.hasMediaSinkService()) continue;
-            MediaSinkService sink = svc.getMediaSinkService();
-            if (sink.getVideoConfigsCount() == 0) continue;
-            boolean isMain = !sink.hasDisplayType() || sink.getDisplayType() == DisplayType.DISPLAY_TYPE_MAIN;
-            if (!isMain) continue;
-            MediaSinkService.Builder sinkB = sink.toBuilder();
-            for (int c = 0; c < sinkB.getVideoConfigsCount(); c++) {
-                VideoConfiguration.Builder vcB = sinkB.getVideoConfigs(c).toBuilder();
-                vcB.setDensity(dpi);
-                if (vcB.hasRealDensity()) vcB.setRealDensity(dpi);
-                sinkB.setVideoConfigs(c, vcB.build());
-                patched++;
-            }
-            sdrB.setServices(i, svc.toBuilder().setMediaSinkService(sinkB.build()).build());
-        }
-        if (patched > 0) {
-            Log.d("EnergyModelTranslator", "Patched main-screen DPI override=" + dpi + " on " + patched + " video config(s)");
-        }
-    }
-
-    /**
-     * Windshield AR-HUD: optionally switches {@code DISPLAY_TYPE_CLUSTER} ({@code svc#21}) to
-     * exact {@code 3.02:1} panoramic mode ({@code VIDEO_1280x720}, {@code width_margin=0},
-     * {@code height_margin=296} -> active {@code 1280x424}) while preserving Zeekr's native
-     * {@code density} and {@code real_density} ({@code 154/193}).
-     */
-    private void applyClusterHudOverrides(ServiceDiscoveryResponse.Builder sdrB, Context ctx) {
-        boolean enabled = io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.isEnabled(ctx);
-        boolean widescreen = io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.isWidescreenClusterEnabled(ctx);
-        patchClusterHudVideoConfig(sdrB, enabled, widescreen);
-    }
-
-    /** Pure SDR patcher exposed for unit testing. */
-    public static void patchClusterHudVideoConfig(
-            ServiceDiscoveryResponse.Builder sdrB,
-            boolean enabled,
-            boolean widescreen
-    ) {
-        if (!enabled || sdrB == null) return;
-        for (int i = 0; i < sdrB.getServicesCount(); i++) {
-            Service svc = sdrB.getServices(i);
-            if (!svc.hasMediaSinkService()) continue;
-            MediaSinkService sink = svc.getMediaSinkService();
-            if (sink.getVideoConfigsCount() == 0) continue;
-            if (sink.getDisplayType() != DisplayType.DISPLAY_TYPE_CLUSTER) continue;
-
-            VideoConfiguration orig = sink.getVideoConfigs(0);
-            String origSummary = "svc#" + svc.getId()
-                    + " orig=" + orig.getCodecResolution()
-                    + " dpi=" + orig.getDensity()
-                    + (orig.hasRealDensity() ? "/" + orig.getRealDensity() : "")
-                    + " margin=" + orig.getWidthMargin() + "x" + orig.getHeightMargin();
-
-            if (!widescreen) {
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("SDR", origSummary + " (unchanged)");
-                continue;
-            }
-
-            MediaSinkService.Builder sinkB = sink.toBuilder();
-            for (int c = 0; c < sinkB.getVideoConfigsCount(); c++) {
-                VideoConfiguration.Builder vcB = sinkB.getVideoConfigs(c).toBuilder();
-                // Always preserve Zeekr's native density / real_density (154/193).
-                vcB.setCodecResolution(VideoCodecResolutionType.VIDEO_1280x720);
-                vcB.setWidthMargin(0);
-                vcB.setHeightMargin(io.aawireless.wirelessaamanipulator.hud.WindshieldHudConfig.WIDESCREEN_HEIGHT_MARGIN);
-                sinkB.setVideoConfigs(c, vcB.build());
-            }
-            io.aawireless.wirelessaamanipulator.hud.ClusterInfo.setVideoCluster(svc.getId(), 1280, 720);
-            sdrB.setServices(i, svc.toBuilder().setMediaSinkService(sinkB.build()).build());
-            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("SDR",
-                    origSummary + " -> wide=1280x424 (3.0:1, margin=0x296, native dpi preserved)");
-        }
-    }
-
-    /** Protobuf-free snapshot of a patched cluster VideoConfiguration for :app JVM tests. */
-    public static final class ClusterPatchResult {
-        public final String codecResolution;
-        public final int widthMargin;
-        public final int heightMargin;
-        public final int density;
-        public final int realDensity;
-
-        public ClusterPatchResult(String codecResolution, int widthMargin, int heightMargin, int density, int realDensity) {
-            this.codecResolution = codecResolution;
-            this.widthMargin = widthMargin;
-            this.heightMargin = heightMargin;
-            this.density = density;
-            this.realDensity = realDensity;
-        }
-    }
-
-    /** Builds a synthetic svc#21 DISPLAY_TYPE_CLUSTER SDR, runs {@link #patchClusterHudVideoConfig}, and returns the result. */
-    public static ClusterPatchResult runClusterHudPatchForTest(
-            int origDensity,
-            int origRealDensity,
-            boolean enabled,
-            boolean widescreen
-    ) {
-        VideoConfiguration vcOrig = VideoConfiguration.newBuilder()
-                .setCodecResolution(VideoCodecResolutionType.VIDEO_800x480)
-                .setDensity(origDensity)
-                .setRealDensity(origRealDensity)
-                .setWidthMargin(0)
-                .setHeightMargin(0)
-                .build();
-        Service clusterSvc = Service.newBuilder()
-                .setId(21)
-                .setMediaSinkService(
-                        MediaSinkService.newBuilder()
-                                .setDisplayType(DisplayType.DISPLAY_TYPE_CLUSTER)
-                                .addVideoConfigs(vcOrig))
-                .build();
-        ServiceDiscoveryResponse.Builder sdrB = ServiceDiscoveryResponse.newBuilder()
-                .addServices(clusterSvc);
-        patchClusterHudVideoConfig(sdrB, enabled, widescreen);
-        VideoConfiguration out = sdrB.getServices(0).getMediaSinkService().getVideoConfigs(0);
-        return new ClusterPatchResult(
-                out.getCodecResolution().name(),
-                out.getWidthMargin(),
-                out.getHeightMargin(),
-                out.getDensity(),
-                out.getRealDensity());
-    }
-
     // ----------------------------
-    // SensorResponse: Fuel -> EnergyModel + Speed + D4 Driving Status Unlock
+    // SensorResponse: Fuel -> EnergyModel
     // ----------------------------
 
     private AAMessage handleSensorResponse(AAMessage msg) throws Exception {
         SensorBatch resp = SensorBatch.parseFrom(msg.getData());
-        SensorBatch.Builder batchB = null;
 
-        if (resp.getLocationDataCount() > 0) {
+
+
+
+        if (resp.getLocationDataCount() >0 ){
             LocationData loc = resp.getLocationData(0);
-            OutsideTempService.updateLocation(loc.getLatitudeE7() / 1e7, loc.getLongitudeE7() / 1e7);
+            OutsideTempService.updateLocation(loc.getLatitudeE7()/1e7,loc.getLongitudeE7()/1e7);
 
             // Feed the HUD location store from the car's own GPS stream so we never
             // have to wake the phone's FusedLocationProvider (battery/heat).
@@ -829,36 +394,42 @@ public final class EnergyModelTranslator {
                     loc.getBearingE6(), loc.getSpeedE3(),
                     loc.hasBearingE6(), loc.hasSpeedE3());
         }
-
-        if (resp.getSpeedDataCount() > 0) {
-            SpeedData spd = resp.getSpeedData(0);
-            io.aawireless.wirelessaamanipulator.hud.CarLocationStore.updateSpeedMps(spd.getSpeedE3() / 1000.0);
+        if (resp.getFuelDataCount() == 0) {
+            return msg;
         }
 
-        // D4: Opt-in unlock of driving restrictions (passenger typing + full list scrolling).
-        if (resp.getDrivingStatusDataCount() > 0
-                && io.aawireless.wirelessaamanipulator.hud.AaHacksConfig.isUnlockDrivingEnabled(context)) {
-            batchB = resp.toBuilder();
-            for (int i = 0; i < batchB.getDrivingStatusDataCount(); i++) {
-                batchB.setDrivingStatusData(i,
-                        batchB.getDrivingStatusData(i).toBuilder().setStatus(0).build());
-            }
+
+
+        // Extract fuel % (this is the only schema-dependent part)
+        // Pick the one that matches your generated proto:
+
+        Integer percent = resp.getFuelData(0).getFuelLevel();
+
+        // Pattern A: response has fuel_level field (int)
+        // if (resp.hasFuelLevel()) percent = resp.getFuelLevel();
+
+        // Pattern B: response has FuelData inside
+        // if (resp.hasFuelData() && resp.getFuelData().hasFuelLevel()) percent = resp.getFuelData().getFuelLevel();
+
+        // Pattern C: response has repeated FuelData
+        // if (resp.getFuelDataCount() > 0 && resp.getFuelData(0).hasFuelLevel()) percent = resp.getFuelData(0).getFuelLevel();
+
+        if (percent == null) {
+            //return msg; // can't translate without percentage
+            percent=90; //set dummy car battery level....
         }
 
-        if (resp.getFuelDataCount() > 0) {
-            FuelData fuel = resp.getFuelData(0);
-            int percent = fuel.hasFuelLevel() ? fuel.getFuelLevel() : 90;
-            int rangeKm = fuel.hasRange() ? fuel.getRange() : -1;
-            io.aawireless.wirelessaamanipulator.hud.AaNavHudStore.updateAaFuel(percent, rangeKm);
+        // Build EnergyModel using your builder
+        Ev.EnergyModel model = EnergyModelFromJson.create(percent);
 
-            Ev.EnergyModel model = EnergyModelFromJson.create(percent);
-            if (batchB == null) batchB = resp.toBuilder();
-            batchB.addEnergyModel(model);
-        }
 
-        if (batchB != null) {
-            msg.setData(batchB.build().toByteArray());
-        }
+
+        // Now rewrite response: type -> ENERGY_MODEL, and attach model
+        // This is schema-dependent too. Common patterns:
+        SensorBatch mod = resp.toBuilder().addEnergyModel(model).build();
+
+        msg.setData(mod.toByteArray());
+
         return msg;
     }
 

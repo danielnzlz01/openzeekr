@@ -70,8 +70,6 @@ public class CarSimulator extends AASimulator{
     private static final long HUS_CONNECT_TIMEOUT_MS = 90_000;
     private static final long HUS_RETRY_INTERVAL_MS  = 1_000;
 
-    private static final byte[] CAR_HELLO_PACKET = new byte[]{0, 3, 0, 6, 0, 1, 0, 4, 0, 1};
-
     public boolean hasAccepted() { return accepted; }
     public boolean isHeadUnitServerMode() { return useHeadUnitServer; }
 
@@ -82,10 +80,10 @@ public class CarSimulator extends AASimulator{
         isDummyBattery=prefs.getBoolean("dummy_battery",false);
         this.useHeadUnitServer =
                 io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.needsHeadUnitServer(other.getContext());
-        String ghVer = io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.getVersionName(other.getContext());
-        String modeDesc = useHeadUnitServer ? "DHU 5277" : "Legacy 6288";
-        Log.d(TAG, "gearhead versionName=" + ghVer + " -> " + modeDesc);
-        io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Gearhead " + ghVer + " -> " + modeDesc);
+        Log.d(TAG, "gearhead versionName="
+                + io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.getVersionName(other.getContext())
+                + " -> " + (useHeadUnitServer ? "DHU head-unit-server (connect 127.0.0.1:5277)"
+                                              : "legacy broadcast (accept on 6288)"));
     }
 
     /**
@@ -106,6 +104,8 @@ public class CarSimulator extends AASimulator{
         return bound;
     }
 
+
+
     /**
      * Connect to gearhead's DHU head-unit server on 127.0.0.1:5277, but only once the car Wi-Fi is
      * joined, retrying while the user starts the server from Android Auto's Developer settings.
@@ -116,28 +116,18 @@ public class CarSimulator extends AASimulator{
         long deadline = System.currentTimeMillis() + HUS_CONNECT_TIMEOUT_MS;
         boolean advised = false;
         boolean advisedNoWifi = false;
-        boolean waitedCarTls = false;
         int attempt = 0;
         while (MainTaskService.running && !isInterrupted() && System.currentTimeMillis() < deadline) {
-            // GATE 1: do NOT connect to gearhead's DHU (5277) until the car Wi-Fi is actually joined.
+            // GATE: do NOT connect to gearhead's DHU (5277) - which kicks a projection - until the car
+            // Wi-Fi is actually joined. getCarNetwork() is non-null only after a real join, so a
+            // spurious / out-of-range start never reaches 5277 (no car, no gearhead kick, and so no
+            // OOM on a dead bridge). Give up cleanly at the timeout.
             if (other.getCarNetwork() == null) {
                 if (!advisedNoWifi) {
                     advisedNoWifi = true;
                     Log.d(TAG, "car Wi-Fi not joined yet - NOT connecting to 5277 (waiting for the join)");
-                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Waiting for car Wi-Fi before connecting 127.0.0.1:5277");
                 }
                 try { Thread.sleep(HUS_RETRY_INTERVAL_MS); }
-                catch (InterruptedException ie) { Thread.currentThread().interrupt(); return null; }
-                continue;
-            }
-            // GATE 2: wait until PhoneSimulator completes Car Hello + Car TLS (~40ms) before
-            // touching 127.0.0.1:5277 so Gearhead's DHU never parks idle waiting for CarTCP.
-            if (!other.isPhoneready()) {
-                if (!waitedCarTls) {
-                    waitedCarTls = true;
-                    Log.d(TAG, "Waiting for CarTCP TLS ready before connecting 127.0.0.1:5277");
-                }
-                try { Thread.sleep(50); }
                 catch (InterruptedException ie) { Thread.currentThread().interrupt(); return null; }
                 continue;
             }
@@ -157,7 +147,6 @@ public class CarSimulator extends AASimulator{
                 s.connect(new InetSocketAddress("127.0.0.1", 5277), 2000);
                 s.setTcpNoDelay(true);
                 Log.d(TAG, "Connected to head unit server 127.0.0.1:5277 (attempt " + attempt + ")");
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Connected to 127.0.0.1:5277 (attempt " + attempt + ")");
                 io.aawireless.wirelessaamanipulator.status.AppStatus.clearAdvice();
                 return s;
             } catch (Exception e) {
@@ -165,47 +154,41 @@ public class CarSimulator extends AASimulator{
                 if (!advised) {
                     advised = true;
                     Log.w(TAG, "head unit server (5277) not up yet - asking user to start it");
-                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("CarSim", "127.0.0.1:5277 not reachable yet", e);
-                    String advice = (e instanceof java.net.SocketTimeoutException)
-                            ? "Head unit server (5277) is wedged (connect timed out). Force-stop Android Auto and tap Start head unit server — or use Android Auto 17.3 for hands-free auto-connect."
-                            : io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.START_HEAD_UNIT_SERVER_ADVICE;
-                    io.aawireless.wirelessaamanipulator.status.AppStatus.setAdvice(advice);
+                    io.aawireless.wirelessaamanipulator.status.AppStatus.setAdvice(
+                            io.aawireless.wirelessaamanipulator.helpers.GearheadSettings.START_HEAD_UNIT_SERVER_ADVICE);
                 }
                 try { Thread.sleep(HUS_RETRY_INTERVAL_MS); }
                 catch (InterruptedException ie) { Thread.currentThread().interrupt(); return null; }
             }
         }
         Log.e(TAG, "Gave up connecting to head unit server (5277) after " + attempt + " attempts");
-        io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Gave up connecting to 127.0.0.1:5277 after " + attempt + " attempts");
         return null;
     }
 
     @Override
-    protected boolean alwaysAbortiveClose() {
-        return useHeadUnitServer;
-    }
-
-    @Override
     public void stopself() {
+        // Neither accept() (6288) nor a blocking DHU read (5277) responds to interrupt(), so a parked
+        // thread only unblocks when its socket is closed. Close BOTH here so run() returns at once and
+        // its finally tears down - and, critically, so the 5277 link to gearhead is FULLY closed the
+        // instant we stop (both directions), never left half-open to wedge gearhead's accept-loop.
+        // inoutstream.close() does socket.close(); run()'s finally double-closes harmlessly.
         try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
-        try {
-            if (inoutstream != null) {
-                if (useHeadUnitServer) inoutstream.closeAbortive(); else inoutstream.close();
-            }
-        } catch (Exception ignored) {}
+        try { if (inoutstream != null) inoutstream.close(); } catch (Exception ignored) {}
         super.stopself();
     }
 
     /**
-     * Proactively RST-close our link to gearhead's DHU (5277) when car Wi-Fi drops so Gearhead's
-     * single-connection accept-loop unblocks immediately instead of lingering in CLOSE_WAIT.
+     * Proactively FULL-close our link to gearhead's DHU (the 5277 socket) from ANOTHER thread - called
+     * when the car Wi-Fi drops (onCarWifiLost), ahead of the read-side socket timeout. Closing our end
+     * sends FIN/RST to gearhead, so its read pump hits EOF and closes the shared socketpair fd, which
+     * cascades to free its other pump and unblocks its single-connection accept-loop - no Stop/Start
+     * needed. inoutstream.close() does socket.close() (both directions); it is idempotent and run()'s
+     * own finally also closes, harmlessly. A no-op if the link was never wrapped (still connecting).
      */
     public void closeGearheadLink() {
         if (inoutstream != null) {
-            Log.d(TAG, "closeGearheadLink: proactively closing gearhead link");
-            try {
-                if (useHeadUnitServer) inoutstream.closeAbortive(); else inoutstream.close();
-            } catch (Exception ignored) {}
+            Log.d(TAG, "closeGearheadLink: proactively closing the 5277 link to free gearhead");
+            try { inoutstream.close(); } catch (Exception ignored) {}
         }
     }
 
@@ -242,7 +225,6 @@ public class CarSimulator extends AASimulator{
                 Log.d(TAG,"CarSimulator listening on port 6288 (bound)");
                 socket = serverSocket.accept();
                 accepted = true; // gearhead connected - stop any re-broadcast nudging
-                io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Accepted Gearhead on 6288");
             }
 
             Log.d(TAG,"CarSimulator accepted connection, socket is: "+socket);
@@ -251,55 +233,30 @@ public class CarSimulator extends AASimulator{
 
             SSLEngine engine = sslEngineBuilder.Builder(other.getContext(),"keystore");
             Log.w(TAG, "Send Car hello: ");
-            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Sending Car Hello to Gearhead");
-            if (useHeadUnitServer) {
-                try { socket.setSoTimeout(6000); } catch (Exception ignored) {}
-            }
-            inoutstream.write(CAR_HELLO_PACKET, 500);
+            inoutstream.write(new byte[]{0, 3, 0, 6, 0, 1, 0, 4, 0, 1}, 500);
             //00 03 00 06 00 01 00 04 00 01
 
-            byte[] data;
-            try {
-                data = inoutstream.readraw();
-            } catch (java.net.SocketTimeoutException ste) {
-                if (useHeadUnitServer) {
-                    io.aawireless.wirelessaamanipulator.status.AppStatus.setAdvice(
-                            "Head unit server (5277) accepted TCP but did not reply — in Android Auto Developer settings tap Stop then Start head unit server (and set Android Auto battery to Unrestricted).");
-                }
-                throw ste;
-            }
-            if (useHeadUnitServer) {
-                try { socket.setSoTimeout(10000); } catch (Exception ignored) {}
-            }
+            byte[] data = inoutstream.readraw();
             Log.w(TAG, "Read phone hello: "+ Util.bytesToHex(data));
-            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Read Phone Hello (" + (data != null ? data.length : 0) + "B) -> starting Gearhead TLS");
 
             Log.w(TAG, "Phone hello: ");
             ssl = new NioSSL(engine, inoutstream, true, TAG);
-            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Gearhead TLS handshake complete");
 
             other.setphoneSSL(ssl);
             linkSsl = ssl;   // enables a proper ByeBye to gearhead on shutdown
             //Auth complete should be sent by the car
             //inoutstream.write(new byte[]{0, 3, 0, 4, 0, 4, 8, 0}); // Auth Complete, must be sent in plaintext
             ready=true;
+
             while (!other.isPhoneready())
             {
                 Thread.sleep(50);
             }
             Log.d(TAG,"Phone connected to AA, starting reading data from AA");
-            io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "Both TLS ready -> relay loop started");
-            boolean loggedFirstPhoneMsg = false;
             while (MainTaskService.running  && !isInterrupted()) {
                 AAMessage message = new AAMessage(inoutstream.readraw(), ssl);
                 sessionLive = true;   // gearhead is talking encrypted -> a ByeBye will be understood
-                if (!loggedFirstPhoneMsg) {
-                    loggedFirstPhoneMsg = true;
-                    io.aawireless.wirelessaamanipulator.status.AaDiagLog.log("CarSim", "First msg from Gearhead: ch=" + (message.channel & 0xFF) + " id=" + message.getMessageID());
-                }
                 if (consumeOwnByeByeResponse(message)) continue;   // answer to OUR ByeBye: don't relay
-                // Passive read-only tap for Windshield AR-HUD (non-blocking, never mutates message).
-                other.onPhoneVideoMessage(message);
                 // Visibility: what does gearhead send on the cluster channel? (open/setup)
                 int vcl = io.aawireless.wirelessaamanipulator.hud.ClusterInfo.getVideoClusterServiceId();
                 if (vcl >= 0 && (message.channel & 0xFF) == (vcl & 0xFF)) {
@@ -355,7 +312,6 @@ public class CarSimulator extends AASimulator{
             }
 
         } catch (InterruptedException e) {
-            lastEndReason = "interrupted";
             Log.d(TAG, "CarSimulator interrupted, exiting cleanly");
             Thread.currentThread().interrupt();
         } catch (Exception e) {
@@ -363,25 +319,22 @@ public class CarSimulator extends AASimulator{
             // process. Log and let the thread end; the service/receiver decides
             // whether to restart. Previously this rethrew as RuntimeException and
             // became an uncaught FATAL exception.
-            lastEndReason = io.aawireless.wirelessaamanipulator.status.AaDiagLog.summarizeThrowable(e);
             Log.w(TAG, "CarSimulator terminating due to: " + e, e);
-            io.aawireless.wirelessaamanipulator.status.AaDiagLog.error("CarSim", "Ended", e);
         } finally {
+            // Mark not-ready so the peer simulator's isCarready() spin-wait can't
+            // latch onto a dead link.
             ready = false;
             try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
-            try {
-                if (inoutstream != null) {
-                    if (useHeadUnitServer) inoutstream.closeAbortive(); else inoutstream.close();
-                }
-            } catch (Exception ignored) {}
-            try {
-                if (socket != null && !socket.isClosed()) {
-                    if (useHeadUnitServer) {
-                        try { socket.setSoLinger(true, 0); } catch (Exception ignored) {}
-                    }
-                    socket.close();
-                }
-            } catch (Exception ignored) {}
+            // Close our end properly too (no-op if a ByeBye already closed it), and let the
+            // service ByeBye the car side so neither peer is left attached to nothing.
+            try { if (inoutstream != null) inoutstream.close(); } catch (Exception ignored) {}
+            // GUARANTEE the 5277 (or 6288-accepted) socket is FULLY closed on EVERY exit path, even if
+            // it was opened but never wrapped in inoutstream. gearhead's DHU is single-connection: its
+            // accept-loop blocks in a() until BOTH its pumps hit EOF, so a half-open or leaked socket
+            // leaves it wedged and every future 5277 connect hangs in the backlog until a Stop/Start.
+            // socket.close() is idempotent and closes BOTH directions (not shutdownOutput-only), so
+            // both DHU pumps see EOF and the loop frees. If we EVER opened 5277, we close it here.
+            try { if (socket != null && !socket.isClosed()) socket.close(); } catch (Exception ignored) {}
             other.onSimulatorEnded(this);
             Log.d(TAG, "CarSimulator thread exiting");
         }

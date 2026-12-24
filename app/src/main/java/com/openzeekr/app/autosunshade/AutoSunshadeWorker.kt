@@ -1050,7 +1050,6 @@ class AutoSunshadeWorker(
             )?.also { rep ->
                 com.openzeekr.app.carbridge.CarBridgeStore.get(applicationContext)
                     .updateLiveStatus(rep.status, rep.rawJson)
-                com.openzeekr.app.aahacks.AaHacksBridge.syncCarParams(applicationContext)
             }?.status
         } else {
             null

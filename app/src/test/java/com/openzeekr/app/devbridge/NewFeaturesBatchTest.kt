@@ -5,7 +5,7 @@ import com.openzeekr.app.carbridge.CarBridgeStore
 import com.openzeekr.app.carbridge.CarBtBridgeClient
 import com.openzeekr.app.carlogs.CarLogsStore
 import com.openzeekr.app.parkgate.CloudRemoteParkObserver
-import io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer
+import com.openzeekr.app.hud.WindshieldHudConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -126,10 +126,29 @@ class NewFeaturesBatchTest {
     }
 
     @Test
-    fun radxaHudDiagnosticsSnapshotIsAlwaysNonNull() {
-        val snap = WindshieldHudStreamer.getDiagnostics()
-        assertNotNull(snap)
-        assertEquals(WindshieldHudStreamer.PORT, snap.port)
-        assertEquals(8, WindshieldHudStreamer.TYPE_PING.toInt())
+    fun radxaHudConfigSerializesCodecBitrateAndIndependentProfiles() {
+        assertEquals("jpeg", WindshieldHudConfig.sanitizeRadxaCodec("JPEG"))
+        assertEquals("h264", WindshieldHudConfig.sanitizeRadxaCodec("unknown"))
+        assertEquals(150, WindshieldHudConfig.snapRadxaBitrateKbps(80))
+        assertEquals(350, WindshieldHudConfig.snapRadxaBitrateKbps(360))
+        assertEquals(750, WindshieldHudConfig.snapRadxaBitrateKbps(999))
+
+        val btJson = WindshieldHudConfig.buildConfigJson(
+            profile = WindshieldHudConfig.PROFILE_BT_HUD,
+            values = WindshieldHudConfig.defaultsForProfile(WindshieldHudConfig.PROFILE_BT_HUD),
+            radxaCodec = WindshieldHudConfig.RADXA_CODEC_H264,
+            radxaBitrateKbps = 450,
+        )
+        assertTrue(btJson.contains("\"profile\":\"bt_hud\""))
+        assertTrue(btJson.contains("\"radxaCodec\":\"h264\""))
+        assertTrue(btJson.contains("\"radxaBitrateKbps\":450"))
+
+        val mirrorJson = WindshieldHudConfig.buildConfigJson(
+            profile = WindshieldHudConfig.PROFILE_MIRROR_HUD,
+            values = WindshieldHudConfig.defaultsForProfile(WindshieldHudConfig.PROFILE_MIRROR_HUD),
+        )
+        assertTrue(mirrorJson.contains("\"profile\":\"mirror_hud\""))
+        assertFalse(mirrorJson.contains("radxaCodec"))
+        assertFalse(mirrorJson.contains("radxaBitrateKbps"))
     }
 }
