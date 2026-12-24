@@ -355,6 +355,8 @@
     <string name="usb_browser_video_failed_toast">Could not download video over Bluetooth</string>
     <string name="usb_browser_video_cancelled">Video download cancelled</string>
     <string name="usb_browser_download_clip_fmt">Download %1$ds Clip</string>
+    <string name="usb_browser_download_clip_pm_fmt">Download ±%1$ds (%2$ds)</string>
+    <string name="usb_browser_event_marker_fmt">Event %1$s</string>
     <string name="usb_browser_download_full">Full Video</string>
     <string name="usb_browser_play_video">Play Downloaded Video</string>
     <string name="usb_browser_cancel">Cancel</string>

@@ -3,6 +3,7 @@ package com.openzeekr.app.sentryntfy
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,6 +44,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -76,8 +81,9 @@ private enum class UsbMediaTab { PHOTOS, VIDEOS }
  * Unified Car USB Media Browser:
  *  - **Photos** (`DCIM/EVCam_Photo`): Bluetooth RFCOMM first with seamless `ntfy` fallback, plus
  *    camera quadrant (`All / Front / Rear / Left / Right`) and quality (`Standard / High`) selector.
- *  - **Videos (BT only)** (`DCIM/EVCam_Video`): Strictly Bluetooth RFCOMM — instant keyframe
- *    scrubber, fast lossless 15s / 30s / 60s clip trim export, and full chunked MP4 download.
+ *  - **Videos (BT only)** (`DCIM/EVCam_Video` & Factory Sentry `DVR/APARK`): Strictly Bluetooth
+ *    RFCOMM — instant keyframe scrubber with colored Sentry Event marker, fast lossless
+ *    `±10s / ±20s / ±30s` clip trim export, and full chunked MP4 download.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -98,6 +104,7 @@ fun UsbPhotoBrowserSheet(
     var btAvailable by remember { mutableStateOf(CarBtBridgeClient.isCarBtLinkActive(ctx)) }
     var activeVideoSource by remember { mutableStateOf(initialVideoMatch?.source.orEmpty()) }
     var activeVideoSiblings by remember { mutableStateOf(initialVideoMatch?.siblings.orEmpty()) }
+    var activeVideoEventSec by remember { mutableStateOf<Float?>(null) }
 
     // Photos state
     var loadingPhotos by remember { mutableStateOf(false) }
@@ -130,7 +137,8 @@ fun UsbPhotoBrowserSheet(
     var videoThumbBytes by remember { mutableStateOf<ByteArray?>(null) }
     var videoThumbBmp by remember { mutableStateOf<ImageBitmap?>(null) }
     var loadingThumb by remember { mutableStateOf(false) }
-    var trimDurSec by remember { mutableIntStateOf(30) }
+    /** Symmetric half-window (`±10s`, `±20s`, `±30s` -> 20s / 40s / 60s total around scrubber/event). */
+    var trimHalfSec by remember { mutableIntStateOf(20) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
     var downloadLabel by remember { mutableStateOf<String?>(null) }
     var downloadedBytes by remember { mutableLongStateOf(0L) }
@@ -265,13 +273,16 @@ fun UsbPhotoBrowserSheet(
     fun openVideo(
         entry: SentryNtfyClient.UsbVideoEntry,
         initialSec: Float = 0f,
+        eventSec: Float? = null,
         source: String = "",
         siblings: List<CarBtBridgeClient.UsbEventVideoSibling> = emptyList(),
     ) {
-        val clampedSec = initialSec.coerceIn(0f, entry.durationSec.coerceAtLeast(1).toFloat())
+        val maxSecF = entry.durationSec.coerceAtLeast(1).toFloat()
+        val clampedSec = initialSec.coerceIn(0f, maxSecF)
         activeVideo = entry
         activeVideoSource = source
         activeVideoSiblings = siblings
+        activeVideoEventSec = eventSec?.coerceIn(0f, maxSecF)
         videoScrubSec = clampedSec
         videoView = SnapshotView.ALL
         videoThumbBytes = null
@@ -307,16 +318,17 @@ fun UsbPhotoBrowserSheet(
                             downloadTotalBytes = total
                         }
                     } else {
-                        val centerMs = (videoScrubSec * 1000f).toLong()
-                        val halfMs = (trimDurSec * 1000L) / 2L
-                        val maxStartMs = ((entry.durationSec - trimDurSec).coerceAtLeast(0)) * 1000L
-                        val startMs = (centerMs - halfMs).coerceIn(0L, maxStartMs)
+                        val (startMs, clipDurMs) = computeSymmetricClipRangeMs(
+                            centerSec = videoScrubSec,
+                            halfWindowSec = trimHalfSec,
+                            durationSec = entry.durationSec,
+                        )
                         val meta = CarBtBridgeClient.requestUsbVideoClip(
                             context = ctx,
                             topic = topic,
                             fileName = entry.name,
                             startMs = startMs,
-                            durationMs = trimDurSec * 1000L,
+                            durationMs = clipDurMs,
                         ) ?: return@withContext false
                         downloadLabel = ctx.getString(R.string.usb_browser_video_downloading)
                         downloadTotalBytes = meta.totalBytes
@@ -335,7 +347,7 @@ fun UsbPhotoBrowserSheet(
                 }
                 if (ok && tmpFile.exists() && tmpFile.length() > 0L) {
                     val baseName = entry.name.removePrefix("usb:").substringAfterLast('/')
-                    val suffix = if (fullVideo) "" else "_${trimDurSec}s_${videoScrubSec.roundToInt()}s"
+                    val suffix = if (fullVideo) "" else "_pm${trimHalfSec}s_${videoScrubSec.roundToInt()}s"
                     val outName = baseName.removeSuffix(".mp4").removeSuffix(".ts") + suffix + ".mp4"
                     val uri = withContext(Dispatchers.IO) {
                         SentryGalleryExporter.exportVideo(ctx, tmpFile, outName, entry.tsSec)
@@ -371,9 +383,12 @@ fun UsbPhotoBrowserSheet(
                     durationSec = initialVideoMatch.durationSec.coerceAtLeast(1),
                     locked = initialVideoMatch.locked,
                 )
+                val eventMs = initialVideoMatch.eventPosMs ?: initialVideoMatch.suggestedPosMs.takeIf { it > 0L }
+                val startSec = (eventMs ?: initialVideoMatch.suggestedPosMs) / 1000f
                 openVideo(
                     entry = entry,
-                    initialSec = (initialVideoMatch.suggestedPosMs / 1000f),
+                    initialSec = startSec,
+                    eventSec = eventMs?.let { it / 1000f },
                     source = initialVideoMatch.source,
                     siblings = initialVideoMatch.siblings,
                 )
@@ -936,6 +951,7 @@ fun UsbPhotoBrowserSheet(
                                             openVideo(
                                                 entry = vid.copy(name = sib.name, bytes = sib.bytes),
                                                 initialSec = videoScrubSec,
+                                                eventSec = activeVideoEventSec,
                                                 source = activeVideoSource,
                                                 siblings = allClips.filterNot { it.name == sib.name },
                                             )
@@ -981,22 +997,134 @@ fun UsbPhotoBrowserSheet(
                     }
                 }
 
-                // Scrubber bar
+                // Scrubber bar with shaded ±clip range preview & colored Sentry Event marker
+                val (clipStartMs, clipDurMs) = computeSymmetricClipRangeMs(
+                    centerSec = videoScrubSec,
+                    halfWindowSec = trimHalfSec,
+                    durationSec = vid.durationSec,
+                )
+                val clipStartSec = (clipStartMs / 1000L).toInt()
+                val clipEndSec = ((clipStartMs + clipDurMs) / 1000L).toInt()
+                val clipTotalSec = (clipDurMs / 1000L).toInt().coerceAtLeast(1)
+                val eventSecMark = activeVideoEventSec
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(formatDuration(videoScrubSec.roundToInt()), fontSize = 11.sp, color = Brand.accent, fontWeight = FontWeight.SemiBold)
-                        Text(formatDuration(vid.durationSec), fontSize = 11.sp, color = Brand.muted)
-                    }
-                    Slider(
-                        value = videoScrubSec.coerceIn(0f, maxSec),
-                        onValueChange = { videoScrubSec = it },
-                        onValueChangeFinished = { fetchVideoFrame(vid, videoScrubSec, videoView) },
-                        valueRange = 0f..maxSec,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                    )
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = formatTimecode(videoScrubSec.roundToInt()),
+                                fontSize = 11.5.sp,
+                                color = Brand.accent,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "${formatTimecode(clipStartSec)}–${formatTimecode(clipEndSec)}",
+                                fontSize = 10.5.sp,
+                                color = Brand.muted,
+                            )
+                        }
+                        if (eventSecMark != null) {
+                            val evChipShape = RoundedCornerShape(10.dp)
+                            Row(
+                                modifier = Modifier
+                                    .clip(evChipShape)
+                                    .background(Brand.crit.copy(alpha = 0.16f))
+                                    .border(0.8.dp, Brand.crit.copy(alpha = 0.7f), evChipShape)
+                                    .clickable {
+                                        videoScrubSec = eventSecMark
+                                        fetchVideoFrame(vid, eventSecMark, videoView)
+                                    }
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(Brand.crit),
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.usb_browser_event_marker_fmt,
+                                        formatTimecode(eventSecMark.roundToInt()),
+                                    ),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Brand.crit,
+                                )
+                            }
+                        }
+                        Text(
+                            text = formatDuration(vid.durationSec),
+                            fontSize = 11.sp,
+                            color = Brand.muted,
+                        )
+                    }
+                    val rangeColor = Brand.accent.copy(alpha = 0.30f)
+                    val eventColor = Brand.crit
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Slider(
+                            value = videoScrubSec.coerceIn(0f, maxSec),
+                            onValueChange = { videoScrubSec = it },
+                            onValueChangeFinished = { fetchVideoFrame(vid, videoScrubSec, videoView) },
+                            valueRange = 0f..maxSec,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(32.dp)
+                                .padding(horizontal = 10.dp),
+                        ) {
+                            val trackW = size.width
+                            val cy = size.height / 2f
+                            if (trackW > 0f && maxSec > 0f) {
+                                // Shaded ±clip range preview around the scrubber
+                                val startFrac = (clipStartMs / 1000f / maxSec).coerceIn(0f, 1f)
+                                val endFrac = ((clipStartMs + clipDurMs) / 1000f / maxSec).coerceIn(startFrac, 1f)
+                                val rx = startFrac * trackW
+                                val rw = ((endFrac - startFrac) * trackW).coerceAtLeast(3.dp.toPx())
+                                val barH = 12.dp.toPx()
+                                drawRoundRect(
+                                    color = rangeColor,
+                                    topLeft = Offset(rx, cy - barH / 2f),
+                                    size = Size(rw, barH),
+                                    cornerRadius = CornerRadius(barH / 2f, barH / 2f),
+                                )
+                                // Colored vertical Event marker + top dot at exact Sentry trigger time
+                                if (eventSecMark != null) {
+                                    val evFrac = (eventSecMark / maxSec).coerceIn(0f, 1f)
+                                    val ex = evFrac * trackW
+                                    val tickW = 3.dp.toPx()
+                                    val tickH = 22.dp.toPx()
+                                    drawRoundRect(
+                                        color = eventColor,
+                                        topLeft = Offset(ex - tickW / 2f, cy - tickH / 2f),
+                                        size = Size(tickW, tickH),
+                                        cornerRadius = CornerRadius(tickW / 2f, tickW / 2f),
+                                    )
+                                    drawCircle(
+                                        color = eventColor,
+                                        radius = 3.5.dp.toPx(),
+                                        center = Offset(ex, cy - tickH / 2f),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
-                // Camera view + clip trim duration selectors
+                // Camera view + symmetric ±clip trim window selectors (±10s / ±20s / ±30s)
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1018,11 +1146,11 @@ fun UsbPhotoBrowserSheet(
                             },
                         )
                     }
-                    listOf(15, 30, 60).forEach { sec ->
+                    listOf(10, 20, 30).forEach { halfSec ->
                         UsbSmallChip(
-                            label = "${sec}s",
-                            selected = trimDurSec == sec,
-                            onClick = { trimDurSec = sec },
+                            label = "±${halfSec}s",
+                            selected = trimHalfSec == halfSec,
+                            onClick = { trimHalfSec = halfSec },
                         )
                     }
                 }
@@ -1079,7 +1207,7 @@ fun UsbPhotoBrowserSheet(
                 val busyDl = downloadJob?.isActive == true
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioButton(
-                        text = stringResource(R.string.usb_browser_download_clip_fmt, trimDurSec),
+                        text = stringResource(R.string.usb_browser_download_clip_pm_fmt, trimHalfSec, clipTotalSec),
                         modifier = Modifier.weight(1f),
                         style = StudioButtonStyle.Primary,
                         enabled = !busyDl,
@@ -1186,6 +1314,31 @@ private fun UsbSmallChip(
             color = if (selected) Brand.accent else Brand.muted,
         )
     }
+}
+
+/**
+ * Pure symmetric clip range calculator: returns `(startMs, durationMs)` covering
+ * `[centerSec - halfWindowSec, centerSec + halfWindowSec]` clamped to `[0, durationSec]`.
+ */
+internal fun computeSymmetricClipRangeMs(
+    centerSec: Float,
+    halfWindowSec: Int,
+    durationSec: Int,
+): Pair<Long, Long> {
+    val durMs = durationSec.coerceAtLeast(1) * 1000L
+    val halfMs = halfWindowSec.coerceAtLeast(5) * 1000L
+    val centerMs = (centerSec * 1000f).toLong().coerceIn(0L, durMs)
+    val startMs = (centerMs - halfMs).coerceAtLeast(0L)
+    val endMs = (centerMs + halfMs).coerceAtMost(durMs)
+    val clipDurMs = (endMs - startMs).coerceAtLeast(1_000L)
+    return startMs to clipDurMs
+}
+
+private fun formatTimecode(totalSec: Int): String {
+    val clamped = totalSec.coerceAtLeast(0)
+    val m = clamped / 60
+    val s = clamped % 60
+    return String.format(Locale.US, "%d:%02d", m, s)
 }
 
 private fun formatDuration(totalSec: Int): String {

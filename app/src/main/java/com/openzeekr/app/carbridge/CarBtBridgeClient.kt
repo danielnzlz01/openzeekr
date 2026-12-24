@@ -838,6 +838,8 @@ object CarBtBridgeClient {
         val durationSec: Int,
         val locked: Boolean,
         val suggestedPosMs: Long,
+        /** Exact offset (ms) of the triggering Sentry event inside this clip, if known. */
+        val eventPosMs: Long? = null,
         val siblings: List<UsbEventVideoSibling>,
         val scanSummaryJson: String,
     )
@@ -856,6 +858,7 @@ object CarBtBridgeClient {
             val durationSec = (obj["durationSec"] as? JsonPrimitive)?.longOrNull?.toInt() ?: 0
             val locked = (obj["locked"] as? JsonPrimitive)?.booleanOrNull ?: false
             val suggestedPosMs = (obj["suggestedPosMs"] as? JsonPrimitive)?.longOrNull ?: 0L
+            val eventPosMs = (obj["eventPosMs"] as? JsonPrimitive)?.longOrNull?.coerceAtLeast(0L)
             val siblings = (obj["siblings"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { el ->
                 val so = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
                 val sName = (so["name"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
@@ -876,6 +879,7 @@ object CarBtBridgeClient {
                 durationSec = durationSec,
                 locked = locked,
                 suggestedPosMs = suggestedPosMs.coerceAtLeast(0L),
+                eventPosMs = eventPosMs,
                 siblings = siblings,
                 scanSummaryJson = scanStr,
             )
