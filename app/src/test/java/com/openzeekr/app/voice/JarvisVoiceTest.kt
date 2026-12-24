@@ -92,6 +92,8 @@ class JarvisVoiceTest {
                 "content": {
                   "role": "model",
                   "parts": [
+                    {"text": "Internal thinking that must not be spoken", "thought": true},
+                    {"text": "Listo, puse el clima a 20 grados."},
                     {"functionCall": {"name": "set_climate", "args": {"ac_on": true, "temp_c": 20}}},
                     {"functionCall": {"name": "control_sunshade", "args": {"action": "close"}}}
                   ]
@@ -100,11 +102,16 @@ class JarvisVoiceTest {
             }
         """.trimIndent()
         val parsed = GeminiVoiceClient.parseGenerateContentResponse(sampleResp)
+        assertEquals("Listo, puse el clima a 20 grados.", parsed.text)
         assertEquals(2, parsed.toolCalls.size)
         assertEquals("set_climate", parsed.toolCalls[0].name)
         assertEquals("20", parsed.toolCalls[0].args["temp_c"])
         assertEquals("control_sunshade", parsed.toolCalls[1].name)
         assertEquals("close", parsed.toolCalls[1].args["action"])
+
+        assertEquals(VoiceAssistantConfig.DEFAULT_MODEL, VoiceAssistantConfig.normalizeModelName("gemini-2.5-flash"))
+        assertEquals(VoiceAssistantConfig.DEFAULT_MODEL, VoiceAssistantConfig.normalizeModelName("models/gemini-2.5-flash"))
+        assertEquals("gemini-3.5-flash", VoiceAssistantConfig.normalizeModelName("models/gemini-3.5-flash"))
 
         val scrubbed = DevBridgeManager.scrubSensitiveLine("x-goog-api-key: AIzaSyTestKey1234567890abcdefXYZ")
         assertFalse(scrubbed.contains("AIza"))

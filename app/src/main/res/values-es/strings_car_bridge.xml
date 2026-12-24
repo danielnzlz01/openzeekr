@@ -731,7 +731,7 @@
     <string name="jarvis_launcher_name">Jarvis</string>
     <string name="jarvis_tile_label">Jarvis</string>
     <string name="jarvis_section_title">Asistente de Voz Jarvis (Gemini)</string>
-    <string name="jarvis_section_desc">Control por voz bilingüe (ES/EN) y preguntas de tu Zeekr 7X con audio nativo de Gemini 2.5 Flash. Di &quot;Hey Google, abre Jarvis&quot;, usa el acceso rápido/widget o activa el micrófono flotante en la pantalla del coche.</string>
+    <string name="jarvis_section_desc">Control por voz bilingüe (ES/EN) y preguntas de tu Zeekr 7X con audio nativo de Gemini 3.5 Flash-Lite. Di &quot;Hey Google, abre Jarvis&quot;, usa el acceso rápido/widget o activa el micrófono flotante en la pantalla del coche.</string>
     <string name="jarvis_summary_ready">Listo (%1$s)</string>
     <string name="jarvis_summary_setup">Configura tu API key gratuita de Google AI Studio</string>
     <string name="jarvis_confirm_trunk_title">Confirmar apertura de cajuela estacionado</string>
@@ -745,6 +745,6 @@
     <string name="jarvis_btn_edit_key">API Key de Gemini configurada (Editar)</string>
     <string name="jarvis_btn_hide_key">Ocultar ajustes de Gemini</string>
     <string name="jarvis_key_label">API Key de Google AI Studio (aistudio.google.com)</string>
-    <string name="jarvis_model_label">Modelo Gemini (predeterminado: gemini-2.5-flash)</string>
+    <string name="jarvis_model_label">Modelo Gemini (predeterminado: gemini-3.5-flash-lite)</string>
     <string name="jarvis_btn_save_key">Guardar API Key de Jarvis</string>
 </resources>

@@ -731,7 +731,7 @@
     <string name="jarvis_launcher_name">Jarvis</string>
     <string name="jarvis_tile_label">Jarvis</string>
     <string name="jarvis_section_title">Jarvis Voice Assistant (Gemini)</string>
-    <string name="jarvis_section_desc">Hands-free bilingual (ES/EN) Zeekr 7X voice control &amp; Q&amp;A powered by Gemini 2.5 Flash native audio. Say &quot;Hey Google, open Jarvis&quot;, use the Quick Tile/Widget, or enable the car-screen floating mic.</string>
+    <string name="jarvis_section_desc">Hands-free bilingual (ES/EN) Zeekr 7X voice control &amp; Q&amp;A powered by Gemini 3.5 Flash-Lite native audio. Say &quot;Hey Google, open Jarvis&quot;, use the Quick Tile/Widget, or enable the car-screen floating mic.</string>
     <string name="jarvis_summary_ready">Ready (%1$s)</string>
     <string name="jarvis_summary_setup">Add free Google AI Studio API key</string>
     <string name="jarvis_confirm_trunk_title">Confirm trunk open when parked</string>
@@ -745,6 +745,6 @@
     <string name="jarvis_btn_edit_key">Gemini API Key Configured (Tap to Edit)</string>
     <string name="jarvis_btn_hide_key">Hide Gemini API Settings</string>
     <string name="jarvis_key_label">Google AI Studio API Key (aistudio.google.com)</string>
-    <string name="jarvis_model_label">Gemini Model (default: gemini-2.5-flash)</string>
+    <string name="jarvis_model_label">Gemini Model (default: gemini-3.5-flash-lite)</string>
     <string name="jarvis_btn_save_key">Save Jarvis API Key</string>
 </resources>

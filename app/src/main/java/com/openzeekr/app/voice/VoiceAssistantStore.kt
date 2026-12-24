@@ -18,12 +18,26 @@ data class VoiceAssistantConfig(
     val hasApiKey: Boolean get() = geminiApiKey.isNotBlank()
 
     companion object {
-        const val DEFAULT_MODEL = "gemini-2.5-flash"
+        const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
+
+        private val RETIRED_MODELS = setOf(
+            "gemini-2.5-flash",
+            "gemini-2.0-flash",
+            "gemini-1.5-flash",
+        )
+
+        fun normalizeModelName(raw: String?): String {
+            val cleaned = raw?.trim().orEmpty().removePrefix("models/")
+            if (cleaned.isBlank() || cleaned.lowercase() in RETIRED_MODELS) {
+                return DEFAULT_MODEL
+            }
+            return cleaned
+        }
     }
 }
 
 /**
- * Isolated preferences store for the Jarvis (Gemini Flash) voice assistant.
+ * Isolated preferences store for the Jarvis (Gemini 3.5 Flash-Lite) voice assistant.
  * Stores the user's Google AI Studio API key privately (auto-scrubbed in Debug Bundles)
  * and controls the `"Jarvis"` launcher `<activity-alias>` for `"Hey Google, open Jarvis"`.
  */
@@ -37,19 +51,24 @@ class VoiceAssistantStore private constructor(private val appCtx: Context) {
 
     fun current(): VoiceAssistantConfig = _state.value
 
-    private fun load(): VoiceAssistantConfig = VoiceAssistantConfig(
-        geminiApiKey = prefs.getString(KEY_API_KEY, "")?.trim().orEmpty(),
-        modelName = prefs.getString(KEY_MODEL, VoiceAssistantConfig.DEFAULT_MODEL)
-            ?.trim()?.ifBlank { VoiceAssistantConfig.DEFAULT_MODEL }
-            ?: VoiceAssistantConfig.DEFAULT_MODEL,
-        confirmTrunkWhenParked = prefs.getBoolean(KEY_CONFIRM_TRUNK_PARKED, true),
-        speakReplies = prefs.getBoolean(KEY_SPEAK_REPLIES, true),
-        jarvisLauncherEnabled = prefs.getBoolean(KEY_JARVIS_LAUNCHER, true),
-    )
+    private fun load(): VoiceAssistantConfig {
+        val rawModel = prefs.getString(KEY_MODEL, VoiceAssistantConfig.DEFAULT_MODEL)
+        val normalizedModel = VoiceAssistantConfig.normalizeModelName(rawModel)
+        if (rawModel != null && rawModel != normalizedModel) {
+            prefs.edit().putString(KEY_MODEL, normalizedModel).apply()
+        }
+        return VoiceAssistantConfig(
+            geminiApiKey = prefs.getString(KEY_API_KEY, "")?.trim().orEmpty(),
+            modelName = normalizedModel,
+            confirmTrunkWhenParked = prefs.getBoolean(KEY_CONFIRM_TRUNK_PARKED, true),
+            speakReplies = prefs.getBoolean(KEY_SPEAK_REPLIES, true),
+            jarvisLauncherEnabled = prefs.getBoolean(KEY_JARVIS_LAUNCHER, true),
+        )
+    }
 
     fun saveApiKey(rawKey: String, model: String = current().modelName) {
         val cleanKey = rawKey.trim()
-        val cleanModel = model.trim().ifBlank { VoiceAssistantConfig.DEFAULT_MODEL }
+        val cleanModel = VoiceAssistantConfig.normalizeModelName(model)
         prefs.edit()
             .putString(KEY_API_KEY, cleanKey)
             .putString(KEY_MODEL, cleanModel)

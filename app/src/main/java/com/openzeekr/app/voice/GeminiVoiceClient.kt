@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -22,7 +23,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 
 /**
- * Direct REST client for Gemini 2.5 Flash (`generateContent`) with native inline `audio/wav`
+ * Direct REST client for Gemini 3.5 Flash-Lite (`generateContent`) with native inline `audio/wav`
  * input + typed Zeekr 7X function calling.
  */
 object GeminiVoiceClient {
@@ -179,7 +180,7 @@ object GeminiVoiceClient {
         }
     }
 
-    /** Sends an audio WAV clip (or text fallback) + live car context to Gemini 2.5 Flash. */
+    /** Sends an audio WAV clip (or text fallback) + live car context to Gemini Flash. */
     suspend fun sendUserTurn(
         apiKey: String,
         modelName: String,
@@ -217,8 +218,7 @@ object GeminiVoiceClient {
                 })
                 put("tools", buildToolDeclarations())
                 put("generationConfig", buildJsonObject {
-                    put("temperature", 0.2)
-                    put("maxOutputTokens", 220)
+                    put("maxOutputTokens", 512)
                 })
             }
             executeGenerateContent(apiKey, modelName, bodyObj)
@@ -257,8 +257,7 @@ object GeminiVoiceClient {
                     })
                 })
                 put("generationConfig", buildJsonObject {
-                    put("temperature", 0.0)
-                    put("maxOutputTokens", 8)
+                    put("maxOutputTokens", 256)
                 })
             }
             executeGenerateContent(apiKey, modelName, bodyObj).text.trim()
@@ -302,8 +301,7 @@ object GeminiVoiceClient {
                 })
                 put("contents", contents)
                 put("generationConfig", buildJsonObject {
-                    put("temperature", 0.2)
-                    put("maxOutputTokens", 120)
+                    put("maxOutputTokens", 300)
                 })
             }
             executeGenerateContent(apiKey, modelName, bodyObj).text
@@ -315,7 +313,7 @@ object GeminiVoiceClient {
         modelName: String,
         bodyObj: JsonObject,
     ): GeminiTurnResponse {
-        val cleanModel = modelName.trim().ifBlank { VoiceAssistantConfig.DEFAULT_MODEL }
+        val cleanModel = VoiceAssistantConfig.normalizeModelName(modelName)
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent"
         val req = Request.Builder()
             .url(url)
@@ -346,8 +344,11 @@ object GeminiVoiceClient {
         val calls = mutableListOf<ToolCall>()
         for (el in parts) {
             val part = el.jsonObject
-            part["text"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                textParts += it
+            val isThought = part["thought"]?.jsonPrimitive?.booleanOrNull == true
+            if (!isThought) {
+                part["text"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    textParts += it
+                }
             }
             val fc = part["functionCall"]?.jsonObject
             if (fc != null) {
