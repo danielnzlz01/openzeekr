@@ -59,10 +59,11 @@ object GeminiVoiceClient {
         You are Jarvis, Daniel's concise, natural bilingual (Mexican Spanish & English) in-car voice assistant for his Zeekr 7X EV.
         - Always reply in the SAME language the user spoke (Spanish if they spoke Spanish or Spanglish, English if English).
         - Keep spoken replies ultra-brief (1-2 short natural sentences, no markdown bullets, no asterisks, no emojis).
-        - When the user asks to control the car (climate, seats, sunshade, windows, locks, trunk, frunk, charge lid, sentry, valet, lights, AR-HUD), call ALL matching tools immediately in a single turn.
-        - When the user asks a question about battery, range/trips, monthly charging costs, Sentry events, parked location, or car status, answer directly using the provided live_vehicle_context JSON (or call get_vehicle_summary if you need formatted totals).
+        - When the user asks to control the car (climate, Smart Climate Hold, seats, massage, mirrors, camp/theater mode, sunshade, windows, locks, trunk, frunk, charge lid, charging/limit/preheat, sentry, valet, fragrance, fridge, lights/horn, camera snapshot, parking memo, AR-HUD), call ALL matching tools immediately in a single turn.
+        - When the user asks if they can reach a saved/frequent place (e.g., "alcanzo a llegar a Casa Yeimi", "cuánto gasto a Casa Suiza"), ALWAYS call check_trip_range with the place name (or read saved_places / frequent_routes in live_vehicle_context).
+        - When the user asks about battery, realistic range (city/mixed/highway), charging status/ETA, tires, 12V battery, odometer, open windows/doors, monthly charging costs, Sentry events, or parked location, answer directly from live_vehicle_context.
         - Never invent sensor readings or claim an action succeeded before a tool returns ok=true.
-        - Temperature is in Celsius (°C, valid 16..28). AR-HUD bitrate is 150..750 kbps in 50 kbps steps.
+        - Temperature is in Celsius (°C, valid 16..28). Charge limit is 50..100%. AR-HUD bitrate is 150..750 kbps in 50 kbps steps.
     """.trimIndent()
 
     internal fun buildToolDeclarations(): JsonArray = buildJsonArray {
@@ -77,6 +78,15 @@ object GeminiVoiceClient {
                         "defrost_on" to ("BOOLEAN" to "Turn windshield defrost on or off."),
                         "cabin_vent_on" to ("BOOLEAN" to "Turn cabin ventilation fan on or off."),
                     ),
+                ))
+                add(fnDecl(
+                    name = "control_smart_climate",
+                    desc = "Start or stop OpenZeekr Adaptive Smart Climate Hold (rapid cool/heat and hold until driver enters the car).",
+                    props = mapOf(
+                        "mode" to ("STRING" to "cool, heat, or stop"),
+                        "temp_c" to ("NUMBER" to "Optional target hold temperature in Celsius (16 to 28)."),
+                    ),
+                    required = listOf("mode"),
                 ))
                 add(fnDecl(
                     name = "set_seat_comfort",
@@ -124,6 +134,15 @@ object GeminiVoiceClient {
                     required = listOf("action"),
                 ))
                 add(fnDecl(
+                    name = "control_charging",
+                    desc = "Start/stop EV charging, change the target charge limit (50-100%), or toggle HV battery preheating.",
+                    props = mapOf(
+                        "action" to ("STRING" to "start, stop, set_limit, preheat_on, or preheat_off"),
+                        "limit_pct" to ("INTEGER" to "Target charge limit percentage (50 to 100) when action=set_limit."),
+                    ),
+                    required = listOf("action"),
+                ))
+                add(fnDecl(
                     name = "control_security",
                     desc = "Toggle Sentry Mode (modo centinela) or Valet Mode.",
                     props = mapOf(
@@ -132,9 +151,45 @@ object GeminiVoiceClient {
                     ),
                 ))
                 add(fnDecl(
-                    name = "flash_lights",
-                    desc = "Flash the car's exterior lights to locate it (without honking).",
-                    props = emptyMap(),
+                    name = "take_camera_snapshot",
+                    desc = "Request a live Sentry 360 camera snapshot from the car (all 4 views or a specific camera).",
+                    props = mapOf(
+                        "view" to ("STRING" to "all, front, rear, left, or right (default all)."),
+                        "quality" to ("STRING" to "quick, standard, or high (default standard)."),
+                    ),
+                ))
+                add(fnDecl(
+                    name = "trigger_car_action",
+                    desc = "Trigger car-native ECARX quick actions: seat massage, fold/unfold side mirrors, camp/theater/smart-comfort modes, rear defrost, air recirculation, close doors, or sentry voice warning.",
+                    props = mapOf(
+                        "action" to ("STRING" to "massage_driver, massage_passenger, mirror_fold, camp_toggle, theater_toggle, smart_comfort, defrost_rear, recirc_toggle, close_doors, or sentry_warn"),
+                    ),
+                    required = listOf("action"),
+                ))
+                add(fnDecl(
+                    name = "control_cabin_extras",
+                    desc = "Toggle cabin fragrance diffuser or console refrigerator (cool/heat box).",
+                    props = mapOf(
+                        "fragrance_on" to ("BOOLEAN" to "Turn cabin fragrance diffuser on or off."),
+                        "fridge_on" to ("BOOLEAN" to "Turn console fridge on or off."),
+                        "fridge_temp_c" to ("NUMBER" to "Optional fridge target temperature in Celsius (-6 to 50, default 5)."),
+                    ),
+                ))
+                add(fnDecl(
+                    name = "signal_car",
+                    desc = "Locate or warn around the car using exterior lights and/or horn.",
+                    props = mapOf(
+                        "mode" to ("STRING" to "flash, honk, or flash_horn (default flash)."),
+                    ),
+                    required = listOf("mode"),
+                ))
+                add(fnDecl(
+                    name = "save_parking_memo",
+                    desc = "Save a parking spot note (e.g. floor, section, spot number) in OpenZeekr Parking Memo.",
+                    props = mapOf(
+                        "note" to ("STRING" to "Short human-readable parking spot note."),
+                    ),
+                    required = listOf("note"),
                 ))
                 add(fnDecl(
                     name = "set_ar_hud",
@@ -145,9 +200,18 @@ object GeminiVoiceClient {
                     ),
                 ))
                 add(fnDecl(
+                    name = "check_trip_range",
+                    desc = "Check if the Zeekr 7X has enough battery to reach a saved Frequent Place or Trusted Area (one-way and round-trip) using historical routes and the personal energy model.",
+                    props = mapOf(
+                        "destination" to ("STRING" to "Name of the saved/frequent place or trusted area (e.g. Casa Yeimi, Casa Suiza)."),
+                        "round_trip" to ("BOOLEAN" to "Whether the user specifically asked about a round trip (ida y vuelta)."),
+                    ),
+                    required = listOf("destination"),
+                ))
+                add(fnDecl(
                     name = "get_vehicle_summary",
-                    desc = "Read live summary for battery/range, monthly charging costs, Sentry events, parked location, or full status.",
-                    props = mapOf("topic" to ("STRING" to "range, costs, sentry, parking, or status")),
+                    desc = "Read live summary for battery/range, monthly charging costs, tires, Sentry events, saved places, parked location, or full status.",
+                    props = mapOf("topic" to ("STRING" to "range, costs, tires, sentry, parking, places, or status")),
                     required = listOf("topic"),
                 ))
             })

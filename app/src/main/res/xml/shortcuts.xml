@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="ask_jarvis"
+        android:enabled="true"
+        android:icon="@drawable/ic_jarvis_mic"
+        android:shortcutShortLabel="@string/jarvis_shortcut_short"
+        android:shortcutLongLabel="@string/jarvis_shortcut_long">
+        <intent
+            android:action="com.openzeekr.app.ACTION_JARVIS_VOICE"
+            android:targetPackage="com.openzeekr.app"
+            android:targetClass="com.openzeekr.app.voice.VoiceTriggerActivity" />
+        <capability-binding android:key="actions.intent.OPEN_APP_FEATURE">
+            <parameter-binding
+                android:key="feature"
+                android:value="@array/jarvis_feature_synonyms" />
+        </capability-binding>
+    </shortcut>
+</shortcuts>

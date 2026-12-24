@@ -117,4 +117,24 @@ class JarvisVoiceTest {
         assertFalse(scrubbed.contains("AIza"))
         assertTrue(scrubbed.contains("<REDACTED"))
     }
+
+    @Test
+    fun adaptiveVadRaisesThresholdsWithAmbientNoiseAndMatchesFrequentPlaces() {
+        val (quietStart, quietKeep) = VoiceAudioRecorder.adaptiveThresholds(120.0)
+        val (cabinStart, cabinKeep) = VoiceAudioRecorder.adaptiveThresholds(600.0)
+        assertTrue(quietStart > quietKeep)
+        assertTrue(cabinStart > quietStart)
+        assertTrue(cabinStart > cabinKeep)
+
+        val places = listOf(
+            com.openzeekr.app.energy.DiscoveredPlace("zone:casa suiza", "Casa Suiza", 19.4, -99.1, 12, true),
+            com.openzeekr.app.energy.DiscoveredPlace("gps:19.500,-99.200", "Casa Yeimi", 19.5, -99.2, 5, false),
+            com.openzeekr.app.energy.DiscoveredPlace("gps:19.300,-99.150", "Oficina Santa Fe", 19.3, -99.15, 8, false),
+        )
+        assertEquals("Casa Yeimi", VoiceToolExecutor.matchSavedPlace("casa yeimi", places)?.label)
+        assertEquals("Casa Yeimi", VoiceToolExecutor.matchSavedPlace("la casa de yeimí", places)?.label)
+        assertEquals("Casa Suiza", VoiceToolExecutor.matchSavedPlace("Casa Suiza", places)?.label)
+        assertEquals("Oficina Santa Fe", VoiceToolExecutor.matchSavedPlace("oficina", places)?.label)
+        assertNull(VoiceToolExecutor.matchSavedPlace("Playa del Carmen", places))
+    }
 }

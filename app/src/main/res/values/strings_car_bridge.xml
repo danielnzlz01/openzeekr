@@ -747,4 +747,13 @@
     <string name="jarvis_key_label">Google AI Studio API Key (aistudio.google.com)</string>
     <string name="jarvis_model_label">Gemini Model (default: gemini-3.5-flash-lite)</string>
     <string name="jarvis_btn_save_key">Save Jarvis API Key</string>
+    <string name="jarvis_shortcut_short">Ask Jarvis</string>
+    <string name="jarvis_shortcut_long">Talk to Jarvis (Zeekr 7X)</string>
+    <string-array name="jarvis_feature_synonyms">
+        <item>Jarvis</item>
+        <item>Ask Jarvis</item>
+        <item>Hablar con Jarvis</item>
+        <item>Asistente Jarvis</item>
+        <item>Car Voice</item>
+    </string-array>
 </resources>

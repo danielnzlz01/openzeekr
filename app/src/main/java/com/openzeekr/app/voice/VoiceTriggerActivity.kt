@@ -4,11 +4,15 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -60,10 +64,10 @@ import java.util.Locale
 import kotlin.coroutines.resume
 
 /**
- * Translucent instant-listen overlay for **Jarvis** (Gemini 2.5 Flash voice assistant).
+ * Translucent instant-listen overlay for **Jarvis** (Gemini 3.5 Flash-Lite voice assistant).
  *
  * Launched via:
- *  - `"Hey Google, open Jarvis"` / `"Hey Google, abre Jarvis"` (`JarvisLauncherAlias`)
+ *  - `"Hey Google, open Jarvis"` / App Shortcut (`Ask Jarvis`)
  *  - Quick Settings Tile (`VoiceQuickTileService`)
  *  - Home / Lock-Screen Widget (`JarvisVoiceWidgetReceiver`)
  *  - Car touchscreen floating mic pill (`CarBtEventService` `voice_trigger` event)
@@ -85,6 +89,8 @@ class VoiceTriggerActivity : ComponentActivity() {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var activeJob: Job? = null
+    private var audioManager: AudioManager? = null
+    private var audioFocusReq: AudioFocusRequest? = null
 
     private var phase by mutableStateOf(Phase.LISTENING)
     private var statusTitle by mutableStateOf("Jarvis is listening…")
@@ -107,7 +113,9 @@ class VoiceTriggerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableLockScreenWake()
         deps = (application as App).deps
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
         tts = TextToSpeech(applicationContext) { st ->
             ttsReady = (st == TextToSpeech.SUCCESS)
@@ -119,6 +127,29 @@ class VoiceTriggerActivity : ComponentActivity() {
             }
         }
 
+        beginVoiceSession()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        beginVoiceSession()
+    }
+
+    private fun enableLockScreenWake() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
+            )
+        }
+    }
+
+    private fun beginVoiceSession() {
         val cfg = VoiceAssistantStore.get(this).current()
         if (!cfg.hasApiKey) {
             phase = Phase.ERROR
@@ -139,8 +170,49 @@ class VoiceTriggerActivity : ComponentActivity() {
     override fun onDestroy() {
         activeJob?.cancel()
         recorder.stopNow()
+        releaseAudioFocus()
         runCatching { tts?.stop(); tts?.shutdown() }
         super.onDestroy()
+    }
+
+    /** Pauses/ducks active music (Spotify, YouTube Music, etc.) while Jarvis listens and replies. */
+    private fun acquireAudioFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (audioFocusReq == null) {
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                    audioFocusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                        .setAudioAttributes(attrs)
+                        .setWillPauseWhenDucked(true)
+                        .setAcceptsDelayedFocusGain(false)
+                        .build()
+                }
+                audioFocusReq?.let { am.requestAudioFocus(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE,
+                )
+            }
+        }
+    }
+
+    private fun releaseAudioFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusReq?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+            }
+        }
     }
 
     private fun playReadyChime() {
@@ -161,24 +233,28 @@ class VoiceTriggerActivity : ComponentActivity() {
             statusTitle = if (preferSpanish) "Jarvis escuchando…" else "Jarvis is listening…"
             detailText = ""
             pendingConfirmCalls = emptyList()
+            acquireAudioFocus()
             playReadyChime()
+            delay(180L) // Let music pause & ready chime decay before sampling cabin noise floor.
 
             val recRes = recorder.recordUntilSilence(
                 maxDurationMs = 12_000L,
                 noSpeechTimeoutMs = 5_000L,
-                silenceStopMs = 1_250L,
+                silenceStopMs = 1_150L,
             ) { amp ->
                 amplitude = amp
             }
             amplitude = 0f
 
             val rec = recRes.getOrElse { err ->
+                releaseAudioFocus()
                 phase = Phase.ERROR
                 statusTitle = "Microphone error"
                 detailText = err.message ?: "Failed to record audio"
                 return@launch
             }
             if (!rec.speechDetected) {
+                releaseAudioFocus()
                 phase = Phase.ERROR
                 statusTitle = if (preferSpanish) "No escuché nada" else "Didn't catch anything"
                 detailText = if (preferSpanish) "Toca Reintentar o escribe abajo." else "Tap Retry or type a command below."
@@ -215,6 +291,7 @@ class VoiceTriggerActivity : ComponentActivity() {
             textPrompt = textPrompt,
         ).getOrElse { err ->
             Logx.w("jarvis", "Gemini request failed: ${err.message}")
+            releaseAudioFocus()
             phase = Phase.ERROR
             statusTitle = "Jarvis error"
             detailText = err.message ?: "Gemini request failed"
@@ -264,6 +341,7 @@ class VoiceTriggerActivity : ComponentActivity() {
                     == PackageManager.PERMISSION_GRANTED && phase == Phase.CONFIRMING
                 ) {
                     playReadyChime()
+                    delay(150L)
                     val confirmRec = recorder.recordUntilSilence(
                         maxDurationMs = 5_000L,
                         noSpeechTimeoutMs = 4_500L,
@@ -290,8 +368,10 @@ class VoiceTriggerActivity : ComponentActivity() {
                                     cfg.speakReplies,
                                 )
                             }
-                            null -> Unit // Leave Confirm / Cancel buttons visible
+                            null -> releaseAudioFocus() // Leave Confirm / Cancel buttons visible
                         }
+                    } else if (phase == Phase.CONFIRMING) {
+                        releaseAudioFocus()
                     }
                 }
             }
@@ -316,8 +396,10 @@ class VoiceTriggerActivity : ComponentActivity() {
         statusTitle = "Jarvis"
         detailText = reply
         if (speak) {
+            acquireAudioFocus()
             speakAndAwait(reply)
         }
+        releaseAudioFocus()
         phase = Phase.DONE
         delay(1_400L)
         if (!isFinishing) {

@@ -7,6 +7,11 @@ import com.openzeekr.app.carbridge.CarBridgeStore
 import com.openzeekr.app.carbridge.CarBtBridgeClient
 import com.openzeekr.app.carbridge.CarRemoteActions
 import com.openzeekr.app.carlogs.CarLogsStore
+import com.openzeekr.app.energy.DiscoveredPlace
+import com.openzeekr.app.energy.FrequentPlacesEngine
+import com.openzeekr.app.energy.FrequentRouteSummary
+import com.openzeekr.app.energy.PersonalEnergyModel
+import com.openzeekr.app.energy.TripQuery
 import com.openzeekr.app.hud.WindshieldHudConfig
 import com.openzeekr.app.net.model.ServiceParameter
 import com.openzeekr.app.parkgate.ParkGateWorker
@@ -15,21 +20,31 @@ import com.openzeekr.app.remote.CallResult
 import com.openzeekr.app.remote.Command
 import com.openzeekr.app.sentryntfy.SentryNtfyClient
 import com.openzeekr.app.sentryntfy.SentryNtfyStore
+import com.openzeekr.app.sentryntfy.SentryNtfyWorker
+import com.openzeekr.app.sentryntfy.SnapshotQuality
+import com.openzeekr.app.sentryntfy.SnapshotView
+import com.openzeekr.app.smartclimate.SmartClimateStore
+import com.openzeekr.app.smartclimate.SmartClimateWorker
 import com.openzeekr.app.ui.ParkingSpotMemoStore
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.text.Normalizer
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
- * Builds the live Zeekr 7X context snapshot for Gemini 2.5 Flash and executes all Jarvis tool
- * calls against OpenZeekr's real BLE/Cloud/BT engines while enforcing [VoiceSafetyPolicy].
+ * Builds the live Zeekr 7X context snapshot (including Frequent Places, Trusted Areas,
+ * Personalized Realistic Range, TPMS/12V/odometer, Smart Climate, and charging telemetry)
+ * for Gemini Flash and executes all Jarvis tool calls while enforcing [VoiceSafetyPolicy].
  */
 object VoiceToolExecutor {
 
     private const val TAG = "jarvis"
+    private const val ROAD_FACTOR = 1.28
 
     sealed interface ExecutionPlan {
         data class Completed(val outcomes: List<GeminiVoiceClient.ToolOutcome>) : ExecutionPlan
@@ -62,7 +77,86 @@ object VoiceToolExecutor {
         )
     }
 
-    /** Compact, token-scrubbed JSON snapshot of current Zeekr 7X state & OpenZeekr stores. */
+    private fun resolveCarGps(context: Context, deps: Deps): Pair<Double, Double>? {
+        val liveBt = CarBridgeStore.get(context.applicationContext).currentLiveStatus()
+        if (liveBt != null && liveBt.isFresh() && liveBt.lat != null && liveBt.lon != null &&
+            FrequentPlacesEngine.isValidCoord(liveBt.lat, liveBt.lon)
+        ) {
+            return liveBt.lat to liveBt.lon
+        }
+        val pos = deps.vehicleState.state.value?.basicVehicleStatus?.position
+        val posLat = pos?.latitude
+        val posLon = pos?.longitude
+        if (posLat != null && posLon != null &&
+            FrequentPlacesEngine.isValidCoord(posLat, posLon)
+        ) {
+            return posLat to posLon
+        }
+        val memo = ParkingSpotMemoStore.get(context.applicationContext).current()
+        if (memo.lat != null && memo.lng != null && FrequentPlacesEngine.isValidCoord(memo.lat, memo.lng)) {
+            return memo.lat to memo.lng
+        }
+        return null
+    }
+
+    private fun loadPlacesAndRoutes(
+        context: Context,
+        deps: Deps,
+    ): Pair<List<DiscoveredPlace>, List<FrequentRouteSummary>> {
+        val appCtx = context.applicationContext
+        val logsState = CarLogsStore.get(appCtx).current()
+        val appCfg = deps.config.current()
+        return FrequentPlacesEngine.analyze(
+            trips = logsState.trips,
+            trustedZones = appCfg.sentryExclusionZones,
+            batteryCapacityKwh = logsState.tariffs.batteryCapacityKwh,
+            customLabels = FrequentPlacesEngine.loadCustomLabels(appCtx),
+            spotOverrides = FrequentPlacesEngine.loadSpotOverrides(appCtx),
+            hiddenSpots = FrequentPlacesEngine.loadHiddenSpots(appCtx),
+        )
+    }
+
+    /** Accent- and case-insensitive normalization for fuzzy place matching ("casa yeimi" == "Casa Yeimí"). */
+    internal fun normalizePlaceQuery(raw: String): String {
+        val decomposed = Normalizer.normalize(raw.trim().lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        return decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace(Regex("[^a-z0-9 ]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    /** Matches a spoken destination name against saved Frequent Places & Trusted Areas. */
+    internal fun matchSavedPlace(query: String, places: List<DiscoveredPlace>): DiscoveredPlace? {
+        val q = normalizePlaceQuery(query)
+        if (q.isBlank()) return null
+        val named = places.filter { it.label.isNotBlank() }
+        if (named.isEmpty()) return null
+
+        // 1) Exact normalized match
+        named.firstOrNull { normalizePlaceQuery(it.label) == q }?.let { return it }
+        // 2) Substring containment either direction (prefer longest label overlap)
+        val containsMatches = named.filter {
+            val l = normalizePlaceQuery(it.label)
+            l.contains(q) || q.contains(l)
+        }
+        if (containsMatches.isNotEmpty()) {
+            return containsMatches.maxByOrNull { normalizePlaceQuery(it.label).length }
+        }
+        // 3) Token overlap (handles "la casa de yeimi" -> "Casa Yeimi")
+        val qTokens = q.split(' ').filter { it.length >= 2 && it !in setOf("de", "la", "el", "en", "al", "los", "las", "to", "the") }.toSet()
+        if (qTokens.isEmpty()) return null
+        return named
+            .map { p ->
+                val pTokens = normalizePlaceQuery(p.label).split(' ').filter { it.length >= 2 }.toSet()
+                val overlap = qTokens.intersect(pTokens).size
+                p to overlap
+            }
+            .filter { it.second > 0 }
+            .maxByOrNull { it.second }
+            ?.first
+    }
+
+    /** Compact, token-scrubbed JSON snapshot of current Zeekr 7X state, Frequent Places, and OpenZeekr stores. */
     fun buildVehicleContextJson(context: Context, deps: Deps): String {
         val appCtx = context.applicationContext
         val safety = buildSafetyContext(appCtx, deps)
@@ -70,7 +164,7 @@ object VoiceToolExecutor {
         val ev = status?.additionalVehicleStatus?.electricVehicleStatus
         val climate = status?.additionalVehicleStatus?.climateStatus
         val ds = status?.additionalVehicleStatus?.drivingSafetyStatus
-        val pos = status?.basicVehicleStatus?.position
+        val maint = status?.additionalVehicleStatus?.maintenanceStatus
         val liveBt = CarBridgeStore.get(appCtx).currentLiveStatus()
         val logsState = CarLogsStore.get(appCtx).current()
         val monthly = logsState.monthlySummary()
@@ -78,30 +172,79 @@ object VoiceToolExecutor {
         val parkMemo = ParkingSpotMemoStore.get(appCtx).current()
         val sentryStore = SentryNtfyStore.get(appCtx).current()
         val valetActive = ValetModeStore.get(appCtx).current().isValetActive
+        val smartClimate = SmartClimateStore.get(appCtx).current()
+        val appCfg = deps.config.current()
         val hudCodec = WindshieldHudConfig.getRadxaCodec(appCtx)
         val hudBitrate = WindshieldHudConfig.getRadxaBitrateKbps(appCtx)
+
+        val socInt = liveBt?.takeIf { it.isFresh() }?.soc
+            ?: ev?.chargeLevel?.toDoubleOrNull()?.roundToInt()
+            ?: ev?.stateOfCharge?.toDoubleOrNull()?.roundToInt()
+        val ambientC = liveBt?.takeIf { it.isFresh() }?.outC
+            ?: climate?.exteriorTemp?.toDoubleOrNull()
+            ?: 21.0
+        val carGps = resolveCarGps(appCtx, deps)
+        val energyModel = PersonalEnergyModel.fit(logsState)
+        val realistic = socInt?.let { energyModel.predictRealisticRange(currentSocPct = it, ambientTempC = ambientC) }
+        val (places, routes) = loadPlacesAndRoutes(appCtx, deps)
+        val currentPlace = carGps?.let { FrequentPlacesEngine.findPlaceContaining(places, it.first, it.second) }
 
         val recentSentry24h = run {
             val cutoffSec = (System.currentTimeMillis() / 1000L) - 24L * 3600L
             sentryStore.events.count { it.timeSec >= cutoffSec }
         }
 
+        val tireWarnings = buildList {
+            if (maint?.tyrePreWarningDriver == true) add("FL pressure")
+            if (maint?.tyrePreWarningPassenger == true) add("FR pressure")
+            if (maint?.tyrePreWarningDriverRear == true) add("RL pressure")
+            if (maint?.tyrePreWarningPassengerRear == true) add("RR pressure")
+            if (maint?.tyreTempWarningDriver == true) add("FL temp")
+            if (maint?.tyreTempWarningPassenger == true) add("FR temp")
+            if (maint?.tyreTempWarningDriverRear == true) add("RL temp")
+            if (maint?.tyreTempWarningPassengerRear == true) add("RR temp")
+        }
+
         val obj = buildJsonObject {
             put("at_car", safety.atCar)
             put("gear", safety.normalizedGear.ifBlank { "unknown" })
             put("speed_kmh", safety.speedKmh?.toInt() ?: 0)
-            put("battery_soc_pct", ev?.chargeLevel ?: "unknown")
-            put("est_range_km", ev?.distanceToEmptyOnBatteryOnly ?: ev?.distanceToEmptyOnBattery100Soc ?: "unknown")
-            put("charging_state", ev?.chargerState ?: "unknown")
-            put("cabin_temp_c", climate?.interiorTemp ?: "unknown")
-            put("outside_temp_c", climate?.exteriorTemp ?: "unknown")
-            put("locked", ds?.centralLockingStatus == "1")
+            put("battery_soc_pct", socInt?.toString() ?: "unknown")
+            put("car_est_range_km", liveBt?.takeIf { it.isFresh() }?.rangeKm?.toString()
+                ?: ev?.distanceToEmptyOnBatteryOnly ?: ev?.distanceToEmptyOnBattery100Soc ?: "unknown")
+            if (realistic != null) {
+                put("realistic_range_city_km", realistic.cityKm)
+                put("realistic_range_mixed_km", realistic.mixedKm)
+                put("realistic_range_highway_km", realistic.highwayKm)
+                put("personal_wh_per_km", realistic.mixedWhPerKm)
+            }
+            put("plugged_in", ev?.pluggedIn == true)
+            put("charging_active", ev?.chargingActive == true)
+            ev?.chargePowerW?.let { put("charging_power_kw", String.format(Locale.US, "%.1f", it / 1000.0)) }
+            ev?.timeToFullLabel?.let { put("charging_time_to_full", it) }
+            put("charge_limit_pct", appCfg.chargeLimitPct)
+            put("cabin_temp_c", liveBt?.takeIf { it.isFresh() }?.cabinC?.let { String.format(Locale.US, "%.1f", it) }
+                ?: climate?.interiorTemp ?: "unknown")
+            put("outside_temp_c", String.format(Locale.US, "%.1f", ambientC))
+            put("ac_on", climate?.acOn == true)
+            put("smart_climate_mode", smartClimate.activeMode.name)
+            put("smart_climate_target_c", smartClimate.targetTempC)
+            put("locked", liveBt?.takeIf { it.isFresh() }?.locked ?: (ds?.centralLockingStatus == "1"))
+            put("windows_open", climate?.windowsOpen == true)
             put("trunk_open", ds?.trunkOpenStatus?.let { it.isNotBlank() && it != "0" } == true)
+            put("any_door_open", liveBt?.takeIf { it.isFresh() }?.anyDoorOpen == true)
             put("sentry_active", (liveBt?.sentry ?: 0) > 0)
             put("valet_active", valetActive)
             put("sunshade_step_1_to_26", liveBt?.shadeStep ?: -1)
             put("ar_hud_codec", hudCodec)
             put("ar_hud_bitrate_kbps", hudBitrate)
+            (liveBt?.takeIf { it.isFresh() }?.odoKm ?: maint?.odometer)?.let { put("odometer_km", it) }
+            maint?.distanceToService?.let { put("next_service_km", it) }
+            maint?.lowVoltageBattery?.let { put("battery_12v_v", String.format(Locale.US, "%.2f", it)) }
+            put("tires_ok", tireWarnings.isEmpty())
+            if (tireWarnings.isNotEmpty()) {
+                put("tire_warnings", tireWarnings.joinToString(", "))
+            }
             put("month_charge_kwh", String.format(Locale.US, "%.1f", monthly.totalChargedKwh))
             put("month_charge_cost", tariffs.formatMoney(monthly.totalChargeCost))
             put("month_trips_count", monthly.tripCount)
@@ -110,8 +253,59 @@ object VoiceToolExecutor {
             if (parkMemo.note.isNotBlank()) {
                 put("park_memo", parkMemo.note)
             }
-            if (pos != null && pos.latitude != null && pos.longitude != null) {
-                put("car_gps", String.format(Locale.US, "%.5f,%.5f", pos.latitude, pos.longitude))
+            if (currentPlace != null && currentPlace.label.isNotBlank()) {
+                put("current_saved_place", currentPlace.label)
+            }
+            if (carGps != null) {
+                put("car_gps", String.format(Locale.US, "%.5f,%.5f", carGps.first, carGps.second))
+            }
+
+            // Named Frequent Places & Trusted Areas with estimated distance & SoC from current car GPS
+            val namedPlaces = places.filter { it.label.isNotBlank() && FrequentPlacesEngine.isValidCoord(it.lat, it.lon) }.take(20)
+            if (namedPlaces.isNotEmpty()) {
+                put("saved_places", buildJsonArray {
+                    for (p in namedPlaces) {
+                        add(buildJsonObject {
+                            put("name", p.label)
+                            put("trusted", p.isTrustedArea)
+                            if (carGps != null) {
+                                val straightKm = FrequentPlacesEngine.distanceMeters(carGps.first, carGps.second, p.lat, p.lon) / 1000.0
+                                val estDriveKm = if (straightKm < 0.35) 0.0 else straightKm * ROAD_FACTOR
+                                put("est_drive_km", String.format(Locale.US, "%.1f", estDriveKm))
+                                if (socInt != null && estDriveKm > 0.2) {
+                                    val pred = energyModel.predictTrip(
+                                        TripQuery(
+                                            distKm = estDriveKm,
+                                            ambientTempC = ambientC,
+                                            batteryCapacityKwh = tariffs.batteryCapacityKwh,
+                                            currentSocPct = socInt,
+                                        ),
+                                    )
+                                    put("est_one_way_soc_pct", pred.socUsedPct.roundToInt())
+                                    pred.arrivalSocPct?.let { put("est_arrival_soc_pct", it) }
+                                    pred.roundTripArrivalSocPct?.let { put("est_round_trip_arrival_soc_pct", it) }
+                                }
+                            }
+                        })
+                    }
+                })
+            }
+
+            // Top recorded A -> B Frequent Routes with real historical km & % SoC
+            val namedRoutes = routes.filter { it.originLabel.isNotBlank() && it.destLabel.isNotBlank() }.take(12)
+            if (namedRoutes.isNotEmpty()) {
+                put("frequent_routes", buildJsonArray {
+                    for (r in namedRoutes) {
+                        add(buildJsonObject {
+                            put("from", r.originLabel)
+                            put("to", r.destLabel)
+                            put("avg_km", String.format(Locale.US, "%.1f", r.avgDistKm))
+                            put("avg_min", r.avgDurationMin)
+                            r.avgSocPct?.let { put("avg_soc_pct", String.format(Locale.US, "%.1f", it)) }
+                            put("trips", r.tripCount)
+                        })
+                    }
+                })
             }
         }
         return obj.toString()
@@ -200,6 +394,31 @@ object VoiceToolExecutor {
                 GeminiVoiceClient.ToolOutcome(call.name, allOk, results.joinToString(", ").ifBlank { "no climate change" })
             }
 
+            "control_smart_climate" -> {
+                val mode = args["mode"]?.lowercase(Locale.US)?.trim().orEmpty()
+                val tempC = args["temp_c"]?.toDoubleOrNull()?.coerceIn(16.0, 28.0)
+                if (tempC != null) {
+                    SmartClimateStore.get(appCtx).update { it.copy(targetTempC = tempC) }
+                }
+                when (mode) {
+                    "cool" -> {
+                        SmartClimateWorker.startMode(appCtx, SmartClimateStore.Mode.COOL)
+                        val t = SmartClimateStore.get(appCtx).current().targetTempC
+                        GeminiVoiceClient.ToolOutcome(call.name, true, "Smart Climate Cool Hold started (target ${t}C)")
+                    }
+                    "heat" -> {
+                        SmartClimateWorker.startMode(appCtx, SmartClimateStore.Mode.HEAT)
+                        val t = SmartClimateStore.get(appCtx).current().targetTempC
+                        GeminiVoiceClient.ToolOutcome(call.name, true, "Smart Climate Heat Hold started (target ${t}C)")
+                    }
+                    "stop", "off" -> {
+                        SmartClimateWorker.stopHold(appCtx, sendAcOff = true, reasonSummary = "Stopped by Jarvis")
+                        GeminiVoiceClient.ToolOutcome(call.name, true, "Smart Climate Hold stopped")
+                    }
+                    else -> GeminiVoiceClient.ToolOutcome(call.name, false, "unknown smart climate mode: $mode")
+                }
+            }
+
             "set_seat_comfort" -> {
                 val seat = args["seat"]?.lowercase(Locale.US).orEmpty()
                 val isPassenger = seat.contains("pass") || seat.contains("copil") || seat.contains("right")
@@ -282,6 +501,27 @@ object VoiceToolExecutor {
                 toOutcome(call.name, deps.vehicleControl.send(cmd), cmd.title)
             }
 
+            "control_charging" -> {
+                when (args["action"]?.lowercase(Locale.US)?.trim()) {
+                    "start" -> toOutcome(call.name, deps.vehicleControl.send(Command.CHARGING_ON), "charging started")
+                    "stop" -> toOutcome(call.name, deps.vehicleControl.send(Command.CHARGING_OFF), "charging stopped")
+                    "set_limit" -> {
+                        val pct = (args["limit_pct"]?.toIntOrNull() ?: 80).coerceIn(50, 100)
+                        val res = deps.vehicleControl.send(
+                            Command.SET_CHARGE_SOC,
+                            listOf(ServiceParameter("soc", (pct * 10).toString())),
+                        )
+                        if (res is CallResult.Ok) {
+                            deps.config.update { it.copy(chargeLimitPct = pct) }
+                        }
+                        toOutcome(call.name, res, "charge limit set to $pct%")
+                    }
+                    "preheat_on" -> toOutcome(call.name, deps.vehicleControl.send(Command.BATTERY_PREHEAT_ON), "battery preheat on")
+                    "preheat_off" -> toOutcome(call.name, deps.vehicleControl.send(Command.BATTERY_PREHEAT_OFF), "battery preheat off")
+                    else -> GeminiVoiceClient.ToolOutcome(call.name, false, "unknown charging action")
+                }
+            }
+
             "control_security" -> {
                 val parts = mutableListOf<String>()
                 var allOk = true
@@ -303,8 +543,70 @@ object VoiceToolExecutor {
                 GeminiVoiceClient.ToolOutcome(call.name, allOk, parts.joinToString(", ").ifBlank { "no change" })
             }
 
-            "flash_lights" -> {
-                toOutcome(call.name, deps.vehicleControl.send(Command.FLASH), "lights flashed")
+            "take_camera_snapshot" -> {
+                val ntfy = SentryNtfyStore.get(appCtx).current()
+                if (!ntfy.isConfigured) {
+                    GeminiVoiceClient.ToolOutcome(call.name, false, "Sentry bridge not configured")
+                } else {
+                    val view = SnapshotView.fromWire(args["view"])
+                    val quality = SnapshotQuality.fromWire(args["quality"])
+                    SentryNtfyWorker.enqueueManualCommand(appCtx, "snap", view, quality, armSentryFirst = false)
+                    GeminiVoiceClient.ToolOutcome(call.name, true, "Requested ${view.wire} camera snapshot (${quality.wire}); notification will arrive shortly")
+                }
+            }
+
+            "trigger_car_action" -> {
+                val action = args["action"]?.lowercase(Locale.US)?.trim().orEmpty()
+                if (action == "sentry_warn") {
+                    SentryNtfyWorker.enqueueWarnPreset(appCtx)
+                    GeminiVoiceClient.ToolOutcome(call.name, true, "Sentry voice warning triggered")
+                } else {
+                    val out = CarRemoteActions.sendCarAction(appCtx, action, action.replace('_', ' '))
+                    GeminiVoiceClient.ToolOutcome(call.name, out.ok, out.summary)
+                }
+            }
+
+            "control_cabin_extras" -> {
+                val parts = mutableListOf<String>()
+                var allOk = true
+                args["fragrance_on"]?.toBooleanStrictOrNull()?.let { on ->
+                    val res = deps.vehicleControl.send(if (on) Command.FRAGRANCE_ON else Command.FRAGRANCE_OFF)
+                    if (res is CallResult.Ok) parts += if (on) "fragrance on" else "fragrance off" else allOk = false
+                }
+                args["fridge_on"]?.toBooleanStrictOrNull()?.let { on ->
+                    val res = if (on) {
+                        val temp = args["fridge_temp_c"]?.toDoubleOrNull()?.coerceIn(-6.0, 50.0) ?: 5.0
+                        deps.vehicleControl.send(
+                            Command.FRIDGE_ON,
+                            listOf(ServiceParameter("zae.temp", String.format(Locale.US, "%.1f", temp))),
+                        )
+                    } else {
+                        deps.vehicleControl.send(Command.FRIDGE_OFF)
+                    }
+                    if (res is CallResult.Ok) parts += if (on) "fridge on" else "fridge off" else allOk = false
+                }
+                GeminiVoiceClient.ToolOutcome(call.name, allOk, parts.joinToString(", ").ifBlank { "no change" })
+            }
+
+            "signal_car", "flash_lights" -> {
+                val mode = args["mode"]?.lowercase(Locale.US)?.trim() ?: "flash"
+                val cmd = when (mode) {
+                    "honk", "horn" -> Command.HONK
+                    "flash_horn", "both" -> Command.FLASH_HORN
+                    else -> Command.FLASH
+                }
+                toOutcome(call.name, deps.vehicleControl.send(cmd), cmd.title)
+            }
+
+            "save_parking_memo" -> {
+                val note = args["note"]?.trim().orEmpty()
+                if (note.isBlank()) {
+                    GeminiVoiceClient.ToolOutcome(call.name, false, "empty parking memo")
+                } else {
+                    val gps = resolveCarGps(appCtx, deps)
+                    ParkingSpotMemoStore.get(appCtx).saveNote(note, gps?.first, gps?.second)
+                    GeminiVoiceClient.ToolOutcome(call.name, true, "Saved parking memo: $note")
+                }
             }
 
             "set_ar_hud" -> {
@@ -334,6 +636,78 @@ object VoiceToolExecutor {
                     sent,
                     if (sent) "AR-HUD updated (${parts.joinToString(", ")})" else "saved locally, car unreachable",
                 )
+            }
+
+            "check_trip_range" -> {
+                val destQuery = args["destination"]?.trim().orEmpty()
+                val (places, routes) = loadPlacesAndRoutes(appCtx, deps)
+                val matched = matchSavedPlace(destQuery, places)
+                if (matched == null) {
+                    val available = places.mapNotNull { it.label.takeIf(String::isNotBlank) }.take(8).joinToString(", ")
+                    GeminiVoiceClient.ToolOutcome(
+                        call.name,
+                        false,
+                        "Place '$destQuery' not found in saved Frequent Places or Trusted Areas. Known places: ${available.ifBlank { "none" }}",
+                    )
+                } else {
+                    val carGps = resolveCarGps(appCtx, deps)
+                    val liveBt = CarBridgeStore.get(appCtx).currentLiveStatus()
+                    val ev = deps.vehicleState.state.value?.additionalVehicleStatus?.electricVehicleStatus
+                    val climate = deps.vehicleState.state.value?.additionalVehicleStatus?.climateStatus
+                    val socInt = liveBt?.takeIf { it.isFresh() }?.soc
+                        ?: ev?.chargeLevel?.toDoubleOrNull()?.roundToInt()
+                        ?: ev?.stateOfCharge?.toDoubleOrNull()?.roundToInt()
+                    val ambientC = liveBt?.takeIf { it.isFresh() }?.outC
+                        ?: climate?.exteriorTemp?.toDoubleOrNull()
+                        ?: 21.0
+                    val logsState = CarLogsStore.get(appCtx).current()
+                    val energyModel = PersonalEnergyModel.fit(logsState)
+
+                    val originPlace = carGps?.let { FrequentPlacesEngine.findPlaceContaining(places, it.first, it.second) }
+                    val histRoute = if (originPlace != null) {
+                        routes.firstOrNull { it.originId == originPlace.id && it.destId == matched.id }
+                            ?: routes.firstOrNull { it.originId == matched.id && it.destId == originPlace.id }
+                    } else null
+
+                    val straightKm = carGps?.let {
+                        FrequentPlacesEngine.distanceMeters(it.first, it.second, matched.lat, matched.lon) / 1000.0
+                    }
+                    val distKm = histRoute?.avgDistKm ?: straightKm?.let { if (it < 0.35) 0.0 else it * ROAD_FACTOR }
+
+                    if (distKm == null) {
+                        GeminiVoiceClient.ToolOutcome(call.name, false, "Current car GPS unavailable to calculate distance to ${matched.label}")
+                    } else if (distKm < 0.35) {
+                        GeminiVoiceClient.ToolOutcome(call.name, true, "Car is already at ${matched.label} (SoC ${socInt ?: "?"}%)")
+                    } else {
+                        val pred = energyModel.predictTrip(
+                            TripQuery(
+                                distKm = distKm,
+                                durationSec = (histRoute?.avgDurationMin ?: 0) * 60L,
+                                elevGainM = histRoute?.avgElevGainM ?: 0.0,
+                                elevLossM = histRoute?.avgElevLossM ?: 0.0,
+                                ambientTempC = ambientC,
+                                batteryCapacityKwh = logsState.tariffs.batteryCapacityKwh,
+                                currentSocPct = socInt,
+                                historicalRouteKwh = histRoute?.avgKwh,
+                                historicalRouteSamples = histRoute?.tripCount ?: 0,
+                            ),
+                        )
+                        val detail = buildString {
+                            append("Destination=${matched.label}, ")
+                            append("distance=${String.format(Locale.US, "%.1f", distKm)} km ")
+                            append(if (histRoute != null) "(from ${histRoute.tripCount} recorded trips), " else "(estimated road distance), ")
+                            append("currentSoC=${socInt ?: "?"}%, ")
+                            append("oneWayUsed=${String.format(Locale.US, "%.1f", pred.socUsedPct)}% (${String.format(Locale.US, "%.1f", pred.kwhUsed)} kWh), ")
+                            pred.arrivalSocPct?.let {
+                                append("arrivalSoC=$it%, canReachOneWay=${it >= 5}, ")
+                            }
+                            pred.roundTripArrivalSocPct?.let {
+                                append("roundTripArrivalSoC=$it%, canReachRoundTrip=${it >= 5}")
+                            }
+                        }
+                        GeminiVoiceClient.ToolOutcome(call.name, true, detail)
+                    }
+                }
             }
 
             "get_vehicle_summary" -> {

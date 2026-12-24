@@ -69,6 +69,9 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- Share a Google Maps / Waze destination or geo: pin straight into the Smart Range &
@@ -330,15 +333,22 @@
             android:name=".autosunshade.AutoSunshadeInternalReceiver"
             android:exported="false" />
 
-        <!-- Jarvis Voice Assistant (Gemini 2.5 Flash): instant-listen overlay + "Hey Google, open Jarvis" alias + Quick Tile + Widget -->
+        <!-- Jarvis Voice Assistant (Gemini 3.5 Flash-Lite): instant-listen overlay + shortcut + alias + Quick Tile + Widget -->
         <activity
             android:name=".voice.VoiceTriggerActivity"
-            android:exported="false"
+            android:exported="true"
             android:excludeFromRecents="true"
+            android:launchMode="singleTop"
             android:noHistory="true"
             android:showWhenLocked="true"
+            android:turnScreenOn="true"
             android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="com.openzeekr.app.ACTION_JARVIS_VOICE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <activity-alias
             android:name=".voice.JarvisLauncherAlias"

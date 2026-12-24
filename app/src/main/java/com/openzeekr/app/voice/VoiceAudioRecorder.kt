@@ -5,19 +5,24 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * Lightweight 16 kHz mono 16-bit PCM -> WAV recorder with RMS voice-activity detection (VAD).
+ * Lightweight 16 kHz mono 16-bit PCM -> WAV recorder with adaptive noise-floor VAD.
  *
- * Designed for instant-listen Gemini 2.5 Flash native audio commands:
- *  - Waits up to [noSpeechTimeoutMs] for the user to start speaking.
+ * Designed for instant-listen Gemini Flash native audio commands in a car cabin:
+ *  - Retries mic acquisition briefly if Google Assistant is still releasing the mic.
+ *  - Calibrates ambient noise floor dynamically during the opening frames so steady cabin hum
+ *    or road noise does not block silence auto-stop.
  *  - Automatically stops [silenceStopMs] after speech ends (or at [maxDurationMs], or on [stopNow]).
  */
 class VoiceAudioRecorder {
@@ -26,8 +31,20 @@ class VoiceAudioRecorder {
         const val SAMPLE_RATE_HZ = 16_000
         private const val CHANNEL_CONFIG = AudioFormat.CHANNEL_IN_MONO
         private const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
-        private const val SPEECH_RMS_THRESHOLD = 420.0
         private const val MIN_SPEECH_MS = 220L
+        private const val CALIBRATION_MS = 250L
+        private const val MIN_START_RMS = 520.0
+        private const val MIN_KEEP_RMS = 380.0
+        private const val MIC_ACQUIRE_RETRIES = 10
+        private const val MIC_ACQUIRE_RETRY_MS = 150L
+
+        /** Computes adaptive speech-start and speech-keep thresholds from the estimated noise floor. */
+        internal fun adaptiveThresholds(noiseFloorRms: Double): Pair<Double, Double> {
+            val floor = noiseFloorRms.coerceIn(0.0, 2200.0)
+            val startThresh = max(MIN_START_RMS, floor * 2.25 + 180.0)
+            val keepThresh = max(MIN_KEEP_RMS, floor * 1.55 + 110.0)
+            return startThresh to keepThresh
+        }
 
         /** Wraps raw 16 kHz mono 16-bit little-endian PCM bytes in a standard RIFF/WAV header. */
         internal fun encodePcm16ToWav(pcmBytes: ByteArray, sampleRate: Int = SAMPLE_RATE_HZ): ByteArray {
@@ -82,15 +99,15 @@ class VoiceAudioRecorder {
     suspend fun recordUntilSilence(
         maxDurationMs: Long = 12_000L,
         noSpeechTimeoutMs: Long = 4_800L,
-        silenceStopMs: Long = 1_250L,
+        silenceStopMs: Long = 1_150L,
         onAmplitude: (Float) -> Unit = {},
     ): Result<RecordingResult> = withContext(Dispatchers.IO) {
         stopRequested.set(false)
         runCatching {
             val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE_HZ, CHANNEL_CONFIG, AUDIO_FORMAT)
                 .coerceAtLeast(3200)
-            val recorder = createRecorder(minBuf * 2)
-                ?: error("Microphone unavailable (AudioRecord failed to initialize)")
+            val recorder = createRecorderWithRetry(minBuf * 2)
+                ?: error("Microphone unavailable (busy or AudioRecord failed to initialize)")
 
             val pcmOut = ByteArrayOutputStream(SAMPLE_RATE_HZ * 2 * 4)
             val chunk = ShortArray(1600) // 100 ms per chunk at 16 kHz
@@ -100,6 +117,10 @@ class VoiceAudioRecorder {
             var speechDetected = false
             var speechAccumMs = 0L
             var lastSpeechAtMs = startedMs
+            var inSpeechBurst = false
+            var noiseFloor = 220.0
+            var calSum = 0.0
+            var calCount = 0
 
             try {
                 recorder.startRecording()
@@ -124,11 +145,24 @@ class VoiceAudioRecorder {
                     val level = (rms / 4500.0).toFloat().coerceIn(0f, 1f)
                     onAmplitude(level)
 
-                    if (rms >= SPEECH_RMS_THRESHOLD) {
-                        speechAccumMs += (read * 1000L) / SAMPLE_RATE_HZ
-                        lastSpeechAtMs = nowMs
-                        if (speechAccumMs >= MIN_SPEECH_MS) {
-                            speechDetected = true
+                    if (elapsed <= CALIBRATION_MS) {
+                        calSum += rms
+                        calCount++
+                        noiseFloor = min(calSum / calCount, 1800.0)
+                    } else {
+                        val (startThresh, keepThresh) = adaptiveThresholds(noiseFloor)
+                        val activeThresh = if (inSpeechBurst) keepThresh else startThresh
+                        if (rms >= activeThresh) {
+                            inSpeechBurst = true
+                            speechAccumMs += (read * 1000L) / SAMPLE_RATE_HZ
+                            lastSpeechAtMs = nowMs
+                            if (speechAccumMs >= MIN_SPEECH_MS) {
+                                speechDetected = true
+                            }
+                        } else {
+                            inSpeechBurst = false
+                            // Track quiet floor slowly so rising cabin/road noise still allows silence stop.
+                            noiseFloor = (noiseFloor * 0.85) + (rms * 0.15)
                         }
                     }
 
@@ -143,12 +177,26 @@ class VoiceAudioRecorder {
 
             val pcmBytes = pcmOut.toByteArray()
             val durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+            // If user manually tapped "Send Now" after recording >= 0.5 s, always honor it even if quiet.
+            val userSubmitted = stopRequested.get() && durationMs >= 500L
             RecordingResult(
                 wavBytes = encodePcm16ToWav(pcmBytes),
                 durationMs = durationMs,
-                speechDetected = speechDetected,
+                speechDetected = speechDetected || userSubmitted,
             )
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun createRecorderWithRetry(bufferSize: Int): AudioRecord? {
+        repeat(MIC_ACQUIRE_RETRIES) { attempt ->
+            val rec = createRecorder(bufferSize)
+            if (rec != null) return rec
+            if (attempt < MIC_ACQUIRE_RETRIES - 1 && !stopRequested.get()) {
+                delay(MIC_ACQUIRE_RETRY_MS)
+            }
+        }
+        return null
     }
 
     @SuppressLint("MissingPermission")
