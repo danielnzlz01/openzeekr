@@ -410,9 +410,17 @@ object InAppUpdater {
         }
         val apks = items.filter { item ->
             val lower = item.name.lowercase(Locale.US)
-            lower.endsWith(".apk") && !lower.contains("wear")
+            lower.endsWith(".apk") &&
+                !lower.contains("wear") &&
+                !lower.contains("jarvis") &&
+                !lower.contains("companion")
         }
-        val chosen = apks.firstOrNull { it.name.lowercase(Locale.US).contains("release") }
+        val chosen = apks.firstOrNull {
+            val l = it.name.lowercase(Locale.US)
+            l.startsWith("openzeekr") && l.contains("release")
+        }
+            ?: apks.firstOrNull { it.name.lowercase(Locale.US).startsWith("openzeekr") }
+            ?: apks.firstOrNull { it.name.lowercase(Locale.US).contains("release") }
             ?: apks.firstOrNull()
             ?: return null
 

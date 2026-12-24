@@ -16,6 +16,8 @@ class InAppUpdaterTest {
     fun selectApkAsset_prefersReleaseApkAndPairsSha256() {
         val raw = """
             [
+              {"name": "JarvisLauncher-dev-release.apk", "browser_download_url": "https://example.com/jarvis.apk", "size": 11000},
+              {"name": "VoiceCompanion-Jarvis-dev-release.apk", "browser_download_url": "https://example.com/voice.apk", "size": 11000},
               {"name": "OpenZeekr-v0.3.1.2-wear.apk", "browser_download_url": "https://example.com/wear.apk", "size": 1000},
               {"name": "OpenZeekr-v0.3.1.2-debug.apk", "browser_download_url": "https://example.com/debug.apk", "size": 2000},
               {"name": "OpenZeekr-v0.3.1.2-release.apk", "browser_download_url": "https://example.com/release.apk", "size": 34567890},

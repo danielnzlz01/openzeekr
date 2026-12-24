@@ -299,7 +299,7 @@ jobs:
             "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose "${OUT_APK}"
 
             JARVIS_RAW=$(find jarvis-launcher/build/outputs/apk/release -name "*.apk" | head -n 1)
-            JARVIS_OUT="dist/JarvisLauncher-v${VER_NAME}-release.apk"
+            JARVIS_OUT="dist/VoiceCompanion-Jarvis-v${VER_NAME}-release.apk"
             cp "${JARVIS_RAW}" "${JARVIS_OUT}"
             "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose "${JARVIS_OUT}"
           else
@@ -310,7 +310,7 @@ jobs:
             cp "${RAW_APK}" "${OUT_APK}"
 
             JARVIS_RAW=$(find jarvis-launcher/build/outputs/apk/debug -name "*.apk" | head -n 1)
-            JARVIS_OUT="dist/JarvisLauncher-v${VER_NAME}-debug.apk"
+            JARVIS_OUT="dist/VoiceCompanion-Jarvis-v${VER_NAME}-debug.apk"
             cp "${JARVIS_RAW}" "${JARVIS_OUT}"
           fi
 
