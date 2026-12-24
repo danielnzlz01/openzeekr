@@ -1021,4 +1021,26 @@ class CarBridgeTest {
         assertNull(res)
         assertTrue(closedByWatchdog.get())
     }
+
+    @Test
+    fun eventVideoMatch_parsesEventPosMsAndComputesSymmetricPlusMinusRanges() {
+        val parsed = CarBtBridgeClient.parseUsbEventVideoJson(
+            """{"usbMounted":true,"found":true,"source":"factory_sentry","name":"usb:DVR/APARK/2026-12-17_11_58_43/2026-12-17_11_58_43_alert_360.mp4","displayName":"2026-12-17_11_58_43_alert_360.mp4","tsSec":1797530323,"bytes":127506841,"durationSec":121,"locked":true,"eventPosMs":61000,"suggestedPosMs":61000}""",
+        )
+        assertNotNull(parsed)
+        assertTrue(parsed!!.found)
+        assertEquals("factory_sentry", parsed.source)
+        assertEquals(61_000L, parsed.eventPosMs)
+        assertEquals(61_000L, parsed.suggestedPosMs)
+
+        // ±10s, ±20s, ±30s centered on 61s inside a 121s Factory Sentry clip
+        assertEquals(51_000L to 20_000L, com.openzeekr.app.sentryntfy.computeSymmetricClipRangeMs(61f, 10, 121))
+        assertEquals(41_000L to 40_000L, com.openzeekr.app.sentryntfy.computeSymmetricClipRangeMs(61f, 20, 121))
+        assertEquals(31_000L to 60_000L, com.openzeekr.app.sentryntfy.computeSymmetricClipRangeMs(61f, 30, 121))
+
+        // Near start (5s with ±20s) clamps cleanly to [0s .. 25s] = 25s clip
+        assertEquals(0L to 25_000L, com.openzeekr.app.sentryntfy.computeSymmetricClipRangeMs(5f, 20, 121))
+        // Near end (115s with ±20s) clamps cleanly to [95s .. 121s] = 26s clip
+        assertEquals(95_000L to 26_000L, com.openzeekr.app.sentryntfy.computeSymmetricClipRangeMs(115f, 20, 121))
+    }
 }

@@ -64,9 +64,9 @@
     <!-- Phase E: Windshield AR-HUD ("Dream Setup") -->
     <string name="whud_header">Windshield AR-HUD (Waze Map)</string>
     <string name="whud_header_sub">Streams clean Waze Always-Dark live map over 5 GHz AA Wi-Fi to Zeekr Shortcut on Display 3.</string>
-    <string name="whud_header_sub_bt_mirror">Controls Zeekr Shortcut\'s Experimental HUD Screen Mirror live via Bluetooth (with automatic ntfy fallback). Drag the capture box directly on the car screen in Zeekr Shortcut.</string>
+    <string name="whud_header_sub_bt_mirror">Controls Zeekr Shortcut\'s Radxa Waze AR-HUD Minimap &amp; HUD Screen Mirror live via Bluetooth (with automatic ntfy fallback).</string>
     <string name="whud_status_off">Off</string>
-    <string name="whud_status_bt_mirror">Mirror</string>
+    <string name="whud_status_bt_mirror">BT HUD</string>
     <string name="whud_status_no_token">Pair ntfy</string>
     <string name="whud_status_waiting_aa">Waiting AA</string>
     <string name="whud_status_connecting">Connecting…</string>
@@ -102,11 +102,11 @@
     <string name="whud_pos_y_label">Vertical position (Y)</string>
     <string name="whud_width_label">Projection width (1:1 panoramic)</string>
     <string name="whud_height_label">Projection height</string>
-    <string name="whud_mirror_size_label">HUD display size (no crop)</string>
-    <string name="whud_mirror_geom_summary_fmt">X %1$d%% · Y %2$s · Size %3$d%%</string>
     <string name="whud_zoom_label">Map zoom</string>
     <string name="whud_widescreen_title">Widescreen 3.0:1 panoramic stream (1280×424)</string>
     <string name="whud_widescreen_sub">Matches Display 3 (1440×480) edge-to-edge at 100% zoom with native DPI preserved (applies on next AA connect).</string>
+    <string name="whud_profile_bt_hud">BT HUD (Radxa)</string>
+    <string name="whud_profile_mirror_hud">Mirror HUD</string>
     <string name="whud_preset_full_hud">Visible HUD (1:1)</string>
     <string name="whud_preset_top_strip">Compact Top (1:1)</string>
     <string name="whud_crop_focus_label">Vertical map pan (car arrow)</string>

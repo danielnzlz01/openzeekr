@@ -616,7 +616,9 @@ fun TripLogSection(
                                     )
                                 }
                             }
+                            val guestTag = if (t.isGuestDrive) stringResource(R.string.car_logs_guest_pill) else null
                             val line1 = buildList {
+                                guestTag?.let { add(it) }
                                 add(fmtDate.format(Date(t.startSec * 1000L)))
                                 if (t.durationMin > 0) add("${t.durationMin} min")
                                 if (t.startSoc in 0..100 && t.endSoc in 0..100) add("${t.startSoc}% → ${t.endSoc}%")

@@ -78,20 +78,61 @@ fun WindshieldHudSection(
     val prefs = remember(ctx) { ctx.getSharedPreferences(WindshieldHudConfig.PREFS, Context.MODE_PRIVATE) }
 
     var enabled by remember { mutableStateOf(WindshieldHudConfig.isEnabled(ctx)) }
-    var posXPct by remember { mutableIntStateOf(WindshieldHudConfig.getPosXPct(ctx)) }
-    var posYPct by remember { mutableIntStateOf(WindshieldHudConfig.getPosYPct(ctx)) }
-    var widthPct by remember { mutableIntStateOf(WindshieldHudConfig.getWidthPct(ctx)) }
-    var heightPct by remember { mutableIntStateOf(WindshieldHudConfig.getHeightPct(ctx)) }
-    var mapZoomPct by remember { mutableIntStateOf(WindshieldHudConfig.getMapZoomPct(ctx)) }
+    var activeProfile by remember { mutableStateOf(WindshieldHudConfig.getActiveProfile(ctx)) }
+    val initProfile = remember(ctx, activeProfile) { WindshieldHudConfig.loadProfile(ctx, activeProfile) }
+    var posXPct by remember { mutableIntStateOf(initProfile.posXPct) }
+    var posYPct by remember { mutableIntStateOf(initProfile.posYPct) }
+    var widthPct by remember { mutableIntStateOf(initProfile.widthPct) }
+    var heightPct by remember { mutableIntStateOf(initProfile.heightPct) }
+    var mapZoomPct by remember { mutableIntStateOf(initProfile.mapZoomPct) }
     var widescreenCluster by remember { mutableStateOf(WindshieldHudConfig.isWidescreenClusterEnabled(ctx)) }
-    var cropFocusYPct by remember { mutableIntStateOf(WindshieldHudConfig.getCropFocusYPct(ctx)) }
-    var mainPanXPct by remember { mutableIntStateOf(WindshieldHudConfig.getMainPanXPct(ctx)) }
-    var opacityPct by remember { mutableIntStateOf(WindshieldHudConfig.getOpacityPct(ctx)) }
-    var nightPct by remember { mutableIntStateOf(WindshieldHudConfig.getNightBrightnessPct(ctx)) }
-    var blackCrush by remember { mutableIntStateOf(WindshieldHudConfig.getBlackCrush(ctx)) }
-    var brightnessBoostDayPct by remember { mutableIntStateOf(WindshieldHudConfig.getBrightnessBoostDayPct(ctx)) }
-    var brightnessBoostNightPct by remember { mutableIntStateOf(WindshieldHudConfig.getBrightnessBoostNightPct(ctx)) }
-    var edgeFadePct by remember { mutableIntStateOf(WindshieldHudConfig.getEdgeFadePct(ctx)) }
+    var cropFocusYPct by remember { mutableIntStateOf(initProfile.cropFocusYPct) }
+    var mainPanXPct by remember { mutableIntStateOf(initProfile.mainPanXPct) }
+    var opacityPct by remember { mutableIntStateOf(initProfile.opacityPct) }
+    var nightPct by remember { mutableIntStateOf(initProfile.nightBrightnessPct) }
+    var blackCrush by remember { mutableIntStateOf(initProfile.blackCrush) }
+    var brightnessBoostDayPct by remember { mutableIntStateOf(initProfile.brightnessBoostDayPct) }
+    var brightnessBoostNightPct by remember { mutableIntStateOf(initProfile.brightnessBoostNightPct) }
+    var edgeFadePct by remember { mutableIntStateOf(initProfile.edgeFadePct) }
+
+    fun loadProfileIntoState(profile: String) {
+        val norm = WindshieldHudConfig.normalizeProfile(profile)
+        activeProfile = norm
+        WindshieldHudConfig.setActiveProfile(ctx, norm)
+        val v = WindshieldHudConfig.loadProfile(ctx, norm)
+        posXPct = v.posXPct
+        posYPct = v.posYPct
+        widthPct = v.widthPct
+        heightPct = v.heightPct
+        mapZoomPct = v.mapZoomPct
+        cropFocusYPct = v.cropFocusYPct
+        mainPanXPct = v.mainPanXPct
+        opacityPct = v.opacityPct
+        nightPct = v.nightBrightnessPct
+        blackCrush = v.blackCrush
+        brightnessBoostDayPct = v.brightnessBoostDayPct
+        brightnessBoostNightPct = v.brightnessBoostNightPct
+        edgeFadePct = v.edgeFadePct
+    }
+
+    fun persistCurrentSlidersToActiveProfile() {
+        val snap = WindshieldHudConfig.ProfileValues(
+            posXPct,
+            posYPct,
+            widthPct,
+            heightPct,
+            mapZoomPct,
+            cropFocusYPct,
+            mainPanXPct,
+            opacityPct,
+            nightPct,
+            blackCrush,
+            brightnessBoostDayPct,
+            brightnessBoostNightPct,
+            edgeFadePct,
+        )
+        WindshieldHudConfig.saveProfile(ctx, activeProfile, snap)
+    }
 
     var hasToken by remember { mutableStateOf(AaHacksBridge.syncWindshieldAuthToken(ctx)) }
     var statusCode by remember { mutableStateOf(WindshieldHudStreamer.getStatusCode()) }
@@ -120,7 +161,7 @@ fun WindshieldHudSection(
             syncState = HudRemoteSyncState.FAILED
             return
         }
-        val cfgJson = overrideConfigJson ?: WindshieldHudConfig.toConfigJson(ctx)
+        val cfgJson = overrideConfigJson ?: WindshieldHudConfig.toConfigJsonForProfile(ctx, activeProfile)
         btPushJob[0]?.cancel()
         btPushJob[0] = scope.launch(Dispatchers.IO) {
             if (!immediate) delay(160L)
@@ -144,6 +185,7 @@ fun WindshieldHudSection(
 
     fun applyAndPushImmediate(edit: android.content.SharedPreferences.Editor.() -> Unit) {
         prefs.edit().apply(edit).apply()
+        persistCurrentSlidersToActiveProfile()
         lastPushAtMs[0] = android.os.SystemClock.elapsedRealtime()
         WindshieldHudStreamer.pushLiveConfig(ctx)
         pushHudConfigToCarIfIdle()
@@ -154,6 +196,7 @@ fun WindshieldHudSection(
         if (now - lastPushAtMs[0] >= 100L) {
             lastPushAtMs[0] = now
             prefs.edit().apply(edit).apply()
+            persistCurrentSlidersToActiveProfile()
             WindshieldHudStreamer.pushLiveConfig(ctx)
         }
     }
@@ -206,24 +249,34 @@ fun WindshieldHudSection(
 
             if (Brand.isStudio && aaEnhancementEnabled) StudioDivider()
 
-            val posYStr = "${if (posYPct > 0) "+" else ""}$posYPct%"
-            val geomSummary = if (aaEnhancementEnabled) {
-                stringResource(
-                    R.string.whud_geom_drawer_summary_fmt,
-                    posXPct,
-                    posYStr,
-                    widthPct,
-                    heightPct,
-                    mapZoomPct,
+            // Independent auto-loading car preset profile selector (BT HUD vs Mirror HUD)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                WhudPresetChip(
+                    label = stringResource(R.string.whud_profile_bt_hud),
+                    selected = activeProfile == WindshieldHudConfig.PROFILE_BT_HUD,
+                    modifier = Modifier.weight(1f),
+                    onClick = { loadProfileIntoState(WindshieldHudConfig.PROFILE_BT_HUD) },
                 )
-            } else {
-                stringResource(
-                    R.string.whud_mirror_geom_summary_fmt,
-                    posXPct,
-                    posYStr,
-                    heightPct,
+                WhudPresetChip(
+                    label = stringResource(R.string.whud_profile_mirror_hud),
+                    selected = activeProfile == WindshieldHudConfig.PROFILE_MIRROR_HUD,
+                    modifier = Modifier.weight(1f),
+                    onClick = { loadProfileIntoState(WindshieldHudConfig.PROFILE_MIRROR_HUD) },
                 )
             }
+
+            val posYStr = "${if (posYPct > 0) "+" else ""}$posYPct%"
+            val geomSummary = stringResource(
+                R.string.whud_geom_drawer_summary_fmt,
+                posXPct,
+                posYStr,
+                widthPct,
+                heightPct,
+                mapZoomPct,
+            )
             com.openzeekr.app.ui.PersistentCollapsibleDrawer(
                 storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_AA_WHUD_GEOM,
                 title = stringResource(R.string.whud_geom_drawer_title),
@@ -240,64 +293,64 @@ fun WindshieldHudSection(
                             prefs.edit().putBoolean(WindshieldHudConfig.KEY_WIDESCREEN_CLUSTER, on).apply()
                         },
                     )
-
-                    // Quick 1-tap Display 3 visible-glass 1:1 geometry presets (AA mode only)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        val visibleActive = posXPct == 50 && posYPct == 0 && widthPct == 100 &&
-                            heightPct == 100 && mapZoomPct == 100 && cropFocusYPct == 72
-                        val compactActive = posXPct == 50 && posYPct == -30 && widthPct == 100 &&
-                            heightPct == 70 && mapZoomPct == 100 && cropFocusYPct == 72
-                        WhudPresetChip(
-                            label = stringResource(R.string.whud_preset_full_hud),
-                            selected = visibleActive,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                posXPct = 50
-                                posYPct = 0
-                                widthPct = 100
-                                heightPct = 100
-                                mapZoomPct = 100
-                                cropFocusYPct = 72
-                                applyAndPushImmediate {
-                                    putInt(WindshieldHudConfig.KEY_POS_X_PCT, 50)
-                                    putInt(WindshieldHudConfig.KEY_POS_Y_PCT, 0)
-                                    putBoolean(WindshieldHudConfig.KEY_POS_Y_SIGNED_V2, true)
-                                    putInt(WindshieldHudConfig.KEY_WIDTH_PCT, 100)
-                                    putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, 100)
-                                    putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, 100)
-                                    putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, 72)
-                                }
-                            },
-                        )
-                        WhudPresetChip(
-                            label = stringResource(R.string.whud_preset_top_strip),
-                            selected = compactActive,
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                posXPct = 50
-                                posYPct = -30
-                                widthPct = 100
-                                heightPct = 70
-                                mapZoomPct = 100
-                                cropFocusYPct = 72
-                                applyAndPushImmediate {
-                                    putInt(WindshieldHudConfig.KEY_POS_X_PCT, 50)
-                                    putInt(WindshieldHudConfig.KEY_POS_Y_PCT, -30)
-                                    putBoolean(WindshieldHudConfig.KEY_POS_Y_SIGNED_V2, true)
-                                    putInt(WindshieldHudConfig.KEY_WIDTH_PCT, 100)
-                                    putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, 70)
-                                    putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, 100)
-                                    putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, 72)
-                                }
-                            },
-                        )
-                    }
                 }
 
-                // Position (X/Y) & non-cropping HUD display size (works identically in Mirror & AA modes)
+                // Quick 1-tap Display 3 visible-glass 1:1 geometry presets (applies to active HUD profile)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val visibleActive = posXPct == 50 && posYPct == 0 && widthPct == 100 &&
+                        heightPct == 100 && mapZoomPct == 100 && cropFocusYPct == 72
+                    val compactActive = posXPct == 50 && posYPct == -30 && widthPct == 100 &&
+                        heightPct == 70 && mapZoomPct == 100 && cropFocusYPct == 72
+                    WhudPresetChip(
+                        label = stringResource(R.string.whud_preset_full_hud),
+                        selected = visibleActive,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            posXPct = 50
+                            posYPct = 0
+                            widthPct = 100
+                            heightPct = 100
+                            mapZoomPct = 100
+                            cropFocusYPct = 72
+                            applyAndPushImmediate {
+                                putInt(WindshieldHudConfig.KEY_POS_X_PCT, 50)
+                                putInt(WindshieldHudConfig.KEY_POS_Y_PCT, 0)
+                                putBoolean(WindshieldHudConfig.KEY_POS_Y_SIGNED_V2, true)
+                                putInt(WindshieldHudConfig.KEY_WIDTH_PCT, 100)
+                                putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, 100)
+                                putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, 100)
+                                putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, 72)
+                            }
+                        },
+                    )
+                    WhudPresetChip(
+                        label = stringResource(R.string.whud_preset_top_strip),
+                        selected = compactActive,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            posXPct = 50
+                            posYPct = -30
+                            widthPct = 100
+                            heightPct = 70
+                            mapZoomPct = 100
+                            cropFocusYPct = 72
+                            applyAndPushImmediate {
+                                putInt(WindshieldHudConfig.KEY_POS_X_PCT, 50)
+                                putInt(WindshieldHudConfig.KEY_POS_Y_PCT, -30)
+                                putBoolean(WindshieldHudConfig.KEY_POS_Y_SIGNED_V2, true)
+                                putInt(WindshieldHudConfig.KEY_WIDTH_PCT, 100)
+                                putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, 70)
+                                putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, 100)
+                                putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, 72)
+                            }
+                        },
+                    )
+                }
+
+                // Position (X/Y), HUD size, zoom & vertical focus (works over BT for Radxa HUD, Mirror & AA)
                 WhudSliderRow(
                     label = stringResource(R.string.whud_pos_x_label),
                     value = posXPct,
@@ -334,27 +387,23 @@ fun WindshieldHudSection(
                         }
                     },
                 )
-                if (aaEnhancementEnabled) {
-                    WhudSliderRow(
-                        label = stringResource(R.string.whud_width_label),
-                        value = widthPct,
-                        range = 20..100,
-                        valueText = "$widthPct%",
-                        onValueChange = { v ->
-                            if (v != widthPct) {
-                                widthPct = v
-                                applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_WIDTH_PCT, v) }
-                            }
-                        },
-                        onValueChangeFinished = {
-                            applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_WIDTH_PCT, widthPct) }
-                        },
-                    )
-                }
                 WhudSliderRow(
-                    label = stringResource(
-                        if (aaEnhancementEnabled) R.string.whud_height_label else R.string.whud_mirror_size_label,
-                    ),
+                    label = stringResource(R.string.whud_width_label),
+                    value = widthPct,
+                    range = 20..100,
+                    valueText = "$widthPct%",
+                    onValueChange = { v ->
+                        if (v != widthPct) {
+                            widthPct = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_WIDTH_PCT, v) }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_WIDTH_PCT, widthPct) }
+                    },
+                )
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_height_label),
                     value = heightPct,
                     range = 30..100,
                     valueText = "$heightPct%",
@@ -368,37 +417,37 @@ fun WindshieldHudSection(
                         applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_HEIGHT_PCT, heightPct) }
                     },
                 )
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_zoom_label),
+                    value = mapZoomPct,
+                    range = 60..220,
+                    valueText = "$mapZoomPct%",
+                    onValueChange = { v ->
+                        if (v != mapZoomPct) {
+                            mapZoomPct = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, v) }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, mapZoomPct) }
+                    },
+                )
+                WhudSliderRow(
+                    label = stringResource(R.string.whud_crop_focus_label),
+                    value = cropFocusYPct,
+                    range = 0..100,
+                    valueText = "$cropFocusYPct%",
+                    onValueChange = { v ->
+                        if (v != cropFocusYPct) {
+                            cropFocusYPct = v
+                            applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, v) }
+                        }
+                    },
+                    onValueChangeFinished = {
+                        applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, cropFocusYPct) }
+                    },
+                )
                 if (aaEnhancementEnabled) {
-                    WhudSliderRow(
-                        label = stringResource(R.string.whud_zoom_label),
-                        value = mapZoomPct,
-                        range = 60..220,
-                        valueText = "$mapZoomPct%",
-                        onValueChange = { v ->
-                            if (v != mapZoomPct) {
-                                mapZoomPct = v
-                                applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, v) }
-                            }
-                        },
-                        onValueChangeFinished = {
-                            applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_MAP_ZOOM_PCT, mapZoomPct) }
-                        },
-                    )
-                    WhudSliderRow(
-                        label = stringResource(R.string.whud_crop_focus_label),
-                        value = cropFocusYPct,
-                        range = 0..100,
-                        valueText = "$cropFocusYPct%",
-                        onValueChange = { v ->
-                            if (v != cropFocusYPct) {
-                                cropFocusYPct = v
-                                applyAndPushThrottled { putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, v) }
-                            }
-                        },
-                        onValueChangeFinished = {
-                            applyAndPushImmediate { putInt(WindshieldHudConfig.KEY_CROP_FOCUS_Y_PCT, cropFocusYPct) }
-                        },
-                    )
                     WhudSliderRow(
                         label = stringResource(R.string.whud_main_pan_x_label),
                         value = mainPanXPct,
@@ -523,7 +572,7 @@ fun WindshieldHudSection(
                     },
                 )
 
-                // Reset layout/visual sliders to tuned Zeekr 7X defaults
+                // Reset layout/visual sliders to tuned Zeekr 7X preset for the active profile
                 val resetShape = RoundedCornerShape(10.dp)
                 Box(
                     modifier = Modifier
@@ -532,20 +581,8 @@ fun WindshieldHudSection(
                         .background(Brand.surface2)
                         .border(0.7.dp, Brand.cardBorder, resetShape)
                         .clickable {
-                            WindshieldHudConfig.resetLayoutDefaults(ctx)
-                            posXPct = WindshieldHudConfig.getPosXPct(ctx)
-                            posYPct = WindshieldHudConfig.getPosYPct(ctx)
-                            widthPct = WindshieldHudConfig.getWidthPct(ctx)
-                            heightPct = WindshieldHudConfig.getHeightPct(ctx)
-                            mapZoomPct = WindshieldHudConfig.getMapZoomPct(ctx)
-                            cropFocusYPct = WindshieldHudConfig.getCropFocusYPct(ctx)
-                            mainPanXPct = WindshieldHudConfig.getMainPanXPct(ctx)
-                            opacityPct = WindshieldHudConfig.getOpacityPct(ctx)
-                            nightPct = WindshieldHudConfig.getNightBrightnessPct(ctx)
-                            blackCrush = WindshieldHudConfig.getBlackCrush(ctx)
-                            brightnessBoostDayPct = WindshieldHudConfig.getBrightnessBoostDayPct(ctx)
-                            brightnessBoostNightPct = WindshieldHudConfig.getBrightnessBoostNightPct(ctx)
-                            edgeFadePct = WindshieldHudConfig.getEdgeFadePct(ctx)
+                            WindshieldHudConfig.resetProfileDefaults(ctx, activeProfile)
+                            loadProfileIntoState(activeProfile)
                             WindshieldHudStreamer.pushLiveConfig(ctx)
                             pushHudConfigToCarIfIdle()
                         }
@@ -601,60 +638,189 @@ fun WindshieldHudSection(
                             maxLines = 1,
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(actionShape)
-                                .background(Brand.surface2)
-                                .border(0.7.dp, Brand.cardBorder, actionShape)
-                                .clickable {
-                                    val savedCanvasJson = CarBtBridgeClient.withSavedMirrorCanvas(
-                                        WindshieldHudConfig.toConfigJson(ctx),
-                                    )
-                                    pushHudConfigToCarIfIdle(
-                                        overrideConfigJson = savedCanvasJson,
-                                        immediate = true,
-                                    )
-                                }
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.Center,
+                    if (activeProfile == WindshieldHudConfig.PROFILE_MIRROR_HUD) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(actionShape)
+                                    .background(Brand.surface2)
+                                    .border(0.7.dp, Brand.cardBorder, actionShape)
+                                    .clickable {
+                                        val savedCanvasJson = CarBtBridgeClient.withSavedMirrorCanvas(
+                                            WindshieldHudConfig.toConfigJsonForProfile(
+                                                ctx,
+                                                WindshieldHudConfig.PROFILE_MIRROR_HUD,
+                                            ),
+                                        )
+                                        pushHudConfigToCarIfIdle(
+                                            overrideConfigJson = savedCanvasJson,
+                                            immediate = true,
+                                        )
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.whud_saved_canvas_btn),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Brand.text,
+                                    maxLines = 1,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(actionShape)
+                                    .background(Brand.surface2)
+                                    .border(0.7.dp, Brand.cardBorder, actionShape)
+                                    .clickable {
+                                        val fullCanvasJson = CarBtBridgeClient.withFullScreenMirrorCanvas(
+                                            WindshieldHudConfig.toConfigJsonForProfile(
+                                                ctx,
+                                                WindshieldHudConfig.PROFILE_MIRROR_HUD,
+                                            ),
+                                        )
+                                        pushHudConfigToCarIfIdle(
+                                            overrideConfigJson = fullCanvasJson,
+                                            immediate = true,
+                                        )
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.whud_reset_canvas_btn),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Brand.text,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (aaEnhancementEnabled) {
+                var radxaDiag by remember { mutableStateOf(WindshieldHudStreamer.getDiagnostics()) }
+                var testingHudLink by remember { mutableStateOf(false) }
+                var probeStatus by remember { mutableStateOf<String?>(null) }
+                var probeOk by remember { mutableStateOf<Boolean?>(null) }
+
+                LaunchedEffect(enabled, aaEnhancementEnabled) {
+                    while (true) {
+                        radxaDiag = WindshieldHudStreamer.getDiagnostics()
+                        delay(2000L)
+                    }
+                }
+
+                val targetText = if (radxaDiag.targetHost.isNotBlank()) {
+                    "${radxaDiag.targetHost}:${radxaDiag.port}"
+                } else {
+                    stringResource(R.string.whud_radxa_no_host)
+                }
+                val diagSummary = if (radxaDiag.statusCode == WindshieldHudStreamer.STATUS_STREAMING) {
+                    "${radxaDiag.liveFps} fps · ${radxaDiag.liveBitrateKbps} kbps"
+                } else {
+                    targetText
+                }
+
+                com.openzeekr.app.ui.PersistentCollapsibleDrawer(
+                    storageKey = com.openzeekr.app.ui.UiCollapseStore.KEY_AA_WHUD_RADXA,
+                    title = stringResource(R.string.whud_radxa_drawer_title),
+                    summary = diagSummary,
+                    defaultExpanded = false,
+                    summaryColor = if (radxaDiag.statusCode == WindshieldHudStreamer.STATUS_STREAMING) Brand.good else Brand.muted,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = stringResource(
+                                R.string.whud_radxa_target_fmt,
+                                targetText,
+                                if (hasToken) stringResource(R.string.whud_radxa_token_ok)
+                                else stringResource(R.string.whud_radxa_token_missing),
+                            ),
+                            fontSize = 11.5.sp,
+                            color = Brand.text,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.whud_radxa_stream_stats_fmt,
+                                radxaDiag.statusSource.ifBlank { "—" },
+                                radxaDiag.liveFps,
+                                radxaDiag.liveBitrateKbps,
+                                radxaDiag.droppedFrames,
+                            ),
+                            fontSize = 11.5.sp,
+                            color = Brand.muted,
+                        )
+                        if (radxaDiag.lastCarStatus.isNotBlank()) {
                             Text(
-                                text = stringResource(R.string.whud_saved_canvas_btn),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Brand.text,
-                                maxLines = 1,
+                                text = stringResource(R.string.whud_radxa_car_status_fmt, radxaDiag.lastCarStatus),
+                                fontSize = 11.sp,
+                                color = Brand.muted,
                             )
                         }
+                        if (!probeStatus.isNullOrBlank()) {
+                            Text(
+                                text = probeStatus!!,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (probeOk == true) Brand.good else Brand.energy,
+                            )
+                        }
+                        val testShape = RoundedCornerShape(10.dp)
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .clip(actionShape)
-                                .background(Brand.surface2)
-                                .border(0.7.dp, Brand.cardBorder, actionShape)
-                                .clickable {
-                                    val fullCanvasJson = CarBtBridgeClient.withFullScreenMirrorCanvas(
-                                        WindshieldHudConfig.toConfigJson(ctx),
-                                    )
-                                    pushHudConfigToCarIfIdle(
-                                        overrideConfigJson = fullCanvasJson,
-                                        immediate = true,
-                                    )
+                                .fillMaxWidth()
+                                .clip(testShape)
+                                .background(Brand.tint(Brand.accent))
+                                .border(1.dp, Brand.accent, testShape)
+                                .clickable(enabled = !testingHudLink) {
+                                    testingHudLink = true
+                                    probeStatus = null
+                                    probeOk = null
+                                    scope.launch(Dispatchers.IO) {
+                                        AaHacksBridge.syncWindshieldAuthToken(ctx)
+                                        val token = WindshieldHudConfig.getAuthToken(ctx)
+                                        val res = WindshieldHudStreamer.probeHudLink(ctx, token)
+                                        val msg = if (res.ok) {
+                                            ctx.getString(
+                                                R.string.whud_radxa_probe_ok_fmt,
+                                                res.host,
+                                                res.rttMs,
+                                                res.carReply,
+                                            )
+                                        } else {
+                                            ctx.getString(
+                                                R.string.whud_radxa_probe_fail_fmt,
+                                                res.error.ifBlank { "unreachable" },
+                                            )
+                                        }
+                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                            testingHudLink = false
+                                            probeOk = res.ok
+                                            probeStatus = msg
+                                            radxaDiag = WindshieldHudStreamer.getDiagnostics()
+                                        }
+                                    }
                                 }
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                                .padding(vertical = 9.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = stringResource(R.string.whud_reset_canvas_btn),
-                                fontSize = 11.5.sp,
+                                text = stringResource(
+                                    if (testingHudLink) R.string.whud_radxa_testing_btn
+                                    else R.string.whud_radxa_test_btn,
+                                ),
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Brand.text,
-                                maxLines = 1,
+                                color = Brand.accent,
                             )
                         }
                     }

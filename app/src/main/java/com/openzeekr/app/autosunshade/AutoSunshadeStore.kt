@@ -292,6 +292,7 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
         const val DEFAULT_CLOUDY_MAX_CABIN_C = 30
         const val BT_CONNECT_DEBOUNCE_MS = 180_000L // 3 minutes (reset on disconnect)
         const val MID_DRIVE_COOLDOWN_MS = 20 * 60_000L // 20 minutes between automatic mid-drive reversals
+        const val MOVING_EXIT_SPEED_KMH = 15 // speed threshold indicating active departure from a covered zone
         const val MIN_SOC_PERCENT = 15
 
         private const val PREFS_NAME = "openzeekr_auto_sunshade.prefs"
@@ -449,9 +450,59 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
         }
 
         /**
-         * Pure two-way evaluation for the 10-minute daytime [TriggerSource.DRIVING_CLOUDY_WATCH]:
-         *  - Opens mid-drive if overcast/fog/rain arrives and cabin isn't hot.
-         *  - Closes mid-drive if sun clearly breaks back out (hysteresis buffer + 20-min cooldown).
+         * Pure provenance check: true only when the sunshade is known to be open from an automated
+         * daytime or overnight source that should close once sun breaks out:
+         *  - Opened earlier today for clouds (`openedForCloudsPeriodKey == currentPeriodKey`), OR
+         *  - Opened offline today by the car's ECARX rain/wiper sensor (`rainOpenedToday`), OR
+         *  - Overnight auto-open that missed sunrise (e.g. parked sunrise skipped inside a covered
+         *    home garage, or `managedInCarByShortcut` night trip not yet closed today) while the
+         *    live shade still reads open (`liveShadeOpen`).
+         *
+         * Returns `false` if the driver manually opened the sunshade, so mid-drive watch never
+         * fights the driver's manual choice (even across stops/trips).
+         */
+        internal fun isAutomatedOpenEligibleForMidDriveSunClose(
+            cfg: AutoSunshadeConfig,
+            currentPeriodKey: String,
+            rainOpenedToday: Boolean,
+            liveShadeOpen: Boolean,
+        ): Boolean {
+            if (cfg.openedForCloudsPeriodKey == currentPeriodKey) return true
+            if (rainOpenedToday) return true
+            val endingNightKey = endingNightOpenPeriodKey(currentPeriodKey)
+            val openedByNightTrip = endingNightKey != null && cfg.nightTripOpenedKey == endingNightKey
+            val missedSunrise = currentPeriodKey != cfg.lastCompletedPeriodKey
+            val skippedCoveredSunrise = cfg.parkedSkippedSunriseKey == currentPeriodKey
+            return liveShadeOpen && (skippedCoveredSunrise || (missedSunrise && openedByNightTrip))
+        }
+
+        /**
+         * Pure covered-zone guard for [TriggerSource.DRIVING_CLOUDY_WATCH] `CloseForSun`:
+         *  - Outside covered zones (or when `skipTrustedAreas` is off): never defers (so stopping
+         *    in `P` on a sunny street to open the trunk still closes normally!).
+         *  - Inside a `covered = true` zone: defers while stationary or crawling (`< 15 km/h`),
+         *    and allows closing immediately once actively driving out (`speed >= 15 km/h` OR right
+         *    after the car's sustained `drive_departed` BT push event unless shifted back to `P`).
+         */
+        internal fun shouldDeferMidDriveCloseInCoveredZone(
+            skipTrustedAreas: Boolean,
+            insideCoveredZone: Boolean,
+            liveSpeedKmh: Int?,
+            liveGear: String?,
+            triggeredByDeparture: Boolean = false,
+            movingSpeedKmh: Int = MOVING_EXIT_SPEED_KMH,
+        ): Boolean {
+            if (!skipTrustedAreas || !insideCoveredZone) return false
+            if (triggeredByDeparture && !liveGear.equals("P", ignoreCase = true)) return false
+            return (liveSpeedKmh ?: 0) < movingSpeedKmh
+        }
+
+        /**
+         * Pure two-way evaluation for the daytime [TriggerSource.DRIVING_CLOUDY_WATCH]:
+         *  - Opens mid-drive (or syncs cloudy state when already open from last night) if
+         *    overcast/fog/rain arrives and cabin isn't hot.
+         *  - Closes mid-drive if sun clearly breaks back out AND the shade's open state came from
+         *    automated provenance (hysteresis buffer + 20-min cooldown).
          *  - Stops automatically for the rest of the drive if [manualOverride] is active.
          */
         internal fun resolveMidDriveWeatherCheck(
@@ -462,7 +513,8 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
             nowMs: Long,
             lastMidDriveActMs: Long,
             manualOverride: Boolean,
-            shadeCurrentlyOpenHint: Boolean = false,
+            rainOpenedToday: Boolean = false,
+            liveShadeOpen: Boolean = false,
             cooldownMs: Long = MID_DRIVE_COOLDOWN_MS,
         ): MidDriveWeatherDecision {
             if (!cfg.enabled || !cfg.cloudyDayOpenEnabled || manualOverride || sky == null) {
@@ -472,25 +524,24 @@ class AutoSunshadeStore private constructor(private val prefs: SharedPreferences
                 return MidDriveWeatherDecision.NoChange
             }
 
-            val isOpenForClouds = cfg.openedForCloudsPeriodKey == currentPeriodKey || shadeCurrentlyOpenHint
-            if (!isOpenForClouds) {
-                if (cfg.cloudySkipHotCabin && interiorTempC != null && !interiorTempC.isNaN() &&
+            val alreadyOpenForClouds = cfg.openedForCloudsPeriodKey == currentPeriodKey
+            if (!alreadyOpenForClouds && CloudySkyClient.isSkyCloudyForOpen(sky, cfg.cloudyMinCoverPct)) {
+                val cabinHot = cfg.cloudySkipHotCabin && interiorTempC != null && !interiorTempC.isNaN() &&
                     interiorTempC >= cfg.cloudyMaxCabinTempC.toDouble()
-                ) {
-                    return MidDriveWeatherDecision.NoChange
-                }
-                return if (CloudySkyClient.isSkyCloudyForOpen(sky, cfg.cloudyMinCoverPct)) {
-                    MidDriveWeatherDecision.OpenForClouds(sky)
-                } else {
-                    MidDriveWeatherDecision.NoChange
-                }
+                return if (cabinHot) MidDriveWeatherDecision.NoChange else MidDriveWeatherDecision.OpenForClouds(sky)
             }
 
-            return if (CloudySkyClient.isSkySunnyForMidDriveClose(sky, cfg.cloudyMinCoverPct)) {
-                MidDriveWeatherDecision.CloseForSun(sky)
-            } else {
-                MidDriveWeatherDecision.NoChange
+            val eligibleForSunClose = isAutomatedOpenEligibleForMidDriveSunClose(
+                cfg = cfg,
+                currentPeriodKey = currentPeriodKey,
+                rainOpenedToday = rainOpenedToday,
+                liveShadeOpen = liveShadeOpen,
+            )
+            if (eligibleForSunClose && CloudySkyClient.isSkySunnyForMidDriveClose(sky, cfg.cloudyMinCoverPct)) {
+                return MidDriveWeatherDecision.CloseForSun(sky)
             }
+
+            return MidDriveWeatherDecision.NoChange
         }
     }
 }

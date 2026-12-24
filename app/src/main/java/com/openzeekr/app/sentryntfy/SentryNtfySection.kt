@@ -671,11 +671,19 @@ fun SentryNtfySection(
         }
     }
 
+    var initialVideoMatch by remember { mutableStateOf<com.openzeekr.app.carbridge.CarBtBridgeClient.UsbEventVideoMatch?>(null) }
+    var findingEventVideo by remember { mutableStateOf(false) }
+    var eventVideoNotice by remember(expandedPhotoEventId) { mutableStateOf<String?>(null) }
+
     if (showUsbBrowser && cfg.isConfigured) {
         UsbPhotoBrowserSheet(
             serverUrl = cfg.serverUrl,
             topic = cfg.topic,
-            onDismiss = { showUsbBrowser = false },
+            initialVideoMatch = initialVideoMatch,
+            onDismiss = {
+                showUsbBrowser = false
+                initialVideoMatch = null
+            },
             snackbar = snackbar,
         )
     }
@@ -690,7 +698,11 @@ fun SentryNtfySection(
             event = ev,
             canEnhance = eventEnhanceable,
             ntfyConfigured = cfg.isConfigured,
-            onDismiss = { expandedPhotoEventId = null },
+            onDismiss = {
+                expandedPhotoEventId = null
+                findingEventVideo = false
+                eventVideoNotice = null
+            },
             onLoadPhoto = {
                 SentryNtfyWorker.enqueueDownloadOne(ctx, ev.id)
                 snackbar(ctx.getString(R.string.sentry_ntfy_loading_photo_toast))
@@ -714,6 +726,47 @@ fun SentryNtfySection(
                     when (val r = deps.control.send(Command.FLASH_HORN)) {
                         is CallResult.Ok -> snackbar(ctx.getString(R.string.sentry_ntfy_flash_sent_toast))
                         is CallResult.Err -> snackbar(r.message)
+                    }
+                }
+            },
+            findingEventVideo = findingEventVideo,
+            eventVideoNotice = eventVideoNotice,
+            onOpenEventVideo = {
+                if (!com.openzeekr.app.carbridge.CarBtBridgeClient.isCarBtLinkActive(ctx)) {
+                    eventVideoNotice = ctx.getString(R.string.sentry_event_video_bt_required)
+                } else {
+                    findingEventVideo = true
+                    eventVideoNotice = null
+                    scope.launch {
+                        val match = withContext(Dispatchers.IO) {
+                            com.openzeekr.app.carbridge.CarBtBridgeClient.resetFailureCooldown()
+                            com.openzeekr.app.carbridge.CarBtBridgeClient.findUsbEventVideo(
+                                context = ctx,
+                                topic = cfg.topic,
+                                eventTsSec = ev.timeSec,
+                                windowSec = 180,
+                            )
+                        }
+                        findingEventVideo = false
+                        when {
+                            match == null -> {
+                                eventVideoNotice = ctx.getString(R.string.sentry_event_video_bt_failed)
+                            }
+                            !match.usbMounted -> {
+                                eventVideoNotice = ctx.getString(R.string.usb_browser_no_usb)
+                            }
+                            match.found -> {
+                                expandedPhotoEventId = null
+                                initialVideoMatch = match
+                                showUsbBrowser = true
+                            }
+                            else -> {
+                                expandedPhotoEventId = null
+                                initialVideoMatch = match
+                                showUsbBrowser = true
+                                snackbar(ctx.getString(R.string.sentry_event_video_not_found_toast))
+                            }
+                        }
                     }
                 }
             },

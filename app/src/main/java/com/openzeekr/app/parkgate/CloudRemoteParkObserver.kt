@@ -292,14 +292,90 @@ object CloudRemoteParkObserver {
         return btSentry || overheat || drain || sunshade || ntfy
     }
 
+    private const val K_OWNER_NEARBY_MS_CSV = "owner_nearby_ms_csv"
+    internal const val GUEST_GPS_OWNER_THRESHOLD_M = 50.0
+    private const val OWNER_NEARBY_WINDOW_SLACK_MS = 10 * 60_000L
+
+    enum class GuestGpsVerdict {
+        OWNER_NEARBY,
+        GUEST_CONFIRMED,
+        UNKNOWN_GPS,
+    }
+
+    /**
+     * Pure GPS separation check to avoid false Guest Drive alerts when the owner drives with
+     * phone Bluetooth turned off: if phone and car are within [thresholdMeters] (default 50 m),
+     * treat as [GuestGpsVerdict.OWNER_NEARBY]; if farther, [GuestGpsVerdict.GUEST_CONFIRMED].
+     */
+    internal fun evaluateGuestDriveGpsGuard(
+        phoneLat: Double?,
+        phoneLon: Double?,
+        carLat: Double?,
+        carLon: Double?,
+        thresholdMeters: Double = GUEST_GPS_OWNER_THRESHOLD_M,
+    ): GuestGpsVerdict {
+        if (phoneLat == null || phoneLon == null || carLat == null || carLon == null) {
+            return GuestGpsVerdict.UNKNOWN_GPS
+        }
+        if (!BtAutoSentryLocation.isValidLatLng(phoneLat, phoneLon) ||
+            !BtAutoSentryLocation.isValidLatLng(carLat, carLon)
+        ) {
+            return GuestGpsVerdict.UNKNOWN_GPS
+        }
+        val distM = BtAutoSentryLocation.distanceMeters(phoneLat, phoneLon, carLat, carLon)
+        return if (distM <= thresholdMeters) GuestGpsVerdict.OWNER_NEARBY else GuestGpsVerdict.GUEST_CONFIRMED
+    }
+
+    /** Records an instant when the owner's phone was confirmed near/in the car (BT connect or <= 50 m GPS). */
+    fun noteOwnerNearbyActivity(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val existing = parseOwnerNearbyTimestamps(prefs.getString(K_OWNER_NEARBY_MS_CSV, "").orEmpty())
+        val updated = (existing + nowMs).distinct().sorted().takeLast(16)
+        prefs.edit()
+            .putString(K_OWNER_NEARBY_MS_CSV, updated.joinToString(","))
+            .apply()
+    }
+
+    /** True if owner BT or <= 50 m phone GPS confirmed owner presence during `[tripStartSec, tripEndSec]`. */
+    fun wasOwnerNearbyDuring(context: Context, tripStartSec: Long, tripEndSec: Long): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val stamps = parseOwnerNearbyTimestamps(prefs.getString(K_OWNER_NEARBY_MS_CSV, "").orEmpty())
+        val lastBt = prefs.getLong(K_LAST_LOCAL_BT_MS, 0L)
+        return matchesOwnerNearbyWindow(stamps, lastBt, tripStartSec, tripEndSec)
+    }
+
+    internal fun matchesOwnerNearbyWindow(
+        ownerNearbyStampsMs: List<Long>,
+        lastLocalBtMs: Long,
+        tripStartSec: Long,
+        tripEndSec: Long,
+    ): Boolean {
+        if (tripStartSec <= 0L || tripEndSec < tripStartSec) return false
+        val winStart = tripStartSec * 1000L - OWNER_NEARBY_WINDOW_SLACK_MS
+        val winEnd = tripEndSec * 1000L + OWNER_NEARBY_WINDOW_SLACK_MS
+        if (lastLocalBtMs in winStart..winEnd) return true
+        return ownerNearbyStampsMs.any { it in winStart..winEnd }
+    }
+
+    private fun parseOwnerNearbyTimestamps(raw: String): List<Long> =
+        raw.split(",").mapNotNull { it.trim().toLongOrNull()?.takeIf { v -> v > 0L } }
+
     /** Records local owner BT connect/disconnect so CloudRemoteParkObserver defers to ParkGateWorker. */
     fun noteLocalBtActivity(context: Context, nowMs: Long = System.currentTimeMillis()) {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val appCtx = context.applicationContext
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit()
             .putLong(K_LAST_LOCAL_BT_MS, nowMs)
             .putLong(K_UNLOCKED_SINCE_MS, 0L)
+            .putBoolean(K_NOTIFIED_REMOTE_DRIVE, false)
             .apply()
-        WorkManager.getInstance(context.applicationContext).cancelUniqueWork(WORK_ACTIVE_DRIVE)
+        noteOwnerNearbyActivity(appCtx, nowMs)
+        WorkManager.getInstance(appCtx).cancelUniqueWork(WORK_ACTIVE_DRIVE)
+        // Late BT connect while driving immediately dismisses any live "Guest drive started" alert.
+        runCatching {
+            val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(NOTIF_ID_REMOTE_DRIVE)
+        }
     }
 
     /** Epoch ms of the most recent local owner BT connect/disconnect with the car (0 if unknown). */
@@ -413,27 +489,49 @@ object CloudRemoteParkObserver {
             TransitionAction.None -> Unit
 
             is TransitionAction.TrackActiveRemoteDrive -> {
-                noteRemoteDriveActivity(appCtx, nowMs)
-                Logx.d("remotepark", "remote drive detected (speed=${snap.speedKmh}, odo=${snap.odometerKm}, notify=${act.notifyStarted}) -> re-checking in ${ACTIVE_DRIVE_RECHECK_MIN}m")
-                if (act.notifyStarted) {
-                    val btCfg = BtAutoSentryStore.get(appCtx).current()
-                    val deviceLabel = btCfg.deviceName.ifBlank { "Zeekr" }
-                    val speedKmh = snap.speedKmh?.takeIf { it > 0 }
-                    val body = if (speedKmh != null) {
-                        appCtx.getString(R.string.remote_drive_started_speed_body, deviceLabel, speedKmh)
-                    } else {
-                        appCtx.getString(R.string.remote_drive_started_body, deviceLabel)
-                    }
-                    AutomationStatusNotifier.postCompleted(
-                        context = appCtx,
-                        notificationId = NOTIF_ID_REMOTE_DRIVE,
-                        category = CarNotificationCategory.SECURITY,
-                        title = appCtx.getString(R.string.remote_drive_started_title),
-                        body = body,
-                        silent = false,
-                    )
+                val rawLat = cloudPos?.latitude
+                val rawLon = cloudPos?.longitude
+                val validCarCoords = rawLat != null && rawLon != null && BtAutoSentryLocation.isValidLatLng(rawLat, rawLon)
+                val carLat = if (validCarCoords) rawLat else null
+                val carLon = if (validCarCoords) rawLon else null
+                val phoneFix = if (carLat != null && carLon != null) {
+                    BtAutoSentryLocation.lastKnownPhoneLocation(appCtx)
+                        ?: BtAutoSentryLocation.phoneLocation(appCtx)
+                } else {
+                    null
                 }
-                enqueueActiveDriveRecheck(appCtx, ACTIVE_DRIVE_RECHECK_MIN)
+                val gpsVerdict = evaluateGuestDriveGpsGuard(
+                    phoneLat = phoneFix?.latitude,
+                    phoneLon = phoneFix?.longitude,
+                    carLat = carLat,
+                    carLon = carLon,
+                )
+                if (gpsVerdict == GuestGpsVerdict.OWNER_NEARBY) {
+                    noteOwnerNearbyActivity(appCtx, nowMs)
+                    Logx.d("remotepark", "remote drive suppressed: owner phone within ${GUEST_GPS_OWNER_THRESHOLD_M.toInt()}m of car (BT off)")
+                } else {
+                    noteRemoteDriveActivity(appCtx, nowMs)
+                    Logx.d("remotepark", "remote drive detected (speed=${snap.speedKmh}, odo=${snap.odometerKm}, gps=$gpsVerdict, notify=${act.notifyStarted}) -> re-checking in ${ACTIVE_DRIVE_RECHECK_MIN}m")
+                    if (act.notifyStarted) {
+                        val btCfg = BtAutoSentryStore.get(appCtx).current()
+                        val deviceLabel = btCfg.deviceName.ifBlank { "Zeekr" }
+                        val speedKmh = snap.speedKmh?.takeIf { it > 0 }
+                        val body = if (speedKmh != null) {
+                            appCtx.getString(R.string.remote_drive_started_speed_body, deviceLabel, speedKmh)
+                        } else {
+                            appCtx.getString(R.string.remote_drive_started_body, deviceLabel)
+                        }
+                        AutomationStatusNotifier.postCompleted(
+                            context = appCtx,
+                            notificationId = NOTIF_ID_REMOTE_DRIVE,
+                            category = CarNotificationCategory.SECURITY,
+                            title = appCtx.getString(R.string.remote_drive_started_title),
+                            body = body,
+                            silent = false,
+                        )
+                    }
+                    enqueueActiveDriveRecheck(appCtx, ACTIVE_DRIVE_RECHECK_MIN)
+                }
             }
 
             TransitionAction.WaitSettlingUnlocked -> {

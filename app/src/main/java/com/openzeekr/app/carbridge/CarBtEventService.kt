@@ -46,6 +46,8 @@ class CarBtEventService : Service() {
     private var activeSocket: BluetoothSocket? = null
     @Volatile
     private var workerThread: Thread? = null
+    @Volatile
+    private var lastDriveDepartedHandledMs: Long = 0L
     private val connectWatchdog = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "CarBtEventWatchdog").apply { isDaemon = true }
     }
@@ -136,9 +138,19 @@ class CarBtEventService : Service() {
                 while (running.get() && !Thread.currentThread().isInterrupted) {
                     val line = reader.readLine() ?: break
                     val event = parseEventLine(line) ?: continue
-                    if (event.name == "park_photo_ready") {
-                        Logx.d("carbridge", "CarBtEventService: received park_photo_ready (ts=${event.tsSec}) -> pulling HIGH photo over BT")
-                        CarLogsSyncWorker.enqueueBtParkPhotoPull(applicationContext)
+                    when (event.name) {
+                        "park_photo_ready" -> {
+                            Logx.d("carbridge", "CarBtEventService: received park_photo_ready (ts=${event.tsSec}) -> pulling HIGH photo over BT")
+                            CarLogsSyncWorker.enqueueBtParkPhotoPull(applicationContext)
+                        }
+                        "drive_departed" -> {
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - lastDriveDepartedHandledMs >= DRIVE_DEPARTED_DEBOUNCE_MS) {
+                                lastDriveDepartedHandledMs = nowMs
+                                Logx.d("carbridge", "CarBtEventService: received drive_departed (ts=${event.tsSec}) -> running immediate sunshade sky check")
+                                com.openzeekr.app.autosunshade.AutoSunshadeWorker.enqueueDrivingDepartureCheck(applicationContext)
+                            }
+                        }
                     }
                 }
             } catch (t: Throwable) {
@@ -209,6 +221,7 @@ class CarBtEventService : Service() {
         private const val NOTIF_ID = 43_218
         private const val CONNECT_TIMEOUT_MS = 10_000L
         private const val MAX_CONSECUTIVE_CONNECT_FAILURES = 6
+        private const val DRIVE_DEPARTED_DEBOUNCE_MS = 60_000L
         private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
         internal fun parseEventLine(line: String): CarBtEvent? {

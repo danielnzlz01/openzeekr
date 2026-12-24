@@ -735,10 +735,12 @@ class AutoSunshadeWorker(
         } else {
             applicationContext.getString(R.string.auto_sunshade_status_closed, reason, timeStr)
         }
+        val curSkipped = store.current().parkedSkippedSunriseKey
         store.recordOutcome(
             summary = summary,
             completedPeriodKey = periodKey,
             openedForCloudsPeriodKey = nextOpenedCloudsKey,
+            parkedSkippedSunriseKey = if (curSkipped == periodKey) "" else null,
         )
         AutomationStatusNotifier.postCompleted(
             context = applicationContext,
@@ -1097,10 +1099,12 @@ class AutoSunshadeWorker(
             return Result.success()
         }
 
+        val triggeredByDeparture = inputData.getBoolean(KEY_DEPARTURE_TRIGGER, false)
         val interiorTempC = liveBt?.cabinC
             ?: cachedStatus?.additionalVehicleStatus?.climateStatus?.interiorTemp?.trim()?.toDoubleOrNull()
         val liveShadeStep = liveBt?.shadeStep
-        val shadeCurrentlyOpenHint = liveShadeStep != null && liveShadeStep >= 20
+        val liveShadeOpen = liveShadeStep != null && liveShadeStep >= 20
+        val rainOpenedToday = liveBt?.rainOpenedToday == true
         val nowMs = System.currentTimeMillis()
         val decision = AutoSunshadeStore.resolveMidDriveWeatherCheck(
             cfg = cfg,
@@ -1110,7 +1114,8 @@ class AutoSunshadeWorker(
             nowMs = nowMs,
             lastMidDriveActMs = store.lastMidDriveActuationAtMs(),
             manualOverride = false,
-            shadeCurrentlyOpenHint = shadeCurrentlyOpenHint,
+            rainOpenedToday = rainOpenedToday,
+            liveShadeOpen = liveShadeOpen,
         )
 
         when (decision) {
@@ -1119,8 +1124,29 @@ class AutoSunshadeWorker(
             }
             is MidDriveWeatherDecision.OpenForClouds -> {
                 if (liveShadeStep != null && liveShadeStep >= 22) {
-                    Logx.d("sunshade", "driving cloudy watch: shade already open (step=$liveShadeStep) -> syncing period key")
-                    store.update { it.copy(openedForCloudsPeriodKey = solar.currentPeriodKey) }
+                    Logx.d("sunshade", "driving cloudy watch: shade already open (step=$liveShadeStep) -> syncing cloudy state with car")
+                    // Notify car (auto=true; car skips motor when already open) so car's offline
+                    // covered-zone exit check knows today is cloudy and keeps the shade open!
+                    if (ntfyCfg.isConfigured) {
+                        com.openzeekr.app.carbridge.CarBtBridgeClient.sendSunshade(
+                            context = applicationContext,
+                            topic = ntfyCfg.topic,
+                            action = "open",
+                            reqId = SentryNtfyClient.newRequestId(),
+                            auto = true,
+                        )
+                    }
+                    store.update { cur ->
+                        cur.copy(
+                            lastCompletedPeriodKey = solar.currentPeriodKey,
+                            openedForCloudsPeriodKey = solar.currentPeriodKey,
+                            parkedSkippedSunriseKey = if (cur.parkedSkippedSunriseKey == solar.currentPeriodKey) {
+                                ""
+                            } else {
+                                cur.parkedSkippedSunriseKey
+                            },
+                        )
+                    }
                 } else if (ntfyCfg.isConfigured) {
                     val reason = applicationContext.getString(
                         R.string.auto_sunshade_reason_mid_drive_cloudy,
@@ -1139,9 +1165,59 @@ class AutoSunshadeWorker(
                 }
             }
             is MidDriveWeatherDecision.CloseForSun -> {
-                if (liveShadeStep != null && liveShadeStep <= 4) {
-                    Logx.d("sunshade", "driving cloudy watch: shade already closed (step=$liveShadeStep) -> clearing cloudy key")
-                    store.update { it.copy(openedForCloudsPeriodKey = "") }
+                val secrets = deps.config.current()
+                val coveredZoneName = if (cfg.skipTrustedAreas && secrets.sentryExclusionZones.isNotEmpty()) {
+                    val zone = BtAutoSentryLocation.classifyPoint(
+                        lat = coords.first,
+                        lng = coords.second,
+                        zones = secrets.sentryExclusionZones,
+                        source = if (liveBt?.lat != null && liveBt.lon != null) "vehicle-local-gps" else "driving-coords",
+                    )
+                    if (zone is BtAutoSentryLocation.ZoneVerdict.InsideZone &&
+                        AutoSunshadeStore.isZoneCovered(zone.zoneName, cfg.coveredZoneNames)
+                    ) {
+                        zone.zoneName
+                    } else {
+                        null
+                    }
+                } else {
+                    null
+                }
+                if (AutoSunshadeStore.shouldDeferMidDriveCloseInCoveredZone(
+                        skipTrustedAreas = cfg.skipTrustedAreas,
+                        insideCoveredZone = coveredZoneName != null,
+                        liveSpeedKmh = liveBt?.speedKmh,
+                        liveGear = liveBt?.gear,
+                        triggeredByDeparture = triggeredByDeparture,
+                    )
+                ) {
+                    Logx.d(
+                        "sunshade",
+                        "driving cloudy watch: deferred CloseForSun inside covered zone '$coveredZoneName' " +
+                            "(gear=${liveBt?.gear ?: "?"}, speed=${liveBt?.speedKmh ?: 0} km/h)",
+                    )
+                } else if (liveShadeStep != null && liveShadeStep <= 4) {
+                    Logx.d("sunshade", "driving cloudy watch: shade already closed (step=$liveShadeStep) -> syncing closed state")
+                    if (ntfyCfg.isConfigured) {
+                        com.openzeekr.app.carbridge.CarBtBridgeClient.sendSunshade(
+                            context = applicationContext,
+                            topic = ntfyCfg.topic,
+                            action = "close",
+                            reqId = SentryNtfyClient.newRequestId(),
+                            auto = true,
+                        )
+                    }
+                    store.update { cur ->
+                        cur.copy(
+                            lastCompletedPeriodKey = solar.currentPeriodKey,
+                            openedForCloudsPeriodKey = "",
+                            parkedSkippedSunriseKey = if (cur.parkedSkippedSunriseKey == solar.currentPeriodKey) {
+                                ""
+                            } else {
+                                cur.parkedSkippedSunriseKey
+                            },
+                        )
+                    }
                 } else if (ntfyCfg.isConfigured) {
                     val reason = applicationContext.getString(
                         R.string.auto_sunshade_reason_mid_drive_sunny,
@@ -1267,6 +1343,7 @@ class AutoSunshadeWorker(
         const val KEY_EXPECTED_PERIOD = "expected_period"
         const val KEY_DEVICE_NAME = "device_name"
         const val KEY_RETRY_ATTEMPT = "retry_attempt"
+        const val KEY_DEPARTURE_TRIGGER = "departure_trigger"
         const val CLOUDY_WATCH_INTERVAL_MIN = 25L
         const val DRIVING_WATCH_INTERVAL_MIN = 10L
         private const val MAX_CLOUDY_WATCH_CLOSE_RETRIES = 3
@@ -1415,6 +1492,33 @@ class AutoSunshadeWorker(
             WorkManager.getInstance(context.applicationContext).cancelUniqueWork(WORK_CLOUDY_WATCH)
         }
 
+        /**
+         * Immediate (0-delay) daytime sky/sunshade evaluation triggered by the car's
+         * `drive_departed` BT push event (sustained `D` + `>= 15 km/h` for 10 s), so leaving a
+         * covered home garage closes promptly on sunny mornings or syncs cloudy state before the
+         * car's offline covered-zone boundary fires.
+         */
+        fun enqueueDrivingDepartureCheck(context: Context) {
+            val appCtx = context.applicationContext
+            val cfg = AutoSunshadeStore.get(appCtx).current()
+            if (!cfg.enabled || !cfg.cloudyDayOpenEnabled) return
+            val req = OneTimeWorkRequestBuilder<AutoSunshadeWorker>()
+                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .setInputData(
+                    workDataOf(
+                        KEY_TRIGGER to TriggerSource.DRIVING_CLOUDY_WATCH.name,
+                        KEY_RETRY_ATTEMPT to 0,
+                        KEY_DEPARTURE_TRIGGER to true,
+                    ),
+                )
+                .build()
+            WorkManager.getInstance(appCtx).enqueueUniqueWork(
+                WORK_DRIVING_CLOUDY_WATCH,
+                ExistingWorkPolicy.REPLACE,
+                req,
+            )
+        }
+
         fun enqueueDrivingCloudyWatch(
             context: Context,
             delayMin: Long = DRIVING_WATCH_INTERVAL_MIN,
@@ -1426,6 +1530,7 @@ class AutoSunshadeWorker(
                     workDataOf(
                         KEY_TRIGGER to TriggerSource.DRIVING_CLOUDY_WATCH.name,
                         KEY_RETRY_ATTEMPT to 0,
+                        KEY_DEPARTURE_TRIGGER to false,
                     ),
                 )
                 .build()

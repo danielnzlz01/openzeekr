@@ -1,31 +1,22 @@
 package com.openzeekr.app.devbridge
 
 import android.content.Context
-import android.os.Looper
 import com.openzeekr.app.Deps
-import com.openzeekr.app.autosunshade.AutoSunshadeStore
-import com.openzeekr.app.autosunshade.SolarCalculator
-import com.openzeekr.app.backup.BackupSerializer
 import com.openzeekr.app.carbridge.CarBtBridgeClient
-import com.openzeekr.app.overheat.RainCheckClient
 import com.openzeekr.app.sentryntfy.SentryNtfyStore
-import com.openzeekr.app.ui.ParkingSpotMemoStore
 import com.openzeekr.app.util.Logx
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
-import java.io.File
-import java.time.ZonedDateTime
 
 /**
- * Non-destructive on-device verification suite for the cross-app audit fixes.
+ * Reusable non-destructive on-device verification suite for active dev/release features.
  *
  * Runs entirely off the Main thread, fires ZERO vehicle commands, logs structured `[SELFTEST]`
  * lines into [Logx] (automatically included in Upload Debug Bundle), and returns a concise
@@ -120,14 +111,12 @@ object DevBridgeSelfTest {
     suspend fun runAll(context: Context, deps: Deps): SuiteResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val startedMs = System.currentTimeMillis()
-        val results = ArrayList<CheckResult>(6)
+        val results = ArrayList<CheckResult>(4)
 
-        results += checkPatEncrypted(appCtx)
-        results += checkBundleJsonStrict(appCtx, deps)
-        results += checkBackupRoundTrip(appCtx)
-        results += checkOverheatSolarAndWeather(appCtx, deps)
-        results += checkParkPhotoValidator(appCtx)
-        results += checkCarBtBridgeAndCjk(appCtx)
+        results += checkGuestDriveGpsGuard()
+        results += checkRadxaHudAndDriveMode(appCtx)
+        results += checkCarBtBridge(appCtx)
+        results += checkUsbFactorySentryScan(appCtx)
 
         val elapsed = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
         val suite = SuiteResult(checks = results, durationMs = elapsed)
@@ -140,173 +129,98 @@ object DevBridgeSelfTest {
         suite
     }
 
-    private fun checkPatEncrypted(appCtx: Context): CheckResult = runCatching {
-        val store = DevBridgeStore.get(appCtx)
-        val encrypted = store.isTokenEncrypted()
-        val hasToken = store.current().hasToken
-        val legacyHasPlain = appCtx.getSharedPreferences("oz_dev_bridge_v1", Context.MODE_PRIVATE)
-            .getString("gh_pat", "")
-            .orEmpty()
-            .isNotBlank()
-        when {
-            legacyHasPlain -> CheckResult("PAT_ENCRYPTED", Status.FAIL, "legacy plaintext gh_pat still present")
-            encrypted -> CheckResult("PAT_ENCRYPTED", Status.PASS, "Keystore AES256 active (tokenSet=$hasToken)")
-            else -> CheckResult("PAT_ENCRYPTED", Status.WARN, "fallback prefs active (Keystore unavailable)")
-        }
-    }.getOrElse { CheckResult("PAT_ENCRYPTED", Status.FAIL, it.message ?: it.javaClass.simpleName) }
-
-    private suspend fun checkBundleJsonStrict(appCtx: Context, deps: Deps): CheckResult = runCatching {
-        val dryRun = DevBridgeManager.runDryRunSunriseCheck(appCtx, deps)
-        val probe = buildJsonObject {
-            put("nan_val", DevBridgeManager.finiteDoubleOrNull(Double.NaN))
-            put("inf_val", DevBridgeManager.finiteDoubleOrNull(Double.POSITIVE_INFINITY))
-            put("null_val", DevBridgeManager.finiteDoubleOrNull(null))
-            put("ok_val", DevBridgeManager.finiteDoubleOrNull(19.4326))
-            put("dry_run", dryRun.jsonObject)
-        }
-        val encoded = strictJson.encodeToString(JsonObject.serializer(), probe)
-        val hasBadToken = encoded.contains("NaN") || encoded.contains("Infinity")
-        val reparsed = strictJson.parseToJsonElement(encoded).jsonObject
-        val nanIsNull = reparsed["nan_val"] is JsonNull && reparsed["inf_val"] is JsonNull
-        if (!hasBadToken && nanIsNull) {
-            CheckResult("BUNDLE_JSON_VALID", Status.PASS, "strict RFC-8259 JSON OK (${encoded.length} B)")
-        } else {
-            CheckResult("BUNDLE_JSON_VALID", Status.FAIL, "non-finite JSON token detected")
-        }
-    }.getOrElse { CheckResult("BUNDLE_JSON_VALID", Status.FAIL, it.message ?: it.javaClass.simpleName) }
-
-    private fun checkBackupRoundTrip(appCtx: Context): CheckResult = runCatching {
-        val exported = BackupSerializer.exportAll(appCtx)
-        val decoded = BackupSerializer.decodePayload(exported)
-            ?: return CheckResult("BACKUP_ROUNDTRIP", Status.FAIL, "decodePayload returned null")
-        val requiredPrefs = listOf(
-            "openzeekr_app_language.prefs",
-            "openzeekr_ui_collapse_v1",
-            "oz_car_map_style_v1",
-            "oz_frequent_place_hidden_v1",
+    private fun checkGuestDriveGpsGuard(): CheckResult = runCatching {
+        val near = com.openzeekr.app.parkgate.CloudRemoteParkObserver.evaluateGuestDriveGpsGuard(
+            phoneLat = 19.43260,
+            phoneLon = -99.13320,
+            carLat = 19.43275, // ~17 m away
+            carLon = -99.13320,
         )
-        val missingAllowlist = requiredPrefs.filterNot { it in BackupSerializer.BACKUP_PREF_NAMES }
-        val hasLogFilesAllowlist = "oz_trips_v2.json" in BackupSerializer.BACKUP_FILE_NAMES &&
-            "oz_charges_v2.json" in BackupSerializer.BACKUP_FILE_NAMES
-        if (missingAllowlist.isNotEmpty() || !hasLogFilesAllowlist) {
-            CheckResult("BACKUP_ROUNDTRIP", Status.FAIL, "missing allowlist entries: $missingAllowlist")
+        val far = com.openzeekr.app.parkgate.CloudRemoteParkObserver.evaluateGuestDriveGpsGuard(
+            phoneLat = 19.43260,
+            phoneLon = -99.13320,
+            carLat = 19.43360, // ~111 m away
+            carLon = -99.13320,
+        )
+        val revertHit = com.openzeekr.app.parkgate.CloudRemoteParkObserver.matchesOwnerNearbyWindow(
+            ownerNearbyStampsMs = listOf(1_760_000_200_000L),
+            lastLocalBtMs = 0L,
+            tripStartSec = 1_760_000_000L,
+            tripEndSec = 1_760_000_600L,
+        )
+        val ok = near == com.openzeekr.app.parkgate.CloudRemoteParkObserver.GuestGpsVerdict.OWNER_NEARBY &&
+            far == com.openzeekr.app.parkgate.CloudRemoteParkObserver.GuestGpsVerdict.GUEST_CONFIRMED &&
+            revertHit
+        if (ok) {
+            CheckResult("GUEST_DRIVE_GPS_GUARD", Status.PASS, "<=50m=$near, >50m=$far, lateRevert=true")
         } else {
-            CheckResult(
-                "BACKUP_ROUNDTRIP",
+            CheckResult("GUEST_DRIVE_GPS_GUARD", Status.FAIL, "near=$near far=$far revert=$revertHit")
+        }
+    }.getOrElse { CheckResult("GUEST_DRIVE_GPS_GUARD", Status.FAIL, it.message ?: it.javaClass.simpleName) }
+
+    private fun checkRadxaHudAndDriveMode(appCtx: Context): CheckResult = runCatching {
+        val hasToken = com.openzeekr.app.aahacks.AaHacksBridge.syncWindshieldAuthToken(appCtx)
+        val diag = io.aawireless.wirelessaamanipulator.hud.WindshieldHudStreamer.getDiagnostics()
+        val mode = com.openzeekr.app.carbridge.CarBridgeStore.get(appCtx).current().defaultDriveMode
+        val modeSanitized = com.openzeekr.app.carbridge.CarBridgeStore.sanitizeDriveMode("sport") == "sport" &&
+            com.openzeekr.app.carbridge.CarBridgeStore.sanitizeDriveMode("comfort") == "comfort"
+        val hostStr = diag.targetHost.ifBlank { "none" }
+        when {
+            !modeSanitized -> CheckResult("RADXA_HUD_DIAGNOSTICS", Status.FAIL, "driveMode sanitizer failed")
+            !hasToken -> CheckResult("RADXA_HUD_DIAGNOSTICS", Status.WARN, "token=missing, hud=${diag.statusCode}, driveMode=$mode")
+            else -> CheckResult(
+                "RADXA_HUD_DIAGNOSTICS",
                 Status.PASS,
-                "v${decoded.formatVersion}, ${decoded.prefs.size} prefs + ${decoded.files.size} log files (${exported.length / 1024} KB)",
+                "token=ok, hud=${diag.statusCode}, host=$hostStr:${diag.port}, fps=${diag.liveFps}, driveMode=$mode",
             )
         }
-    }.getOrElse { CheckResult("BACKUP_ROUNDTRIP", Status.FAIL, it.message ?: it.javaClass.simpleName) }
+    }.getOrElse { CheckResult("RADXA_HUD_DIAGNOSTICS", Status.FAIL, it.message ?: it.javaClass.simpleName) }
 
-    private suspend fun checkOverheatSolarAndWeather(appCtx: Context, deps: Deps): CheckResult = runCatching {
-        val onMain = runCatching { Looper.myLooper() == Looper.getMainLooper() }.getOrDefault(false)
-        if (onMain) {
-            return CheckResult("OVERHEAT_SOLAR_WEATHER", Status.FAIL, "executed on Main thread")
-        }
-        val sunCfg = AutoSunshadeStore.get(appCtx).current()
-        val pos = deps.vehicleState.state.value?.basicVehicleStatus?.position
-        val lat = pos?.latitude?.takeIf { it.isFinite() && it != 0.0 } ?: sunCfg.cachedLat
-        val lon = pos?.longitude?.takeIf { it.isFinite() && it != 0.0 } ?: sunCfg.cachedLon
-        val now = ZonedDateTime.now()
-        val solar = SolarCalculator.evaluateByElevation(
-            now = now,
-            latDeg = lat ?: 19.4326,
-            lonDeg = lon ?: -99.1332,
-            amCloseElevDeg = sunCfg.amCloseElevDeg,
-            pmOpenElevDeg = sunCfg.pmOpenElevDeg,
-        )
-        val weatherPart = if (lat != null && lon != null) {
-            val t0 = System.currentTimeMillis()
-            val w = RainCheckClient.checkWeather(lat, lon)
-            val dt = System.currentTimeMillis() - t0
-            "weather=$w(${dt}ms)"
-        } else {
-            "weather=no_coords"
-        }
-        CheckResult(
-            "OVERHEAT_SOLAR_WEATHER",
-            Status.PASS,
-            "bgThread=true, solar=${solar.desiredAction.name}, $weatherPart",
-        )
-    }.getOrElse { CheckResult("OVERHEAT_SOLAR_WEATHER", Status.FAIL, it.message ?: it.javaClass.simpleName) }
-
-    private fun checkParkPhotoValidator(appCtx: Context): CheckResult = runCatching {
-        val validJpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
-        val validPng = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D)
-        val garbage = "<html>404</html>".toByteArray()
-
-        val magicOk = ParkingSpotMemoStore.isValidImageMagic(validJpeg) &&
-            ParkingSpotMemoStore.isValidImageMagic(validPng) &&
-            !ParkingSpotMemoStore.isValidImageMagic(garbage)
-        val replyRejected = CarBtBridgeClient.parseParkPhotoReply(
-            CarBtBridgeClient.BtReply(
-                ok = true,
-                reqId = "selftest",
-                tags = "park_photo,ok",
-                title = "",
-                message = "{}",
-                cfgVersion = null,
-                binary = garbage,
-            ),
-        ) == null
-        val memo = ParkingSpotMemoStore.get(appCtx).current()
-        val diskMatches = if (memo.hasPhoto) File(memo.photoPath).exists() else true
-        when {
-            !magicOk || !replyRejected ->
-                CheckResult("PARK_PHOTO_VALIDATOR", Status.FAIL, "magic=$magicOk replyRejected=$replyRejected")
-            !diskMatches ->
-                CheckResult("PARK_PHOTO_VALIDATOR", Status.WARN, "cached photoPath missing on disk")
-            else ->
-                CheckResult("PARK_PHOTO_VALIDATOR", Status.PASS, "magic-byte guard OK (hasPhoto=${memo.hasPhoto})")
-        }
-    }.getOrElse { CheckResult("PARK_PHOTO_VALIDATOR", Status.FAIL, it.message ?: it.javaClass.simpleName) }
-
-    private suspend fun checkCarBtBridgeAndCjk(appCtx: Context): CheckResult = runCatching {
+    private suspend fun checkCarBtBridge(appCtx: Context): CheckResult = runCatching {
         val ntfyCfg = SentryNtfyStore.get(appCtx).current()
         if (!SentryNtfyStore.isValidTopic(ntfyCfg.topic)) {
-            return CheckResult("CAR_BT_BRIDGE_AND_CJK", Status.SKIP, "ntfy topic not configured")
+            return CheckResult("CAR_BT_BRIDGE", Status.SKIP, "ntfy topic not configured")
         }
         if (!CarBtBridgeClient.isCarBtLinkActive(appCtx)) {
-            return CheckResult("CAR_BT_BRIDGE_AND_CJK", Status.SKIP, "car BT not connected — run inside car")
+            return CheckResult("CAR_BT_BRIDGE", Status.SKIP, "car BT not connected — run inside car")
         }
         CarBtBridgeClient.resetFailureCooldown()
         val t0 = System.currentTimeMillis()
         val stateJson = CarBtBridgeClient.requestDiagState(appCtx, ntfyCfg.topic)
-        val stateMs = System.currentTimeMillis() - t0
+        val ms = System.currentTimeMillis() - t0
         if (stateJson.isNullOrBlank()) {
             val err = CarBtBridgeClient.lastErrorDetail().ifBlank { "no reply" }
-            return CheckResult("CAR_BT_BRIDGE_AND_CJK", Status.FAIL, "diag_state failed ($err)")
+            return CheckResult("CAR_BT_BRIDGE", Status.FAIL, "diag_state failed ($err)")
         }
         val stateObj = runCatching { strictJson.parseToJsonElement(stateJson).jsonObject }.getOrNull()
         val carVer = (stateObj?.get("app_version") as? JsonPrimitive)?.contentOrNull ?: "?"
+        CheckResult("CAR_BT_BRIDGE", Status.PASS, "car=$carVer, rtt=${ms}ms")
+    }.getOrElse { CheckResult("CAR_BT_BRIDGE", Status.FAIL, it.message ?: it.javaClass.simpleName) }
 
-        val t1 = System.currentTimeMillis()
-        val diagRes = CarBtBridgeClient.requestDiagnosticsJson(appCtx, ntfyCfg.topic)
-        val diagMs = System.currentTimeMillis() - t1
-        if (diagRes == null || diagRes.jsonBytes.isEmpty()) {
-            val err = CarBtBridgeClient.lastErrorDetail().ifBlank { "transfer failed" }
-            return CheckResult("CAR_BT_BRIDGE_AND_CJK", Status.WARN, "diag_state=${stateMs}ms ($carVer), diag_json failed ($err)")
+    private suspend fun checkUsbFactorySentryScan(appCtx: Context): CheckResult = runCatching {
+        val ntfyCfg = SentryNtfyStore.get(appCtx).current()
+        if (!SentryNtfyStore.isValidTopic(ntfyCfg.topic)) {
+            return CheckResult("USB_FACTORY_SENTRY_SCAN", Status.SKIP, "ntfy topic not configured")
         }
-        val diagText = String(diagRes.jsonBytes, Charsets.UTF_8)
-        val textReport = runCatching {
-            val obj = strictJson.parseToJsonElement(diagText).jsonObject
-            (obj["text_report"] as? JsonPrimitive)?.contentOrNull ?: diagText
-        }.getOrDefault(diagText)
-        val (cjkLines, sample) = countCjkLines(textReport)
-        val kb = (diagRes.jsonBytes.size / 1024).coerceAtLeast(1)
-        if (cjkLines == 0) {
-            CheckResult(
-                "CAR_BT_BRIDGE_AND_CJK",
-                Status.PASS,
-                "car=$carVer, state=${stateMs}ms, diag=${kb}KB/${diagMs}ms, cjkLines=0",
-            )
-        } else {
-            CheckResult(
-                "CAR_BT_BRIDGE_AND_CJK",
-                Status.FAIL,
-                "car=$carVer, state=${stateMs}ms, diag=${kb}KB/${diagMs}ms, cjkLines=$cjkLines sample=\"${sample.orEmpty()}\"",
-            )
+        if (!CarBtBridgeClient.isCarBtLinkActive(appCtx)) {
+            return CheckResult("USB_FACTORY_SENTRY_SCAN", Status.SKIP, "car BT not connected — run inside car")
         }
-    }.getOrElse { CheckResult("CAR_BT_BRIDGE_AND_CJK", Status.FAIL, it.message ?: it.javaClass.simpleName) }
+        val t0 = System.currentTimeMillis()
+        val match = CarBtBridgeClient.findUsbEventVideo(
+            context = appCtx,
+            topic = ntfyCfg.topic,
+            eventTsSec = 0L,
+            includeScan = true,
+        )
+        val ms = System.currentTimeMillis() - t0
+        if (match == null) {
+            val err = CarBtBridgeClient.lastErrorDetail().ifBlank { "no reply" }
+            return CheckResult("USB_FACTORY_SENTRY_SCAN", Status.FAIL, "usb_video_find failed ($err)")
+        }
+        if (!match.usbMounted) {
+            return CheckResult("USB_FACTORY_SENTRY_SCAN", Status.WARN, "USB not mounted (${ms}ms)")
+        }
+        val scanPreview = match.scanSummaryJson.take(480).ifBlank { "{}" }
+        CheckResult("USB_FACTORY_SENTRY_SCAN", Status.PASS, "${ms}ms scan=$scanPreview")
+    }.getOrElse { CheckResult("USB_FACTORY_SENTRY_SCAN", Status.FAIL, it.message ?: it.javaClass.simpleName) }
 }

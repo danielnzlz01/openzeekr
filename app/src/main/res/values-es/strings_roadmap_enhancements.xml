@@ -64,9 +64,9 @@
     <!-- Phase E: Windshield AR-HUD ("Dream Setup") -->
     <string name="whud_header">AR-HUD Parabrisas (Mapa Waze)</string>
     <string name="whud_header_sub">Proyecta el mapa oscuro limpio de Waze por Wi-Fi AA 5 GHz a Zeekr Shortcut en Display 3.</string>
-    <string name="whud_header_sub_bt_mirror">Ajusta el espejo HUD experimental de Zeekr Shortcut en vivo por Bluetooth (con respaldo automático por ntfy). Ajusta el área de captura directo en la pantalla del auto.</string>
+    <string name="whud_header_sub_bt_mirror">Ajusta el minimapa Waze AR-HUD de Radxa y el espejo HUD en vivo por Bluetooth (con respaldo automático por ntfy).</string>
     <string name="whud_status_off">Apagado</string>
-    <string name="whud_status_bt_mirror">Espejo</string>
+    <string name="whud_status_bt_mirror">HUD BT</string>
     <string name="whud_status_no_token">Falta ntfy</string>
     <string name="whud_status_waiting_aa">Esperando AA</string>
     <string name="whud_status_connecting">Conectando…</string>
@@ -102,11 +102,11 @@
     <string name="whud_pos_y_label">Posición vertical (Y)</string>
     <string name="whud_width_label">Ancho de proyección (1:1 panorámico)</string>
     <string name="whud_height_label">Alto de proyección</string>
-    <string name="whud_mirror_size_label">Tamaño en HUD (sin recorte)</string>
-    <string name="whud_mirror_geom_summary_fmt">X %1$d%% · Y %2$s · Tamaño %3$d%%</string>
     <string name="whud_zoom_label">Zoom del mapa</string>
     <string name="whud_widescreen_title">Mapa panorámico 3.0:1 (1280×424)</string>
     <string name="whud_widescreen_sub">Ajusta borde a borde en Display 3 (1440×480) al 100% de zoom preservando el DPI nativo (al reconectar AA).</string>
+    <string name="whud_profile_bt_hud">HUD BT (Radxa)</string>
+    <string name="whud_profile_mirror_hud">HUD Espejo</string>
     <string name="whud_preset_full_hud">HUD visible (1:1)</string>
     <string name="whud_preset_top_strip">Superior compacto (1:1)</string>
     <string name="whud_crop_focus_label">Desplazamiento vertical (flecha del auto)</string>

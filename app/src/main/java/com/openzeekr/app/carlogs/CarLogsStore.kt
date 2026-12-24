@@ -73,6 +73,8 @@ data class TripLogEntry(
     val phoneHardAccelCount: Int? = null,
     // Cloud Journey fallback efficiency (Wh/km) when car-side trip logger did not run (id < 0)
     val cloudWhPerKm: Int? = null,
+    // True when driven without owner's OpenZeekr BT and not within 50 m of owner's phone GPS
+    val isGuestDrive: Boolean = false,
 ) {
     val durationMin: Int get() = (((endSec - startSec).coerceAtLeast(0L) + 30L) / 60L).toInt()
     val socUsedPct: Int get() = if (startSoc in 0..100 && endSoc in 0..100) (startSoc - endSoc).coerceAtLeast(0) else 0
@@ -397,7 +399,16 @@ class CarLogsStore private constructor(
         val phoneWindows = appContext?.let {
             runCatching { com.openzeekr.app.energy.PhoneDriveSensorTracker.loadWindows(it) }.getOrDefault(emptyList())
         }.orEmpty()
-        val incomingTrips = com.openzeekr.app.energy.PhoneDriveSensorTracker.fuseIntoTrips(rawIncomingTrips, phoneWindows)
+        val fusedTrips = com.openzeekr.app.energy.PhoneDriveSensorTracker.fuseIntoTrips(rawIncomingTrips, phoneWindows)
+        val incomingTrips = appContext?.let { ctx ->
+            fusedTrips.map { t ->
+                if (t.isGuestDrive && com.openzeekr.app.parkgate.CloudRemoteParkObserver.wasOwnerNearbyDuring(ctx, t.startSec, t.endSec)) {
+                    t.copy(isGuestDrive = false)
+                } else {
+                    t
+                }
+            }
+        } ?: fusedTrips
         val incomingCharges = delta.charges.filterNot { it.id in prev.deletedChargeIds }
         val (mergedTrips, addedTrips) = mergeTrips(prev.trips, incomingTrips)
         val (mergedCharges, addedCharges) = mergeCharges(prev.charges, incomingCharges)
@@ -901,6 +912,7 @@ class CarLogsStore private constructor(
                         t.phoneAccelRms?.let { put("phoneAccelRms", it) }
                         t.phoneHardAccelCount?.let { put("phoneHardAccelCount", it) }
                         t.cloudWhPerKm?.let { put("cloudWhPerKm", it) }
+                        if (t.isGuestDrive) put("guest", true)
                     },
                 )
             }
@@ -943,6 +955,7 @@ class CarLogsStore private constructor(
 
         private fun tripFromJson(o: JsonObject): TripLogEntry? {
             val id = o.longOf("id") ?: return null
+            val isGuest = (o["guest"] as? JsonPrimitive)?.contentOrNull?.equals("true", ignoreCase = true) == true
             return TripLogEntry(
                 id = id,
                 startSec = o.longOf("startSec") ?: 0L,
@@ -990,6 +1003,7 @@ class CarLogsStore private constructor(
                 phoneAccelRms = o.doubleOf("phoneAccelRms"),
                 phoneHardAccelCount = o.intOf("phoneHardAccelCount"),
                 cloudWhPerKm = o.intOf("cloudWhPerKm"),
+                isGuestDrive = isGuest,
             )
         }
 

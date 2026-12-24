@@ -355,6 +355,8 @@
     <string name="usb_browser_video_failed_toast">No se pudo descargar el video por Bluetooth</string>
     <string name="usb_browser_video_cancelled">Descarga cancelada</string>
     <string name="usb_browser_download_clip_fmt">Descargar clip %1$ds</string>
+    <string name="usb_browser_download_clip_pm_fmt">Descargar ±%1$ds (%2$ds)</string>
+    <string name="usb_browser_event_marker_fmt">Evento %1$s</string>
     <string name="usb_browser_download_full">Video completo</string>
     <string name="usb_browser_play_video">Reproducir video</string>
     <string name="usb_browser_cancel">Cancelar</string>
@@ -680,4 +682,37 @@
     <string name="location_parked_unlocked_since_fmt">Estacionado y desbloqueado desde %1$s</string>
     <string name="location_parked_since_fmt">Estacionado desde %1$s</string>
     <string name="location_origin_maps_btn">Maps</string>
+
+    <!-- Event Video (Factory Zeekr Sentry + EVCam fallback) -->
+    <string name="sentry_event_video_btn">Video del evento</string>
+    <string name="sentry_event_video_finding_btn">Buscando video…</string>
+    <string name="sentry_event_video_bt_required">Conéctate al Bluetooth del auto para descargar este video.</string>
+    <string name="sentry_event_video_bt_failed">No se pudo conectar al auto por Bluetooth para buscar el video.</string>
+    <string name="sentry_event_video_not_found_toast">No se encontró un clip exacto — mostrando videos USB del auto.</string>
+    <string name="sentry_event_video_source_factory">Sentry de fábrica</string>
+    <string name="sentry_event_video_source_evcam">Respaldo EVCam</string>
+
+    <!-- Smart Ready-to-Drive Default Drive Mode Selector -->
+    <string name="rtd_drive_mode_title">Modo de manejo al iniciar</string>
+    <string name="rtd_drive_mode_sub">Se aplica una vez por viaje (Valet siempre fuerza Comfort). Nunca interfiere con cambios manuales.</string>
+    <string name="rtd_drive_mode_off">Desact.</string>
+    <string name="rtd_drive_mode_comfort">Comfort</string>
+    <string name="rtd_drive_mode_standard">Normal</string>
+    <string name="rtd_drive_mode_sport">Sport</string>
+
+    <!-- Guest Drive Trip Tag -->
+    <string name="car_logs_guest_pill">Invitado</string>
+
+    <!-- Radxa / AA HUD Link Diagnostics -->
+    <string name="whud_radxa_drawer_title">Diagnóstico enlace Radxa / HUD</string>
+    <string name="whud_radxa_no_host">Esperando Wi-Fi AA</string>
+    <string name="whud_radxa_target_fmt">Destino: %1$s · Token: %2$s</string>
+    <string name="whud_radxa_token_ok">Sincronizado</string>
+    <string name="whud_radxa_token_missing">Sin vincular</string>
+    <string name="whud_radxa_stream_stats_fmt">Fuente: %1$s · %2$d fps · %3$d kbps · Perdidos: %4$d</string>
+    <string name="whud_radxa_car_status_fmt">Respuesta HUD: %1$s</string>
+    <string name="whud_radxa_probe_ok_fmt">Enlace HUD OK (%1$s · %2$d ms · %3$s)</string>
+    <string name="whud_radxa_probe_fail_fmt">Prueba HUD falló: %1$s</string>
+    <string name="whud_radxa_test_btn">Probar enlace HUD</string>
+    <string name="whud_radxa_testing_btn">Probando enlace HUD…</string>
 </resources>

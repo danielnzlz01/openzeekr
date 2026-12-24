@@ -820,6 +820,98 @@ object CarBtBridgeClient {
         return SentryNtfyClient.parseUsbVideoListJson(reply.message)
     }
 
+    data class UsbEventVideoSibling(
+        val name: String,
+        val displayName: String,
+        val bytes: Long,
+    )
+
+    data class UsbEventVideoMatch(
+        val usbMounted: Boolean,
+        val found: Boolean,
+        /** `"factory_sentry"` when matched from Zeekr OS's factory Sentry folder, or `"evcam"` fallback. */
+        val source: String,
+        val name: String,
+        val displayName: String,
+        val tsSec: Long,
+        val bytes: Long,
+        val durationSec: Int,
+        val locked: Boolean,
+        val suggestedPosMs: Long,
+        /** Exact offset (ms) of the triggering Sentry event inside this clip, if known. */
+        val eventPosMs: Long? = null,
+        val siblings: List<UsbEventVideoSibling>,
+        val scanSummaryJson: String,
+    )
+
+    fun parseUsbEventVideoJson(raw: String?): UsbEventVideoMatch? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val obj = json.parseToJsonElement(raw).jsonObject
+            val usbMounted = (obj["usbMounted"] as? JsonPrimitive)?.booleanOrNull ?: true
+            val found = (obj["found"] as? JsonPrimitive)?.booleanOrNull ?: false
+            val source = (obj["source"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val name = (obj["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val displayName = (obj["displayName"] as? JsonPrimitive)?.contentOrNull.orEmpty().ifBlank { name }
+            val tsSec = (obj["tsSec"] as? JsonPrimitive)?.longOrNull ?: 0L
+            val bytes = (obj["bytes"] as? JsonPrimitive)?.longOrNull ?: 0L
+            val durationSec = (obj["durationSec"] as? JsonPrimitive)?.longOrNull?.toInt() ?: 0
+            val locked = (obj["locked"] as? JsonPrimitive)?.booleanOrNull ?: false
+            val suggestedPosMs = (obj["suggestedPosMs"] as? JsonPrimitive)?.longOrNull ?: 0L
+            val eventPosMs = (obj["eventPosMs"] as? JsonPrimitive)?.longOrNull?.coerceAtLeast(0L)
+            val siblings = (obj["siblings"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { el ->
+                val so = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+                val sName = (so["name"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: return@mapNotNull null
+                val sDisp = (so["displayName"] as? JsonPrimitive)?.contentOrNull.orEmpty().ifBlank { sName }
+                val sBytes = (so["bytes"] as? JsonPrimitive)?.longOrNull ?: 0L
+                UsbEventVideoSibling(name = sName, displayName = sDisp, bytes = sBytes)
+            }.orEmpty()
+            val scanStr = obj["scan"]?.toString().orEmpty()
+            UsbEventVideoMatch(
+                usbMounted = usbMounted,
+                found = found && name.isNotBlank(),
+                source = source,
+                name = name,
+                displayName = displayName,
+                tsSec = tsSec,
+                bytes = bytes,
+                durationSec = durationSec,
+                locked = locked,
+                suggestedPosMs = suggestedPosMs.coerceAtLeast(0L),
+                eventPosMs = eventPosMs,
+                siblings = siblings,
+                scanSummaryJson = scanStr,
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * Bluetooth-only `cmd: "usb_video_find"` matching the Sentry event timestamp against Zeekr OS's
+     * Factory Sentry USB folder first, falling back to `DCIM/EVCam_Video` only if no factory clip matches.
+     */
+    suspend fun findUsbEventVideo(
+        context: Context,
+        topic: String,
+        eventTsSec: Long,
+        windowSec: Int = 180,
+        includeScan: Boolean = false,
+        reqId: String = SentryNtfyClient.newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): UsbEventVideoMatch? {
+        val payload = buildJsonObject {
+            put("cmd", "usb_video_find")
+            put("eventTsSec", eventTsSec.coerceAtLeast(0L))
+            put("windowSec", windowSec.coerceIn(30, 900))
+            if (includeScan) put("includeScan", true)
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 26_000L) ?: return null
+        if (!reply.ok) return null
+        return parseUsbEventVideoJson(reply.message)
+    }
+
     /** Bluetooth-only `cmd: "usb_video_thumb"` extracting a JPEG keyframe at [posMs] from a car USB video. */
     suspend fun fetchUsbVideoThumb(
         context: Context,

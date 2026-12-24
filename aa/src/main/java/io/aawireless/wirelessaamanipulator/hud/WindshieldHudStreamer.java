@@ -53,6 +53,8 @@ public final class WindshieldHudStreamer {
     public static final byte TYPE_STATUS = 6;
     /** Clean stop packet sent right before closing the socket so Display 3 detaches immediately. */
     public static final byte TYPE_STOP = 7;
+    /** Lightweight health/RTT probe packet replied to with TYPE_STATUS("pong:..."). */
+    public static final byte TYPE_PING = 8;
     private static final int MAX_STATUS_BYTES = 16 * 1024;
 
     private static final int QUEUE_CAPACITY = 24;
@@ -66,6 +68,58 @@ public final class WindshieldHudStreamer {
     public static final String STATUS_WAITING_AA = "waiting_aa";
     public static final String STATUS_CONNECTING = "connecting";
     public static final String STATUS_STREAMING = "streaming";
+
+    /** Live Radxa / AA HUD streamer diagnostics snapshot exposed to OpenZeekr's AA tab & Self-Test. */
+    public static final class DiagnosticsSnapshot {
+        public final String statusCode;
+        public final String statusSource;
+        public final String targetHost;
+        public final int port;
+        public final int liveFps;
+        public final int liveBitrateKbps;
+        public final long droppedFrames;
+        public final long totalFramesSent;
+        public final String lastCarStatus;
+
+        public DiagnosticsSnapshot(
+                String statusCode,
+                String statusSource,
+                String targetHost,
+                int port,
+                int liveFps,
+                int liveBitrateKbps,
+                long droppedFrames,
+                long totalFramesSent,
+                String lastCarStatus
+        ) {
+            this.statusCode = statusCode == null ? STATUS_OFF : statusCode;
+            this.statusSource = statusSource == null ? "" : statusSource;
+            this.targetHost = targetHost == null ? "" : targetHost;
+            this.port = port;
+            this.liveFps = Math.max(0, liveFps);
+            this.liveBitrateKbps = Math.max(0, liveBitrateKbps);
+            this.droppedFrames = Math.max(0L, droppedFrames);
+            this.totalFramesSent = Math.max(0L, totalFramesSent);
+            this.lastCarStatus = lastCarStatus == null ? "" : lastCarStatus;
+        }
+    }
+
+    /** Result of a 1-tap non-disruptive TCP HUD link probe to {@code HudNavServer}. */
+    public static final class ProbeResult {
+        public final boolean ok;
+        public final String host;
+        public final long rttMs;
+        public final String carReply;
+        public final String error;
+
+        public ProbeResult(boolean ok, String host, long rttMs, String carReply, String error) {
+            this.ok = ok;
+            this.host = host == null ? "" : host;
+            this.rttMs = Math.max(0L, rttMs);
+            this.carReply = carReply == null ? "" : carReply;
+            this.error = error == null ? "" : error;
+        }
+    }
 
     private static final class OutPacket {
         final byte type;
@@ -104,9 +158,83 @@ public final class WindshieldHudStreamer {
     private static volatile String statusCode = STATUS_OFF;
     private static volatile String statusSource = "";
     private static volatile String lastCarStatus = "";
+    private static volatile String lastKnownCarIp = "";
+    private static volatile int liveFps;
+    private static volatile int liveBitrateKbps;
+    private static volatile long droppedFramesTotal;
+    private static volatile long sentFramesTotal;
 
     public static void setCarStatusListener(CarStatusListener listener) {
         carStatusListener = listener;
+    }
+
+    public static DiagnosticsSnapshot getDiagnostics() {
+        WindshieldHudStreamer inst = activeInstance;
+        String host = (inst != null && inst.carIp != null && !inst.carIp.isEmpty())
+                ? inst.carIp
+                : lastKnownCarIp;
+        return new DiagnosticsSnapshot(
+                statusCode,
+                statusSource,
+                host,
+                PORT,
+                liveFps,
+                liveBitrateKbps,
+                droppedFramesTotal,
+                sentFramesTotal,
+                lastCarStatus
+        );
+    }
+
+    /**
+     * Performs a non-disruptive TCP probe ({@code TYPE_AUTH} with {@code "probe": true}) against
+     * {@code zeekr-shortcut-car}'s {@code HudNavServer} on port {@value #PORT}, measuring RTT and
+     * verifying Display 3 + auth token without interrupting an active HUD stream or Mirror.
+     */
+    public static ProbeResult probeHudLink(Context ctx, String token) {
+        if (ctx == null) {
+            return new ProbeResult(false, "", 0L, "", "Context unavailable");
+        }
+        if (token == null || token.trim().isEmpty()) {
+            return new ProbeResult(false, "", 0L, "", "HUD auth token not paired (set ntfy topic first)");
+        }
+        WindshieldHudStreamer inst = activeInstance;
+        Network carNet = (inst != null && inst.service != null) ? inst.service.getCarNetwork() : null;
+        String host = (inst != null && inst.carIp != null && !inst.carIp.isEmpty())
+                ? inst.carIp
+                : lastKnownCarIp;
+        if (host == null || host.isEmpty() || carNet == null) {
+            return new ProbeResult(false, host == null ? "" : host, 0L, "",
+                    "Waiting for Radxa / AA Wi-Fi link");
+        }
+        long startMs = android.os.SystemClock.elapsedRealtime();
+        Socket s = null;
+        try {
+            s = inst.openSocketOverCarWifi(host, PORT, carNet);
+            s.setSoTimeout(3000);
+            DataOutputStream out = new DataOutputStream(new BufferedOutputStream(s.getOutputStream(), 2048));
+            DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 2048));
+            out.write(MAGIC);
+            out.writeByte(VERSION);
+            byte[] authJson = ("{\"token\":\"" + WindshieldHudConfig.escapeJson(token.trim())
+                    + "\",\"probe\":true}").getBytes(StandardCharsets.UTF_8);
+            writePacket(out, TYPE_AUTH, authJson);
+            String reply = readStatusPacket(in);
+            long rttMs = Math.max(1L, android.os.SystemClock.elapsedRealtime() - startMs);
+            if (reply != null && reply.startsWith("pong:")) {
+                lastCarStatus = reply;
+                return new ProbeResult(true, host, rttMs, reply, "");
+            }
+            return new ProbeResult(false, host, rttMs, reply == null ? "" : reply,
+                    reply == null || reply.isEmpty() ? "Empty reply from car HUD receiver" : reply);
+        } catch (IOException e) {
+            long rttMs = Math.max(0L, android.os.SystemClock.elapsedRealtime() - startMs);
+            return new ProbeResult(false, host, rttMs, "", e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+        } finally {
+            if (s != null) {
+                try { s.close(); } catch (Exception ignored) {}
+            }
+        }
     }
 
     private final Context ctx;
@@ -615,6 +743,7 @@ public final class WindshieldHudStreamer {
         if (!running) return;
         if (queue.offer(pkt)) return;
         // Drop oldest non-keyframe packet under backpressure; never block CarSimulator.
+        droppedFramesTotal++;
         if (pkt.keyframe) {
             queue.poll();
             queue.offer(pkt);
@@ -632,22 +761,29 @@ public final class WindshieldHudStreamer {
         while (running && !Thread.currentThread().isInterrupted()) {
             if (ctx == null || !WindshieldHudConfig.isEnabled(ctx)) {
                 statusCode = STATUS_OFF;
+                liveFps = 0;
+                liveBitrateKbps = 0;
                 sleepQuietly(1000L);
                 continue;
             }
             String token = WindshieldHudConfig.getAuthToken(ctx);
             if (token.isEmpty()) {
                 statusCode = STATUS_NO_TOKEN;
+                liveFps = 0;
+                liveBitrateKbps = 0;
                 sleepQuietly(3000L);
                 continue;
             }
             Network liveNet = service != null ? service.getCarNetwork() : null;
             if (carIp == null || carIp.isEmpty() || liveNet == null) {
                 statusCode = STATUS_WAITING_AA;
+                liveFps = 0;
+                liveBitrateKbps = 0;
                 backoffMs = 500L;
                 sleepQuietly(1500L);
                 continue;
             }
+            lastKnownCarIp = carIp;
 
             Socket s = null;
             try {
@@ -699,6 +835,9 @@ public final class WindshieldHudStreamer {
                 }
 
                 long lastTelemetryMs = System.currentTimeMillis();
+                long statWinStartMs = lastTelemetryMs;
+                int statWinFrames = 0;
+                long statWinBytes = 0L;
                 while (running && !Thread.currentThread().isInterrupted() && !s.isClosed()) {
                     // Drain any coalesced TYPE_CONFIG update ahead of video frames (zero queue flooding).
                     byte[] cfgPayload = pendingConfigJson.getAndSet(null);
@@ -718,6 +857,19 @@ public final class WindshieldHudStreamer {
                     OutPacket pkt = queue.poll(60, TimeUnit.MILLISECONDS);
                     if (pkt != null) {
                         writePacketLocked(out, pkt.type, pkt.payload);
+                        if (pkt.type == TYPE_VIDEO_FRAME) {
+                            sentFramesTotal++;
+                            statWinFrames++;
+                            statWinBytes += pkt.payload.length;
+                        }
+                    }
+                    long statElapsed = now - statWinStartMs;
+                    if (statElapsed >= 2_000L) {
+                        liveFps = (int) Math.round((statWinFrames * 1000.0) / statElapsed);
+                        liveBitrateKbps = (int) Math.round((statWinBytes * 8.0) / statElapsed);
+                        statWinStartMs = now;
+                        statWinFrames = 0;
+                        statWinBytes = 0L;
                     }
                 }
             } catch (IOException e) {
