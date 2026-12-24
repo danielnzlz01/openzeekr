@@ -738,8 +738,8 @@
     <string name="jarvis_confirm_trunk_desc">Asks verbal confirmation before opening the tailgate in Park (recommended since 7X hides rear PDC from Android). Away-from-car open/unlock always confirms; close/lock never confirms.</string>
     <string name="jarvis_speak_replies_title">Speak replies aloud (TTS)</string>
     <string name="jarvis_speak_replies_desc">Reads Jarvis responses aloud in Spanish or English through phone or car speakers.</string>
-    <string name="jarvis_launcher_title">&quot;Jarvis&quot; voice launcher icon</string>
-    <string name="jarvis_launcher_desc">Allows hands-free launch via &quot;Hey Google, open Jarvis&quot; or &quot;Hey Google, abre Jarvis&quot;.</string>
+    <string name="jarvis_launcher_title">Built-in &quot;Jarvis&quot; drawer alias</string>
+    <string name="jarvis_launcher_desc">Keep OFF when using the standalone Jarvis Launcher APK (recommended for &quot;Hey Google, open Jarvis&quot;) to avoid duplicate icons.</string>
     <string name="jarvis_btn_test">Test Jarvis Now</string>
     <string name="jarvis_btn_set_key">Configure Gemini API Key</string>
     <string name="jarvis_btn_edit_key">Gemini API Key Configured (Tap to Edit)</string>

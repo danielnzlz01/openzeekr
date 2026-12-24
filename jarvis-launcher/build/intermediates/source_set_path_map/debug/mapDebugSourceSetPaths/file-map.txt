@@ -1,0 +1,7 @@
+com.openzeekr.jarvis.jarvis-launcher-pngs-0 /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/build/generated/res/pngs/debug
+com.openzeekr.jarvis.jarvis-launcher-resValues-1 /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/build/generated/res/resValues/debug
+com.openzeekr.jarvis.jarvis-launcher-packageDebugResources-2 /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/build/intermediates/incremental/debug/packageDebugResources/merged.dir
+com.openzeekr.jarvis.jarvis-launcher-packageDebugResources-3 /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/build/intermediates/incremental/debug/packageDebugResources/stripped.dir
+com.openzeekr.jarvis.jarvis-launcher-debug-4 /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/build/intermediates/merged_res/debug/mergeDebugResources
+com.openzeekr.jarvis.jarvis-launcher-debug-5 /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/debug/res
+com.openzeekr.jarvis.jarvis-launcher-main-6 /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/res

@@ -14,6 +14,10 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <queries>
+        <package android:name="com.openzeekr.jarvis" />
+    </queries>
+
     <application
         android:name=".App"
         android:allowBackup="false"
@@ -37,6 +41,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- Send-to-car: register as a navigation / location target. Picking OpenZeekr from a
@@ -69,9 +76,6 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
-            <meta-data
-                android:name="android.app.shortcuts"
-                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- Share a Google Maps / Waze destination or geo: pin straight into the Smart Range &
@@ -336,6 +340,7 @@
         <!-- Jarvis Voice Assistant (Gemini 3.5 Flash-Lite): instant-listen overlay + shortcut + alias + Quick Tile + Widget -->
         <activity
             android:name=".voice.VoiceTriggerActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="true"
             android:excludeFromRecents="true"
             android:launchMode="singleTop"
@@ -352,7 +357,7 @@
 
         <activity-alias
             android:name=".voice.JarvisLauncherAlias"
-            android:enabled="true"
+            android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
             android:label="@string/jarvis_launcher_name"

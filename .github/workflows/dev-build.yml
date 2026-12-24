@@ -154,18 +154,27 @@ jobs:
           )
           mkdir -p dist
           if [ "${SIGNED}" = "true" ]; then
-            ./gradlew :app:assembleRelease "${GRADLE_ARGS[@]}"
+            ./gradlew :app:assembleRelease :jarvis-launcher:assembleRelease "${GRADLE_ARGS[@]}"
             RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
             OUT_APK="dist/OpenZeekr-dev-release.apk"
             cp "${RAW_APK}" "${OUT_APK}"
             "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose "${OUT_APK}"
+
+            JARVIS_RAW=$(find jarvis-launcher/build/outputs/apk/release -name "*.apk" | head -n 1)
+            JARVIS_OUT="dist/JarvisLauncher-dev-release.apk"
+            cp "${JARVIS_RAW}" "${JARVIS_OUT}"
+            "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose "${JARVIS_OUT}"
           else
-            ./gradlew :app:assembleDebug "${GRADLE_ARGS[@]}"
+            ./gradlew :app:assembleDebug :jarvis-launcher:assembleDebug "${GRADLE_ARGS[@]}"
             RAW_APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
             OUT_APK="dist/OpenZeekr-dev-debug.apk"
             cp "${RAW_APK}" "${OUT_APK}"
+
+            JARVIS_RAW=$(find jarvis-launcher/build/outputs/apk/debug -name "*.apk" | head -n 1)
+            JARVIS_OUT="dist/JarvisLauncher-dev-debug.apk"
+            cp "${JARVIS_RAW}" "${JARVIS_OUT}"
           fi
-          (cd dist && sha256sum "$(basename "${OUT_APK}")" > "$(basename "${OUT_APK}").sha256")
+          (cd dist && for f in *.apk; do sha256sum "$f" > "${f}.sha256"; done)
           ls -lh dist/
 
       - name: Publish rolling dev-latest pre-release

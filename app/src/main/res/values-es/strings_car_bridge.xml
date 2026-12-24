@@ -738,8 +738,8 @@
     <string name="jarvis_confirm_trunk_desc">Pide confirmación verbal antes de abrir la cajuela en Parking (recomendado porque el 7X no expone los sensores traseros a Android). Abrir lejos del coche siempre confirma; cerrar/bloquear nunca confirma.</string>
     <string name="jarvis_speak_replies_title">Leer respuestas en voz alta (TTS)</string>
     <string name="jarvis_speak_replies_desc">Reproduce la respuesta de Jarvis en español o inglés por el teléfono o bocinas del coche.</string>
-    <string name="jarvis_launcher_title">Acceso directo de voz &quot;Jarvis&quot;</string>
-    <string name="jarvis_launcher_desc">Permite abrirlo sin manos diciendo &quot;Hey Google, abre Jarvis&quot; o &quot;Hey Google, open Jarvis&quot;.</string>
+    <string name="jarvis_launcher_title">Ícono interno &quot;Jarvis&quot;</string>
+    <string name="jarvis_launcher_desc">Déjalo desactivado si instalaste la app complementaria Jarvis Launcher (recomendada para &quot;Hey Google, abre Jarvis&quot;) para evitar íconos duplicados.</string>
     <string name="jarvis_btn_test">Probar Jarvis ahora</string>
     <string name="jarvis_btn_set_key">Configurar API Key de Gemini</string>
     <string name="jarvis_btn_edit_key">API Key de Gemini configurada (Editar)</string>

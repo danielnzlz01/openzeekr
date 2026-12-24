@@ -1,0 +1,8 @@
+<dependencies>
+  <compile
+      roots=":@@:jarvis-launcher::debug">
+    <dependency
+        name=":@@:jarvis-launcher::debug"
+        simpleName="artifacts::jarvis-launcher"/>
+  </compile>
+</dependencies>

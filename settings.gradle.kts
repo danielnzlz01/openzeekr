@@ -19,6 +19,8 @@ include(":core")
 include(":wear")
 // Wireless Android Auto manipulator (ported Java + protobuf). Driven by :app's "Android Auto" tab.
 include(":aa")
+// Standalone ~35 KB "Jarvis" companion launcher APK (com.openzeekr.jarvis) for hands-free "Hey Google, open Jarvis".
+include(":jarvis-launcher")
 
 // ---- Environment preflight ------------------------------------------------------------------
 // Catches the usual first-build setup problems up front, with the fix, instead of a deep AGP

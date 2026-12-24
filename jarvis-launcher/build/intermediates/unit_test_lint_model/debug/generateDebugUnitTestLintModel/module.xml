@@ -1,0 +1,26 @@
+<lint-module
+    format="1"
+    dir="/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher"
+    name=":jarvis-launcher"
+    type="APP"
+    maven="OpenZeekr:jarvis-launcher:unspecified"
+    agpVersion="8.7.2"
+    buildFolder="build"
+    bootClassPath="/opt/android-sdk/platforms/android-35/android.jar:/opt/android-sdk/build-tools/34.0.0/core-lambda-stubs.jar"
+    javaSourceLevel="17"
+    compileTarget="android-35"
+    neverShrinking="true">
+  <lintOptions
+      disable="GradleDependency"
+      abortOnError="true"
+      absolutePaths="true"
+      checkReleaseBuilds="true"
+      explainIssues="true">
+    <severities>
+      <severity
+        id="GradleDependency"
+        severity="IGNORE" />
+    </severities>
+  </lintOptions>
+  <variant name="debug"/>
+</lint-module>

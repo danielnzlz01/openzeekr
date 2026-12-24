@@ -13,7 +13,7 @@ data class VoiceAssistantConfig(
     val modelName: String = DEFAULT_MODEL,
     val confirmTrunkWhenParked: Boolean = true,
     val speakReplies: Boolean = true,
-    val jarvisLauncherEnabled: Boolean = true,
+    val jarvisLauncherEnabled: Boolean = false,
 ) {
     val hasApiKey: Boolean get() = geminiApiKey.isNotBlank()
 
@@ -39,7 +39,8 @@ data class VoiceAssistantConfig(
 /**
  * Isolated preferences store for the Jarvis (Gemini 3.5 Flash-Lite) voice assistant.
  * Stores the user's Google AI Studio API key privately (auto-scrubbed in Debug Bundles)
- * and controls the `"Jarvis"` launcher `<activity-alias>` for `"Hey Google, open Jarvis"`.
+ * and controls the optional fallback `"Jarvis"` launcher `<activity-alias>` (kept OFF when the
+ * standalone `com.openzeekr.jarvis` companion APK is installed).
  */
 class VoiceAssistantStore private constructor(private val appCtx: Context) {
 
@@ -57,12 +58,19 @@ class VoiceAssistantStore private constructor(private val appCtx: Context) {
         if (rawModel != null && rawModel != normalizedModel) {
             prefs.edit().putString(KEY_MODEL, normalizedModel).apply()
         }
+        val companionInstalled = isCompanionLauncherInstalled(appCtx)
+        var aliasEnabled = prefs.getBoolean(KEY_JARVIS_LAUNCHER, false)
+        if (companionInstalled && aliasEnabled) {
+            aliasEnabled = false
+            prefs.edit().putBoolean(KEY_JARVIS_LAUNCHER, false).apply()
+        }
+        syncLauncherAlias(appCtx, aliasEnabled)
         return VoiceAssistantConfig(
             geminiApiKey = prefs.getString(KEY_API_KEY, "")?.trim().orEmpty(),
             modelName = normalizedModel,
             confirmTrunkWhenParked = prefs.getBoolean(KEY_CONFIRM_TRUNK_PARKED, true),
             speakReplies = prefs.getBoolean(KEY_SPEAK_REPLIES, true),
-            jarvisLauncherEnabled = prefs.getBoolean(KEY_JARVIS_LAUNCHER, true),
+            jarvisLauncherEnabled = aliasEnabled,
         )
     }
 
@@ -100,6 +108,13 @@ class VoiceAssistantStore private constructor(private val appCtx: Context) {
         private const val KEY_SPEAK_REPLIES = "speak_replies"
         private const val KEY_JARVIS_LAUNCHER = "jarvis_launcher_enabled"
         const val JARVIS_ALIAS_CLASS = "com.openzeekr.app.voice.JarvisLauncherAlias"
+        const val JARVIS_COMPANION_PKG = "com.openzeekr.jarvis"
+
+        fun isCompanionLauncherInstalled(context: Context): Boolean =
+            runCatching {
+                context.applicationContext.packageManager.getPackageInfo(JARVIS_COMPANION_PKG, 0)
+                true
+            }.getOrDefault(false)
 
         @Volatile
         private var instance: VoiceAssistantStore? = null

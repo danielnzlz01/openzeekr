@@ -1,0 +1,71 @@
+-- Merging decision tree log ---
+manifest
+ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:2:1-30:12
+INJECTED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:2:1-30:12
+INJECTED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:2:1-30:12
+INJECTED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:2:1-30:12
+	package
+		INJECTED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml
+	android:versionName
+		INJECTED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml
+	android:versionCode
+		INJECTED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml
+	xmlns:android
+		ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:2:11-69
+queries
+ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:4:5-6:15
+package#com.openzeekr.app
+ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:5:9-53
+	android:name
+		ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:5:18-50
+application
+ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:8:5-29:19
+INJECTED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:8:5-29:19
+	android:extractNativeLibs
+		INJECTED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml
+	android:supportsRtl
+		ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:13:9-35
+	android:label
+		ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:11:9-41
+	android:roundIcon
+		ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:12:9-48
+	android:icon
+		ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:10:9-43
+	android:allowBackup
+		ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:9:9-36
+activity#com.openzeekr.jarvis.JarvisLauncherActivity
+ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:15:9-28:20
+	android:turnScreenOn
+		ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:23:13-40
+	android:excludeFromRecents
+		ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:17:13-46
+	android:showWhenLocked
+		ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:21:13-42
+	android:launchMode
+		ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:19:13-48
+	android:noHistory
+		ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:20:13-37
+	android:exported
+		ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:18:13-36
+	android:theme
+		ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:22:13-72
+	android:name
+		ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:16:13-51
+intent-filter#action:name:android.intent.action.MAIN+category:name:android.intent.category.LAUNCHER
+ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:24:13-27:29
+action#android.intent.action.MAIN
+ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:25:17-69
+	android:name
+		ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:25:25-66
+category#android.intent.category.LAUNCHER
+ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:26:17-77
+	android:name
+		ADDED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:26:27-74
+uses-sdk
+INJECTED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml reason: use-sdk injection requested
+INJECTED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml
+INJECTED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml
+	android:targetSdkVersion
+		INJECTED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml
+	android:minSdkVersion
+		INJECTED from /home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml

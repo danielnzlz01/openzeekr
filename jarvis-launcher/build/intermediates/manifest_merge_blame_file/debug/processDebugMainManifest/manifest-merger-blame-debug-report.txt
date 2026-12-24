@@ -1,0 +1,63 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="com.openzeekr.jarvis"
+4    android:versionCode="1"
+5    android:versionName="1.0.0" >
+6
+7    <uses-sdk
+8        android:minSdkVersion="26"
+9        android:targetSdkVersion="34" />
+10
+11    <queries>
+11-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:4:5-6:15
+12        <package android:name="com.openzeekr.app" />
+12-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:5:9-53
+12-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:5:18-50
+13    </queries>
+14
+15    <application
+15-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:8:5-29:19
+16        android:allowBackup="false"
+16-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:9:9-36
+17        android:debuggable="true"
+18        android:extractNativeLibs="false"
+19        android:icon="@mipmap/ic_launcher"
+19-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:10:9-43
+20        android:label="@string/app_name"
+20-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:11:9-41
+21        android:roundIcon="@mipmap/ic_launcher"
+21-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:12:9-48
+22        android:supportsRtl="true" >
+22-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:13:9-35
+23        <activity
+23-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:15:9-28:20
+24            android:name="com.openzeekr.jarvis.JarvisLauncherActivity"
+24-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:16:13-51
+25            android:excludeFromRecents="true"
+25-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:17:13-46
+26            android:exported="true"
+26-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:18:13-36
+27            android:launchMode="singleInstance"
+27-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:19:13-48
+28            android:noHistory="true"
+28-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:20:13-37
+29            android:showWhenLocked="true"
+29-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:21:13-42
+30            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+30-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:22:13-72
+31            android:turnScreenOn="true" >
+31-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:23:13-40
+32            <intent-filter>
+32-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:24:13-27:29
+33                <action android:name="android.intent.action.MAIN" />
+33-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:25:17-69
+33-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:25:25-66
+34
+35                <category android:name="android.intent.category.LAUNCHER" />
+35-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:26:17-77
+35-->/home/antigravity/danielnzlz01/openzeekr/jarvis-launcher/src/main/AndroidManifest.xml:26:27-74
+36            </intent-filter>
+37        </activity>
+38    </application>
+39
+40</manifest>
