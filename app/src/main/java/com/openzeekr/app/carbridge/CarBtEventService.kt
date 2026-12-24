@@ -151,6 +151,10 @@ class CarBtEventService : Service() {
                                 com.openzeekr.app.autosunshade.AutoSunshadeWorker.enqueueDrivingDepartureCheck(applicationContext)
                             }
                         }
+                        "voice_trigger" -> {
+                            Logx.d("carbridge", "CarBtEventService: received voice_trigger (ts=${event.tsSec}) -> launching Jarvis")
+                            com.openzeekr.app.voice.VoiceTriggerActivity.launch(applicationContext)
+                        }
                     }
                 }
             } catch (t: Throwable) {

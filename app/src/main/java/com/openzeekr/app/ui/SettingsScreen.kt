@@ -317,6 +317,9 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
                 com.openzeekr.app.backup.DriveBackupSection(
                     onFeedback = { msg -> android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show() },
                 )
+                com.openzeekr.app.voice.VoiceAssistantSection(
+                    onFeedback = { msg -> android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show() },
+                )
                 com.openzeekr.app.devbridge.DevBridgeSection(
                     deps = deps,
                     onFeedback = { msg -> android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show() },
@@ -467,6 +470,10 @@ fun SettingsScreen(deps: Deps, modifier: Modifier = Modifier) {
         if (status.isNotBlank()) Text(status, color = Brand.muted, fontSize = 13.sp)
 
         com.openzeekr.app.backup.DriveBackupSection(
+            onFeedback = { msg -> android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show() },
+        )
+
+        com.openzeekr.app.voice.VoiceAssistantSection(
             onFeedback = { msg -> android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show() },
         )
 

@@ -1,0 +1,113 @@
+package com.openzeekr.app.voice
+
+import com.openzeekr.app.devbridge.DevBridgeManager
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class JarvisVoiceTest {
+
+    @Test
+    fun safetyPolicyNeverConfirmsCloseOrLock() {
+        val away = VoiceSafetyPolicy.VehicleSafetyContext(
+            atCar = false, gear = "P", speedKmh = 0f, confirmTrunkWhenParked = true,
+        )
+        assertEquals(
+            VoiceSafetyPolicy.DecisionKind.ALLOW,
+            VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.SAFE_OR_CLOSE, away).kind,
+        )
+        assertEquals(
+            VoiceSafetyPolicy.ActionKey.SAFE_OR_CLOSE,
+            VoiceSafetyPolicy.classifyToolCall("control_locks", mapOf("action" to "lock")),
+        )
+        assertEquals(
+            VoiceSafetyPolicy.ActionKey.SAFE_OR_CLOSE,
+            VoiceSafetyPolicy.classifyToolCall("control_locks", mapOf("action" to "secure_all")),
+        )
+        assertEquals(
+            VoiceSafetyPolicy.ActionKey.SAFE_OR_CLOSE,
+            VoiceSafetyPolicy.classifyToolCall("control_trunk", mapOf("action" to "close")),
+        )
+        assertEquals(
+            VoiceSafetyPolicy.ActionKey.SAFE_OR_CLOSE,
+            VoiceSafetyPolicy.classifyToolCall("control_sunshade", mapOf("action" to "open")),
+        )
+    }
+
+    @Test
+    fun safetyPolicyConfirmsAllPhysicalOpensWhenAwayFromCar() {
+        val away = VoiceSafetyPolicy.VehicleSafetyContext(
+            atCar = false, gear = "P", speedKmh = 0f, confirmTrunkWhenParked = false,
+        )
+        assertEquals(VoiceSafetyPolicy.DecisionKind.CONFIRM, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.UNLOCK, away).kind)
+        assertEquals(VoiceSafetyPolicy.DecisionKind.CONFIRM, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.TRUNK_OPEN, away).kind)
+        assertEquals(VoiceSafetyPolicy.DecisionKind.CONFIRM, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.FRUNK_OPEN, away).kind)
+        assertEquals(VoiceSafetyPolicy.DecisionKind.CONFIRM, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.WINDOWS_OPEN_OR_VENT, away).kind)
+    }
+
+    @Test
+    fun safetyPolicyGuardsTrunkInParkDriveAndMoving() {
+        val parkedConfirmOn = VoiceSafetyPolicy.VehicleSafetyContext(
+            atCar = true, gear = "P", speedKmh = 0f, confirmTrunkWhenParked = true,
+        )
+        val parkedConfirmOff = parkedConfirmOn.copy(confirmTrunkWhenParked = false)
+        val driveStopped = VoiceSafetyPolicy.VehicleSafetyContext(
+            atCar = true, gear = "D", speedKmh = 0f, confirmTrunkWhenParked = false,
+        )
+        val driveMoving = VoiceSafetyPolicy.VehicleSafetyContext(
+            atCar = true, gear = "D", speedKmh = 18f, confirmTrunkWhenParked = false,
+        )
+
+        assertEquals(VoiceSafetyPolicy.DecisionKind.CONFIRM, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.TRUNK_OPEN, parkedConfirmOn).kind)
+        assertEquals(VoiceSafetyPolicy.DecisionKind.ALLOW, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.TRUNK_OPEN, parkedConfirmOff).kind)
+        assertEquals(VoiceSafetyPolicy.DecisionKind.ALLOW, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.UNLOCK, parkedConfirmOn).kind)
+        assertEquals(VoiceSafetyPolicy.DecisionKind.CONFIRM, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.TRUNK_OPEN, driveStopped).kind)
+        assertEquals(VoiceSafetyPolicy.DecisionKind.BLOCK, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.TRUNK_OPEN, driveMoving).kind)
+        assertEquals(VoiceSafetyPolicy.DecisionKind.BLOCK, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.FRUNK_OPEN, driveMoving).kind)
+    }
+
+    @Test
+    fun confirmationReplyParserHandlesEnglishAndSpanish() {
+        assertEquals(true, VoiceSafetyPolicy.parseConfirmationReply("YES"))
+        assertEquals(true, VoiceSafetyPolicy.parseConfirmationReply("Sí, ábrela"))
+        assertEquals(true, VoiceSafetyPolicy.parseConfirmationReply("claro dale"))
+        assertEquals(false, VoiceSafetyPolicy.parseConfirmationReply("NO"))
+        assertEquals(false, VoiceSafetyPolicy.parseConfirmationReply("mejor no cancelar"))
+        assertNull(VoiceSafetyPolicy.parseConfirmationReply("UNCLEAR"))
+    }
+
+    @Test
+    fun wavEncoderProducesValidRiffHeaderAndGeminiParserExtractsFunctionCalls() {
+        val pcm = ByteArray(320)
+        val wav = VoiceAudioRecorder.encodePcm16ToWav(pcm)
+        assertEquals(364, wav.size)
+        assertEquals("RIFF", String(wav, 0, 4, Charsets.US_ASCII))
+        assertEquals("WAVE", String(wav, 8, 4, Charsets.US_ASCII))
+
+        val sampleResp = """
+            {
+              "candidates": [{
+                "content": {
+                  "role": "model",
+                  "parts": [
+                    {"functionCall": {"name": "set_climate", "args": {"ac_on": true, "temp_c": 20}}},
+                    {"functionCall": {"name": "control_sunshade", "args": {"action": "close"}}}
+                  ]
+                }
+              }]
+            }
+        """.trimIndent()
+        val parsed = GeminiVoiceClient.parseGenerateContentResponse(sampleResp)
+        assertEquals(2, parsed.toolCalls.size)
+        assertEquals("set_climate", parsed.toolCalls[0].name)
+        assertEquals("20", parsed.toolCalls[0].args["temp_c"])
+        assertEquals("control_sunshade", parsed.toolCalls[1].name)
+        assertEquals("close", parsed.toolCalls[1].args["action"])
+
+        val scrubbed = DevBridgeManager.scrubSensitiveLine("x-goog-api-key: AIzaSyTestKey1234567890abcdefXYZ")
+        assertFalse(scrubbed.contains("AIza"))
+        assertTrue(scrubbed.contains("<REDACTED"))
+    }
+}

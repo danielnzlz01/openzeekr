@@ -726,4 +726,25 @@
     <string name="whud_radxa_btn_pulling_logs">Pulling Radxa Logs…</string>
     <string name="whud_radxa_logs_saved_fmt">Saved Radxa logs ready for next Debug Bundle (%1$d lines)</string>
     <string name="whud_radxa_offline_hint">Connect to aa-proxy Wi-Fi in the car to view live CPU temp, stats, pull logs, or transfer a saved update.</string>
+
+    <!-- Jarvis Voice Assistant (Gemini Flash) -->
+    <string name="jarvis_launcher_name">Jarvis</string>
+    <string name="jarvis_tile_label">Jarvis</string>
+    <string name="jarvis_section_title">Jarvis Voice Assistant (Gemini)</string>
+    <string name="jarvis_section_desc">Hands-free bilingual (ES/EN) Zeekr 7X voice control &amp; Q&amp;A powered by Gemini 2.5 Flash native audio. Say &quot;Hey Google, open Jarvis&quot;, use the Quick Tile/Widget, or enable the car-screen floating mic.</string>
+    <string name="jarvis_summary_ready">Ready (%1$s)</string>
+    <string name="jarvis_summary_setup">Add free Google AI Studio API key</string>
+    <string name="jarvis_confirm_trunk_title">Confirm trunk open when parked</string>
+    <string name="jarvis_confirm_trunk_desc">Asks verbal confirmation before opening the tailgate in Park (recommended since 7X hides rear PDC from Android). Away-from-car open/unlock always confirms; close/lock never confirms.</string>
+    <string name="jarvis_speak_replies_title">Speak replies aloud (TTS)</string>
+    <string name="jarvis_speak_replies_desc">Reads Jarvis responses aloud in Spanish or English through phone or car speakers.</string>
+    <string name="jarvis_launcher_title">&quot;Jarvis&quot; voice launcher icon</string>
+    <string name="jarvis_launcher_desc">Allows hands-free launch via &quot;Hey Google, open Jarvis&quot; or &quot;Hey Google, abre Jarvis&quot;.</string>
+    <string name="jarvis_btn_test">Test Jarvis Now</string>
+    <string name="jarvis_btn_set_key">Configure Gemini API Key</string>
+    <string name="jarvis_btn_edit_key">Gemini API Key Configured (Tap to Edit)</string>
+    <string name="jarvis_btn_hide_key">Hide Gemini API Settings</string>
+    <string name="jarvis_key_label">Google AI Studio API Key (aistudio.google.com)</string>
+    <string name="jarvis_model_label">Gemini Model (default: gemini-2.5-flash)</string>
+    <string name="jarvis_btn_save_key">Save Jarvis API Key</string>
 </resources>

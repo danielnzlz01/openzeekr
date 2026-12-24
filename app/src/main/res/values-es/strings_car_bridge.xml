@@ -726,4 +726,25 @@
     <string name="whud_radxa_btn_pulling_logs">Guardando logs de Radxa…</string>
     <string name="whud_radxa_logs_saved_fmt">Logs de Radxa listos para el próximo Debug Bundle (%1$d líneas)</string>
     <string name="whud_radxa_offline_hint">Conéctate al Wi-Fi aa-proxy en el coche para ver temperatura de CPU, estado, guardar logs o transferir una actualización.</string>
+
+    <!-- Jarvis Voice Assistant (Gemini Flash) -->
+    <string name="jarvis_launcher_name">Jarvis</string>
+    <string name="jarvis_tile_label">Jarvis</string>
+    <string name="jarvis_section_title">Asistente de Voz Jarvis (Gemini)</string>
+    <string name="jarvis_section_desc">Control por voz bilingüe (ES/EN) y preguntas de tu Zeekr 7X con audio nativo de Gemini 2.5 Flash. Di &quot;Hey Google, abre Jarvis&quot;, usa el acceso rápido/widget o activa el micrófono flotante en la pantalla del coche.</string>
+    <string name="jarvis_summary_ready">Listo (%1$s)</string>
+    <string name="jarvis_summary_setup">Configura tu API key gratuita de Google AI Studio</string>
+    <string name="jarvis_confirm_trunk_title">Confirmar apertura de cajuela estacionado</string>
+    <string name="jarvis_confirm_trunk_desc">Pide confirmación verbal antes de abrir la cajuela en Parking (recomendado porque el 7X no expone los sensores traseros a Android). Abrir lejos del coche siempre confirma; cerrar/bloquear nunca confirma.</string>
+    <string name="jarvis_speak_replies_title">Leer respuestas en voz alta (TTS)</string>
+    <string name="jarvis_speak_replies_desc">Reproduce la respuesta de Jarvis en español o inglés por el teléfono o bocinas del coche.</string>
+    <string name="jarvis_launcher_title">Acceso directo de voz &quot;Jarvis&quot;</string>
+    <string name="jarvis_launcher_desc">Permite abrirlo sin manos diciendo &quot;Hey Google, abre Jarvis&quot; o &quot;Hey Google, open Jarvis&quot;.</string>
+    <string name="jarvis_btn_test">Probar Jarvis ahora</string>
+    <string name="jarvis_btn_set_key">Configurar API Key de Gemini</string>
+    <string name="jarvis_btn_edit_key">API Key de Gemini configurada (Editar)</string>
+    <string name="jarvis_btn_hide_key">Ocultar ajustes de Gemini</string>
+    <string name="jarvis_key_label">API Key de Google AI Studio (aistudio.google.com)</string>
+    <string name="jarvis_model_label">Modelo Gemini (predeterminado: gemini-2.5-flash)</string>
+    <string name="jarvis_btn_save_key">Guardar API Key de Jarvis</string>
 </resources>

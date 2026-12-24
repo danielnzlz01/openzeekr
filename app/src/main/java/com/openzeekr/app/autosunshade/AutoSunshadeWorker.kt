@@ -460,13 +460,38 @@ class AutoSunshadeWorker(
 
             if (canBridgeInCar) {
                 val reqId = SentryNtfyClient.newRequestId()
+                val liveShadeBefore = com.openzeekr.app.carbridge.CarBridgeStore.get(applicationContext)
+                    .currentLiveStatus()?.shadeStep
+                val alreadyAtTargetBefore = (effectiveAction == SolarCalculator.SunshadeAction.OPEN &&
+                    liveShadeBefore != null && liveShadeBefore >= 22) ||
+                    (effectiveAction == SolarCalculator.SunshadeAction.CLOSE &&
+                        liveShadeBefore != null && liveShadeBefore <= 3)
                 val btReply = com.openzeekr.app.carbridge.CarBtBridgeClient.sendSunshade(
                     context = applicationContext,
                     topic = ntfyCfg.topic,
                     action = actionWire,
                     reqId = reqId,
+                    auto = alreadyAtTargetBefore,
                 )
                 if (btReply != null && btReply.ok) {
+                    val replyNoChange = alreadyAtTargetBefore ||
+                        btReply.message.contains("NO_CHANGE", ignoreCase = true) ||
+                        btReply.message.contains("already", ignoreCase = true)
+                    if (replyNoChange) {
+                        Logx.d("sunshade", "$cmd already at target (step=$liveShadeBefore, reply=${btReply.message}) -> synced silently without notification")
+                        val syncSummary = if (effectiveAction == SolarCalculator.SunshadeAction.OPEN) {
+                            applicationContext.getString(R.string.auto_sunshade_status_opened, baseReason, timeStr)
+                        } else {
+                            applicationContext.getString(R.string.auto_sunshade_status_closed, baseReason, timeStr)
+                        }
+                        store.recordOutcome(
+                            summary = syncSummary,
+                            completedPeriodKey = solar.currentPeriodKey,
+                            openedForCloudsPeriodKey = nextOpenedCloudsKey,
+                            parkedSkippedSunriseKey = if (store.current().parkedSkippedSunriseKey == solar.currentPeriodKey) "" else null,
+                        )
+                        return Result.success()
+                    }
                     Logx.d("sunshade", "$cmd confirmed locally via BT RFCOMM (reqId=$reqId)")
                     recordConfirmedSuccess(
                         store = store,

@@ -1,0 +1,529 @@
+package com.openzeekr.app.voice
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.openzeekr.app.App
+import com.openzeekr.app.Deps
+import com.openzeekr.app.ui.theme.Brand
+import com.openzeekr.app.ui.theme.OpenZeekrTheme
+import com.openzeekr.app.util.Logx
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.util.Locale
+import kotlin.coroutines.resume
+
+/**
+ * Translucent instant-listen overlay for **Jarvis** (Gemini 2.5 Flash voice assistant).
+ *
+ * Launched via:
+ *  - `"Hey Google, open Jarvis"` / `"Hey Google, abre Jarvis"` (`JarvisLauncherAlias`)
+ *  - Quick Settings Tile (`VoiceQuickTileService`)
+ *  - Home / Lock-Screen Widget (`JarvisVoiceWidgetReceiver`)
+ *  - Car touchscreen floating mic pill (`CarBtEventService` `voice_trigger` event)
+ *  - OpenZeekr Settings -> *Test Jarvis Now*
+ */
+class VoiceTriggerActivity : ComponentActivity() {
+
+    private enum class Phase {
+        LISTENING,
+        THINKING,
+        CONFIRMING,
+        SPEAKING,
+        ERROR,
+        DONE,
+    }
+
+    private lateinit var deps: Deps
+    private val recorder = VoiceAudioRecorder()
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var activeJob: Job? = null
+
+    private var phase by mutableStateOf(Phase.LISTENING)
+    private var statusTitle by mutableStateOf("Jarvis is listening…")
+    private var detailText by mutableStateOf("")
+    private var amplitude by mutableFloatStateOf(0f)
+    private var pendingConfirmCalls by mutableStateOf<List<GeminiVoiceClient.ToolCall>>(emptyList())
+    private var preferSpanish by mutableStateOf(Locale.getDefault().language.startsWith("es"))
+
+    private val micPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            startListeningTurn()
+        } else {
+            phase = Phase.ERROR
+            statusTitle = "Microphone permission needed"
+            detailText = "Grant microphone access or type a command below."
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        deps = (application as App).deps
+
+        tts = TextToSpeech(applicationContext) { st ->
+            ttsReady = (st == TextToSpeech.SUCCESS)
+        }
+
+        setContent {
+            OpenZeekrTheme {
+                JarvisOverlaySheet()
+            }
+        }
+
+        val cfg = VoiceAssistantStore.get(this).current()
+        if (!cfg.hasApiKey) {
+            phase = Phase.ERROR
+            statusTitle = "Gemini API key not set"
+            detailText = "Open OpenZeekr → Settings → Jarvis Voice Assistant and paste your free Google AI Studio API key."
+            return
+        }
+
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            == PackageManager.PERMISSION_GRANTED
+        ) {
+            startListeningTurn()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    override fun onDestroy() {
+        activeJob?.cancel()
+        recorder.stopNow()
+        runCatching { tts?.stop(); tts?.shutdown() }
+        super.onDestroy()
+    }
+
+    private fun playReadyChime() {
+        runCatching {
+            val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 65)
+            tg.startTone(ToneGenerator.TONE_PROP_BEEP, 110)
+            lifecycleScope.launch {
+                delay(220L)
+                runCatching { tg.release() }
+            }
+        }
+    }
+
+    private fun startListeningTurn() {
+        activeJob?.cancel()
+        activeJob = lifecycleScope.launch {
+            phase = Phase.LISTENING
+            statusTitle = if (preferSpanish) "Jarvis escuchando…" else "Jarvis is listening…"
+            detailText = ""
+            pendingConfirmCalls = emptyList()
+            playReadyChime()
+
+            val recRes = recorder.recordUntilSilence(
+                maxDurationMs = 12_000L,
+                noSpeechTimeoutMs = 5_000L,
+                silenceStopMs = 1_250L,
+            ) { amp ->
+                amplitude = amp
+            }
+            amplitude = 0f
+
+            val rec = recRes.getOrElse { err ->
+                phase = Phase.ERROR
+                statusTitle = "Microphone error"
+                detailText = err.message ?: "Failed to record audio"
+                return@launch
+            }
+            if (!rec.speechDetected) {
+                phase = Phase.ERROR
+                statusTitle = if (preferSpanish) "No escuché nada" else "Didn't catch anything"
+                detailText = if (preferSpanish) "Toca Reintentar o escribe abajo." else "Tap Retry or type a command below."
+                return@launch
+            }
+
+            runGeminiTurn(audioWavBytes = rec.wavBytes, textPrompt = null)
+        }
+    }
+
+    private fun submitTypedCommand(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        recorder.stopNow()
+        activeJob?.cancel()
+        activeJob = lifecycleScope.launch {
+            preferSpanish = looksSpanish(clean)
+            runGeminiTurn(audioWavBytes = null, textPrompt = clean)
+        }
+    }
+
+    private suspend fun runGeminiTurn(audioWavBytes: ByteArray?, textPrompt: String?) {
+        val cfg = VoiceAssistantStore.get(this).current()
+        phase = Phase.THINKING
+        statusTitle = if (preferSpanish) "Procesando…" else "Thinking…"
+        detailText = textPrompt.orEmpty()
+
+        val vehicleCtxJson = VoiceToolExecutor.buildVehicleContextJson(this, deps)
+        val turn = GeminiVoiceClient.sendUserTurn(
+            apiKey = cfg.geminiApiKey,
+            modelName = cfg.modelName,
+            vehicleContextJson = vehicleCtxJson,
+            audioWavBytes = audioWavBytes,
+            textPrompt = textPrompt,
+        ).getOrElse { err ->
+            Logx.w("jarvis", "Gemini request failed: ${err.message}")
+            phase = Phase.ERROR
+            statusTitle = "Jarvis error"
+            detailText = err.message ?: "Gemini request failed"
+            return
+        }
+
+        if (turn.text.isNotBlank()) {
+            preferSpanish = looksSpanish(turn.text)
+        }
+
+        if (turn.toolCalls.isEmpty()) {
+            val reply = turn.text.ifBlank {
+                if (preferSpanish) "Listo." else "Done."
+            }
+            finishWithReply(reply, cfg.speakReplies)
+            return
+        }
+
+        executeCallsWithGuardrails(turn.toolCalls, confirmed = false)
+    }
+
+    private suspend fun executeCallsWithGuardrails(
+        calls: List<GeminiVoiceClient.ToolCall>,
+        confirmed: Boolean,
+    ) {
+        val cfg = VoiceAssistantStore.get(this).current()
+        phase = Phase.THINKING
+        statusTitle = if (preferSpanish) "Ejecutando en el 7X…" else "Running on your 7X…"
+
+        when (val plan = VoiceToolExecutor.evaluateAndExecute(this, deps, calls, confirmed = confirmed)) {
+            is VoiceToolExecutor.ExecutionPlan.Blocked -> {
+                val msg = if (preferSpanish) plan.reasonEs else plan.reasonEn
+                finishWithReply(msg, cfg.speakReplies)
+            }
+            is VoiceToolExecutor.ExecutionPlan.NeedsConfirmation -> {
+                val prompt = if (preferSpanish) plan.promptEs else plan.promptEn
+                pendingConfirmCalls = plan.pendingCalls
+                phase = Phase.CONFIRMING
+                statusTitle = if (preferSpanish) "Confirmación requerida" else "Confirmation needed"
+                detailText = prompt
+
+                if (cfg.speakReplies) {
+                    speakAndAwait(prompt)
+                }
+                // Frictionless 5-second auto-relisten for "yes" / "sí" / "no"
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                    == PackageManager.PERMISSION_GRANTED && phase == Phase.CONFIRMING
+                ) {
+                    playReadyChime()
+                    val confirmRec = recorder.recordUntilSilence(
+                        maxDurationMs = 5_000L,
+                        noSpeechTimeoutMs = 4_500L,
+                        silenceStopMs = 900L,
+                    ) { amp -> amplitude = amp }.getOrNull()
+                    amplitude = 0f
+
+                    if (phase == Phase.CONFIRMING && confirmRec != null && confirmRec.speechDetected) {
+                        val word = GeminiVoiceClient.transcribeConfirmationAudio(
+                            cfg.geminiApiKey,
+                            cfg.modelName,
+                            confirmRec.wavBytes,
+                        ).getOrNull()
+                        when (VoiceSafetyPolicy.parseConfirmationReply(word)) {
+                            true -> {
+                                val toRun = pendingConfirmCalls
+                                pendingConfirmCalls = emptyList()
+                                executeCallsWithGuardrails(toRun, confirmed = true)
+                            }
+                            false -> {
+                                pendingConfirmCalls = emptyList()
+                                finishWithReply(
+                                    if (preferSpanish) "Cancelado." else "Cancelled.",
+                                    cfg.speakReplies,
+                                )
+                            }
+                            null -> Unit // Leave Confirm / Cancel buttons visible
+                        }
+                    }
+                }
+            }
+            is VoiceToolExecutor.ExecutionPlan.Completed -> {
+                val vehicleCtxJson = VoiceToolExecutor.buildVehicleContextJson(this, deps)
+                val spoken = GeminiVoiceClient.summarizeToolOutcomes(
+                    apiKey = cfg.geminiApiKey,
+                    modelName = cfg.modelName,
+                    vehicleContextJson = vehicleCtxJson,
+                    originalModelContent = null,
+                    outcomes = plan.outcomes,
+                    preferSpanish = preferSpanish,
+                ).getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: plan.outcomes.joinToString(". ") { "${it.name}: ${it.detail}" }
+                finishWithReply(spoken, cfg.speakReplies)
+            }
+        }
+    }
+
+    private suspend fun finishWithReply(reply: String, speak: Boolean) {
+        phase = Phase.SPEAKING
+        statusTitle = "Jarvis"
+        detailText = reply
+        if (speak) {
+            speakAndAwait(reply)
+        }
+        phase = Phase.DONE
+        delay(1_400L)
+        if (!isFinishing) {
+            finish()
+        }
+    }
+
+    private suspend fun speakAndAwait(text: String) {
+        val engine = tts ?: return
+        if (!ttsReady) {
+            delay(350L)
+            if (!ttsReady) return
+        }
+        val locale = if (preferSpanish) Locale("es", "MX") else Locale.US
+        runCatching { engine.language = locale }
+        suspendCancellableCoroutine { cont ->
+            val id = "jarvis_${System.currentTimeMillis()}"
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) {
+                    if (cont.isActive) cont.resume(Unit)
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    if (cont.isActive) cont.resume(Unit)
+                }
+            })
+            val rc = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
+            if (rc != TextToSpeech.SUCCESS && cont.isActive) {
+                cont.resume(Unit)
+            }
+        }
+    }
+
+    private fun looksSpanish(text: String): Boolean {
+        val l = text.lowercase(Locale.ROOT)
+        return l.contains('á') || l.contains('é') || l.contains('í') || l.contains('ó') ||
+            l.contains('ú') || l.contains('ñ') || l.contains('¿') ||
+            listOf("cajuela", "cortinilla", "coche", "listo", "cerrad", "abiert", "grados", "batería", "carga", "sí").any { l.contains(it) }
+    }
+
+    @Composable
+    private fun JarvisOverlaySheet() {
+        var typedDraft by remember { mutableStateOf("") }
+        val smoothAmp by animateFloatAsState(targetValue = amplitude, label = "jarvis_amp")
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.52f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { finish() },
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Brand.surface)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { /* consume sheet tap */ }
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                // Live status orb
+                val orbColor = when (phase) {
+                    Phase.LISTENING -> Brand.accent
+                    Phase.CONFIRMING -> Brand.energy
+                    Phase.ERROR -> androidx.compose.material3.MaterialTheme.colorScheme.error
+                    else -> Brand.good
+                }
+                val orbSize = (54 + (smoothAmp * 18f)).dp
+                Box(
+                    modifier = Modifier
+                        .size(orbSize)
+                        .clip(CircleShape)
+                        .background(orbColor.copy(alpha = 0.22f))
+                        .clickable {
+                            if (phase == Phase.LISTENING) {
+                                recorder.stopNow()
+                            } else if (phase == Phase.ERROR) {
+                                startListeningTurn()
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(orbColor),
+                    )
+                }
+
+                Text(
+                    text = statusTitle,
+                    color = Brand.text,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+
+                if (detailText.isNotBlank()) {
+                    Text(
+                        text = detailText,
+                        color = Brand.muted,
+                        fontSize = 13.5.sp,
+                    )
+                }
+
+                if (phase == Phase.LISTENING) {
+                    OutlinedButton(
+                        onClick = { recorder.stopNow() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (preferSpanish) "Enviar ahora" else "Send Now")
+                    }
+                }
+
+                if (phase == Phase.CONFIRMING && pendingConfirmCalls.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                recorder.stopNow()
+                                activeJob?.cancel()
+                                pendingConfirmCalls = emptyList()
+                                finish()
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (preferSpanish) "Cancelar" else "Cancel")
+                        }
+                        Button(
+                            onClick = {
+                                recorder.stopNow()
+                                val toRun = pendingConfirmCalls
+                                pendingConfirmCalls = emptyList()
+                                activeJob?.cancel()
+                                activeJob = lifecycleScope.launch {
+                                    executeCallsWithGuardrails(toRun, confirmed = true)
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (preferSpanish) "Confirmar" else "Confirm")
+                        }
+                    }
+                }
+
+                if (phase == Phase.ERROR) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = typedDraft,
+                            onValueChange = { typedDraft = it },
+                            placeholder = { Text(if (preferSpanish) "Escribe un comando…" else "Type a command…") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            onClick = { submitTypedCommand(typedDraft) },
+                            enabled = typedDraft.isNotBlank(),
+                        ) {
+                            Text("Go")
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { finish() },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (preferSpanish) "Cerrar" else "Close")
+                        }
+                        Button(
+                            onClick = { startListeningTurn() },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (preferSpanish) "Reintentar" else "Retry")
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+            }
+        }
+    }
+
+    companion object {
+        fun launch(context: Context) {
+            val intent = Intent(context.applicationContext, VoiceTriggerActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            runCatching { context.applicationContext.startActivity(intent) }
+        }
+    }
+}

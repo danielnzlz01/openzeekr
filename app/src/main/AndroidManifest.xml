@@ -12,6 +12,7 @@
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
         android:name=".App"
@@ -328,5 +329,52 @@
         <receiver
             android:name=".autosunshade.AutoSunshadeInternalReceiver"
             android:exported="false" />
+
+        <!-- Jarvis Voice Assistant (Gemini 2.5 Flash): instant-listen overlay + "Hey Google, open Jarvis" alias + Quick Tile + Widget -->
+        <activity
+            android:name=".voice.VoiceTriggerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <activity-alias
+            android:name=".voice.JarvisLauncherAlias"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/jarvis_launcher_name"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:targetActivity=".voice.VoiceTriggerActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <service
+            android:name=".voice.VoiceQuickTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_jarvis_mic"
+            android:label="@string/jarvis_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <receiver
+            android:name=".voice.JarvisVoiceWidgetReceiver"
+            android:exported="true"
+            android:label="@string/jarvis_launcher_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/jarvis_voice_widget_info" />
+        </receiver>
     </application>
 </manifest>

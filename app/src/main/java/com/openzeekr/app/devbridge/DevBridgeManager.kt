@@ -97,15 +97,17 @@ object DevBridgeManager {
     private val SECRET_PATTERNS = listOf(
         Regex("(?i)(bearer\\s+)[A-Za-z0-9._\\-+/=]+"),
         Regex("(?i)(ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,})"),
-        Regex("(?i)(\"?(?:access_?token|refresh_?token|id_?token|password|passwd|secret|authorization|cookie|x-radxa-key|radxa_key)\"?\\s*[:=]\\s*\"?)[^\"\\s,;\\}]+"),
+        Regex("(?i)(\"?(?:access_?token|refresh_?token|id_?token|password|passwd|secret|authorization|cookie|x-radxa-key|radxa_key|x-goog-api-key|gemini_api_key)\"?\\s*[:=]\\s*\"?)[^\"\\s,;\\}]+"),
+        Regex("AIza[0-9A-Za-z_\\-]{20,}"),
     )
 
-    /** Redacts bearer tokens, GitHub PATs, and auth fields from log lines before upload. */
+    /** Redacts bearer tokens, GitHub PATs, Gemini API keys, and auth fields from log lines before upload. */
     internal fun scrubSensitiveLine(line: String): String {
         var out = line
         out = SECRET_PATTERNS[0].replace(out) { "${it.groupValues[1]}<REDACTED>" }
         out = SECRET_PATTERNS[1].replace(out, "<REDACTED_GH_TOKEN>")
         out = SECRET_PATTERNS[2].replace(out) { "${it.groupValues[1]}<REDACTED>" }
+        out = SECRET_PATTERNS[3].replace(out, "<REDACTED_GEMINI_KEY>")
         return out
     }
 
