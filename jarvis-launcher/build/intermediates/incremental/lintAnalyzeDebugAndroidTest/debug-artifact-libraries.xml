@@ -1,5 +1,0 @@
-<libraries>
-  <library
-      name=":@@:jarvis-launcher::debug"
-      project=":jarvis-launcher"/>
-</libraries>

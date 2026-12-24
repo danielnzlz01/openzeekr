@@ -1,5 +1,0 @@
-com.openzeekr.jarvis:string/openzeekr_missing = 0x7f030001
-com.openzeekr.jarvis:mipmap/ic_launcher = 0x7f020000
-com.openzeekr.jarvis:string/app_name = 0x7f030000
-com.openzeekr.jarvis:drawable/ic_launcher_foreground = 0x7f010001
-com.openzeekr.jarvis:drawable/ic_launcher_background = 0x7f010000
