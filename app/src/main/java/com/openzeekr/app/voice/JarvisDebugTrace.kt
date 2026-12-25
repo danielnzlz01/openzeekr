@@ -106,7 +106,6 @@ object JarvisDebugTrace {
             put("has_api_key", cfg.hasApiKey)
             put("confirm_trunk_when_parked", cfg.confirmTrunkWhenParked)
             put("speak_replies", cfg.speakReplies)
-            put("launcher_alias_enabled", cfg.jarvisLauncherEnabled)
             put("mic_permission_granted", micPermissionGranted)
             put("recent_intents", buildJsonArray {
                 for (r in intentSnap) {

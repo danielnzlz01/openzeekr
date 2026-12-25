@@ -276,7 +276,7 @@ object GeminiVoiceClient {
                 })
                 put("tools", buildToolDeclarations())
                 put("generationConfig", buildJsonObject {
-                    put("maxOutputTokens", 512)
+                    put("maxOutputTokens", 1024)
                 })
             }
             executeGenerateContent(apiKey, modelName, bodyObj)
@@ -315,7 +315,7 @@ object GeminiVoiceClient {
                     })
                 })
                 put("generationConfig", buildJsonObject {
-                    put("maxOutputTokens", 256)
+                    put("maxOutputTokens", 512)
                 })
             }
             executeGenerateContent(apiKey, modelName, bodyObj).text.trim()
@@ -326,7 +326,6 @@ object GeminiVoiceClient {
     suspend fun summarizeToolOutcomes(
         apiKey: String,
         modelName: String,
-        vehicleContextJson: String,
         outcomes: List<ToolOutcome>,
         audioWavBytes: ByteArray? = null,
         textPrompt: String? = null,
@@ -338,9 +337,6 @@ object GeminiVoiceClient {
             val userParts = buildJsonArray {
                 if (audioWavBytes != null && audioWavBytes.isNotEmpty()) {
                     add(buildJsonObject {
-                        put("text", "Original user voice request (reply in the EXACT SAME language spoken in this audio):")
-                    })
-                    add(buildJsonObject {
                         put("inlineData", buildJsonObject {
                             put("mimeType", "audio/wav")
                             put("data", Base64.encodeToString(audioWavBytes, Base64.NO_WRAP))
@@ -348,15 +344,14 @@ object GeminiVoiceClient {
                     })
                 } else if (!textPrompt.isNullOrBlank()) {
                     add(buildJsonObject {
-                        put("text", "Original user request (reply in the EXACT SAME language): $textPrompt")
+                        put("text", "User request: $textPrompt")
                     })
                 }
                 add(buildJsonObject {
                     put(
                         "text",
-                        "live_vehicle_context:\n$vehicleContextJson\n" +
-                            "Tool execution results: $outcomeSummary\n" +
-                            "Answer the user's request above in 1-2 short natural spoken sentences in the SAME language the user used (Mexican Spanish if they spoke Spanish, English if English). No markdown.",
+                        "Car tool results: $outcomeSummary\n" +
+                            "Respond to the user in 1-2 short natural spoken sentences using the EXACT SAME language they spoke (Mexican Spanish if Spanish, English if English). No markdown or bullet points.",
                     )
                 })
             }
@@ -372,10 +367,11 @@ object GeminiVoiceClient {
                 })
                 put("contents", contents)
                 put("generationConfig", buildJsonObject {
-                    put("maxOutputTokens", 300)
+                    put("maxOutputTokens", 1024)
                 })
             }
-            executeGenerateContent(apiKey, modelName, bodyObj).text
+            val resp = executeGenerateContent(apiKey, modelName, bodyObj)
+            resp.text.ifBlank { error("Empty Turn 2 reply from Gemini") }
         }
     }
 

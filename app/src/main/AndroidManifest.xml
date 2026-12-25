@@ -14,10 +14,6 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
-    <queries>
-        <package android:name="com.openzeekr.jarvis" />
-    </queries>
-
     <application
         android:name=".App"
         android:allowBackup="false"
@@ -354,20 +350,6 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
-
-        <activity-alias
-            android:name=".voice.JarvisLauncherAlias"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher"
-            android:label="@string/jarvis_launcher_name"
-            android:roundIcon="@mipmap/ic_launcher_round"
-            android:targetActivity=".voice.VoiceTriggerActivity">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
 
         <service
             android:name=".voice.VoiceQuickTileService"

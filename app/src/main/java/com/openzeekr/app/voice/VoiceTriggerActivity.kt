@@ -441,16 +441,22 @@ class VoiceTriggerActivity : ComponentActivity() {
                 }
             }
             is VoiceToolExecutor.ExecutionPlan.Completed -> {
-                val vehicleCtxJson = VoiceToolExecutor.buildVehicleContextJson(this, deps)
-                val spoken = GeminiVoiceClient.summarizeToolOutcomes(
+                var turn2Err = ""
+                val sumRes = GeminiVoiceClient.summarizeToolOutcomes(
                     apiKey = cfg.geminiApiKey,
                     modelName = cfg.modelName,
-                    vehicleContextJson = vehicleCtxJson,
                     outcomes = plan.outcomes,
                     audioWavBytes = activeAudioWavBytes,
                     textPrompt = activeTextPrompt,
-                ).getOrNull()?.takeIf { it.isNotBlank() }
-                    ?: plan.outcomes.joinToString(". ") { "${it.name}: ${it.detail}" }
+                )
+                val spoken = sumRes.getOrElse { err ->
+                    turn2Err = "turn2: ${err.message ?: "failed"}"
+                    Logx.w("jarvis", "Turn 2 summary failed: ${err.message}")
+                    ""
+                }.ifBlank {
+                    if (turn2Err.isBlank()) turn2Err = "turn2: empty"
+                    plan.outcomes.joinToString(". ") { it.detail }
+                }
                 preferSpanish = looksSpanish(spoken)
                 recordTrace(
                     cfg = cfg,
@@ -460,7 +466,7 @@ class VoiceTriggerActivity : ComponentActivity() {
                     toolCalls = calls,
                     outcomes = plan.outcomes,
                     finalReply = spoken,
-                    error = "",
+                    error = turn2Err,
                 )
                 finishWithReply(spoken, cfg.speakReplies)
             }
