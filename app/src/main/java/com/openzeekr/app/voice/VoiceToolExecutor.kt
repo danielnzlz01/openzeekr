@@ -2,18 +2,22 @@ package com.openzeekr.app.voice
 
 import android.content.Context
 import com.openzeekr.app.Deps
+import com.openzeekr.app.autosunshade.AutoSunshadeStore
 import com.openzeekr.app.ble.DkBleManager
 import com.openzeekr.app.carbridge.CarBridgeStore
 import com.openzeekr.app.carbridge.CarBtBridgeClient
 import com.openzeekr.app.carbridge.CarRemoteActions
 import com.openzeekr.app.carlogs.CarLogsStore
+import com.openzeekr.app.config.Units
 import com.openzeekr.app.energy.DiscoveredPlace
 import com.openzeekr.app.energy.FrequentPlacesEngine
 import com.openzeekr.app.energy.FrequentRouteSummary
 import com.openzeekr.app.energy.PersonalEnergyModel
 import com.openzeekr.app.energy.TripQuery
+import com.openzeekr.app.hud.RadxaBridgeClient
 import com.openzeekr.app.hud.WindshieldHudConfig
 import com.openzeekr.app.net.model.ServiceParameter
+import com.openzeekr.app.parkeddrain.ParkedDrainStore
 import com.openzeekr.app.parkgate.ParkGateWorker
 import com.openzeekr.app.parkgate.ValetModeStore
 import com.openzeekr.app.remote.CallResult
@@ -173,9 +177,13 @@ object VoiceToolExecutor {
         val sentryStore = SentryNtfyStore.get(appCtx).current()
         val valetActive = ValetModeStore.get(appCtx).current().isValetActive
         val smartClimate = SmartClimateStore.get(appCtx).current()
+        val parkedDrainCfg = ParkedDrainStore.get(appCtx).current()
+        val sunshadeCfg = AutoSunshadeStore.get(appCtx).current()
+        val cachedRadxa = RadxaBridgeClient.loadSavedLogsSnapshot(appCtx)
         val appCfg = deps.config.current()
         val hudCodec = WindshieldHudConfig.getRadxaCodec(appCtx)
         val hudBitrate = WindshieldHudConfig.getRadxaBitrateKbps(appCtx)
+        val nowMs = System.currentTimeMillis()
 
         val socInt = liveBt?.takeIf { it.isFresh() }?.soc
             ?: ev?.chargeLevel?.toDoubleOrNull()?.roundToInt()
@@ -190,7 +198,7 @@ object VoiceToolExecutor {
         val currentPlace = carGps?.let { FrequentPlacesEngine.findPlaceContaining(places, it.first, it.second) }
 
         val recentSentry24h = run {
-            val cutoffSec = (System.currentTimeMillis() / 1000L) - 24L * 3600L
+            val cutoffSec = (nowMs / 1000L) - 24L * 3600L
             sentryStore.events.count { it.timeSec >= cutoffSec }
         }
 
@@ -203,6 +211,39 @@ object VoiceToolExecutor {
             if (maint?.tyreTempWarningPassenger == true) add("FR temp")
             if (maint?.tyreTempWarningDriverRear == true) add("RL temp")
             if (maint?.tyreTempWarningPassengerRear == true) add("RR temp")
+        }
+
+        fun fmtTire(kpaRaw: String?, tempC: Double?): String? {
+            val kpa = kpaRaw?.toDoubleOrNull()?.takeIf { it > 0.0 } ?: return null
+            val pStr = Units.pressure(kpa, appCfg.pressureUnit)
+            return if (tempC != null && tempC in -40.0..120.0) {
+                "$pStr (${String.format(Locale.US, "%.0f", tempC)}C)"
+            } else pStr
+        }
+
+        val openDoorsList = buildList {
+            liveBt?.takeIf { it.isFresh() }?.let { bt ->
+                if (bt.doorDriverOpen) add("driver")
+                if (bt.doorPassengerOpen) add("passenger")
+                if (bt.doorRearLeftOpen) add("rear-left")
+                if (bt.doorRearRightOpen) add("rear-right")
+                if (bt.frunkOpen) add("frunk")
+                if (bt.trunkOpen) add("trunk")
+            }
+            if (isEmpty() && ds?.trunkOpenStatus?.let { it.isNotBlank() && it != "0" } == true) {
+                add("trunk")
+            }
+        }
+
+        val openWindowsList = buildList {
+            fun checkWin(label: String, posRaw: String?, btPos: Int?) {
+                val pct = btPos?.takeIf { it in 0..100 } ?: posRaw?.toIntOrNull()?.takeIf { it in 0..100 }
+                if (pct != null && pct > 0) add("$label $pct%")
+            }
+            checkWin("FL", climate?.winPosDriver, liveBt?.takeIf { it.isFresh() }?.winFL)
+            checkWin("FR", climate?.winPosPassenger, liveBt?.takeIf { it.isFresh() }?.winFR)
+            checkWin("RL", climate?.winPosDriverRear, liveBt?.takeIf { it.isFresh() }?.winRL)
+            checkWin("RR", climate?.winPosPassengerRear, liveBt?.takeIf { it.isFresh() }?.winRR)
         }
 
         val obj = buildJsonObject {
@@ -218,6 +259,9 @@ object VoiceToolExecutor {
                 put("realistic_range_highway_km", realistic.highwayKm)
                 put("personal_wh_per_km", realistic.mixedWhPerKm)
             }
+            liveBt?.takeIf { it.isFresh() }?.battC?.let {
+                put("hv_battery_temp_c", String.format(Locale.US, "%.1f", it))
+            }
             put("plugged_in", ev?.pluggedIn == true)
             put("charging_active", ev?.chargingActive == true)
             ev?.chargePowerW?.let { put("charging_power_kw", String.format(Locale.US, "%.1f", it / 1000.0)) }
@@ -230,25 +274,120 @@ object VoiceToolExecutor {
             put("smart_climate_mode", smartClimate.activeMode.name)
             put("smart_climate_target_c", smartClimate.targetTempC)
             put("locked", liveBt?.takeIf { it.isFresh() }?.locked ?: (ds?.centralLockingStatus == "1"))
-            put("windows_open", climate?.windowsOpen == true)
+            put("windows_open", climate?.windowsOpen == true || openWindowsList.isNotEmpty())
+            if (openWindowsList.isNotEmpty()) put("open_windows_detail", openWindowsList.joinToString(", "))
             put("trunk_open", ds?.trunkOpenStatus?.let { it.isNotBlank() && it != "0" } == true)
-            put("any_door_open", liveBt?.takeIf { it.isFresh() }?.anyDoorOpen == true)
+            put("any_door_open", openDoorsList.isNotEmpty())
+            if (openDoorsList.isNotEmpty()) put("open_doors_detail", openDoorsList.joinToString(", "))
             put("sentry_active", (liveBt?.sentry ?: 0) > 0)
             put("valet_active", valetActive)
-            put("sunshade_step_1_to_26", liveBt?.shadeStep ?: -1)
+            val shadePct = liveBt?.shadePct ?: climate?.curtainPos?.toIntOrNull()?.takeIf { it in 0..100 }
+            if (shadePct != null) put("sunshade_open_pct", shadePct)
+            if (sunshadeCfg.lastActionSummary.isNotBlank()) {
+                put("auto_sunshade_last", sunshadeCfg.lastActionSummary)
+            }
             put("ar_hud_codec", hudCodec)
             put("ar_hud_bitrate_kbps", hudBitrate)
             (liveBt?.takeIf { it.isFresh() }?.odoKm ?: maint?.odometer)?.let { put("odometer_km", it) }
             maint?.distanceToService?.let { put("next_service_km", it) }
+            maint?.daysToService?.let { put("next_service_days", it) }
             maint?.lowVoltageBattery?.let { put("battery_12v_v", String.format(Locale.US, "%.2f", it)) }
+            maint?.lowVoltageBatteryPct?.let { put("battery_12v_pct", it.roundToInt()) }
+            liveBt?.usbFreeGb?.let { free ->
+                val tot = liveBt.usbTotalGb
+                put("usb_dashcam_storage", if (tot != null) String.format(Locale.US, "%.1f/%.0f GB free", free, tot) else String.format(Locale.US, "%.1f GB free", free))
+            }
+            cachedRadxa?.status?.let { rs ->
+                put("radxa_last_status", "v${rs.version}, ${rs.mode} ${rs.bitrateKbps}kbps (${String.format(Locale.US, "%.1f", rs.fps)} fps), CPU ${String.format(Locale.US, "%.1f", rs.cpuTempC)}C")
+            }
+
+            // Per-wheel tire pressures & temps
             put("tires_ok", tireWarnings.isEmpty())
             if (tireWarnings.isNotEmpty()) {
                 put("tire_warnings", tireWarnings.joinToString(", "))
             }
-            put("month_charge_kwh", String.format(Locale.US, "%.1f", monthly.totalChargedKwh))
-            put("month_charge_cost", tariffs.formatMoney(monthly.totalChargeCost))
-            put("month_trips_count", monthly.tripCount)
-            put("month_distance_km", String.format(Locale.US, "%.0f", monthly.totalTripKm))
+            val fl = fmtTire(maint?.tyreStatusDriver, maint?.tyreTempDriver)
+            val fr = fmtTire(maint?.tyreStatusPassenger, maint?.tyreTempPassenger)
+            val rl = fmtTire(maint?.tyreStatusDriverRear, maint?.tyreTempDriverRear)
+            val rr = fmtTire(maint?.tyreStatusPassengerRear, maint?.tyreTempPassengerRear)
+            if (fl != null || fr != null || rl != null || rr != null) {
+                put("tires_detail", buildJsonObject {
+                    fl?.let { put("front_left", it) }
+                    fr?.let { put("front_right", it) }
+                    rl?.let { put("rear_left", it) }
+                    rr?.let { put("rear_right", it) }
+                })
+            }
+
+            // Active parked session & phantom drain averages
+            parkedDrainCfg.activeSession?.let { active ->
+                put("parked_session", buildJsonObject {
+                    put("duration", ParkedDrainStore.formatDuration(active.elapsedMs(nowMs)))
+                    active.currentDrainSocPct()?.let { put("drain_soc_pct", String.format(Locale.US, "%.1f", it)) }
+                    if (active.zoneLabel.isNotBlank()) put("zone", active.zoneLabel)
+                    put("sentry_armed", active.sentryCurrentlyArmed)
+                })
+            }
+            val drainStats = ParkedDrainStore.computeStats(parkedDrainCfg.history, parkedDrainCfg.batteryCapacityKwh)
+            if (drainStats.totalSessions > 0) {
+                put("parked_drain_averages", buildJsonObject {
+                    drainStats.sentryOnAvgPctPerDay?.let { put("sentry_on_pct_per_day", String.format(Locale.US, "%.1f", it)) }
+                    drainStats.sentryOffAvgPctPerDay?.let { put("sentry_off_pct_per_day", String.format(Locale.US, "%.1f", it)) }
+                    put("sessions_tracked", drainStats.totalSessions)
+                })
+            }
+
+            // Monthly charging & trip analytics (Home vs Public split + efficiency)
+            put("monthly_summary", buildJsonObject {
+                put("currency", tariffs.currency)
+                put("total_charge_kwh", String.format(Locale.US, "%.1f", monthly.totalChargedKwh))
+                put("total_charge_cost", tariffs.formatMoney(monthly.totalChargeCost))
+                put("home_sessions", monthly.homeSessions)
+                put("home_kwh", String.format(Locale.US, "%.1f", monthly.homeKwh))
+                put("home_cost", tariffs.formatMoney(monthly.homeCost))
+                put("public_sessions", monthly.publicSessions)
+                put("public_kwh", String.format(Locale.US, "%.1f", monthly.publicKwh))
+                put("public_cost", tariffs.formatMoney(monthly.publicCost))
+                put("blended_rate_per_kwh", tariffs.formatMoney(monthly.blendedRatePerKwh))
+                monthly.costPerKm?.let { put("cost_per_km", tariffs.formatMoney(it)) }
+                monthly.costPer100Km?.let { put("cost_per_100km", tariffs.formatMoney(it)) }
+                put("trips_count", monthly.tripCount)
+                put("total_distance_km", String.format(Locale.US, "%.1f", monthly.totalTripKm))
+                monthly.avgWhPerKm?.let { put("avg_wh_per_km", it) }
+                monthly.avgRegenPct?.let { put("avg_regen_pct", it) }
+            })
+
+            // Most recent completed trip & most recent charge session
+            logsState.trips.maxByOrNull { it.endSec }?.let { t ->
+                val tKwh = t.estimatedKwh(tariffs.batteryCapacityKwh)
+                val tCost = tKwh * monthly.blendedRatePerKwh
+                put("last_trip", buildJsonObject {
+                    if (t.startZone.isNotBlank()) put("from", t.startZone)
+                    if (t.endZone.isNotBlank()) put("to", t.endZone)
+                    put("dist_km", String.format(Locale.US, "%.1f", t.distKm))
+                    put("duration_min", t.durationMin)
+                    put("soc_used_pct", String.format(Locale.US, "%.1f", t.socUsedPrecisePct))
+                    put("est_kwh", String.format(Locale.US, "%.1f", tKwh))
+                    put("est_cost", tariffs.formatMoney(tCost))
+                    t.whPerKm(tariffs.batteryCapacityKwh)?.let { put("wh_per_km", it) }
+                    put("regen_pct", t.regenPct)
+                    put("avg_speed_kmh", String.format(Locale.US, "%.0f", t.avgSpeedKmh))
+                })
+            }
+            logsState.charges.maxByOrNull { it.endSec }?.let { c ->
+                val cKwh = c.effectiveKwh(tariffs.batteryCapacityKwh)
+                put("last_charge", buildJsonObject {
+                    val where = c.chargerName.ifBlank { c.zoneName }.ifBlank { "unknown" }
+                    put("location", where)
+                    put("is_home", c.isHomeCharge(tariffs.homeZoneName))
+                    put("soc_range", "${c.startSoc}%->${c.endSoc}%")
+                    put("kwh", String.format(Locale.US, "%.1f", cKwh))
+                    put("cost", tariffs.formatMoney(c.effectiveCost(tariffs)))
+                    put("duration_min", c.durationMin)
+                    c.avgPowerKw(tariffs.batteryCapacityKwh)?.let { put("avg_kw", String.format(Locale.US, "%.1f", it)) }
+                })
+            }
+
             put("sentry_events_last_24h", recentSentry24h)
             if (parkMemo.note.isNotBlank()) {
                 put("park_memo", parkMemo.note)
@@ -692,17 +831,29 @@ object VoiceToolExecutor {
                                 historicalRouteSamples = histRoute?.tripCount ?: 0,
                             ),
                         )
+                        val monthly = logsState.monthlySummary()
+                        val tariffs = logsState.tariffs
+                        val oneWayCost = pred.kwhUsed * monthly.blendedRatePerKwh
+                        val roundTripCost = oneWayCost * 2.0
+                        val estMin = histRoute?.avgDurationMin?.takeIf { it > 0 }
+                            ?: ((distKm / pred.impliedSpeedKmh.coerceIn(25.0, 100.0)) * 60.0).roundToInt().coerceAtLeast(1)
                         val detail = buildString {
                             append("Destination=${matched.label}, ")
+                            originPlace?.label?.takeIf(String::isNotBlank)?.let { append("origin=$it, ") }
                             append("distance=${String.format(Locale.US, "%.1f", distKm)} km ")
                             append(if (histRoute != null) "(from ${histRoute.tripCount} recorded trips), " else "(estimated road distance), ")
+                            append("estDurationMin=$estMin min, ")
                             append("currentSoC=${socInt ?: "?"}%, ")
-                            append("oneWayUsed=${String.format(Locale.US, "%.1f", pred.socUsedPct)}% (${String.format(Locale.US, "%.1f", pred.kwhUsed)} kWh), ")
+                            append("oneWayUsed=${String.format(Locale.US, "%.1f", pred.socUsedPct)}% (${String.format(Locale.US, "%.1f", pred.kwhUsed)} kWh, ${tariffs.formatMoney(oneWayCost)} ${tariffs.currency}), ")
+                            append("efficiency=${pred.effectiveWhPerKm} Wh/km, ")
+                            if (histRoute != null && (histRoute.avgElevGainM >= 20.0 || histRoute.avgElevLossM >= 20.0)) {
+                                append("elevation=+${histRoute.avgElevGainM.roundToInt()}m/-${histRoute.avgElevLossM.roundToInt()}m, ")
+                            }
                             pred.arrivalSocPct?.let {
                                 append("arrivalSoC=$it%, canReachOneWay=${it >= 5}, ")
                             }
                             pred.roundTripArrivalSocPct?.let {
-                                append("roundTripArrivalSoC=$it%, canReachRoundTrip=${it >= 5}")
+                                append("roundTripCost=${tariffs.formatMoney(roundTripCost)} ${tariffs.currency}, roundTripArrivalSoC=$it%, canReachRoundTrip=${it >= 5}")
                             }
                         }
                         GeminiVoiceClient.ToolOutcome(call.name, true, detail)

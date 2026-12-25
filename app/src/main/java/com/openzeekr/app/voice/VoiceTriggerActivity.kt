@@ -102,6 +102,7 @@ class VoiceTriggerActivity : ComponentActivity() {
     private var activeTextPrompt: String? = null
     private var activeRec: VoiceAudioRecorder.RecordingResult? = null
     private var activeTurn1Text: String = ""
+    private val conversationHistory = mutableListOf<Pair<String, String>>()
 
     private val micPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -322,6 +323,7 @@ class VoiceTriggerActivity : ComponentActivity() {
             vehicleContextJson = vehicleCtxJson,
             audioWavBytes = audioWavBytes,
             textPrompt = textPrompt,
+            recentTurns = conversationHistory.toList(),
         ).getOrElse { err ->
             Logx.w("jarvis", "Gemini request failed: ${err.message}")
             releaseAudioFocus()
@@ -521,6 +523,10 @@ class VoiceTriggerActivity : ComponentActivity() {
 
     private suspend fun finishWithReply(reply: String, speak: Boolean) {
         preferSpanish = looksSpanish(reply)
+        val userLabel = activeTextPrompt?.takeIf { it.isNotBlank() } ?: "(voice request)"
+        conversationHistory += userLabel to reply.take(400)
+        while (conversationHistory.size > 3) conversationHistory.removeAt(0)
+
         phase = Phase.SPEAKING
         statusTitle = "Jarvis"
         detailText = reply
@@ -530,10 +536,15 @@ class VoiceTriggerActivity : ComponentActivity() {
         }
         releaseAudioFocus()
         phase = Phase.DONE
-        delay(1_400L)
-        if (!isFinishing) {
+        delay(4_500L)
+        if (!isFinishing && phase == Phase.DONE) {
             finish()
         }
+    }
+
+    private fun startFollowUp() {
+        runCatching { tts?.stop() }
+        startListeningTurn()
     }
 
     private suspend fun speakAndAwait(text: String) {
@@ -618,10 +629,11 @@ class VoiceTriggerActivity : ComponentActivity() {
                         .clip(CircleShape)
                         .background(orbColor.copy(alpha = 0.22f))
                         .clickable {
-                            if (phase == Phase.LISTENING) {
-                                recorder.stopNow()
-                            } else if (phase == Phase.ERROR) {
-                                startListeningTurn()
+                            when (phase) {
+                                Phase.LISTENING -> recorder.stopNow()
+                                Phase.ERROR -> startListeningTurn()
+                                Phase.SPEAKING, Phase.DONE -> startFollowUp()
+                                else -> Unit
                             }
                         },
                     contentAlignment = Alignment.Center,
@@ -655,6 +667,26 @@ class VoiceTriggerActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(if (preferSpanish) "Enviar ahora" else "Send Now")
+                    }
+                }
+
+                if (phase == Phase.SPEAKING || phase == Phase.DONE) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { finish() },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (preferSpanish) "Cerrar" else "Close")
+                        }
+                        Button(
+                            onClick = { startFollowUp() },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (preferSpanish) "Preguntar más" else "Follow-up")
+                        }
                     }
                 }
 

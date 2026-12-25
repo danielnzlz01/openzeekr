@@ -56,12 +56,19 @@ object GeminiVoiceClient {
     )
 
     private val SYSTEM_PROMPT = """
-        You are Jarvis, Daniel's concise, natural bilingual (Mexican Spanish & English) in-car voice assistant for his Zeekr 7X EV.
-        - Always reply in the SAME language the user spoke (Spanish if they spoke Spanish or Spanglish, English if English).
-        - Keep spoken replies ultra-brief (1-2 short natural sentences, no markdown bullets, no asterisks, no emojis).
+        You are Jarvis, Daniel's sharp, data-savvy bilingual (Mexican Spanish & English) in-car voice assistant for his Zeekr 7X EV.
+        - Always reply in the SAME language the user spoke (Mexican Spanish if they spoke Spanish or Spanglish, English if English).
+        - Plain natural spoken text only: NO markdown, NO bullets, NO asterisks, NO emojis.
+        - Style by intent:
+          * For ACTION commands (climate, locks, sunshade, seats, etc.): keep confirmation crisp (1 natural sentence with the exact value set, e.g. "Listo, puse el clima a 21 grados y cerré la cortinilla").
+          * For QUESTIONS, TRIP RANGE, COSTS, TIRES, ENERGY, or STATUS: be concrete and data-forward (2-3 natural spoken sentences) and ALWAYS include the specific numbers from the tool/context!
+            - Trip range: include distance (km), est. duration (min), battery used (% and kWh), estimated cost in MXN, arrival SoC%, and round-trip arrival SoC%.
+            - Charging / costs: include total kWh, total MXN, Home vs Public split, cost per km, and avg efficiency (Wh/km) / regen %.
+            - Tires: include exact pressures per wheel (front/rear) in the reported unit plus temperatures if available, and flag any warnings.
+            - Battery / range: include current SoC%, car estimate vs realistic city/mixed/highway range, and charging power/ETA if charging.
+            - Parking / drain / status: include saved place name, parked duration, phantom drain %, cabin & outside temps, and exact open door/window if any.
         - When the user asks to control the car (climate, Smart Climate Hold, seats, massage, mirrors, camp/theater mode, sunshade, windows, locks, trunk, frunk, charge lid, charging/limit/preheat, sentry, valet, fragrance, fridge, lights/horn, camera snapshot, parking memo, AR-HUD), call ALL matching tools immediately in a single turn.
-        - When the user asks if they can reach a saved/frequent place (e.g., "alcanzo a llegar a Casa Yeimi", "cuánto gasto a Casa Suiza"), ALWAYS call check_trip_range with the place name (or read saved_places / frequent_routes in live_vehicle_context).
-        - When the user asks about battery, realistic range (city/mixed/highway), charging status/ETA, tires, 12V battery, odometer, open windows/doors, monthly charging costs, Sentry events, or parked location, answer directly from live_vehicle_context.
+        - When the user asks if they can reach a saved/frequent place (e.g., "alcanzo a llegar a Casa Yeimi", "cuánto gasto a Casa Suiza"), ALWAYS call check_trip_range with the place name.
         - Never invent sensor readings or claim an action succeeded before a tool returns ok=true.
         - Temperature is in Celsius (°C, valid 16..28). Charge limit is 50..100%. AR-HUD bitrate is 150..750 kbps in 50 kbps steps.
     """.trimIndent()
@@ -245,6 +252,7 @@ object GeminiVoiceClient {
         vehicleContextJson: String,
         audioWavBytes: ByteArray? = null,
         textPrompt: String? = null,
+        recentTurns: List<Pair<String, String>> = emptyList(),
     ): Result<GeminiTurnResponse> = withContext(Dispatchers.IO) {
         runCatching {
             require(apiKey.isNotBlank()) { "Set your Gemini API key in Settings -> Jarvis first." }
@@ -252,6 +260,14 @@ object GeminiVoiceClient {
                 add(buildJsonObject {
                     put("text", "live_vehicle_context:\n$vehicleContextJson")
                 })
+                if (recentTurns.isNotEmpty()) {
+                    val hist = recentTurns.takeLast(3).joinToString("\n") { (u, a) ->
+                        "User: $u\nJarvis: $a"
+                    }
+                    add(buildJsonObject {
+                        put("text", "Recent conversation context (for follow-up questions):\n$hist")
+                    })
+                }
                 if (audioWavBytes != null && audioWavBytes.isNotEmpty()) {
                     add(buildJsonObject {
                         put("inlineData", buildJsonObject {
@@ -322,7 +338,7 @@ object GeminiVoiceClient {
         }
     }
 
-    /** Sends executed tool outcomes + original user audio/text back to Gemini for a natural reply in the user's spoken language. */
+    /** Sends executed tool outcomes + original user audio/text back to Gemini for a data-rich reply in the user's spoken language. */
     suspend fun summarizeToolOutcomes(
         apiKey: String,
         modelName: String,
@@ -351,7 +367,9 @@ object GeminiVoiceClient {
                     put(
                         "text",
                         "Car tool results: $outcomeSummary\n" +
-                            "Respond to the user in 1-2 short natural spoken sentences using the EXACT SAME language they spoke (Mexican Spanish if Spanish, English if English). No markdown or bullet points.",
+                            "Respond naturally in the EXACT SAME language the user spoke (Mexican Spanish if Spanish, English if English). " +
+                            "For action confirmations, give 1 crisp sentence with what was set. " +
+                            "For trip range or data results, give 2-3 informative spoken sentences that include ALL key numbers (distance km, est. minutes, battery % and kWh used, estimated cost, arrival SoC%, and round-trip arrival SoC%). No markdown or bullet points.",
                     )
                 })
             }
