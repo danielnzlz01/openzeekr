@@ -107,6 +107,55 @@ class CloudFallbackTest {
     }
 
     @Test
+    fun remoteObserver_lockedParkedSpeedGlitch_ignoresJitterButStillAlertsOnTow() {
+        val t0 = 1_700_000_000_000L
+        val seed = CloudRemoteParkObserver.evaluateTransition(
+            prev = CloudRemoteParkObserver.PersistedState(),
+            snap = parkedSnap(odo = 11_040.0, locked = true),
+            parkTimeMs = t0 - 30 * 60_000L,
+            nowMs = t0,
+            phoneBtConnected = false,
+        )
+        assertEquals(CloudRemoteParkObserver.TransitionAction.None, seed.action)
+
+        // Sentry wakeup reports a 1 km/h T-Box speed flicker (and even inUse=true) while locked & engine off
+        val glitch = parkedSnap(odo = 11_040.0, locked = true).copy(speedKmh = 1, inUse = true)
+        assertFalse(glitch.isMovingOrActive)
+        val t1 = t0 + 15 * 60_000L
+        val res1 = CloudRemoteParkObserver.evaluateTransition(
+            prev = seed.nextState,
+            snap = glitch,
+            parkTimeMs = t0 - 30 * 60_000L,
+            nowMs = t1,
+            phoneBtConnected = false,
+        )
+        assertEquals(CloudRemoteParkObserver.TransitionAction.None, res1.action)
+        assertFalse(res1.nextState.wasDriving)
+
+        // Next poll returns to 0 km/h -> must NOT emit a fake HandleNewLockedPark ("Remote park (Cloud)")
+        val res2 = CloudRemoteParkObserver.evaluateTransition(
+            prev = res1.nextState,
+            snap = parkedSnap(odo = 11_040.0, locked = true),
+            parkTimeMs = t0 - 30 * 60_000L,
+            nowMs = t1 + 60_000L,
+            phoneBtConnected = false,
+        )
+        assertEquals(CloudRemoteParkObserver.TransitionAction.None, res2.action)
+
+        // Genuine flatbed tow at 18 km/h while locked -> MUST still alert!
+        val tow = parkedSnap(odo = 11_040.0, locked = true).copy(speedKmh = 18)
+        assertTrue(tow.isMovingOrActive)
+        val res3 = CloudRemoteParkObserver.evaluateTransition(
+            prev = res2.nextState,
+            snap = tow,
+            parkTimeMs = t0 - 30 * 60_000L,
+            nowMs = t1 + 120_000L,
+            phoneBtConnected = false,
+        )
+        assertEquals(CloudRemoteParkObserver.TransitionAction.TrackActiveRemoteDrive(notifyStarted = true), res3.action)
+    }
+
+    @Test
     fun remoteObserver_unlockedRemotePark_waitsFiveMinThenAlertsOnce() {
         val t0 = 1_700_000_000_000L
         val driving = CloudRemoteParkObserver.PersistedState(

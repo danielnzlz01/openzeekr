@@ -40,11 +40,25 @@ data class CarParkSnapshot(
     val carLat: Double?,
     val carLon: Double?,
 ) {
+    /**
+     * True when the car is genuinely moving or active (ignoring 1-4 km/h parked T-Box wakeup/GPS
+     * speed flickers, and requiring >= 10 km/h when locked with engine OFF so Sentry wakeups
+     * never trigger false "Car is on the move" alerts or fake "Remote park" chains).
+     */
     val isMovingOrActive: Boolean
-        get() = speedKmh > 0 || engineOn || inUse
+        get() = if (locked && !engineOn) {
+            speedKmh >= LOCKED_TOW_MIN_SPEED_KMH
+        } else {
+            engineOn || inUse || speedKmh >= UNLOCKED_MOVING_MIN_SPEED_KMH
+        }
 
     val isParkedAndClosed: Boolean
         get() = !isMovingOrActive && openPart == null
+
+    companion object {
+        const val UNLOCKED_MOVING_MIN_SPEED_KMH = 5
+        const val LOCKED_TOW_MIN_SPEED_KMH = 10
+    }
 }
 
 data class ActiveValetSession(
