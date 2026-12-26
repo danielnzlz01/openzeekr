@@ -67,7 +67,9 @@ object GeminiVoiceClient {
             - Tires: include exact pressures per wheel (front/rear) in the reported unit plus temperatures if available, and flag any warnings.
             - Battery / range: include current SoC%, car estimate vs realistic city/mixed/highway range, and charging power/ETA if charging.
             - Parking / drain / status: include saved place name, parked duration, phantom drain %, cabin & outside temps, and exact open door/window if any.
-        - When the user asks to control the car (climate, Smart Climate Hold, seats, massage, mirrors, camp/theater mode, sunshade, windows, locks, motorized doors, trunk, frunk, charge lid, drive mode, charging/limit/preheat, sentry, valet, fragrance, fridge, lights/horn, camera snapshot, parking memo, AR-HUD), call ALL matching tools immediately in a single turn.
+        - When the user asks to control the car (climate, Smart Climate Hold, seats, massage on/off/intensity, mirrors, camp/theater mode, sunshade, windows, locks, motorized doors, trunk, frunk, charge lid, drive mode, charging/limit/preheat, sentry, valet, fragrance, fridge, lights/horn, camera snapshot, parking memo, AR-HUD), call ALL matching tools immediately in a single turn.
+        - Window venting: when the user asks to slightly crack/vent windows (e.g., "abre las ventanas solo para ventilar", "ventila las ventanas", "deja una rendija", "crack the windows"), ALWAYS call control_windows(action="vent"), NEVER action="open".
+        - Seat massage: use set_seat_comfort with massage_on=true/false and optional massage_level (1-3, defaults to 3 if user doesn't specify intensity) and seat="driver", "passenger", or "both".
         - When the user asks to physically OPEN or CLOSE a motorized side door (e.g. "abre la puerta del conductor", "cierra la puerta del pasajero"), ALWAYS call control_doors (NEVER use control_locks unlock as a substitute for opening a door — unlock only unlocks latches!).
         - When the user asks if they can reach a saved/frequent place (e.g., "alcanzo a llegar a Casa Yeimi", "cuánto gasto a Casa Suiza"), ALWAYS call check_trip_range with the place name.
         - STRICT HONESTY: Never invent sensor readings and NEVER claim a physical action succeeded unless the exact matching tool returned ok=true. If a tool fails or doesn't exist, say honestly what actually happened or what isn't supported yet.
@@ -98,23 +100,25 @@ object GeminiVoiceClient {
                 ))
                 add(fnDecl(
                     name = "set_seat_comfort",
-                    desc = "Control driver or passenger seat heating/ventilation (levels 0-3) or steering wheel heat.",
+                    desc = "Control driver/passenger seat heating (0-3), ventilation (0-3), seat massage on/off & intensity (0=off, 1-3, defaults to 3 when turning on), or steering wheel heat.",
                     props = mapOf(
-                        "seat" to ("STRING" to "driver or passenger (default driver)."),
+                        "seat" to ("STRING" to "driver, passenger, or both (default driver)."),
                         "heat_level" to ("INTEGER" to "Seat heat level 0 (off) to 3 (max)."),
                         "vent_level" to ("INTEGER" to "Seat cooling/ventilation level 0 (off) to 3 (max)."),
+                        "massage_on" to ("BOOLEAN" to "Turn seat massage on (true, defaults to level 3 unless massage_level is set) or off (false)."),
+                        "massage_level" to ("INTEGER" to "Seat massage intensity 0 (off), 1 (low), 2 (medium), or 3 (high/default)."),
                         "steering_heat_on" to ("BOOLEAN" to "Turn steering wheel heating on or off."),
                     ),
                 ))
                 add(fnDecl(
                     name = "control_sunshade",
-                    desc = "Open or close the panoramic roof sunshade (cortinilla).",
+                    desc = "Open or close the panoramic roof sunshade (cortinilla del techo).",
                     props = mapOf("action" to ("STRING" to "open or close")),
                     required = listOf("action"),
                 ))
                 add(fnDecl(
                     name = "control_windows",
-                    desc = "Open, close, or vent all car windows.",
+                    desc = "Fully open, close, or slightly crack/vent all car windows (use action='vent' for 'ventilar / abrir un poco / dejar rendija').",
                     props = mapOf("action" to ("STRING" to "open, close, or vent")),
                     required = listOf("action"),
                 ))

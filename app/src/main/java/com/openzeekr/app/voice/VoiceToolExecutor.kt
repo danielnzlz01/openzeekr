@@ -560,27 +560,61 @@ object VoiceToolExecutor {
 
             "set_seat_comfort" -> {
                 val seat = args["seat"]?.lowercase(Locale.US).orEmpty()
-                val isPassenger = seat.contains("pass") || seat.contains("copil") || seat.contains("right")
+                val isBoth = seat.contains("both") || seat.contains("ambos") || seat.contains("all") || seat.contains("dos")
+                val isPassenger = !isBoth && (seat.contains("pass") || seat.contains("copil") || seat.contains("right"))
                 val results = mutableListOf<String>()
                 var allOk = true
                 args["heat_level"]?.toIntOrNull()?.coerceIn(0, 3)?.let { lvl ->
-                    val code = if (isPassenger) "19" else "11"
-                    val params = if (lvl > 0) {
-                        listOf(
-                            ServiceParameter("SH.$code", "true"),
-                            ServiceParameter("SH.$code.level", lvl.toString()),
-                            ServiceParameter("SH.$code.duration", "15"),
-                        )
-                    } else {
-                        listOf(ServiceParameter("SH.$code", "false"))
+                    val codes = if (isBoth) listOf("11", "19") else listOf(if (isPassenger) "19" else "11")
+                    for (code in codes) {
+                        val params = if (lvl > 0) {
+                            listOf(
+                                ServiceParameter("SH.$code", "true"),
+                                ServiceParameter("SH.$code.level", lvl.toString()),
+                                ServiceParameter("SH.$code.duration", "15"),
+                            )
+                        } else {
+                            listOf(ServiceParameter("SH.$code", "false"))
+                        }
+                        val res = deps.vehicleControl.send(Command.CLIMATE_ZAF, params)
+                        if (res is CallResult.Ok) results += "seat heat=$lvl" else allOk = false
                     }
-                    val res = deps.vehicleControl.send(Command.CLIMATE_ZAF, params)
-                    if (res is CallResult.Ok) results += "seat heat=$lvl" else allOk = false
                 }
                 args["vent_level"]?.toIntOrNull()?.coerceIn(0, 3)?.let { lvl ->
-                    val key = if (isPassenger) "rce.ventilation.front-right" else "rce.ventilation.front-left"
-                    val res = deps.vehicleControl.send(Command.SEAT_COOL_RCE2, listOf(ServiceParameter(key, lvl.toString())))
-                    if (res is CallResult.Ok) results += "seat vent=$lvl" else allOk = false
+                    val keys = if (isBoth) {
+                        listOf("rce.ventilation.front-left", "rce.ventilation.front-right")
+                    } else {
+                        listOf(if (isPassenger) "rce.ventilation.front-right" else "rce.ventilation.front-left")
+                    }
+                    for (key in keys) {
+                        val res = deps.vehicleControl.send(Command.SEAT_COOL_RCE2, listOf(ServiceParameter(key, lvl.toString())))
+                        if (res is CallResult.Ok) results += "seat vent=$lvl" else allOk = false
+                    }
+                }
+                val reqMassageLevel = args["massage_level"]?.toIntOrNull()?.coerceIn(0, 3)
+                val reqMassageOn = args["massage_on"]?.toBooleanStrictOrNull()
+                val targetMassageLevel: Int? = when {
+                    reqMassageLevel != null -> reqMassageLevel
+                    reqMassageOn == false -> 0
+                    reqMassageOn == true -> 3 // Default to level 3 unless explicit intensity requested
+                    else -> null
+                }
+                if (targetMassageLevel != null) {
+                    val targets = when {
+                        isBoth -> listOf("driver", "passenger")
+                        isPassenger -> listOf("passenger")
+                        else -> listOf("driver")
+                    }
+                    val suffix = if (targetMassageLevel == 0) "off" else targetMassageLevel.toString()
+                    for (who in targets) {
+                        val actionKey = "massage_${who}_$suffix"
+                        val label = if (targetMassageLevel == 0) "$who massage off" else "$who massage level $targetMassageLevel"
+                        val out = CarRemoteActions.sendCarAction(appCtx, actionKey, label)
+                        if (out.ok) results += label else {
+                            allOk = false
+                            results += "$label failed: ${out.summary}"
+                        }
+                    }
                 }
                 args["steering_heat_on"]?.toBooleanStrictOrNull()?.let { on ->
                     val res = deps.vehicleControl.send(if (on) Command.STEER_WHEEL_ON else Command.STEER_WHEEL_OFF)
