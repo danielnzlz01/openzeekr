@@ -815,7 +815,7 @@ private fun DriveProfilesEditor(
             LevelRow("Acceleration", currentSpec.accel) { v -> updateActive { it.copy(accel = v) } }
             LevelRow("Steering", currentSpec.steer) { v -> updateActive { it.copy(steer = v) } }
             LevelRow("Damping", currentSpec.damp) { v -> updateActive { it.copy(damp = v) } }
-            LevelRow("Brake Assistance", currentSpec.brake, note = "(syncs ready for ECU map)") { v ->
+            LevelRow("Brake Assistance", currentSpec.brake, note = "(applies at 0 km/h in Drive)") { v ->
                 updateActive { it.copy(brake = v) }
             }
         }

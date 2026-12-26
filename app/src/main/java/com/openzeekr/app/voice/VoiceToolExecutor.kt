@@ -713,8 +713,14 @@ object VoiceToolExecutor {
                 }
                 val cfgSpec = CarBridgeStore.get(appCtx).current().driveProfiles.forKey(prof)
                 val out = CarRemoteActions.sendCarAction(appCtx, "drive_profile_$prof", "drive profile $prof")
+                val brakeDeferred = out.summary.contains("brake=deferred", ignoreCase = true)
                 val detail = if (out.ok) {
-                    "Applied $prof profile (accel=${cfgSpec.accel}, steering=${cfgSpec.steer}, damping=${cfgSpec.damp})"
+                    if (brakeDeferred) {
+                        "Applied $prof profile (accel=${cfgSpec.accel}, steering=${cfgSpec.steer}, damping=${cfgSpec.damp}). " +
+                            "Brake assistance (${cfgSpec.brake}) is queued and will apply automatically at 0 km/h in Drive."
+                    } else {
+                        "Applied $prof profile (accel=${cfgSpec.accel}, steering=${cfgSpec.steer}, damping=${cfgSpec.damp}, brake=${cfgSpec.brake})"
+                    }
                 } else {
                     out.summary
                 }

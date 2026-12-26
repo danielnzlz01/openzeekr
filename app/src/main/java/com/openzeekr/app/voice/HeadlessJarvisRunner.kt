@@ -62,14 +62,25 @@ object HeadlessJarvisRunner {
         val appCtx = context.applicationContext
         scope.launch {
             turnMutex.withLock {
-                runCatching {
-                    processCarVoiceClip(appCtx, clipId)
-                }.onFailure { err ->
-                    Logx.w(TAG, "HeadlessJarvisRunner error (clip #$clipId): ${err.message}")
-                    val topic = SentryNtfyStore.get(appCtx).current().topic
-                    if (topic.isNotBlank()) {
-                        CarBtBridgeClient.sendVoiceState(appCtx, topic, "idle")
+                val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                val wl = runCatching {
+                    pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "openzeekr:jarvis_car_turn")?.apply {
+                        setReferenceCounted(false)
+                        acquire(35_000L)
                     }
+                }.getOrNull()
+                try {
+                    runCatching {
+                        processCarVoiceClip(appCtx, clipId)
+                    }.onFailure { err ->
+                        Logx.w(TAG, "HeadlessJarvisRunner error (clip #$clipId): ${err.message}")
+                        val topic = SentryNtfyStore.get(appCtx).current().topic
+                        if (topic.isNotBlank()) {
+                            CarBtBridgeClient.sendVoiceState(appCtx, topic, "idle")
+                        }
+                    }
+                } finally {
+                    runCatching { if (wl?.isHeld == true) wl.release() }
                 }
             }
         }
@@ -114,9 +125,21 @@ object HeadlessJarvisRunner {
             vehicleContextJson = vehicleCtxJson,
             audioWavBytes = fetched.wavBytes,
             recentTurns = recentTurns.toList(),
+            context = appCtx,
         )
         val turn = turnRes.getOrElse { err ->
-            Logx.w(TAG, "HeadlessJarvisRunner Gemini Turn 1 failed: ${err.message}")
+            val errMsg = err.message ?: "Gemini Turn 1 failed"
+            Logx.w(TAG, "HeadlessJarvisRunner Gemini Turn 1 failed: $errMsg")
+            val isNet = errMsg.contains("timeout", ignoreCase = true) ||
+                errMsg.contains("Unable to resolve host", ignoreCase = true) ||
+                errMsg.contains("Failed to connect", ignoreCase = true) ||
+                errMsg.contains("Socket", ignoreCase = true)
+            val es = defaultPreferSpanish()
+            val spokenErr = if (isNet) {
+                if (es) "Sin señal para conectar con Jarvis." else "No internet signal to reach Jarvis."
+            } else {
+                if (es) "No pude procesar eso ahora." else "Couldn't reach Jarvis right now."
+            }
             recordTrace(
                 appCtx = appCtx,
                 deps = deps,
@@ -127,11 +150,11 @@ object HeadlessJarvisRunner {
                 turn1Text = "",
                 toolCalls = emptyList(),
                 outcomes = emptyList(),
-                finalReply = "",
-                spokenSpanish = defaultPreferSpanish(),
-                error = err.message ?: "Gemini Turn 1 failed",
+                finalReply = spokenErr,
+                spokenSpanish = es,
+                error = errMsg,
             )
-            CarBtBridgeClient.sendVoiceState(appCtx, topic, "error", "Jarvis error")
+            deliverReply(appCtx, topic, spokenErr, es, cfg.speakReplies)
             return
         }
 
@@ -191,6 +214,7 @@ object HeadlessJarvisRunner {
             apiKey = cfg.geminiApiKey,
             modelName = cfg.modelName,
             audioWavBytes = confirmWav,
+            context = appCtx,
         ).getOrNull()
         Logx.d(TAG, "HeadlessJarvisRunner confirm reply='$word'")
 
@@ -267,6 +291,7 @@ object HeadlessJarvisRunner {
                     outcomes = plan.outcomes,
                     audioWavBytes = audioWavBytes,
                     textPrompt = null,
+                    context = appCtx,
                 )
                 val spoken = sumRes.getOrElse { err ->
                     turn2Err = "turn2: ${err.message ?: "failed"}"

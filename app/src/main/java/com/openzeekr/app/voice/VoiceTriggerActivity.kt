@@ -326,6 +326,7 @@ class VoiceTriggerActivity : ComponentActivity() {
             audioWavBytes = audioWavBytes,
             textPrompt = textPrompt,
             recentTurns = conversationHistory.toList(),
+            context = applicationContext,
         ).getOrElse { err ->
             Logx.w("jarvis", "Gemini request failed: ${err.message}")
             releaseAudioFocus()
@@ -423,6 +424,7 @@ class VoiceTriggerActivity : ComponentActivity() {
                             cfg.geminiApiKey,
                             cfg.modelName,
                             confirmRec.wavBytes,
+                            context = applicationContext,
                         ).getOrNull()
                         when (VoiceSafetyPolicy.parseConfirmationReply(word)) {
                             true -> {
@@ -452,6 +454,7 @@ class VoiceTriggerActivity : ComponentActivity() {
                     outcomes = plan.outcomes,
                     audioWavBytes = activeAudioWavBytes,
                     textPrompt = activeTextPrompt,
+                    context = applicationContext,
                 )
                 val spoken = sumRes.getOrElse { err ->
                     turn2Err = "turn2: ${err.message ?: "failed"}"

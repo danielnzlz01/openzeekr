@@ -1,5 +1,10 @@
 package com.openzeekr.app.voice
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Build
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -16,10 +21,12 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 
 /**
@@ -30,12 +37,56 @@ object GeminiVoiceClient {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val mediaJson = "application/json; charset=utf-8".toMediaType()
-    private val client by lazy {
+    private val baseClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(25, TimeUnit.SECONDS)
             .build()
+    }
+
+    /**
+     * Binds Gemini HTTPS requests to a validated internet network (preferring cellular 4G/5G if
+     * Wi-Fi lacks internet — e.g. when connected to Radxa's wireless Android Auto AP).
+     */
+    private fun resolveClient(context: Context?): OkHttpClient {
+        val cm = context?.applicationContext?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return baseClient
+        val bestNet = pickValidatedInternetNetwork(cm) ?: return baseClient
+        return baseClient.newBuilder()
+            .socketFactory(bestNet.socketFactory)
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> =
+                    runCatching { bestNet.getAllByName(hostname).toList() }
+                        .getOrElse { Dns.SYSTEM.lookup(hostname) }
+            })
+            .build()
+    }
+
+    private fun pickValidatedInternetNetwork(cm: ConnectivityManager): Network? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null
+        val active = cm.activeNetwork
+        val activeCaps = active?.let { runCatching { cm.getNetworkCapabilities(it) }.getOrNull() }
+        if (active != null && activeCaps != null &&
+            activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        ) {
+            return active
+        }
+        var validatedCellular: Network? = null
+        var anyValidated: Network? = null
+        var anyCellularInternet: Network? = null
+        for (net in runCatching { cm.allNetworks }.getOrDefault(emptyArray())) {
+            val caps = runCatching { cm.getNetworkCapabilities(net) }.getOrNull() ?: continue
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+            val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            val cellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+            if (validated && cellular) validatedCellular = net
+            if (validated && anyValidated == null) anyValidated = net
+            if (cellular && anyCellularInternet == null) anyCellularInternet = net
+        }
+        return validatedCellular ?: anyValidated ?: anyCellularInternet
     }
 
     data class ToolCall(
@@ -232,9 +283,9 @@ object GeminiVoiceClient {
                 ))
                 add(fnDecl(
                     name = "trigger_car_action",
-                    desc = "Trigger car-native ECARX quick actions: camp_on, camp_off, camp_toggle, theater_toggle, mirror_fold, smart_comfort, defrost_rear, recirc_toggle, close_doors, or sentry_warn.",
+                    desc = "Trigger car-native ECARX quick actions: camp_on, camp_off, camp_toggle, theater_toggle, mirror_fold, smart_comfort, defrost_rear, recirc_toggle, close_doors, sentry_warn, or test_rear_shades (diagnostic rear-left sunshade test).",
                     props = mapOf(
-                        "action" to ("STRING" to "camp_on, camp_off, camp_toggle, theater_toggle, mirror_fold, smart_comfort, defrost_rear, recirc_toggle, close_doors, or sentry_warn"),
+                        "action" to ("STRING" to "camp_on, camp_off, camp_toggle, theater_toggle, mirror_fold, smart_comfort, defrost_rear, recirc_toggle, close_doors, sentry_warn, or test_rear_shades"),
                     ),
                     required = listOf("action"),
                 ))
@@ -318,6 +369,7 @@ object GeminiVoiceClient {
         audioWavBytes: ByteArray? = null,
         textPrompt: String? = null,
         recentTurns: List<Pair<String, String>> = emptyList(),
+        context: Context? = null,
     ): Result<GeminiTurnResponse> = withContext(Dispatchers.IO) {
         runCatching {
             require(apiKey.isNotBlank()) { "Set your Gemini API key in Settings -> Jarvis first." }
@@ -360,7 +412,7 @@ object GeminiVoiceClient {
                     put("maxOutputTokens", 1024)
                 })
             }
-            executeGenerateContent(apiKey, modelName, bodyObj)
+            executeGenerateContent(apiKey, modelName, bodyObj, context)
         }
     }
 
@@ -372,6 +424,7 @@ object GeminiVoiceClient {
         apiKey: String,
         modelName: String,
         audioWavBytes: ByteArray,
+        context: Context? = null,
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val bodyObj = buildJsonObject {
@@ -399,7 +452,7 @@ object GeminiVoiceClient {
                     put("maxOutputTokens", 512)
                 })
             }
-            executeGenerateContent(apiKey, modelName, bodyObj).text.trim()
+            executeGenerateContent(apiKey, modelName, bodyObj, context).text.trim()
         }
     }
 
@@ -410,6 +463,7 @@ object GeminiVoiceClient {
         outcomes: List<ToolOutcome>,
         audioWavBytes: ByteArray? = null,
         textPrompt: String? = null,
+        context: Context? = null,
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val outcomeSummary = outcomes.joinToString("; ") {
@@ -453,7 +507,7 @@ object GeminiVoiceClient {
                     put("maxOutputTokens", 1024)
                 })
             }
-            val resp = executeGenerateContent(apiKey, modelName, bodyObj)
+            val resp = executeGenerateContent(apiKey, modelName, bodyObj, context)
             resp.text.ifBlank { error("Empty Turn 2 reply from Gemini") }
         }
     }
@@ -462,6 +516,7 @@ object GeminiVoiceClient {
         apiKey: String,
         modelName: String,
         bodyObj: JsonObject,
+        context: Context? = null,
     ): GeminiTurnResponse {
         val cleanModel = VoiceAssistantConfig.normalizeModelName(modelName)
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent"
@@ -471,7 +526,7 @@ object GeminiVoiceClient {
             .header("Content-Type", "application/json")
             .post(bodyObj.toString().toRequestBody(mediaJson))
             .build()
-        client.newCall(req).execute().use { resp ->
+        resolveClient(context).newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 val msg = runCatching {
