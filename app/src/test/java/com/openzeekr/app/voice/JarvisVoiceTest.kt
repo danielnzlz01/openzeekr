@@ -42,6 +42,7 @@ class JarvisVoiceTest {
             atCar = false, gear = "P", speedKmh = 0f, confirmTrunkWhenParked = false,
         )
         assertEquals(VoiceSafetyPolicy.DecisionKind.CONFIRM, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.UNLOCK, away).kind)
+        assertEquals(VoiceSafetyPolicy.DecisionKind.CONFIRM, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.DOOR_OPEN, away).kind)
         assertEquals(VoiceSafetyPolicy.DecisionKind.CONFIRM, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.TRUNK_OPEN, away).kind)
         assertEquals(VoiceSafetyPolicy.DecisionKind.CONFIRM, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.FRUNK_OPEN, away).kind)
         assertEquals(VoiceSafetyPolicy.DecisionKind.CONFIRM, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.WINDOWS_OPEN_OR_VENT, away).kind)
@@ -60,12 +61,19 @@ class JarvisVoiceTest {
             atCar = true, gear = "D", speedKmh = 18f, confirmTrunkWhenParked = false,
         )
 
+        assertEquals(VoiceSafetyPolicy.ActionKey.DOOR_OPEN, VoiceSafetyPolicy.classifyToolCall("control_doors", mapOf("action" to "open", "door" to "driver")))
+        assertEquals(VoiceSafetyPolicy.ActionKey.SAFE_OR_CLOSE, VoiceSafetyPolicy.classifyToolCall("control_doors", mapOf("action" to "close", "door" to "driver")))
+
         assertEquals(VoiceSafetyPolicy.DecisionKind.CONFIRM, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.TRUNK_OPEN, parkedConfirmOn).kind)
         assertEquals(VoiceSafetyPolicy.DecisionKind.ALLOW, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.TRUNK_OPEN, parkedConfirmOff).kind)
+        assertEquals(VoiceSafetyPolicy.DecisionKind.ALLOW, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.FRUNK_OPEN, parkedConfirmOn).kind)
+        assertEquals(VoiceSafetyPolicy.DecisionKind.ALLOW, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.DOOR_OPEN, parkedConfirmOn).kind)
         assertEquals(VoiceSafetyPolicy.DecisionKind.ALLOW, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.UNLOCK, parkedConfirmOn).kind)
         assertEquals(VoiceSafetyPolicy.DecisionKind.CONFIRM, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.TRUNK_OPEN, driveStopped).kind)
+        assertEquals(VoiceSafetyPolicy.DecisionKind.CONFIRM, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.DOOR_OPEN, driveStopped).kind)
         assertEquals(VoiceSafetyPolicy.DecisionKind.BLOCK, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.TRUNK_OPEN, driveMoving).kind)
         assertEquals(VoiceSafetyPolicy.DecisionKind.BLOCK, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.FRUNK_OPEN, driveMoving).kind)
+        assertEquals(VoiceSafetyPolicy.DecisionKind.BLOCK, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.DOOR_OPEN, driveMoving).kind)
     }
 
     @Test

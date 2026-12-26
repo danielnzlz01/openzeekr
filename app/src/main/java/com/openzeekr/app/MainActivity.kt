@@ -46,6 +46,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        val appCtx = applicationContext
+        Thread({ com.openzeekr.app.carbridge.CarBtEventService.ensureRunningIfConnected(appCtx) }, "CarBtEventEnsure")
+            .apply { isDaemon = true }
+            .start()
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

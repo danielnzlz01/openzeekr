@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothSocket
 import android.content.Context
@@ -12,6 +13,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.openzeekr.app.R
 import com.openzeekr.app.carlogs.CarLogsSyncWorker
 import com.openzeekr.app.sentryntfy.SentryNtfyStore
@@ -31,8 +33,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Lightweight, silent `connectedDevice` Foreground Service active ONLY while connected to the
  * car's Classic Bluetooth ACL link. Connects to `zeekr-shortcut-car`'s dedicated
  * [CarBtBridgeClient.EVENT_STREAM_UUID] RFCOMM push channel so the car can notify OpenZeekr the
- * instant a `HIGH`-quality 4-cam parking spot photo is captured on `D -> P` — working 100% offline
- * in underground garages even when Android Auto / HUD is not running.
+ * instant a `HIGH`-quality 4-cam parking spot photo is captured on `D -> P`, a drive departs, or
+ * the driver taps the car-screen Jarvis mic pill — working 100% offline in underground garages.
  *
  * Automatically stops immediately on `ACTION_ACL_DISCONNECTED` (or when the car ACL link is no
  * longer active), costing zero idle battery outside the car.
@@ -58,6 +60,7 @@ class CarBtEventService : Service() {
         latestStartId = startId
         if (intent?.action == ACTION_STOP) {
             running.set(false)
+            serviceAlive.set(false)
             runCatching { activeSocket?.close() }
             stopSelf(startId)
             return START_NOT_STICKY
@@ -72,10 +75,12 @@ class CarBtEventService : Service() {
             true
         }.getOrDefault(false)
         if (!startedFg) {
+            serviceAlive.set(false)
             Logx.d("carbridge", "CarBtEventService: startForeground blocked by OS -> stopping")
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        serviceAlive.set(true)
         if (running.compareAndSet(false, true)) {
             val t = Thread({ runEventLoop() }, "CarBtEventLoop").apply { isDaemon = true }
             workerThread = t
@@ -86,6 +91,7 @@ class CarBtEventService : Service() {
 
     override fun onDestroy() {
         running.set(false)
+        serviceAlive.set(false)
         runCatching { activeSocket?.close() }
         activeSocket = null
         workerThread?.interrupt()
@@ -97,7 +103,6 @@ class CarBtEventService : Service() {
     @SuppressLint("MissingPermission")
     private fun runEventLoop() {
         var backoffMs = 4_000L
-        var consecutiveConnectFailures = 0
         while (running.get() && !Thread.currentThread().isInterrupted) {
             val ntfy = SentryNtfyStore.get(applicationContext).current()
             val auth = if (ntfy.isConfigured) CarBtBridgeClient.computeAuthToken(ntfy.topic) else ""
@@ -108,7 +113,6 @@ class CarBtEventService : Service() {
             }
 
             var socket: BluetoothSocket? = null
-            var connected = false
             try {
                 val s = device.createRfcommSocketToServiceRecord(CarBtBridgeClient.EVENT_STREAM_UUID)
                 socket = s
@@ -123,8 +127,6 @@ class CarBtEventService : Service() {
                 } finally {
                     guard.cancel(false)
                 }
-                connected = true
-                consecutiveConnectFailures = 0
 
                 val handshake = buildJsonObject {
                     put("cmd", "event_stream")
@@ -132,6 +134,7 @@ class CarBtEventService : Service() {
                     put("ts", System.currentTimeMillis() / 1000L)
                 }.toString()
                 CarBtBridgeClient.writeFrame(s.outputStream, handshake)
+                Logx.d("carbridge", "CarBtEventService: connected to car BT event stream")
 
                 backoffMs = 4_000L
                 val reader = BufferedReader(InputStreamReader(s.inputStream, Charsets.UTF_8))
@@ -153,19 +156,12 @@ class CarBtEventService : Service() {
                         }
                         "voice_trigger" -> {
                             Logx.d("carbridge", "CarBtEventService: received voice_trigger (ts=${event.tsSec}) -> launching Jarvis")
-                            com.openzeekr.app.voice.VoiceTriggerActivity.launch(applicationContext)
+                            launchJarvisFromBackground(applicationContext)
                         }
                     }
                 }
             } catch (t: Throwable) {
                 if (!running.get() || Thread.currentThread().isInterrupted) break
-                if (!connected) {
-                    consecutiveConnectFailures++
-                    if (consecutiveConnectFailures >= MAX_CONSECUTIVE_CONNECT_FAILURES) {
-                        Logx.d("carbridge", "CarBtEventService: car event channel unreachable after $consecutiveConnectFailures attempts -> stopping")
-                        break
-                    }
-                }
                 Logx.d("carbridge", "CarBtEventService stream closed (${t.javaClass.simpleName}) -> retry in ${backoffMs}ms")
             } finally {
                 if (activeSocket === socket) activeSocket = null
@@ -180,9 +176,10 @@ class CarBtEventService : Service() {
             } catch (_: InterruptedException) {
                 break
             }
-            backoffMs = (backoffMs * 2L).coerceAtMost(30_000L)
+            backoffMs = (backoffMs * 2L).coerceAtMost(20_000L)
         }
         running.set(false)
+        serviceAlive.set(false)
         stopSelf(latestStartId)
     }
 
@@ -222,10 +219,15 @@ class CarBtEventService : Service() {
         private const val ACTION_START = "com.openzeekr.app.carbridge.EVENT_START"
         private const val ACTION_STOP = "com.openzeekr.app.carbridge.EVENT_STOP"
         private const val CHANNEL_ID = "oz_car_bt_bridge_v1"
+        private const val VOICE_WAKE_CHANNEL_ID = "oz_jarvis_car_wake_v1"
         private const val NOTIF_ID = 43_218
+        private const val VOICE_WAKE_NOTIF_ID = 43_219
         private const val CONNECT_TIMEOUT_MS = 10_000L
-        private const val MAX_CONSECUTIVE_CONNECT_FAILURES = 6
         private const val DRIVE_DEPARTED_DEBOUNCE_MS = 60_000L
+        private const val ENSURE_THROTTLE_MS = 10_000L
+        private val serviceAlive = AtomicBoolean(false)
+        @Volatile
+        private var lastEnsureAttemptMs: Long = 0L
         private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
         internal fun parseEventLine(line: String): CarBtEvent? {
@@ -236,6 +238,22 @@ class CarBtEventService : Service() {
             if (name.isEmpty()) return null
             val tsSec = (obj["tsSec"] as? JsonPrimitive)?.longOrNull ?: 0L
             return CarBtEvent(name = name, tsSec = tsSec)
+        }
+
+        /**
+         * Starts [CarBtEventService] if it is not already running and the car's Classic BT link is
+         * currently connected (covers app updates, process restarts, and opening OpenZeekr while
+         * already sitting inside the car without a fresh `ACTION_ACL_CONNECTED` broadcast).
+         */
+        fun ensureRunningIfConnected(context: Context) {
+            if (serviceAlive.get()) return
+            val now = System.currentTimeMillis()
+            if (now - lastEnsureAttemptMs < ENSURE_THROTTLE_MS) return
+            val appCtx = context.applicationContext
+            if (!SentryNtfyStore.get(appCtx).current().isConfigured) return
+            if (!CarBtBridgeClient.isCarBtLinkActive(appCtx)) return
+            lastEnsureAttemptMs = now
+            startIfConfigured(appCtx)
         }
 
         fun startIfConfigured(context: Context) {
@@ -256,9 +274,73 @@ class CarBtEventService : Service() {
 
         fun stop(context: Context) {
             val appCtx = context.applicationContext
+            serviceAlive.set(false)
             runCatching {
                 appCtx.stopService(Intent(appCtx, CarBtEventService::class.java).setAction(ACTION_STOP))
             }
+        }
+
+        /**
+         * Launches [com.openzeekr.app.voice.VoiceTriggerActivity] reliably from a background BT
+         * event on Android 14–17: attempts direct launch AND posts a high-priority full-screen
+         * intent notification (same lockscreen-wake pattern as `ForceUnlockManager`) so tapping the
+         * car-screen Jarvis pill works even when the phone is locked or in a pocket.
+         */
+        internal fun launchJarvisFromBackground(context: Context) {
+            val appCtx = context.applicationContext
+            val launchIntent = Intent(appCtx, com.openzeekr.app.voice.VoiceTriggerActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_NO_HISTORY,
+                )
+            }
+            // 1) Post full-screen intent notification first (wakes over lockscreen / bypasses Android 14+ BAL)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val nm = appCtx.getSystemService(NotificationManager::class.java)
+                    if (nm != null && nm.getNotificationChannel(VOICE_WAKE_CHANNEL_ID) == null) {
+                        val ch = NotificationChannel(
+                            VOICE_WAKE_CHANNEL_ID,
+                            "Jarvis car trigger",
+                            NotificationManager.IMPORTANCE_HIGH,
+                        ).apply {
+                            description = "Wakes Jarvis when tapped from the car touchscreen."
+                            setShowBadge(false)
+                            setSound(null, null)
+                            enableVibration(false)
+                        }
+                        nm.createNotificationChannel(ch)
+                    }
+                }
+                val pi = PendingIntent.getActivity(
+                    appCtx,
+                    VOICE_WAKE_NOTIF_ID,
+                    launchIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                val notif = NotificationCompat.Builder(appCtx, VOICE_WAKE_CHANNEL_ID)
+                    .setSmallIcon(com.openzeekr.core.R.drawable.ic_logo)
+                    .setContentTitle("Jarvis is listening…")
+                    .setContentText("Triggered from car touchscreen")
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_ALARM)
+                    .setFullScreenIntent(pi, true)
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .setSilent(true)
+                    .setTimeoutAfter(12_000L)
+                    .build()
+                NotificationManagerCompat.from(appCtx).notify(VOICE_WAKE_NOTIF_ID, notif)
+            }.onFailure { err ->
+                Logx.d("carbridge", "Jarvis full-screen wake notify failed: ${err.message}")
+            }
+            // 2) Also invoke direct startActivity (instant when OpenZeekr is foreground or BAL-exempt)
+            runCatching { appCtx.startActivity(launchIntent) }
+        }
+
+        fun clearVoiceTriggerNotification(context: Context) {
+            runCatching { NotificationManagerCompat.from(context.applicationContext).cancel(VOICE_WAKE_NOTIF_ID) }
         }
     }
 }

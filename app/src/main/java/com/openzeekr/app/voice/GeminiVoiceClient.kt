@@ -67,9 +67,10 @@ object GeminiVoiceClient {
             - Tires: include exact pressures per wheel (front/rear) in the reported unit plus temperatures if available, and flag any warnings.
             - Battery / range: include current SoC%, car estimate vs realistic city/mixed/highway range, and charging power/ETA if charging.
             - Parking / drain / status: include saved place name, parked duration, phantom drain %, cabin & outside temps, and exact open door/window if any.
-        - When the user asks to control the car (climate, Smart Climate Hold, seats, massage, mirrors, camp/theater mode, sunshade, windows, locks, trunk, frunk, charge lid, charging/limit/preheat, sentry, valet, fragrance, fridge, lights/horn, camera snapshot, parking memo, AR-HUD), call ALL matching tools immediately in a single turn.
+        - When the user asks to control the car (climate, Smart Climate Hold, seats, massage, mirrors, camp/theater mode, sunshade, windows, locks, motorized doors, trunk, frunk, charge lid, drive mode, charging/limit/preheat, sentry, valet, fragrance, fridge, lights/horn, camera snapshot, parking memo, AR-HUD), call ALL matching tools immediately in a single turn.
+        - When the user asks to physically OPEN or CLOSE a motorized side door (e.g. "abre la puerta del conductor", "cierra la puerta del pasajero"), ALWAYS call control_doors (NEVER use control_locks unlock as a substitute for opening a door — unlock only unlocks latches!).
         - When the user asks if they can reach a saved/frequent place (e.g., "alcanzo a llegar a Casa Yeimi", "cuánto gasto a Casa Suiza"), ALWAYS call check_trip_range with the place name.
-        - Never invent sensor readings or claim an action succeeded before a tool returns ok=true.
+        - STRICT HONESTY: Never invent sensor readings and NEVER claim a physical action succeeded unless the exact matching tool returned ok=true. If a tool fails or doesn't exist, say honestly what actually happened or what isn't supported yet.
         - Temperature is in Celsius (°C, valid 16..28). Charge limit is 50..100%. AR-HUD bitrate is 150..750 kbps in 50 kbps steps.
     """.trimIndent()
 
@@ -119,8 +120,17 @@ object GeminiVoiceClient {
                 ))
                 add(fnDecl(
                     name = "control_locks",
-                    desc = "Lock doors, unlock doors, or close & secure everything (windows, doors, trunk, lock, auto-sentry).",
+                    desc = "Lock or unlock door latches ONLY (does NOT physically swing doors open), or close & secure everything (windows, doors, trunk, lock, auto-sentry).",
                     props = mapOf("action" to ("STRING" to "lock, unlock, or secure_all")),
+                    required = listOf("action"),
+                ))
+                add(fnDecl(
+                    name = "control_doors",
+                    desc = "Physically open or close Zeekr 7X motorized automatic side doors (driver, passenger, rear_left, rear_right, or all) with factory obstacle detection active.",
+                    props = mapOf(
+                        "action" to ("STRING" to "open or close"),
+                        "door" to ("STRING" to "driver, passenger, rear_left, rear_right, or all (default driver for open, all for close)."),
+                    ),
                     required = listOf("action"),
                 ))
                 add(fnDecl(
@@ -136,9 +146,15 @@ object GeminiVoiceClient {
                 ))
                 add(fnDecl(
                     name = "control_charge_lid",
-                    desc = "Open or close the charging port lid.",
+                    desc = "Open or close the charging port lid (tapa de carga).",
                     props = mapOf("action" to ("STRING" to "open or close")),
                     required = listOf("action"),
+                ))
+                add(fnDecl(
+                    name = "set_drive_mode",
+                    desc = "Switch the Zeekr 7X master drive mode (modo de manejo): comfort, standard, sport, or snow.",
+                    props = mapOf("mode" to ("STRING" to "comfort, standard, sport, or snow")),
+                    required = listOf("mode"),
                 ))
                 add(fnDecl(
                     name = "control_charging",

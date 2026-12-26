@@ -422,6 +422,7 @@ object CarBtBridgeClient {
 
             connectPhase = false
             lastConnectFailureAtMs = 0L
+            CarBtEventService.ensureRunningIfConnected(context)
 
             val replyFrame = runWithActiveCloseTimeout(
                 timeoutMs = readTimeoutMs,

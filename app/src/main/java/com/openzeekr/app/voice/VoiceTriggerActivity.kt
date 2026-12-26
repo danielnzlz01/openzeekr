@@ -118,6 +118,7 @@ class VoiceTriggerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.openzeekr.app.carbridge.CarBtEventService.clearVoiceTriggerNotification(this)
         JarvisDebugTrace.recordActivityIntent(this, "onCreate", intent)
         enableLockScreenWake()
         deps = (application as App).deps
@@ -139,6 +140,7 @@ class VoiceTriggerActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        com.openzeekr.app.carbridge.CarBtEventService.clearVoiceTriggerNotification(this)
         JarvisDebugTrace.recordActivityIntent(this, "onNewIntent", intent)
         beginVoiceSession()
     }

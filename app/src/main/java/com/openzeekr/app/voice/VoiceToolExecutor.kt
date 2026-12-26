@@ -624,6 +624,23 @@ object VoiceToolExecutor {
                 }
             }
 
+            "control_doors" -> {
+                val open = args["action"]?.lowercase(Locale.US)?.trim() == "open"
+                val door = args["door"]?.lowercase(Locale.US)?.trim().orEmpty()
+                    .ifBlank { if (open) "driver" else "all" }
+                val carAction = when (door) {
+                    "driver", "front_left" -> if (open) "open_driver_door" else "close_driver_door"
+                    "passenger", "front_right" -> if (open) "open_passenger_door" else "close_passenger_door"
+                    "rear_left", "back_left" -> if (open) "open_rear_left_door" else "close_rear_left_door"
+                    "rear_right", "back_right" -> if (open) "open_rear_right_door" else "close_rear_right_door"
+                    "all" -> if (open) "open_doors" else "close_doors"
+                    else -> if (open) "open_driver_door" else "close_doors"
+                }
+                val label = (if (open) "open " else "close ") + door.replace('_', ' ') + " door"
+                val out = CarRemoteActions.sendCarAction(appCtx, carAction, label)
+                GeminiVoiceClient.ToolOutcome(call.name, out.ok, out.summary)
+            }
+
             "control_trunk" -> {
                 val open = args["action"]?.lowercase(Locale.US) == "open"
                 val cmd = if (open) Command.TRUNK_OPEN else Command.TRUNK_LOCK
@@ -631,13 +648,36 @@ object VoiceToolExecutor {
             }
 
             "control_frunk" -> {
+                if (CarBtBridgeClient.isCarBtLinkActive(appCtx)) {
+                    val btOut = CarRemoteActions.sendCarAction(appCtx, "open_frunk", "open frunk")
+                    if (btOut.ok) {
+                        return GeminiVoiceClient.ToolOutcome(call.name, true, btOut.summary)
+                    }
+                }
                 toOutcome(call.name, deps.vehicleControl.send(Command.FRONT_TRUNK), "frunk opened")
             }
 
             "control_charge_lid" -> {
                 val open = args["action"]?.lowercase(Locale.US) == "open"
+                if (CarBtBridgeClient.isCarBtLinkActive(appCtx)) {
+                    val btOut = CarRemoteActions.sendCarAction(appCtx, "charge_port", if (open) "open charge lid" else "close charge lid")
+                    if (btOut.ok) {
+                        return GeminiVoiceClient.ToolOutcome(call.name, true, btOut.summary)
+                    }
+                }
                 val cmd = if (open) Command.CHARGE_LID_OPEN else Command.CHARGE_LID_CLOSE
                 toOutcome(call.name, deps.vehicleControl.send(cmd), cmd.title)
+            }
+
+            "set_drive_mode" -> {
+                val mode = when (args["mode"]?.lowercase(Locale.US)?.trim()) {
+                    "comfort", "confort", "eco" -> "comfort"
+                    "sport", "deportivo", "dynamic" -> "sport"
+                    "snow", "nieve" -> "snow"
+                    else -> "standard"
+                }
+                val out = CarRemoteActions.sendCarAction(appCtx, "drive_mode_$mode", "drive mode $mode")
+                GeminiVoiceClient.ToolOutcome(call.name, out.ok, out.summary)
             }
 
             "control_charging" -> {

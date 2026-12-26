@@ -55,6 +55,7 @@ object VoiceSafetyPolicy {
     enum class ActionKey {
         SAFE_OR_CLOSE,
         UNLOCK,
+        DOOR_OPEN,
         TRUNK_OPEN,
         FRUNK_OPEN,
         WINDOWS_OPEN_OR_VENT,
@@ -64,6 +65,7 @@ object VoiceSafetyPolicy {
         val action = args["action"]?.trim()?.lowercase(Locale.US).orEmpty()
         return when (toolName) {
             "control_locks" -> if (action == "unlock") ActionKey.UNLOCK else ActionKey.SAFE_OR_CLOSE
+            "control_doors" -> if (action == "open") ActionKey.DOOR_OPEN else ActionKey.SAFE_OR_CLOSE
             "control_trunk" -> if (action == "open") ActionKey.TRUNK_OPEN else ActionKey.SAFE_OR_CLOSE
             "control_frunk" -> if (action == "open" || action.isEmpty()) ActionKey.FRUNK_OPEN else ActionKey.SAFE_OR_CLOSE
             "control_windows" -> if (action == "open" || action == "vent") ActionKey.WINDOWS_OPEN_OR_VENT else ActionKey.SAFE_OR_CLOSE
@@ -80,6 +82,7 @@ object VoiceSafetyPolicy {
         if (!ctx.atCar) {
             val (enName, esName) = when (action) {
                 ActionKey.UNLOCK -> "unlock the car" to "desbloquear el coche"
+                ActionKey.DOOR_OPEN -> "open the door" to "abrir la puerta"
                 ActionKey.TRUNK_OPEN -> "open the trunk" to "abrir la cajuela"
                 ActionKey.FRUNK_OPEN -> "open the frunk" to "abrir el cofre"
                 ActionKey.WINDOWS_OPEN_OR_VENT -> "open the windows" to "abrir las ventanas"
@@ -92,32 +95,28 @@ object VoiceSafetyPolicy {
             )
         }
 
-        // At / in the car: guard trunk & frunk in non-Park gears and when moving
-        if (action == ActionKey.TRUNK_OPEN || action == ActionKey.FRUNK_OPEN) {
-            val isTrunk = action == ActionKey.TRUNK_OPEN
+        // At / in the car: guard motorized doors, trunk & frunk in non-Park gears and when moving
+        if (action == ActionKey.DOOR_OPEN || action == ActionKey.TRUNK_OPEN || action == ActionKey.FRUNK_OPEN) {
+            val (enObj, esObj) = when (action) {
+                ActionKey.DOOR_OPEN -> "the door" to "la puerta"
+                ActionKey.TRUNK_OPEN -> "the trunk" to "la cajuela"
+                else -> "the frunk" to "el cofre"
+            }
             if (ctx.isMoving) {
                 return SafetyDecision(
                     kind = DecisionKind.BLOCK,
-                    reasonEn = if (isTrunk) "The car is moving — I can't open the trunk." else "The car is moving — I can't open the frunk.",
-                    reasonEs = if (isTrunk) "El coche está en movimiento, no puedo abrir la cajuela." else "El coche está en movimiento, no puedo abrir el cofre.",
+                    reasonEn = "The car is moving — I can't open $enObj.",
+                    reasonEs = "El coche está en movimiento, no puedo abrir $esObj.",
                 )
             }
             if (ctx.isNonParkGear) {
                 return SafetyDecision(
                     kind = DecisionKind.CONFIRM,
-                    reasonEn = if (isTrunk) {
-                        "You're in gear ${ctx.normalizedGear}, not Park. Say yes to try opening the trunk anyway."
-                    } else {
-                        "You're in gear ${ctx.normalizedGear}, not Park. Say yes to try opening the frunk anyway."
-                    },
-                    reasonEs = if (isTrunk) {
-                        "Estás en ${ctx.normalizedGear}, no en Parking. Di sí si quieres abrir la cajuela de todos modos."
-                    } else {
-                        "Estás en ${ctx.normalizedGear}, no en Parking. Di sí si quieres abrir el cofre de todos modos."
-                    },
+                    reasonEn = "You're in gear ${ctx.normalizedGear}, not Park. Say yes to try opening $enObj anyway.",
+                    reasonEs = "Estás en ${ctx.normalizedGear}, no en Parking. Di sí si quieres abrir $esObj de todos modos.",
                 )
             }
-            if (isTrunk && ctx.confirmTrunkWhenParked) {
+            if (action == ActionKey.TRUNK_OPEN && ctx.confirmTrunkWhenParked) {
                 return SafetyDecision(
                     kind = DecisionKind.CONFIRM,
                     reasonEn = "Check there's space behind the car. Say yes to open the trunk.",
