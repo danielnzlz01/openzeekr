@@ -130,7 +130,7 @@ object GeminiVoiceClient {
         - Seat massage: use set_seat_comfort with massage_on=true/false and optional massage_level (1-3, defaults to 3 if user doesn't specify intensity) and seat="driver", "passenger", or "both".
         - When the user asks to physically OPEN or CLOSE a motorized side door (e.g. "abre la puerta del conductor", "cierra la puerta del pasajero"), ALWAYS call control_doors (NEVER use control_locks unlock as a substitute for opening a door — unlock only unlocks latches!).
         - When the user asks if they can reach a saved/frequent place (e.g., "alcanzo a llegar a Casa Yeimi", "cuánto gasto a Casa Suiza"), ALWAYS call check_trip_range with the place name.
-        - STRICT HONESTY: Never invent sensor readings and NEVER claim a physical action succeeded unless the exact matching tool returned ok=true. If a tool fails or doesn't exist, say honestly what actually happened or what isn't supported yet.
+        - STRICT HONESTY: Never invent sensor readings and NEVER claim a physical action succeeded unless the exact matching tool returned ok=true. If a tool fails or doesn't exist (for example, the rear-door window roller sunshades are manual-switch-only and not exposed on the car bus — only the panoramic roof sunshade is software-controlled via control_sunshade), say honestly what actually happened or what isn't supported.
         - Temperature is in Celsius (°C, valid 16..28). Charge limit is 50..100%. AR-HUD bitrate is 150..750 kbps in 50 kbps steps.
     """.trimIndent()
 
@@ -287,9 +287,9 @@ object GeminiVoiceClient {
                 ))
                 add(fnDecl(
                     name = "trigger_car_action",
-                    desc = "Trigger car-native ECARX quick actions: camp_on, camp_off, camp_toggle, theater_toggle, mirror_fold, smart_comfort, defrost_rear, recirc_toggle, close_doors, sentry_warn, test_rear_shades, test_rear_shade_a (probe A), test_rear_shade_b (probe B), or test_rear_shade_c (probe C).",
+                    desc = "Trigger car-native ECARX quick actions: camp_on, camp_off, camp_toggle, theater_toggle, mirror_fold, smart_comfort, defrost_rear, recirc_toggle, close_doors, or sentry_warn.",
                     props = mapOf(
-                        "action" to ("STRING" to "camp_on, camp_off, camp_toggle, theater_toggle, mirror_fold, smart_comfort, defrost_rear, recirc_toggle, close_doors, sentry_warn, test_rear_shades, test_rear_shade_a, test_rear_shade_b, or test_rear_shade_c"),
+                        "action" to ("STRING" to "camp_on, camp_off, camp_toggle, theater_toggle, mirror_fold, smart_comfort, defrost_rear, recirc_toggle, close_doors, or sentry_warn"),
                     ),
                     required = listOf("action"),
                 ))
@@ -511,8 +511,27 @@ object GeminiVoiceClient {
                     put("maxOutputTokens", 1024)
                 })
             }
-            val resp = executeGenerateContent(apiKey, modelName, bodyObj, context)
+            val resp = executeGenerateContent(apiKey, modelName, bodyObj, context, callTimeoutSec = 10L)
             resp.text.ifBlank { error("Empty Turn 2 reply from Gemini") }
+        }
+    }
+
+    /**
+     * Natural spoken fallback used when Turn 2 summary times out or returns empty, avoiding
+     * reading raw technical English tool summaries (like `"close driver door · Done (BT)"`) aloud.
+     */
+    internal fun fallbackOutcomeReply(outcomes: List<ToolOutcome>, preferSpanish: Boolean): String {
+        if (outcomes.isEmpty()) {
+            return if (preferSpanish) "Listo." else "Done."
+        }
+        val isDataQuery = outcomes.any { it.name == "check_trip_range" || it.name == "get_vehicle_summary" }
+        if (isDataQuery) {
+            return outcomes.joinToString(". ") { it.detail }
+        }
+        return if (outcomes.all { it.ok }) {
+            if (preferSpanish) "Listo." else "Done."
+        } else {
+            if (preferSpanish) "No se pudo completar una de las acciones." else "Couldn't complete one of the actions."
         }
     }
 
@@ -521,6 +540,7 @@ object GeminiVoiceClient {
         modelName: String,
         bodyObj: JsonObject,
         context: Context? = null,
+        callTimeoutSec: Long = 25L,
     ): GeminiTurnResponse {
         val cleanModel = VoiceAssistantConfig.normalizeModelName(modelName)
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent"
@@ -530,7 +550,13 @@ object GeminiVoiceClient {
             .header("Content-Type", "application/json")
             .post(bodyObj.toString().toRequestBody(mediaJson))
             .build()
-        resolveClient(context).newCall(req).execute().use { resp ->
+        val client = resolveClient(context).let { base ->
+            if (callTimeoutSec == 25L) base else base.newBuilder()
+                .callTimeout(callTimeoutSec, TimeUnit.SECONDS)
+                .readTimeout(callTimeoutSec, TimeUnit.SECONDS)
+                .build()
+        }
+        client.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 val msg = runCatching {

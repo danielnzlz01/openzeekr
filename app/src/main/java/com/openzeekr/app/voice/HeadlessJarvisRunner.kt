@@ -299,7 +299,7 @@ object HeadlessJarvisRunner {
                     ""
                 }.ifBlank {
                     if (turn2Err.isBlank()) turn2Err = "turn2: empty"
-                    plan.outcomes.joinToString(". ") { it.detail }
+                    GeminiVoiceClient.fallbackOutcomeReply(plan.outcomes, preferSpanishHint)
                 }
                 val preferSpanish = looksSpanish(spoken)
                 recordHistory("(car voice)", spoken)

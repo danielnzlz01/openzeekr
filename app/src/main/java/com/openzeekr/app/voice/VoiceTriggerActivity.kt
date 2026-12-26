@@ -462,7 +462,7 @@ class VoiceTriggerActivity : ComponentActivity() {
                     ""
                 }.ifBlank {
                     if (turn2Err.isBlank()) turn2Err = "turn2: empty"
-                    plan.outcomes.joinToString(". ") { it.detail }
+                    GeminiVoiceClient.fallbackOutcomeReply(plan.outcomes, preferSpanish)
                 }
                 preferSpanish = looksSpanish(spoken)
                 recordTrace(

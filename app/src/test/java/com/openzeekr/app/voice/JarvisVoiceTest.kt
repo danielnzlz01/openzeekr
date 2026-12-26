@@ -181,8 +181,12 @@ class JarvisVoiceTest {
         val helloEvent = com.openzeekr.app.carbridge.CarBtEventService.parseEventLine("""{"event":"hello","tsSec":1798258000}""")
         assertEquals("hello", helloEvent?.name)
         val declJson = GeminiVoiceClient.buildToolDeclarations().toString()
-        assertTrue(declJson.contains("test_rear_shade_a"))
-        assertTrue(declJson.contains("test_rear_shade_b"))
-        assertTrue(declJson.contains("test_rear_shade_c"))
+        assertFalse(declJson.contains("test_rear_shade"))
+
+        val okOutcome = listOf(GeminiVoiceClient.ToolOutcome("control_doors", true, "close driver door · Done (BT)"))
+        assertEquals("Listo.", GeminiVoiceClient.fallbackOutcomeReply(okOutcome, preferSpanish = true))
+        assertEquals("Done.", GeminiVoiceClient.fallbackOutcomeReply(okOutcome, preferSpanish = false))
+        val errOutcome = listOf(GeminiVoiceClient.ToolOutcome("control_doors", false, "offline"))
+        assertTrue(GeminiVoiceClient.fallbackOutcomeReply(errOutcome, preferSpanish = true).contains("No se pudo"))
     }
 }
