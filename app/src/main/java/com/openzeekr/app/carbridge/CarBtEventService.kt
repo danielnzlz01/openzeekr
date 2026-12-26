@@ -154,6 +154,10 @@ class CarBtEventService : Service() {
                                 com.openzeekr.app.autosunshade.AutoSunshadeWorker.enqueueDrivingDepartureCheck(applicationContext)
                             }
                         }
+                        "voice_audio_ready" -> {
+                            Logx.d("carbridge", "CarBtEventService: received voice_audio_ready (clipId=${event.tsSec}) -> running headless Jarvis")
+                            com.openzeekr.app.voice.HeadlessJarvisRunner.handleCarVoiceClip(applicationContext, event.tsSec)
+                        }
                         "voice_trigger" -> {
                             Logx.d("carbridge", "CarBtEventService: received voice_trigger (ts=${event.tsSec}) -> launching Jarvis")
                             launchJarvisFromBackground(applicationContext)

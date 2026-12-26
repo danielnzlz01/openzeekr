@@ -161,6 +161,115 @@ data class DeterTierProfile(
     }
 }
 
+/** Single customizable Zeekr 7X Drive Profile synced to the car (`default` / `sport` / `comfort`). */
+data class DriveProfileSpec(
+    /** `"comfort"` | `"standard"` | `"sport"`. */
+    val accel: String,
+    /** `"comfort"` | `"standard"` | `"sport"`. */
+    val steer: String,
+    /** `"comfort"` | `"standard"` | `"sport"`. */
+    val damp: String,
+    /** `"comfort"` | `"standard"` | `"sport"` (saved & synced; applied once ECARX ID is mapped). */
+    val brake: String,
+) {
+    fun sanitized(): DriveProfileSpec = DriveProfileSpec(
+        accel = sanitizeLevel(accel),
+        steer = sanitizeLevel(steer),
+        damp = sanitizeLevel(damp),
+        brake = sanitizeLevel(brake),
+    )
+
+    fun canonical(): String = "$accel/$steer/$damp/$brake"
+
+    companion object {
+        fun sanitizeLevel(raw: String?, fallback: String = "standard"): String =
+            when (raw?.trim()?.lowercase(java.util.Locale.ROOT)) {
+                "comfort" -> "comfort"
+                "standard" -> "standard"
+                "sport" -> "sport"
+                else -> fallback
+            }
+    }
+}
+
+/** Editable set of 3 Zeekr 7X Drive Profiles (`Default`, `Sport`, `Comfort`) synced via `car_cfg`. */
+data class DriveProfilesConfig(
+    val defaultProfile: DriveProfileSpec = DEFAULT_PROFILE,
+    val sportProfile: DriveProfileSpec = SPORT_PROFILE,
+    val comfortProfile: DriveProfileSpec = COMFORT_PROFILE,
+) {
+    fun sanitized(): DriveProfilesConfig = DriveProfilesConfig(
+        defaultProfile = defaultProfile.sanitized(),
+        sportProfile = sportProfile.sanitized(),
+        comfortProfile = comfortProfile.sanitized(),
+    )
+
+    fun canonicalKey(): String =
+        "${defaultProfile.canonical()}|${sportProfile.canonical()}|${comfortProfile.canonical()}"
+
+    fun forKey(name: String): DriveProfileSpec = when (name.trim().lowercase(java.util.Locale.ROOT)) {
+        "sport" -> sportProfile
+        "comfort" -> comfortProfile
+        else -> defaultProfile
+    }
+
+    fun toJson(): String {
+        val s = sanitized()
+        return buildJsonObject {
+            putJsonObject("default") {
+                put("accel", s.defaultProfile.accel)
+                put("steer", s.defaultProfile.steer)
+                put("damp", s.defaultProfile.damp)
+                put("brake", s.defaultProfile.brake)
+            }
+            putJsonObject("sport") {
+                put("accel", s.sportProfile.accel)
+                put("steer", s.sportProfile.steer)
+                put("damp", s.sportProfile.damp)
+                put("brake", s.sportProfile.brake)
+            }
+            putJsonObject("comfort") {
+                put("accel", s.comfortProfile.accel)
+                put("steer", s.comfortProfile.steer)
+                put("damp", s.comfortProfile.damp)
+                put("brake", s.comfortProfile.brake)
+            }
+        }.toString()
+    }
+
+    companion object {
+        val DEFAULT_PROFILE = DriveProfileSpec("comfort", "standard", "standard", "standard")
+        val SPORT_PROFILE = DriveProfileSpec("sport", "sport", "sport", "sport")
+        val COMFORT_PROFILE = DriveProfileSpec("comfort", "comfort", "comfort", "comfort")
+        val BUILT_IN = DriveProfilesConfig()
+
+        private val parser = Json { ignoreUnknownKeys = true; isLenient = true }
+
+        fun fromJson(raw: String?): DriveProfilesConfig {
+            if (raw.isNullOrBlank()) return BUILT_IN
+            return runCatching {
+                val root = parser.parseToJsonElement(raw.trim()).jsonObject
+                fun parseOne(key: String, fb: DriveProfileSpec): DriveProfileSpec {
+                    val obj = (root[key] as? JsonObject) ?: return fb
+                    fun str(k: String, d: String): String =
+                        DriveProfileSpec.sanitizeLevel((obj[k] as? JsonPrimitive)?.contentOrNull, d)
+                    return DriveProfileSpec(
+                        accel = str("accel", fb.accel),
+                        steer = str("steer", fb.steer),
+                        damp = str("damp", fb.damp),
+                        brake = str("brake", fb.brake),
+                    )
+                }
+                DriveProfilesConfig(
+                    defaultProfile = parseOne("default", DEFAULT_PROFILE),
+                    sportProfile = parseOne("sport", SPORT_PROFILE),
+                    comfortProfile = parseOne("comfort", COMFORT_PROFILE),
+                )
+            }.getOrDefault(BUILT_IN)
+        }
+    }
+}
+
 /**
  * Persisted configuration and confirmation state for two-way `OpenZeekr <-> zeekr-shortcut-car`
  * synchronization via `ntfy` (`cmd: "car_cfg"` / `car,cfg,ack`).
@@ -190,6 +299,8 @@ data class CarBridgeConfig(
     val defaultComfortOnConnect: Boolean = false,
     /** `"off"` | `"comfort"` | `"standard"` | `"sport"` — applied once per drive unless overridden by Valet Mode. */
     val defaultDriveMode: String = if (defaultComfortOnConnect) "comfort" else "off",
+    /** Editable Default / Sport / Comfort drive profiles synced to the car. */
+    val driveProfiles: DriveProfilesConfig = DriveProfilesConfig.BUILT_IN,
     val preserveSmartClimateHandoff: Boolean = true,
     val keepRecircOnAcOff: Boolean = false,
     val autoSeatVentEnabled: Boolean = false,
@@ -770,6 +881,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 } else {
                     if (prefs.getBoolean(K_COMFORT_DEFAULT, false)) "comfort" else "off"
                 },
+                driveProfiles = DriveProfilesConfig.fromJson(prefs.getString(K_DRIVE_PROFILES_JSON, null)),
                 preserveSmartClimateHandoff = prefs.getBoolean(K_CLIMATE_HANDOFF, true),
                 keepRecircOnAcOff = prefs.getBoolean(K_KEEP_RECIRC_AC_OFF, false),
                 autoSeatVentEnabled = prefs.getBoolean(K_AUTO_SEAT_VENT, false),
@@ -824,6 +936,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             putBoolean(K_VALET_SYNC_PENDING, c.valetSyncPending)
             putBoolean(K_COMFORT_DEFAULT, c.defaultDriveMode == "comfort")
             putString(K_DEFAULT_DRIVE_MODE, c.defaultDriveMode)
+            putString(K_DRIVE_PROFILES_JSON, c.driveProfiles.toJson())
             putBoolean(K_CLIMATE_HANDOFF, c.preserveSmartClimateHandoff)
             putBoolean(K_KEEP_RECIRC_AC_OFF, c.keepRecircOnAcOff)
             putBoolean(K_AUTO_SEAT_VENT, c.autoSeatVentEnabled)
@@ -935,6 +1048,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
         const val OFFLINE_SENTRY_HINT_MAX_AGE_MS = 15 * 60_000L
         private const val K_COMFORT_DEFAULT = "rtd_comfort_default"
         private const val K_DEFAULT_DRIVE_MODE = "rtd_default_drive_mode"
+        private const val K_DRIVE_PROFILES_JSON = "rtd_drive_profiles_json"
         private const val K_CLIMATE_HANDOFF = "rtd_climate_handoff"
         private const val K_KEEP_RECIRC_AC_OFF = "rtd_keep_recirc_ac_off"
         private const val K_AUTO_SEAT_VENT = "rtd_auto_seat_vent"
@@ -1060,6 +1174,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 syncedCfgVersion = c.syncedCfgVersion.coerceAtLeast(0L),
                 defaultDriveMode = cleanDriveMode,
                 defaultComfortOnConnect = cleanDriveMode == "comfort",
+                driveProfiles = c.driveProfiles.sanitized(),
                 autoSeatVentMinC = c.autoSeatVentMinC.coerceIn(18, 35),
                 autoSeatVentSeats = sanitizeSeatMask(c.autoSeatVentSeats, SEAT_DRIVER or SEAT_PASSENGER, DEFAULT_SEAT_VENT_SEATS),
                 autoSeatVentLevel = c.autoSeatVentLevel.coerceIn(0, 3),
@@ -1109,7 +1224,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
                 com.openzeekr.app.autosunshade.SolarCalculator.MAX_ELEV_DEG,
             )
             val sunRaw = "sun:$sunshadeEnabled:${sunriseOffsetMin.coerceIn(-120, 120)}:${sunsetOffsetMin.coerceIn(-120, 120)}:$amDeg:$pmDeg:$sunshadeSkipCoveredZones"
-            val rtdRaw = "rtd:${s.defaultDriveMode}:${s.preserveSmartClimateHandoff}" +
+            val rtdRaw = "rtd:${s.defaultDriveMode}:${s.driveProfiles.canonicalKey()}:${s.preserveSmartClimateHandoff}" +
                 ":${s.keepRecircOnAcOff}" +
                 ":${s.autoSeatVentEnabled}:${s.autoSeatVentMinC}:${s.autoSeatVentSeats}:${s.autoSeatVentLevel}" +
                 ":${s.autoSeatHeatEnabled}:${s.autoSeatHeatMaxC}:${s.autoSeatHeatSeats}:${s.autoSeatHeatLevel}" +
@@ -1269,6 +1384,7 @@ class CarBridgeStore private constructor(private val prefs: SharedPreferences) {
             putJsonObject("readyToDrive") {
                 put("defaultComfortOnConnect", s.defaultDriveMode == "comfort")
                 put("defaultDriveMode", s.defaultDriveMode)
+                put("driveProfilesJson", s.driveProfiles.toJson())
                 put("preserveSmartClimateHandoff", s.preserveSmartClimateHandoff)
                 put("keepRecircOnAcOff", s.keepRecircOnAcOff)
                 put("autoSeatVentEnabled", s.autoSeatVentEnabled)

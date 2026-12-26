@@ -288,6 +288,8 @@ object VoiceToolExecutor {
             }
             put("ar_hud_codec", hudCodec)
             put("ar_hud_bitrate_kbps", hudBitrate)
+            val dp = CarBridgeStore.get(appCtx).current().driveProfiles
+            put("drive_profiles", "default=${dp.defaultProfile.canonical()}, sport=${dp.sportProfile.canonical()}, comfort=${dp.comfortProfile.canonical()}")
             (liveBt?.takeIf { it.isFresh() }?.odoKm ?: maint?.odometer)?.let { put("odometer_km", it) }
             maint?.distanceToService?.let { put("next_service_km", it) }
             maint?.daysToService?.let { put("next_service_days", it) }
@@ -703,6 +705,22 @@ object VoiceToolExecutor {
                 toOutcome(call.name, deps.vehicleControl.send(cmd), cmd.title)
             }
 
+            "set_drive_profile" -> {
+                val prof = when (args["profile"]?.lowercase(Locale.US)?.trim()) {
+                    "sport", "deportivo", "dynamic" -> "sport"
+                    "comfort", "confort", "eco" -> "comfort"
+                    else -> "default"
+                }
+                val cfgSpec = CarBridgeStore.get(appCtx).current().driveProfiles.forKey(prof)
+                val out = CarRemoteActions.sendCarAction(appCtx, "drive_profile_$prof", "drive profile $prof")
+                val detail = if (out.ok) {
+                    "Applied $prof profile (accel=${cfgSpec.accel}, steering=${cfgSpec.steer}, damping=${cfgSpec.damp})"
+                } else {
+                    out.summary
+                }
+                GeminiVoiceClient.ToolOutcome(call.name, out.ok, detail)
+            }
+
             "set_drive_mode" -> {
                 val mode = when (args["mode"]?.lowercase(Locale.US)?.trim()) {
                     "comfort", "confort", "eco" -> "comfort"
@@ -712,6 +730,93 @@ object VoiceToolExecutor {
                 }
                 val out = CarRemoteActions.sendCarAction(appCtx, "drive_mode_$mode", "drive mode $mode")
                 GeminiVoiceClient.ToolOutcome(call.name, out.ok, out.summary)
+            }
+
+            "control_suspension" -> {
+                val h = when (args["height"]?.lowercase(Locale.US)?.trim()) {
+                    "very_high", "muy_alta", "max", "highest" -> "very_high"
+                    "high", "alta", "up", "subir" -> "high"
+                    "low", "baja", "down", "bajar" -> "low"
+                    "very_low", "muy_baja", "min", "lowest" -> "very_low"
+                    else -> "standard"
+                }
+                val out = CarRemoteActions.sendCarAction(appCtx, "suspension_$h", "suspension $h")
+                GeminiVoiceClient.ToolOutcome(call.name, out.ok, out.summary)
+            }
+
+            "control_one_pedal" -> {
+                val on = args["enabled"]?.toBooleanStrictOrNull() ?: true
+                val out = CarRemoteActions.sendCarAction(
+                    appCtx,
+                    if (on) "one_pedal_on" else "one_pedal_off",
+                    if (on) "one-pedal on" else "one-pedal off",
+                )
+                GeminiVoiceClient.ToolOutcome(call.name, out.ok, out.summary)
+            }
+
+            "control_ambient_light" -> {
+                val on = args["enabled"]?.toBooleanStrictOrNull() ?: true
+                val out = CarRemoteActions.sendCarAction(
+                    appCtx,
+                    if (on) "ambient_light_on" else "ambient_light_off",
+                    if (on) "ambient lighting on" else "ambient lighting off",
+                )
+                GeminiVoiceClient.ToolOutcome(call.name, out.ok, out.summary)
+            }
+
+            "control_headlights" -> {
+                val mode = when (args["mode"]?.lowercase(Locale.US)?.trim()) {
+                    "off", "apagadas" -> "off"
+                    "position", "cuartos", "parking" -> "position"
+                    "low", "low_beam", "bajas", "on" -> "low"
+                    else -> "auto"
+                }
+                val out = CarRemoteActions.sendCarAction(appCtx, "headlights_$mode", "headlights $mode")
+                GeminiVoiceClient.ToolOutcome(call.name, out.ok, out.summary)
+            }
+
+            "control_display" -> {
+                val off = args["action"]?.lowercase(Locale.US)?.trim() == "off"
+                val out = CarRemoteActions.sendCarAction(
+                    appCtx,
+                    if (off) "display_off" else "display_on",
+                    if (off) "center display blackout on" else "center display awake",
+                )
+                GeminiVoiceClient.ToolOutcome(call.name, out.ok, out.summary)
+            }
+
+            "control_media" -> {
+                val act = args["action"]?.lowercase(Locale.US)?.trim().orEmpty()
+                when (act) {
+                    "volume_up", "volume_down" -> {
+                        val out = CarRemoteActions.sendCarAction(appCtx, act, act.replace('_', ' '))
+                        GeminiVoiceClient.ToolOutcome(call.name, out.ok, out.summary)
+                    }
+                    "play_pause", "next", "previous" -> {
+                        val keyCode = when (act) {
+                            "next" -> android.view.KeyEvent.KEYCODE_MEDIA_NEXT
+                            "previous" -> android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                            else -> android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                        }
+                        // Dispatch on phone AudioManager (controls Spotify/YouTube Music over AA/BT) + best-effort car media key
+                        val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                        val now = android.os.SystemClock.uptimeMillis()
+                        val phoneDispatched = if (am != null) {
+                            runCatching {
+                                am.dispatchMediaKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_DOWN, keyCode, 0))
+                                am.dispatchMediaKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_UP, keyCode, 0))
+                                true
+                            }.getOrDefault(false)
+                        } else false
+                        if (!phoneDispatched && CarBtBridgeClient.isCarBtLinkActive(appCtx)) {
+                            val out = CarRemoteActions.sendCarAction(appCtx, "media_$act", "media $act")
+                            GeminiVoiceClient.ToolOutcome(call.name, out.ok, out.summary)
+                        } else {
+                            GeminiVoiceClient.ToolOutcome(call.name, phoneDispatched, "media $act")
+                        }
+                    }
+                    else -> GeminiVoiceClient.ToolOutcome(call.name, false, "unknown media action: $act")
+                }
             }
 
             "control_charging" -> {

@@ -632,6 +632,11 @@ internal fun SmartReadyToDriveSection(
                 },
             )
             StudioDivider()
+            DriveProfilesEditor(
+                profiles = bridge.driveProfiles,
+                onUpdate = { next -> updateLocal { it.copy(driveProfiles = next) } },
+            )
+            StudioDivider()
             StudioSwitchRow(
                 title = stringResource(R.string.rtd_climate_handoff_title),
                 checked = bridge.preserveSmartClimateHandoff,
@@ -677,6 +682,10 @@ internal fun SmartReadyToDriveSection(
                         }
                     },
                 )
+                DriveProfilesEditor(
+                    profiles = bridge.driveProfiles,
+                    onUpdate = { next -> updateLocal { it.copy(driveProfiles = next) } },
+                )
                 ClassicToggle(
                     title = stringResource(R.string.rtd_climate_handoff_title),
                     subtitle = stringResource(R.string.rtd_climate_handoff_sub),
@@ -690,6 +699,124 @@ internal fun SmartReadyToDriveSection(
                     onChange = { on -> updateLocal { it.copy(keepRecircOnAcOff = on) } },
                 )
                 SmartSeatRulesContent()
+            }
+        }
+    }
+}
+
+@Composable
+private fun DriveProfilesEditor(
+    profiles: com.openzeekr.app.carbridge.DriveProfilesConfig,
+    onUpdate: (com.openzeekr.app.carbridge.DriveProfilesConfig) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var activeTab by remember { mutableStateOf("default") }
+
+    val currentSpec = profiles.forKey(activeTab)
+    fun cap(s: String): String = s.replaceFirstChar { it.uppercase() }
+    val summary = "Default: ${cap(profiles.defaultProfile.accel)}/${cap(profiles.defaultProfile.steer)}/${cap(profiles.defaultProfile.damp)}"
+
+    fun updateActive(transform: (com.openzeekr.app.carbridge.DriveProfileSpec) -> com.openzeekr.app.carbridge.DriveProfileSpec) {
+        val next = when (activeTab) {
+            "sport" -> profiles.copy(sportProfile = transform(profiles.sportProfile))
+            "comfort" -> profiles.copy(comfortProfile = transform(profiles.comfortProfile))
+            else -> profiles.copy(defaultProfile = transform(profiles.defaultProfile))
+        }
+        onUpdate(next)
+    }
+
+    @Composable
+    fun LevelRow(label: String, selected: String, note: String? = null, onPick: (String) -> Unit) {
+        val levels = listOf("comfort" to "Comfort", "standard" to "Standard", "sport" to "Sport")
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Brand.text)
+                if (!note.isNullOrBlank()) {
+                    Text(note, fontSize = 10.sp, color = Brand.muted)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                levels.forEach { (wire, txt) ->
+                    val isSel = selected == wire
+                    val shape = RoundedCornerShape(9.dp)
+                    val tint = when (wire) {
+                        "sport" -> Brand.energy
+                        "comfort" -> Brand.good
+                        else -> Brand.accent
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(shape)
+                            .background(if (isSel) Brand.tint(tint) else Brand.surface2)
+                            .border(if (isSel) 1.2.dp else 0.7.dp, if (isSel) tint else Brand.cardBorder, shape)
+                            .clickable { onPick(wire) }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = txt,
+                            fontSize = 11.sp,
+                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSel) tint else Brand.text,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    CollapsibleTuningDrawer(
+        title = "Custom Drive Profiles (Jarvis & Start)",
+        summary = summary,
+        expanded = expanded,
+        onToggle = { expanded = !expanded },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Synced to the car. Default applies automatically on fresh drives; say \"perfil sport\", \"perfil confort\", or \"perfil default\" to Jarvis anytime.",
+                fontSize = 11.sp,
+                color = Brand.muted,
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("default" to "Default", "sport" to "Sport", "comfort" to "Comfort").forEach { (key, title) ->
+                    val isSel = activeTab == key
+                    val shape = RoundedCornerShape(10.dp)
+                    val tint = when (key) {
+                        "sport" -> Brand.energy
+                        "comfort" -> Brand.good
+                        else -> Brand.accent
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(shape)
+                            .background(if (isSel) Brand.tint(tint) else Brand.surface2)
+                            .border(if (isSel) 1.2.dp else 0.7.dp, if (isSel) tint else Brand.cardBorder, shape)
+                            .clickable { activeTab = key }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = title,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSel) tint else Brand.text,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            LevelRow("Acceleration", currentSpec.accel) { v -> updateActive { it.copy(accel = v) } }
+            LevelRow("Steering", currentSpec.steer) { v -> updateActive { it.copy(steer = v) } }
+            LevelRow("Damping", currentSpec.damp) { v -> updateActive { it.copy(damp = v) } }
+            LevelRow("Brake Assistance", currentSpec.brake, note = "(syncs ready for ECU map)") { v ->
+                updateActive { it.copy(brake = v) }
             }
         }
     }

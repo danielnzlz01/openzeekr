@@ -67,7 +67,10 @@ object GeminiVoiceClient {
             - Tires: include exact pressures per wheel (front/rear) in the reported unit plus temperatures if available, and flag any warnings.
             - Battery / range: include current SoC%, car estimate vs realistic city/mixed/highway range, and charging power/ETA if charging.
             - Parking / drain / status: include saved place name, parked duration, phantom drain %, cabin & outside temps, and exact open door/window if any.
-        - When the user asks to control the car (climate, Smart Climate Hold, seats, massage on/off/intensity, mirrors, camp/theater mode, sunshade, windows, locks, motorized doors, trunk, frunk, charge lid, drive mode, charging/limit/preheat, sentry, valet, fragrance, fridge, lights/horn, camera snapshot, parking memo, AR-HUD), call ALL matching tools immediately in a single turn.
+        - When the user asks to control the car (climate, Smart Climate Hold, seats, massage on/off/intensity, mirrors, camp/theater mode, sunshade, windows, locks, motorized doors, trunk, frunk, charge lid, drive profiles/modes, air suspension height, one-pedal driving, ambient lighting, exterior headlights, center display blackout, volume/media playback, charging/limit/preheat, sentry, valet, fragrance, fridge, lights/horn, camera snapshot, parking memo, AR-HUD), call ALL matching tools immediately in a single turn.
+        - Drive profiles: when the user asks for "modo deportivo / perfil sport", "modo normal / perfil default", or "modo confort / perfil comfort", prefer set_drive_profile(profile="sport"|"default"|"comfort") so Acceleration, Steering, and Damping all switch together cleanly! Use set_drive_mode only for "snow" or explicit single-mode requests.
+        - Air suspension: use control_suspension with height="very_high"|"high"|"standard"|"low"|"very_low" (e.g. "sube la suspensión", "pon la suspensión muy alta", "baja la suspensión").
+        - Main display blackout: when the user asks to turn off/darken the main center screen ("apaga la pantalla", "oscurece la pantalla"), call control_display(action="off") — it blacks out the OLED screen while keeping music, Camp Mode, and Jarvis active (tap to wake or say "prende la pantalla").
         - Window venting: when the user asks to slightly crack/vent windows (e.g., "abre las ventanas solo para ventilar", "ventila las ventanas", "deja una rendija", "crack the windows"), ALWAYS call control_windows(action="vent"), NEVER action="open".
         - Seat massage: use set_seat_comfort with massage_on=true/false and optional massage_level (1-3, defaults to 3 if user doesn't specify intensity) and seat="driver", "passenger", or "both".
         - When the user asks to physically OPEN or CLOSE a motorized side door (e.g. "abre la puerta del conductor", "cierra la puerta del pasajero"), ALWAYS call control_doors (NEVER use control_locks unlock as a substitute for opening a door — unlock only unlocks latches!).
@@ -155,10 +158,52 @@ object GeminiVoiceClient {
                     required = listOf("action"),
                 ))
                 add(fnDecl(
+                    name = "set_drive_profile",
+                    desc = "Apply one of Daniel's custom synced Zeekr 7X Drive Profiles (sets Acceleration + Steering + Damping together): default, sport, or comfort.",
+                    props = mapOf("profile" to ("STRING" to "default, sport, or comfort")),
+                    required = listOf("profile"),
+                ))
+                add(fnDecl(
                     name = "set_drive_mode",
                     desc = "Switch the Zeekr 7X master drive mode (modo de manejo): comfort, standard, sport, or snow.",
                     props = mapOf("mode" to ("STRING" to "comfort, standard, sport, or snow")),
                     required = listOf("mode"),
+                ))
+                add(fnDecl(
+                    name = "control_suspension",
+                    desc = "Adjust Zeekr 7X air suspension height: very_high, high, standard, low, or very_low (note: very_low is speed-gated when parked).",
+                    props = mapOf("height" to ("STRING" to "very_high, high, standard, low, or very_low")),
+                    required = listOf("height"),
+                ))
+                add(fnDecl(
+                    name = "control_one_pedal",
+                    desc = "Turn One-Pedal Driving (manejo con un pedal / e-Pedal) on or off.",
+                    props = mapOf("enabled" to ("BOOLEAN" to "true to enable one-pedal driving, false to disable.")),
+                    required = listOf("enabled"),
+                ))
+                add(fnDecl(
+                    name = "control_ambient_light",
+                    desc = "Turn interior cabin ambient lighting (iluminación ambiental) on or off.",
+                    props = mapOf("enabled" to ("BOOLEAN" to "true to turn ambient lighting on, false to turn off.")),
+                    required = listOf("enabled"),
+                ))
+                add(fnDecl(
+                    name = "control_headlights",
+                    desc = "Set exterior headlights switch: auto (automáticas), low_beam (luces bajas), position (cuartos/posición), or off (apagadas — parked only).",
+                    props = mapOf("mode" to ("STRING" to "auto, low_beam, position, or off")),
+                    required = listOf("mode"),
+                ))
+                add(fnDecl(
+                    name = "control_display",
+                    desc = "Black out the main center OLED display (off — keeps music, Camp Mode, and Jarvis active; tap screen to wake) or wake it back up (on).",
+                    props = mapOf("action" to ("STRING" to "off or on")),
+                    required = listOf("action"),
+                ))
+                add(fnDecl(
+                    name = "control_media",
+                    desc = "Control music volume (volume_up, volume_down) or playback (play_pause, next, previous).",
+                    props = mapOf("action" to ("STRING" to "volume_up, volume_down, play_pause, next, or previous")),
+                    required = listOf("action"),
                 ))
                 add(fnDecl(
                     name = "control_charging",
@@ -187,9 +232,9 @@ object GeminiVoiceClient {
                 ))
                 add(fnDecl(
                     name = "trigger_car_action",
-                    desc = "Trigger car-native ECARX quick actions: seat massage, fold/unfold side mirrors, camp/theater/smart-comfort modes, rear defrost, air recirculation, close doors, or sentry voice warning.",
+                    desc = "Trigger car-native ECARX quick actions: camp_on, camp_off, camp_toggle, theater_toggle, mirror_fold, smart_comfort, defrost_rear, recirc_toggle, close_doors, or sentry_warn.",
                     props = mapOf(
-                        "action" to ("STRING" to "massage_driver, massage_passenger, mirror_fold, camp_toggle, theater_toggle, smart_comfort, defrost_rear, recirc_toggle, close_doors, or sentry_warn"),
+                        "action" to ("STRING" to "camp_on, camp_off, camp_toggle, theater_toggle, mirror_fold, smart_comfort, defrost_rear, recirc_toggle, close_doors, or sentry_warn"),
                     ),
                     required = listOf("action"),
                 ))

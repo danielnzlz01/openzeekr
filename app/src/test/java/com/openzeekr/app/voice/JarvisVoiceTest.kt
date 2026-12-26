@@ -145,4 +145,37 @@ class JarvisVoiceTest {
         assertEquals("Oficina Santa Fe", VoiceToolExecutor.matchSavedPlace("oficina", places)?.label)
         assertNull(VoiceToolExecutor.matchSavedPlace("Playa del Carmen", places))
     }
+
+    @Test
+    fun headlightsOffBlockedWhileDrivingAndDriveProfilesRoundTripCleanly() {
+        assertEquals(
+            VoiceSafetyPolicy.ActionKey.HEADLIGHTS_OFF,
+            VoiceSafetyPolicy.classifyToolCall("control_headlights", mapOf("mode" to "off")),
+        )
+        assertEquals(
+            VoiceSafetyPolicy.ActionKey.SAFE_OR_CLOSE,
+            VoiceSafetyPolicy.classifyToolCall("control_headlights", mapOf("mode" to "auto")),
+        )
+
+        val parked = VoiceSafetyPolicy.VehicleSafetyContext(atCar = true, gear = "P", speedKmh = 0f, confirmTrunkWhenParked = true)
+        val driveStopped = parked.copy(gear = "D", speedKmh = 0f)
+        val driveMoving = parked.copy(gear = "D", speedKmh = 35f)
+        assertEquals(VoiceSafetyPolicy.DecisionKind.ALLOW, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.HEADLIGHTS_OFF, parked).kind)
+        assertEquals(VoiceSafetyPolicy.DecisionKind.BLOCK, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.HEADLIGHTS_OFF, driveStopped).kind)
+        assertEquals(VoiceSafetyPolicy.DecisionKind.BLOCK, VoiceSafetyPolicy.evaluate(VoiceSafetyPolicy.ActionKey.HEADLIGHTS_OFF, driveMoving).kind)
+
+        val builtIn = com.openzeekr.app.carbridge.DriveProfilesConfig.BUILT_IN
+        assertEquals("comfort", builtIn.defaultProfile.accel)
+        assertEquals("standard", builtIn.defaultProfile.steer)
+        assertEquals("standard", builtIn.defaultProfile.damp)
+        assertEquals("standard", builtIn.defaultProfile.brake)
+        assertEquals("sport", builtIn.sportProfile.accel)
+        assertEquals("comfort", builtIn.comfortProfile.damp)
+
+        val custom = builtIn.copy(
+            defaultProfile = builtIn.defaultProfile.copy(steer = "sport", damp = "comfort"),
+        )
+        val parsed = com.openzeekr.app.carbridge.DriveProfilesConfig.fromJson(custom.toJson())
+        assertEquals(custom, parsed)
+    }
 }

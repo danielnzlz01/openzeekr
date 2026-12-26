@@ -59,22 +59,37 @@ object VoiceSafetyPolicy {
         TRUNK_OPEN,
         FRUNK_OPEN,
         WINDOWS_OPEN_OR_VENT,
+        HEADLIGHTS_OFF,
     }
 
     fun classifyToolCall(toolName: String, args: Map<String, String>): ActionKey {
         val action = args["action"]?.trim()?.lowercase(Locale.US).orEmpty()
+        val mode = args["mode"]?.trim()?.lowercase(Locale.US).orEmpty()
         return when (toolName) {
             "control_locks" -> if (action == "unlock") ActionKey.UNLOCK else ActionKey.SAFE_OR_CLOSE
             "control_doors" -> if (action == "open") ActionKey.DOOR_OPEN else ActionKey.SAFE_OR_CLOSE
             "control_trunk" -> if (action == "open") ActionKey.TRUNK_OPEN else ActionKey.SAFE_OR_CLOSE
             "control_frunk" -> if (action == "open" || action.isEmpty()) ActionKey.FRUNK_OPEN else ActionKey.SAFE_OR_CLOSE
             "control_windows" -> if (action == "open" || action == "vent") ActionKey.WINDOWS_OPEN_OR_VENT else ActionKey.SAFE_OR_CLOSE
+            "control_headlights" -> if (mode == "off" || action == "off") ActionKey.HEADLIGHTS_OFF else ActionKey.SAFE_OR_CLOSE
             else -> ActionKey.SAFE_OR_CLOSE
         }
     }
 
     fun evaluate(action: ActionKey, ctx: VehicleSafetyContext): SafetyDecision {
         if (action == ActionKey.SAFE_OR_CLOSE) {
+            return SafetyDecision(DecisionKind.ALLOW)
+        }
+
+        // Turning off exterior headlights is NEVER allowed while driving or outside Park.
+        if (action == ActionKey.HEADLIGHTS_OFF) {
+            if (ctx.isMoving || ctx.isNonParkGear) {
+                return SafetyDecision(
+                    kind = DecisionKind.BLOCK,
+                    reasonEn = "I can't turn off the exterior headlights while driving.",
+                    reasonEs = "No puedo apagar las luces exteriores mientras conduces.",
+                )
+            }
             return SafetyDecision(DecisionKind.ALLOW)
         }
 
@@ -86,7 +101,7 @@ object VoiceSafetyPolicy {
                 ActionKey.TRUNK_OPEN -> "open the trunk" to "abrir la cajuela"
                 ActionKey.FRUNK_OPEN -> "open the frunk" to "abrir el cofre"
                 ActionKey.WINDOWS_OPEN_OR_VENT -> "open the windows" to "abrir las ventanas"
-                ActionKey.SAFE_OR_CLOSE -> return SafetyDecision(DecisionKind.ALLOW)
+                ActionKey.HEADLIGHTS_OFF, ActionKey.SAFE_OR_CLOSE -> return SafetyDecision(DecisionKind.ALLOW)
             }
             return SafetyDecision(
                 kind = DecisionKind.CONFIRM,

@@ -1350,4 +1350,53 @@ object CarBtBridgeClient {
         val reply = sendCommand(context, topic, payload, readTimeoutMs = 30_000L, paced = true) ?: return null
         return parseParkPhotoReply(reply)
     }
+
+    data class VoiceClipFetch(
+        val wavBytes: ByteArray,
+        val isConfirm: Boolean,
+    )
+
+    /** Pulls a staged 16 kHz mono WAV voice clip captured by the car's ceiling mic over Classic BT RFCOMM. */
+    suspend fun fetchVoiceAudioClip(
+        context: Context,
+        topic: String,
+        clipId: Long,
+        reqId: String = SentryNtfyClient.newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): VoiceClipFetch? {
+        val payload = buildJsonObject {
+            put("cmd", "voice_audio_fetch")
+            put("clipId", clipId)
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 14_000L, paced = true) ?: return null
+        if (!reply.ok || reply.binary.size < 45) return null
+        return VoiceClipFetch(
+            wavBytes = reply.binary,
+            isConfirm = reply.title.equals("confirm", ignoreCase = true),
+        )
+    }
+
+    /** Pushes a Jarvis state update (`thinking`, `speaking`, `confirming`, `idle`, `error`) back to the car pill. */
+    suspend fun sendVoiceState(
+        context: Context,
+        topic: String,
+        state: String,
+        text: String = "",
+        expectConfirm: Boolean = false,
+        reqId: String = SentryNtfyClient.newRequestId(),
+        nowSec: Long = System.currentTimeMillis() / 1000L,
+    ): Boolean {
+        val payload = buildJsonObject {
+            put("cmd", "voice_state")
+            put("state", state.trim().lowercase())
+            if (text.isNotBlank()) put("text", text.trim().take(160))
+            if (expectConfirm) put("expectConfirm", true)
+            put("reqId", reqId)
+            put("ts", nowSec)
+        }.toString()
+        val reply = sendCommand(context, topic, payload, readTimeoutMs = 5_000L)
+        return reply?.ok == true
+    }
 }
