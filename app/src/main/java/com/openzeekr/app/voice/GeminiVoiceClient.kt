@@ -118,11 +118,15 @@ object GeminiVoiceClient {
             - Tires: include exact pressures per wheel (front/rear) in the reported unit plus temperatures if available, and flag any warnings.
             - Battery / range: include current SoC%, car estimate vs realistic city/mixed/highway range, and charging power/ETA if charging.
             - Parking / drain / status: include saved place name, parked duration, phantom drain %, cabin & outside temps, and exact open door/window if any.
+        - CRITICAL — MULTI-COMMAND CHAINING: If the user asks for 2 or more actions in one sentence (e.g., "cierra la tapa de carga y cierra todas las ventanas", "pon modo deportivo y sube la suspensión", "close the charge lid and roll up all windows"), you MUST emit ALL matching functionCall objects together in this SAME single turn! There is NO second tool-calling round — never emit only the first command.
         - When the user asks to control the car (climate, Smart Climate Hold, seats, massage on/off/intensity, mirrors, camp/theater mode, sunshade, windows, locks, motorized doors, trunk, frunk, charge lid, drive profiles/modes, air suspension height, one-pedal driving, ambient lighting, exterior headlights, center display blackout, volume/media playback, charging/limit/preheat, sentry, valet, fragrance, fridge, lights/horn, camera snapshot, parking memo, AR-HUD), call ALL matching tools immediately in a single turn.
-        - Drive profiles: when the user asks for "modo deportivo / perfil sport", "modo normal / perfil default", or "modo confort / perfil comfort", prefer set_drive_profile(profile="sport"|"default"|"comfort") so Acceleration, Steering, and Damping all switch together cleanly! Use set_drive_mode only for "snow" or explicit single-mode requests.
+        - Drive profiles: when the user asks for "modo deportivo / perfil sport", "modo normal / perfil default", or "modo confort / perfil comfort", prefer set_drive_profile(profile="sport"|"default"|"comfort") so Acceleration, Steering, Damping, and Brake Assistance all switch together cleanly! Use set_drive_mode only for "snow" or explicit single-mode requests.
         - Air suspension: use control_suspension with height="very_high"|"high"|"standard"|"low"|"very_low" (e.g. "sube la suspensión", "pon la suspensión muy alta", "baja la suspensión").
         - Main display blackout: when the user asks to turn off/darken the main center screen ("apaga la pantalla", "oscurece la pantalla"), call control_display(action="off") — it blacks out the OLED screen while keeping music, Camp Mode, and Jarvis active (tap to wake or say "prende la pantalla").
-        - Window venting: when the user asks to slightly crack/vent windows (e.g., "abre las ventanas solo para ventilar", "ventila las ventanas", "deja una rendija", "crack the windows"), ALWAYS call control_windows(action="vent"), NEVER action="open".
+        - Windows (Mexican Spanish & English):
+          * "sube las ventanas", "sube los vidrios", "cierra las ventanas", "roll up the windows" ALWAYS means control_windows(action="close") — NEVER action="open"!
+          * "baja las ventanas", "baja los vidrios", "abre las ventanas", "roll down the windows" ALWAYS means control_windows(action="open").
+          * "abre/baja las ventanas solo para ventilar", "ventila las ventanas", "deja una rendija", "crack the windows" ALWAYS means control_windows(action="vent") — NEVER action="open".
         - Seat massage: use set_seat_comfort with massage_on=true/false and optional massage_level (1-3, defaults to 3 if user doesn't specify intensity) and seat="driver", "passenger", or "both".
         - When the user asks to physically OPEN or CLOSE a motorized side door (e.g. "abre la puerta del conductor", "cierra la puerta del pasajero"), ALWAYS call control_doors (NEVER use control_locks unlock as a substitute for opening a door — unlock only unlocks latches!).
         - When the user asks if they can reach a saved/frequent place (e.g., "alcanzo a llegar a Casa Yeimi", "cuánto gasto a Casa Suiza"), ALWAYS call check_trip_range with the place name.
@@ -172,7 +176,7 @@ object GeminiVoiceClient {
                 ))
                 add(fnDecl(
                     name = "control_windows",
-                    desc = "Fully open, close, or slightly crack/vent all car windows (use action='vent' for 'ventilar / abrir un poco / dejar rendija').",
+                    desc = "Control all 4 car windows: action='close' for 'sube/cierra las ventanas / roll up', action='open' for 'baja/abre las ventanas / roll down', or action='vent' for 'ventilar / abrir un poco / dejar rendija / crack'.",
                     props = mapOf("action" to ("STRING" to "open, close, or vent")),
                     required = listOf("action"),
                 ))
@@ -210,7 +214,7 @@ object GeminiVoiceClient {
                 ))
                 add(fnDecl(
                     name = "set_drive_profile",
-                    desc = "Apply one of Daniel's custom synced Zeekr 7X Drive Profiles (sets Acceleration + Steering + Damping together): default, sport, or comfort.",
+                    desc = "Apply one of Daniel's custom synced Zeekr 7X Drive Profiles (sets Acceleration + Steering + Damping + Brake Assistance together): default, sport, or comfort.",
                     props = mapOf("profile" to ("STRING" to "default, sport, or comfort")),
                     required = listOf("profile"),
                 ))
@@ -283,9 +287,9 @@ object GeminiVoiceClient {
                 ))
                 add(fnDecl(
                     name = "trigger_car_action",
-                    desc = "Trigger car-native ECARX quick actions: camp_on, camp_off, camp_toggle, theater_toggle, mirror_fold, smart_comfort, defrost_rear, recirc_toggle, close_doors, sentry_warn, or test_rear_shades (diagnostic rear-left sunshade test).",
+                    desc = "Trigger car-native ECARX quick actions: camp_on, camp_off, camp_toggle, theater_toggle, mirror_fold, smart_comfort, defrost_rear, recirc_toggle, close_doors, sentry_warn, test_rear_shades, test_rear_shade_a (probe A), test_rear_shade_b (probe B), or test_rear_shade_c (probe C).",
                     props = mapOf(
-                        "action" to ("STRING" to "camp_on, camp_off, camp_toggle, theater_toggle, mirror_fold, smart_comfort, defrost_rear, recirc_toggle, close_doors, sentry_warn, or test_rear_shades"),
+                        "action" to ("STRING" to "camp_on, camp_off, camp_toggle, theater_toggle, mirror_fold, smart_comfort, defrost_rear, recirc_toggle, close_doors, sentry_warn, test_rear_shades, test_rear_shade_a, test_rear_shade_b, or test_rear_shade_c"),
                     ),
                     required = listOf("action"),
                 ))

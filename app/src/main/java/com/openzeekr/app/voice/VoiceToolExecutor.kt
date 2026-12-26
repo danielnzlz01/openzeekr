@@ -485,7 +485,10 @@ object VoiceToolExecutor {
             }
         }
 
-        val outcomes = calls.map { call ->
+        val outcomes = calls.mapIndexed { index, call ->
+            if (index > 0) {
+                kotlinx.coroutines.delay(250L)
+            }
             runCatching { executeSingle(context, deps, call) }.getOrElse { err ->
                 Logx.w(TAG, "Tool ${call.name} failed: ${err.message}")
                 GeminiVoiceClient.ToolOutcome(call.name, false, err.message ?: "error")
@@ -641,10 +644,17 @@ object VoiceToolExecutor {
             }
 
             "control_windows" -> {
-                val cmd = when (args["action"]?.lowercase(Locale.US)) {
-                    "open" -> Command.WINDOW_OPEN
-                    "vent" -> Command.WINDOW_VENT
-                    else -> Command.WINDOW_CLOSE
+                val act = args["action"]?.lowercase(Locale.US)?.trim().orEmpty()
+                val (btAction, cmd, label) = when (act) {
+                    "open" -> Triple("window_open", Command.WINDOW_OPEN, "open windows")
+                    "vent" -> Triple("window_vent", Command.WINDOW_VENT, "vent windows")
+                    else -> Triple("window_close", Command.WINDOW_CLOSE, "close windows")
+                }
+                if (CarBtBridgeClient.isCarBtLinkActive(appCtx)) {
+                    val btOut = CarRemoteActions.sendCarAction(appCtx, btAction, label)
+                    if (btOut.ok) {
+                        return GeminiVoiceClient.ToolOutcome(call.name, true, btOut.summary)
+                    }
                 }
                 toOutcome(call.name, deps.vehicleControl.send(cmd), cmd.title)
             }
@@ -696,7 +706,8 @@ object VoiceToolExecutor {
             "control_charge_lid" -> {
                 val open = args["action"]?.lowercase(Locale.US) == "open"
                 if (CarBtBridgeClient.isCarBtLinkActive(appCtx)) {
-                    val btOut = CarRemoteActions.sendCarAction(appCtx, "charge_port", if (open) "open charge lid" else "close charge lid")
+                    val btAction = if (open) "charge_port_open" else "charge_port_close"
+                    val btOut = CarRemoteActions.sendCarAction(appCtx, btAction, if (open) "open charge lid" else "close charge lid")
                     if (btOut.ok) {
                         return GeminiVoiceClient.ToolOutcome(call.name, true, btOut.summary)
                     }

@@ -488,14 +488,28 @@ class CabinOverheatWorker(
                 is OverheatDecision.VentSafeZone -> {
                     var ventSucceeded = false
                     if (decision.crackWindows) {
-                        val ventRes = com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
-                            deps.control,
-                            Command.WINDOW_VENT,
-                            minGapMs = 2_500L,
-                        )
-                        ventSucceeded = ventRes is CallResult.Ok
+                        val ntfyCfg = com.openzeekr.app.sentryntfy.SentryNtfyStore.get(appContext).current()
+                        if (ntfyCfg.isConfigured) {
+                            val localOut = com.openzeekr.app.carbridge.CarRemoteActions.sendCarAction(
+                                appContext,
+                                "window_vent",
+                                "Vent windows",
+                            )
+                            ventSucceeded = localOut.ok
+                            if (ventSucceeded) {
+                                Logx.d("overheat", "Stage 1 window_vent succeeded via car bridge: ${localOut.summary}")
+                            }
+                        }
                         if (!ventSucceeded) {
-                            Logx.w("overheat", "Stage 1 WINDOW_VENT failed: ${(ventRes as? CallResult.Err)?.message}")
+                            val ventRes = com.openzeekr.app.resilience.CloudCommandChain.sendCommand(
+                                deps.control,
+                                Command.WINDOW_VENT,
+                                minGapMs = 2_500L,
+                            )
+                            ventSucceeded = ventRes is CallResult.Ok
+                            if (!ventSucceeded) {
+                                Logx.w("overheat", "Stage 1 WINDOW_VENT failed: ${(ventRes as? CallResult.Err)?.message}")
+                            }
                         }
                     }
                     return when (

@@ -177,5 +177,12 @@ class JarvisVoiceTest {
         )
         val parsed = com.openzeekr.app.carbridge.DriveProfilesConfig.fromJson(custom.toJson())
         assertEquals(custom, parsed)
+
+        val helloEvent = com.openzeekr.app.carbridge.CarBtEventService.parseEventLine("""{"event":"hello","tsSec":1798258000}""")
+        assertEquals("hello", helloEvent?.name)
+        val declJson = GeminiVoiceClient.buildToolDeclarations().toString()
+        assertTrue(declJson.contains("test_rear_shade_a"))
+        assertTrue(declJson.contains("test_rear_shade_b"))
+        assertTrue(declJson.contains("test_rear_shade_c"))
     }
 }

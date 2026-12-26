@@ -103,6 +103,7 @@ class CarBtEventService : Service() {
     @SuppressLint("MissingPermission")
     private fun runEventLoop() {
         var backoffMs = 4_000L
+        var fastDropCount = 0
         while (running.get() && !Thread.currentThread().isInterrupted) {
             val ntfy = SentryNtfyStore.get(applicationContext).current()
             val auth = if (ntfy.isConfigured) CarBtBridgeClient.computeAuthToken(ntfy.topic) else ""
@@ -113,6 +114,8 @@ class CarBtEventService : Service() {
             }
 
             var socket: BluetoothSocket? = null
+            var gotHello = false
+            val attemptStartMs = android.os.SystemClock.elapsedRealtime()
             try {
                 val s = device.createRfcommSocketToServiceRecord(CarBtBridgeClient.EVENT_STREAM_UUID)
                 socket = s
@@ -134,14 +137,19 @@ class CarBtEventService : Service() {
                     put("ts", System.currentTimeMillis() / 1000L)
                 }.toString()
                 CarBtBridgeClient.writeFrame(s.outputStream, handshake)
-                Logx.d("carbridge", "CarBtEventService: connected to car BT event stream")
+                Logx.d("carbridge", "CarBtEventService: connected to car BT event stream (awaiting hello)")
 
-                backoffMs = 4_000L
                 val reader = BufferedReader(InputStreamReader(s.inputStream, Charsets.UTF_8))
                 while (running.get() && !Thread.currentThread().isInterrupted) {
                     val line = reader.readLine() ?: break
                     val event = parseEventLine(line) ?: continue
                     when (event.name) {
+                        "hello" -> {
+                            gotHello = true
+                            backoffMs = 4_000L
+                            fastDropCount = 0
+                            Logx.d("carbridge", "CarBtEventService: verified hello handshake from car BT event stream")
+                        }
                         "park_photo_ready" -> {
                             Logx.d("carbridge", "CarBtEventService: received park_photo_ready (ts=${event.tsSec}) -> pulling HIGH photo over BT")
                             CarLogsSyncWorker.enqueueBtParkPhotoPull(applicationContext)
@@ -170,6 +178,17 @@ class CarBtEventService : Service() {
             } finally {
                 if (activeSocket === socket) activeSocket = null
                 runCatching { socket?.close() }
+            }
+
+            if (!gotHello) {
+                val elapsedMs = android.os.SystemClock.elapsedRealtime() - attemptStartMs
+                if (elapsedMs < 2_500L) {
+                    fastDropCount++
+                    if (fastDropCount >= 2 && fastDropCount % 2 == 0) {
+                        Logx.d("carbridge", "CarBtEventService: fast drop without hello (#$fastDropCount, ${elapsedMs}ms) -> refreshing BT SDP UUIDs")
+                        runCatching { device.fetchUuidsWithSdp() }
+                    }
+                }
             }
 
             if (!running.get() || !CarBtBridgeClient.isCarBtLinkActive(applicationContext)) {
