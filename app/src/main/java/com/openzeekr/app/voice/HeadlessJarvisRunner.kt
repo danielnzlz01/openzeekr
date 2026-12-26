@@ -316,7 +316,7 @@ object HeadlessJarvisRunner {
         preferSpanish: Boolean,
         speak: Boolean,
     ) {
-        CarBtBridgeClient.sendVoiceState(appCtx, topic, "speaking", reply.take(130))
+        CarBtBridgeClient.sendVoiceState(appCtx, topic, "speaking", reply.take(180))
         if (speak && reply.isNotBlank()) {
             speakHeadless(appCtx, reply, preferSpanish)
         }
@@ -343,10 +343,7 @@ object HeadlessJarvisRunner {
                             if (cont.isActive) cont.resume(Unit)
                         }
                     })
-                    val params = Bundle().apply {
-                        putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
-                    }
-                    val rc = engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, uttId)
+                    val rc = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, uttId)
                     if (rc != TextToSpeech.SUCCESS && cont.isActive) {
                         cont.resume(Unit)
                     }
@@ -375,7 +372,7 @@ object HeadlessJarvisRunner {
                     runCatching {
                         created.setAudioAttributes(
                             AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                                .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                                 .build(),
                         )
@@ -396,7 +393,7 @@ object HeadlessJarvisRunner {
                 val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                     .setAudioAttributes(
                         AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build(),
                     )

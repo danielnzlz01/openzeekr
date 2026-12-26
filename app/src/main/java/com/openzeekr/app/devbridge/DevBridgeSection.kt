@@ -140,6 +140,40 @@ fun DevBridgeSection(
                 Text(if (busyAction == "selftest") "Running Audit Self-Test..." else "Run Audit Self-Test (Logs to Bundle)")
             }
 
+            // Temporary direct 5-step Rear Door Sunshade Probe (skips Jarvis completely, 5s pause between steps)
+            OutlinedButton(
+                onClick = {
+                    if (busyAction != null) return@OutlinedButton
+                    busyAction = "rear_shade_probe"
+                    scope.launch {
+                        val steps = listOf(
+                            "rear_shade_p1" to "Step 1/5: OPEN_REQ (0x20322200) @ winRL",
+                            "rear_shade_p2" to "Step 2/5: OPEN_REQ (0x20322200) @ doorRL",
+                            "rear_shade_p3" to "Step 3/5: CLOSE_REQ (0x20322300) @ winRL",
+                            "rear_shade_p4" to "Step 4/5: CLOSE_REQ (0x20322300) @ doorRL",
+                            "rear_shade_p5" to "Step 5/5: WinClose HOLD 2.0s @ winRL",
+                        )
+                        val logLines = mutableListOf<String>()
+                        for ((idx, entry) in steps.withIndex()) {
+                            val (actKey, title) = entry
+                            outputText = "Running $title...\nWatch rear-left sunshade & car screen Toast."
+                            val out = com.openzeekr.app.carbridge.CarRemoteActions.sendCarAction(ctx, actKey, title)
+                            logLines += "$title -> ${if (out.ok) "OK" else "ERR"} (${out.summary})"
+                            outputText = logLines.joinToString("\n")
+                            if (idx < steps.lastIndex) {
+                                kotlinx.coroutines.delay(5_000L)
+                            }
+                        }
+                        busyAction = null
+                        onFeedback("Rear shade 5-step probe finished")
+                    }
+                },
+                enabled = busyAction == null,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(if (busyAction == "rear_shade_probe") "Probing Rear Shade (Watch Car)..." else "Probe Rear Shade (5 Steps, Skip Jarvis)")
+            }
+
             // 1-Tap Offline-Safe Upload Debug Bundle (flushes phone queue first, else captures -> saves -> uploads)
             OutlinedButton(
                 onClick = {
